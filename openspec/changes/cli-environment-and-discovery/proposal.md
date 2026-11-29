@@ -82,7 +82,7 @@ None.
 
 - **Code:**
   - New in core: `src/core/runtime/environment.ts` (merge, denylist, additions, log names), `src/core/runtime/discovery.ts` (candidates, native-binary paths), `src/core/runtime/shell-env.ts` (shell flags, markers and parsing; pure), `src/core/ports/environment.ts` (`EnvironmentSource`, `FileProbe`, `SecretStore`).
-  - New in `src/adapters/node/`: `login-shell-env.ts`, `windows-registry-path.ts`, `cli-locator.ts`, which replaces runtime-manager's moved discovery in `cli-launch.ts`, and `sandbox.ts`.
+  - New in `src/adapters/node/`: `login-shell-env.ts`, `windows-registry-path.ts` and `file-probe.ts` (file checks, `realpath`, musl). `cli-launch.ts` is rewritten: it composes the sources, the core candidates and the native lookup, replacing runtime-manager's moved discovery; the sandbox check is core's `sandboxFrom()` plus a `/.flatpak-info` check in the launcher.
   - New in `src/adapters/obsidian/`: `secret-store.ts`.
   - Changed: `build.js`, `src/core/runtime/settings.ts`, `src/core/runtime/restart-policy.ts`, `src/ui/settings/runtime-section.ts`, `src/main.ts`.
   - New in `build-patches/`: `windows-cmd-line.cjs`.

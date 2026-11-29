@@ -74,7 +74,7 @@ Start only after `runtime-manager` is applied (its `NodeCliLauncher`, `RuntimeMa
   - one hive failing → warn;
   - both failing → fallback;
   - U+FFFD handling.
-- [x] 3.3 `src/adapters/node/file-probe.ts` (`isExecutableFile`, `realpath`, `readText`, `isMusl`). Verify: `tests/file-probe.test.cjs` on temp files, with the execute bit on POSIX.
+- [x] 3.3 `src/adapters/node/file-probe.ts` (`checkExecutable`, `realpath`, `readText`, `exists`, `isMusl`). Verify: `tests/file-probe.test.cjs` on temp files, with the execute bit on POSIX.
 - [x] 3.4 `src/adapters/obsidian/secret-store.ts` on `app.secretStorage`, with `available` false when it's missing. Verify: `tests/obsidian-secret-store.test.cjs` with a stubbed `App`.
 - [x] 3.5 Group check: `npm test`, `npm run build:release` pass.
 
@@ -137,6 +137,7 @@ Start only after `runtime-manager` is applied (its `NodeCliLauncher`, `RuntimeMa
 
   Verify: each named path exists (`git grep`).
 - [x] 7.2 `docs/known-gaps.md`: set the rows listed in proposal.md and add the three new rows. Verify: each row named in proposal.md has its new status.
+  - 2026-11-29: F6 partly fixed; F10, F11, the PowerShell, WinGet and fallback-error rows fixed; F12 partly fixed (task 8.2 open). New rows: the `.js` path (fixed) and sandboxed Obsidian (open). The firewall row already existed from the Windows probe (open, task 8.5). The row "An override path that does not exist fails with the SDK's text" was moved to 4b by the human.
 - [x] 7.3 `docs/adr/0017-cli-environment-policy.md` and its row in `docs/adr/README.md` exist (added with this proposal). Verify: the design.md link resolves.
 - [x] 7.4 Group check: `npm test`, `npm run build:release` pass.
 
@@ -153,7 +154,7 @@ macOS checks run through the Obsidian CLI against the dev vault: `npm run build`
 - [x] 8.6 **macOS login shell:** at log level debug, the log has "CLI environment: login shell zsh in X ms". The variable names include `HOME`, `LANG` and `TMPDIR` and no `ELECTRON_` name. The `PATH` entries include `/opt/homebrew/bin`. `ps eww -p <cli pid>` shows the same `PATH`.
   - 2026-11-29: at level info the log has "CLI environment: login shell zsh in 895 ms". `ps eww -p 47846` (names only) shows `HOME`, `LANG`, `TMPDIR`, `SHELL` and no `ELECTRON_`, `CHROME_`, `NODE_OPTIONS`, `NODE_DEBUG` or marker name; its `PATH` contains `/opt/homebrew/bin`.
   - 2026-11-29, debug lines (the human set "Log level" to debug and sent the lines, 22:23:39): "CLI environment variables:" lists 36 names, including `HOME`, `LANG` and `TMPDIR`, with no `ELECTRON_`, `CHROME_`, `NODE_OPTIONS`, `NODE_DEBUG` or marker name and no values; "CLI PATH entries:" lists 21 entries, including `/opt/homebrew/bin`, in the same order as the `PATH` from `ps eww`.
-- [x] 8.7 **macOS native binary:** the log has "Found Copilot CLI at: /opt/homebrew/lib/node_modules/@github/copilot/node_modules/@github/copilot-darwin-arm64/copilot (native binary behind npm loader)", and `ps -p <cli pid> -o command` shows that binary.
+- [x] 8.7 **macOS native binary:** the log has "Found Copilot CLI at: /opt/homebrew/lib/node_modules/@github/copilot/node_modules/@github/copilot-darwin-arm64/copilot (PATH, native binary behind npm loader)", and `ps -p <cli pid> -o command` shows that binary.
   - 2026-11-29: log "Found Copilot CLI at: /opt/homebrew/lib/node_modules/@github/copilot/node_modules/@github/copilot-darwin-arm64/copilot (PATH, native binary behind npm loader)" (as built, `foundBy` keeps where the hit was found: "PATH, native binary behind npm loader"); `ps -p 47846 -o command` shows that binary with `--headless --no-auto-update --log-level info --stdio`. `dev:errors` empty.
 - [x] 8.8 **Shell timeout with real processes** (outside Obsidian; the Status text is covered by `tests/settings-tab.test.cjs`):
   - Write a scratch shell script that starts `sleep 15` in the background, then sleeps 15 s itself.

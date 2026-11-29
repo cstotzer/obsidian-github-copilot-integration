@@ -48,7 +48,7 @@ Depends on `runtime-manager` (its `CliLauncher` port, `RuntimeManager`, `RESTART
 
 | Where | What |
 |---|---|
-| `src/core/ports/environment.ts` (new) | `EnvironmentSource` (`resolve(options, signal) → ResolvedEnvironment`), `FileProbe` (`isExecutableFile`, `realpath`, `readText`), `SecretStore` (`get(id)`, `set(id, value)`, `onChange(id, listener)`) |
+| `src/core/ports/environment.ts` (new) | `EnvironmentSource` (`resolve() → EnvironmentResolution`: the variables, or why the lookup failed; the launcher builds the fallback), `FileProbe` (`checkExecutable` → `found` / `missing` / `not-executable`, `realpath`, `readText`, `exists`, `isMusl`), `SecretStore` (`available`, `get(id)`, `set(id, value)`, `onChange(id, listener)`) |
 | `src/core/runtime/environment.ts` (new) | `DENYLIST`, `applyDenylist()`, `stripGuards()`, `mergeEnvironment()`, `parseEnvironmentLines()`, `parsePathEntries()`, `logNames()`, `envGet()` (case-insensitive on win32) |
 | `src/core/runtime/shell-env.ts` (new) | `shellInvocation(shellPath, platform)` → `{ file, args }`, `newMarker(random)`, `parseShellOutput(stdout, marker)`; pure |
 | `src/core/runtime/discovery.ts` (new) | `discoveryCandidates()`, `knownInstallFolders()`, `npmPrefix()`, `nativeBinaryCandidates()`, `classifyHit()`, `sandboxFrom()` |
@@ -166,8 +166,8 @@ Modelled on VS Code's `src/vs/platform/shell/node/shellEnv.ts`.
 - **Version:** these are new settings with defaults, so ADR 0013 and AGENTS.md need no migration, and `settingsVersion` stays 2. A test reads version-2 data without the keys and gets the defaults.
 - **Restart:** `useLoginShellEnvironment` and `extraPathEntries` join `RESTART_FIELDS`. A `SecretStore.onChange` for the id calls the same debounced handler in the manager (`notifyLaunchInputChanged()`, a small addition to runtime-manager's API). `launchKey` includes all three; the variables text is held in memory only.
 - **UI:**
-  - **Order:** "Use login shell environment" (`applies` on darwin and linux), "Extra PATH entries" and "Environment variables" (text areas) come after the path field and before Reconnect.
-  - **Status:** the Status setting gains a second line, "Environment: login shell (zsh, 0.4 s)", "Windows environment with the registry Path", or "Obsidian's environment (fallback: <reason>)".
+  - **Order:** "Use login shell environment" (shown on darwin and linux), "Extra PATH entries" and "Environment variables" (text areas) come after the path field and before "Model catalog". Reconnect stays directly under Status, where runtime-manager put it.
+  - **Status:** the Status description gains a sentence after the state, "Environment: login shell (zsh, 0.4 s).", "Environment: Windows environment with the registry Path.", "Environment: Obsidian's environment (fallback: <reason>)." or "… (login shell off)." (`describeEnvironment()` in `core/runtime/state.ts`). Ready, Not found and Failed carry it; the runtime state holds the plan's `environment`.
   - **Path hint:** the Windows path hint becomes "Full path to copilot.exe or copilot.cmd, for example C:\Users\you\AppData\Local\GitHubCopilotCLI\copilot.exe. Run "where copilot" in a terminal to find it.", and the Browse filter keeps `.exe,.cmd,.bat`. `.js` is dropped from the filter, because a `.js` can't be started (Decision 8).
 
 ### 7. Discovery candidates (core) and checks (adapter)
@@ -182,7 +182,7 @@ Modelled on VS Code's `src/vs/platform/shell/node/shellEnv.ts`.
 3. **Known locations:** POSIX: `<folder>/copilot` for each folder of Decision 5. Windows: `%LOCALAPPDATA%\GitHubCopilotCLI\copilot.exe`, `%LOCALAPPDATA%\Microsoft\WinGet\Links\copilot.exe`, `<npm prefix>\copilot.cmd`, `%USERPROFILE%\scoop\shims\copilot.exe`. `foundBy: 'known location'`.
 4. **Not found:** `missing`, with a reason per OS. With a sandbox (Decision 10) the reason adds "Copilot Agents does not support sandboxed Obsidian installs (Flatpak, Snap) in this version."
 
-The adapter walks the list with `FileProbe.isExecutableFile`: `stat` is a file, plus `access(X_OK)` on POSIX. It logs each candidate at debug, and stops at the first hit.
+The adapter walks the list with `FileProbe.checkExecutable`: `stat` is a file (`missing` otherwise, a directory too), plus `access(X_OK)` on POSIX (`not-executable` otherwise). It logs each candidate at debug, and stops at the first hit.
 
 Why `PATH` before the known locations: the resolved `PATH` is what the user's terminal runs (`which copilot`), so a user with two installs gets the one their terminal uses. The known locations remain for a fallback environment or a shell that doesn't set `PATH`. This changes the baseline test "macOS: a CLI in /opt/homebrew/bin is used without asking the PATH". It becomes "used when it is first on `PATH` or `PATH` has none" (tasks 1.2).
 
@@ -202,7 +202,7 @@ Why `PATH` before the known locations: the resolved `PATH` is what the user's te
 - **Not verified:** the package has no `linuxmusl` build today (Context). The candidate is cheap and harmless.
 
 Outcome:
-- **A native candidate is an executable file** → use it, with `foundBy` plus " (native binary behind npm shim)" or "… behind npm loader", logged at info.
+- **A native candidate is an executable file** → use it. `foundBy` keeps where the hit was found and adds the reason: "PATH, native binary behind npm loader", "override, native binary behind npm shim". Logged at info.
 - **None, and the hit is a `shim`** → use the shim and log warn "No native Copilot CLI binary beside <shim>; starting the shim". `.ps1` is the exception: it becomes `unusable` ("PowerShell scripts can't be started; choose copilot.exe or copilot.cmd").
 - **None, and the hit is a `loader`:**
   - **The path to start itself ends in `.js`** (an override at `npm-loader.js`, or a Windows hit that resolves to one) → `unusable`: "<path> is the npm loader script, which Obsidian can't start (it needs Node.js). Install the CLI's native binary (`npm install -g @github/copilot` installs it for this platform) or point "Path to Copilot executable" at it." The SDK would otherwise spawn `process.execPath`, which is Obsidian.
@@ -276,7 +276,7 @@ Source `runtime-connection` for all.
 | Level | Where | What | Redaction |
 |---|---|---|---|
 | info | `cli-launch.ts` | "CLI environment: login shell <name> in X ms" / "…: Windows environment with registry Path in X ms" / "…: Obsidian's environment (<reason or 'login shell off'>)" | none (no values) |
-| info | `cli-launch.ts` | "Found Copilot CLI at: <path> (<foundBy>)", foundBy ∈ override, PATH, known location, native binary behind npm shim or loader. This replaces "Found Copilot CLI at:" and "…via PATH:" with the same leading text | path only |
+| info | `cli-launch.ts` | "Found Copilot CLI at: <path> (<foundBy>)", foundBy ∈ override, PATH, known location, each optionally followed by ", native binary behind npm shim" or ", native binary behind npm loader". This replaces "Found Copilot CLI at:" and "…via PATH:" with the same leading text | path only |
 | debug | `cli-launch.ts` | "Checking <path>: <missing / not executable / found>" per candidate, including native candidates | none |
 | debug | `cli-launch.ts` | "CLI environment variables: <sorted names>" (never values); "CLI PATH entries:" with the list | names only; values never logged |
 | debug | `login-shell-env.ts` | "Resolving login shell environment: <shell> <args without the command>" | none |
@@ -321,7 +321,7 @@ Planned locations; `:line` is filled in when built.
 
 | Requirement (spec) | Code (to be) | Test (to be) |
 | --- | --- | --- |
-| RC: The plugin finds the Copilot CLI | `src/core/runtime/discovery.ts` (`discoveryCandidates`, `knownInstallFolders`, `npmPrefix`), `src/adapters/node/cli-launch.ts` (`locate`) | `tests/cli-discovery.test.cjs` (baseline retargeted), `tests/discovery-candidates.test.cjs` (per OS: WinGet, npm prefix from `.npmrc`, `PATHEXT` order, `~/.local/bin`, Linuxbrew) |
+| RC: The plugin finds the Copilot CLI | `src/core/runtime/discovery.ts` (`discoveryCandidates`, `knownInstallFolders`, `npmPrefix`), `src/adapters/node/cli-launch.ts` (`prepare`, candidate walk) | `tests/cli-discovery.test.cjs` (baseline retargeted), `tests/discovery-candidates.test.cjs` (per OS: WinGet, npm prefix from `.npmrc`, `PATHEXT` order, `~/.local/bin`, Linuxbrew) |
 | RC: The CLI path override replaces discovery | `cli-launch.ts` (`prepare`, override branch → `resolveNative`) | `tests/cli-discovery.test.cjs` (baseline: trimmed, empty), "override at an npm shim → native" |
 | RC: Windows command shims can be used as the CLI | `discovery.ts` (`classifyHit`, `nativeBinaryCandidates`), `build.js` patch, `build-patches/windows-cmd-line.cjs` | `tests/native-binary.test.cjs`, `tests/windows-cmd-line.test.cjs`, `tests/build-patches.test.cjs`, Windows check 8.2 |
 | RC: The path field says where to find the CLI on this platform | `src/ui/settings/runtime-section.ts` (`pathDescription`) | `tests/settings-tab.test.cjs` (path hints) |
