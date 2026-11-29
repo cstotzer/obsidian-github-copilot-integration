@@ -103,10 +103,14 @@ Start only on a branch with runtime-connection 4a applied (`runtime-manager` and
 
 macOS checks run through the Obsidian CLI against the dev vault, as in 4a: `npm run build` → `obsidian plugin:reload id=copilot-agents` → act → verify with `obsidian dev:errors`, the plugin log and `ps`. Settings change only through the tab's controls; when the agent's permissions block a settings change, the step is handed to the human. Record each result here.
 
-- [ ] 7.1 Confirm the dev vault (`obsidian eval code="app.vault.getName()"`).
-- [ ] 7.2 **Ready with version and sign-in:** Status reads "Ready — Running … CLI 1.0.117. Signed in as <login> through the GitHub CLI." (this Mac uses `gh`). The log has the version and sign-in lines at info.
+- [x] 7.1 Confirm the dev vault (`obsidian eval code="app.vault.getName()"`).
+  - 2026-11-30: `data-engineering-wiki-main`.
+- [x] 7.2 **Ready with version and sign-in:** Status reads "Ready — Running … CLI 1.0.117. Signed in as <login> through the GitHub CLI." (this Mac uses `gh`). The log has the version and sign-in lines at info.
+  - 2026-11-30: after `plugin:reload`: state `ready`, version `1.0.117`, auth kind `github-cli`. Log at info: "Copilot CLI 1.0.117, protocol 4", "Signed in as <login> through the GitHub CLI", then "starting → ready" (1295 ms). `dev:errors` empty.
 - [ ] 7.3 **Override path that doesn't exist:** "Use custom CLI path" on, path `/nonexistent/copilot-check`. Status "Not found — The CLI path set in 'Path to Copilot executable' does not exist: /nonexistent/copilot-check." The notice is the same, nothing mentions `COPILOT_CLI_PATH`, and no CLI process runs. Restore.
+  - Handed to the human (2026-11-30): it changes "Use custom CLI path" and the path, which the agent's permission classifier blocked in cli-environment-and-discovery. Covered by `tests/cli-launch.test.cjs` and `tests/settings-tab.test.cjs` meanwhile.
 - [ ] 7.4 **Start that hangs:** override path to a scratch script `#!/bin/sh` / `sleep 120`. After about 30 s, Status "Failed — Copilot could not be started: Copilot did not start within 30 s." The warn line names the pid, and `pgrep -f sleep\ 120` finds nothing right after. Restore.
+  - Handed to the human (2026-11-30), for the same reason. Covered by `tests/runtime-manager.test.cjs` (fake timers) meanwhile.
 - [ ] 7.5 **(human) Signed-out flow:**
   1. `copilot logout` (and `gh auth logout` if the CLI uses `gh`), then Reconnect: Status "Signed out", the notice says to run `copilot login`, "Check again" is the call-to-action, and no models are loaded.
   2. `copilot login` in a terminal, then "Check again": Status Ready with the login, and the models load.
@@ -116,7 +120,8 @@ macOS checks run through the Obsidian CLI against the dev vault, as in 4a: `npm 
   2. Status "Update needed" names the version, `1.0.117` and the npm command, and the CLI process is gone. Chat says the same.
   3. Restore, and remove the temp prefix.
 - [ ] 7.7 **(human, Windows, through a BRAT pre-release)** WinGet package folder: with the CLI's folder taken off the user `Path` (or on a machine where it is not on `Path`), the log has "WinGet package folders: … (chosen)" and "Found Copilot CLI at: …\WinGet\Packages\GitHub.Copilot_…\copilot.exe (known location)". Restore `Path`.
-- [ ] 7.8 Checks left for Windows: 7.7. For a human on macOS: 7.5, 7.6 (and 7.3, 7.4 if the agent can't change the setting).
+- [x] 7.8 Checks left for Windows: 7.7. For a human on macOS: 7.5, 7.6 (and 7.3, 7.4 if the agent can't change the setting).
+  - 2026-11-30: left for the human: 1.3, 7.3, 7.4, 7.5, 7.6 (macOS) and 7.7 (Windows, BRAT).
 
 ## Workflow follow-up
 
