@@ -169,7 +169,10 @@
 
   Verify the baseline tests from group 1 pass unchanged.
 - [ ] 6.2 Replace the calls in `src/chatSession.ts` (`ChatSessionManager(plugin, log, turnTiming)`), `src/chatView.ts` (`chat-session`, `vault-context`) and `src/ui/settings/settings-tab.ts` (`context.log`). Update the harnesses in `tests/chat-turns.test.cjs`, `tests/model-catalog.test.cjs` and `tests/settings-tab.test.cjs`, replacing the `console.error` patching with the recording `Log`. Verify the group 1 tests pass unchanged.
-- [ ] 6.3 Turn on `no-console: 'error'` for `src/**/*.ts` in `eslint.config.mjs`, with overrides for `src/core/diagnostics/console-sink.ts` and `src/core/settings/store.ts`. Verify `grep -rn 'console\.' src` lists only those two files and `npm run lint` passes.
+- [ ] 6.3 Turn on `no-console: 'error'` in the general `src/**/*.ts` block of `eslint.config.mjs`, with one override block that turns it off for `src/core/diagnostics/console-sink.ts` only. Add `// eslint-disable-next-line no-console -- fallback when no logger is passed` above the kept default in `src/core/settings/store.ts:81` (design.md, Replacing the console calls). Verify:
+  - `grep -rn 'console\.' src` lists only those two files
+  - a fixture with `console.log` in `src/` is reported by `tests/architecture-rules.test.cjs`
+  - `npm run lint` passes
 - [ ] 6.4 Run `npm run lint`, `npm run typecheck`, `npm test` and `npm run build:release`; all pass.
 
 ## 7. Documentation
@@ -189,12 +192,18 @@
   - the three new adapter modules go into the `mocks` of tests that load `main.ts` or `chatView.ts`
 
   Keep the file short.
-- [ ] 7.3 Update `docs/known-gaps.md`:
+- [ ] 7.3 Add the design rule for log points to `rules.design` in `openspec/config.yaml`, with the text from design.md (Logging as a standing rule): name the log points the change adds, changes or removes (source, level, what is logged, what must be redacted); log where errors are translated (`docs/architecture.md`, Events and errors); say "no log points" when there are none. Verify:
+  - `openspec instructions design --change diagnostics-logging --json` shows the new rule under `rules`
+  - `openspec validate diagnostics-logging --strict` still passes
+- [ ] 7.4 Add the tasks rule to `rules.tasks` in `openspec/config.yaml`: each log point the design names gets a test (recording `Log` fake: source, level, text, redaction) where it can be tested without Obsidian. Keep the existing `rules.proposal` rule about log output unchanged. Verify:
+  - `openspec instructions tasks --change diagnostics-logging --json` shows the new rule
+  - `git diff openspec/config.yaml` shows the proposal rule unchanged
+- [ ] 7.5 Update `docs/known-gaps.md`:
   - row "ADR 0008" → `fixed (diagnostics-logging)`
   - check that the rows added in the proposal (same-name vaults, discovery levels, CLI stderr, licence notices) and the F9 note are still accurate
 
   Verify the file renders as one table.
-- [ ] 7.4 Run `npm run lint`, `npm run typecheck`, `npm test` and `npm run build:release`; all pass.
+- [ ] 7.6 Run `npm run lint`, `npm run typecheck`, `npm test` and `npm run build:release`; all pass.
 
 ## 8. Manual checks in the dev vault (Obsidian CLI)
 

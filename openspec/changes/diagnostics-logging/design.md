@@ -200,6 +200,8 @@ createStream((index) => (index ? `${path}.${index}` : path), { size: '5M', rotat
   - With `rotate`, the README says `maxFiles`, `maxSize`, `history`, `immutable` and `initialRotation` have no effect.
 - **When it rotates:** after each `write`, when the file has reached `size`, and once when the stream opens if the existing file is already that large. Both were confirmed in the scratchpad (README "Rotation logic", "Under the hood"). A file can therefore be larger than 5 MB by the last line. One `write` is never split between files.
 - **File names:** `<path>.1` (newest) to `<path>.3`. The oldest is deleted on the next rotation. The same for the default and custom paths: `agents.log` → `agents.log.1`.
+
+  The old files' names follow the library: they are what its classical mode and our name generator produce, not a scheme the plugin writes itself. The spec only requires rotation at 5 MB, three old files kept, next to the log file. So a later library version or mode with other names (for example date-stamped ones in `maxFiles` mode) changes design.md and the temp-dir tests, not the spec. Today the classical mode gives exactly ADR 0008's `.1` to `.3`.
 - Compression, time intervals and `teeToStdout` stay off.
 
 **Adapter behaviour (`FileLogSink`):**
@@ -310,7 +312,21 @@ The source names are capability names. The level follows the brief: `log` → in
 
 `getCopilotCliPath()` is a module function in `main.ts`, so it gets the `Log` as a parameter. `ChatSessionManager` gets a `Log` as a constructor argument (`new ChatSessionManager(plugin, log, turnTiming)`), passed by `chatView.ts` from `plugin.logger`. `CopilotChatView` reads `plugin.logger.forSource(…)`.
 
-After this, `no-console: 'error'` is turned on for `src/**/*.ts`, with an override for `src/core/diagnostics/console-sink.ts` and `src/core/settings/store.ts` (its kept default).
+After this, `no-console: 'error'` is turned on for `src/**/*.ts`. It fits `eslint.config.mjs` without contortions: the general block for `src/**/*.ts` gets the rule, and one more flat-config block for `src/core/diagnostics/console-sink.ts` turns it off. The console sink is the only file-level exception.
+
+The settings store's kept default (`store.ts:81`, used only when no `onListenerError` is passed, as in tests) gets a single `// eslint-disable-next-line no-console -- fallback when no logger is passed` instead of a second override. That keeps the config to one exception, and the reason sits next to the line.
+
+### Logging as a standing rule for later changes
+
+This change adds the logger. Later changes must use it on purpose: each refactor and implementation decides where its logging belongs. Three places record that, as tasks in group 7:
+
+- **`openspec/config.yaml`, `rules.design`.** New rule: "Name the log points the change adds, changes or removes: source (capability name), level, what is logged, and what must be redacted. Log where errors are translated (docs/architecture.md, Events and errors), not where they are only passed on. State 'no log points' when there are none."
+- **`openspec/config.yaml`, `rules.tasks`.** New rule: "Each log point the design names gets a test (recording Log fake: source, level, text, redaction) where it can be tested without Obsidian."
+- **The existing `rules.proposal` rule** about log output ("Say whether the change adds or changes settings (plugin-settings) or log output (diagnostics-logging)") stays as it is.
+- **`AGENTS.md`.** A pitfall: log through the logger (`forSource('<capability>')`), never `console.*` in `src/`; `npm run lint` enforces it.
+- **ESLint.** `no-console` as above, so a change that forgets the rule fails `npm run lint` in CI.
+
+`docs/architecture.md`'s "Events and errors" already says "Logging happens where the error is translated". The design rule points to it, so the doc isn't repeated.
 
 ### Licence notice
 

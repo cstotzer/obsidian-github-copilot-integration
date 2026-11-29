@@ -16,7 +16,7 @@ This comes next in M0 because every later capability logs through it, starting w
 - **A log file outside the vault (ADR 0008).**
   - The default is the OS log folder, one file per vault, named after the vault.
   - The user can set a custom path.
-  - The file rotates at 5 MB and keeps three older files (`.1` to `.3`), with a custom path too.
+  - The file rotates at 5 MB and keeps three older files, with a custom path too. Their names are set in design.md: `.1` to `.3` in the library's classical mode.
   - Pending lines are written when the plugin unloads.
   - Writing and rotating the file use the MIT library `rotating-file-stream` 3.2.x (no dependencies) in a new `src/adapters/node/` adapter. It is not written by hand. This change adds it as a runtime dependency, bundled into `main.js` (about 11 KB minified).
 - **An unwritable log file doesn't break anything.** The user gets one notice that names the path. Logging continues to the developer console, and the plugin keeps working. The plugin tries again when the path setting changes.
@@ -31,7 +31,11 @@ This comes next in M0 because every later capability logs through it, starting w
   - The SDK passes the level to the CLI only when the process starts (`--log-level`), and has no call that changes it on a running CLI (design.md, CLI log level).
   - A level change therefore reaches the CLI at its next start: Reconnect, or the next Obsidian start. The plugin doesn't restart the CLI for it. A restart would stop running replies, and every new session would wait about 64 s while MCP servers load (known gaps).
 - **Today's `console.*` calls go through the logger**, at the same places and with the same text, at the mapped level: `log` → info or debug, `warn` → warn, `error` → error. There are no new log points. The settings store keeps `console.error` as its default for a failing change listener. `main.ts` passes the logger in through the store's existing `onListenerError` option instead (design.md).
-- **A lint rule** (`no-console`) in `src/`, except the console sink, so new code can't bypass the logger.
+- **Logging becomes a standing rule for later changes.** Every refactor and implementation decides where its logging belongs:
+  - `openspec/config.yaml` gets a design rule: design.md names the log points a change adds, changes or removes (source, level, what is logged, what must be redacted), logged where errors are translated (`docs/architecture.md`).
+  - `openspec/config.yaml` also gets a tasks rule: those log points get a test where they can be tested without Obsidian. The existing proposal rule about log output stays.
+  - `AGENTS.md`: log through the logger, never `console.*` in `src/`.
+  - ESLint `no-console` in `src/`, with the logger's console sink as the only exception, so new code can't bypass the logger.
 
 ## Capabilities
 
@@ -84,7 +88,8 @@ This comes next in M0 because every later capability logs through it, starting w
 - **Changed:**
   - `src/main.ts`: creates the logger before the settings load, wires the sinks and the store's listener errors, registers both sections, and sets `observability.logLevel`. Its `console.*` calls are replaced.
   - `src/chatSession.ts`, `src/chatView.ts`, `src/ui/settings/settings-tab.ts`, `src/ui/settings/context.ts`: their `console.*` calls are replaced.
-  - `eslint.config.mjs`: `no-console`.
+  - `eslint.config.mjs`: `no-console`, with the console sink as the only exception.
+  - `openspec/config.yaml`: the design and tasks rules for log points.
   - The test mocks of every test that loads `main.ts` or `chatView.ts`.
   - `docs/architecture.md`, `AGENTS.md`, `docs/known-gaps.md`.
 - **Behaviour on update:** after updating, the CLI gets an explicit `--log-level info`. Before, it got no flag and used its own default, which the SDK documents as `info` too (`node_modules/@microsoft/copilot-sdk/dist/types.d.ts:3021-3025`), so nothing changes at the default level. A log file appears in the OS log folder.

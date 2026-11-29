@@ -120,23 +120,23 @@ The plugin SHALL offer the setting "Log-file path" (`logFilePath`; an absolute f
 - **THEN** the next lines go to the default file again
 
 ### Requirement: The log file rotates by size
-When the log file reaches 5 MB, the plugin SHALL rename it to `<file>.1`, shift older files to `.2` and `.3`, delete the file that was `.3`, and continue in a new, empty file. A file that is already 5 MB or larger when the plugin opens it SHALL be rotated first. This SHALL apply to the default and to a custom path. A single line SHALL never be split between two files.
+When the log file reaches 5 MB, the plugin SHALL move it aside as an old log file, next to the log file, and continue in a new, empty file. It SHALL keep the three most recent old files and delete older ones. A file that is already 5 MB or larger when the plugin opens it SHALL be rotated first. This SHALL apply to the default and to a custom path. A single line SHALL never be split between two files.
 
 #### Scenario: The file reaches 5 MB
-- **GIVEN** the log file is just under 5 MB and `.1`, `.2` and `.3` exist
+- **GIVEN** the log file is just under 5 MB and three old log files exist
 - **WHEN** the plugin logs a line that takes the file to 5 MB or more, and then another line
-- **THEN** the file holding the first line is now `.1`, the former `.1` is `.2`, the former `.2` is `.3`, the former `.3` is gone
+- **THEN** the file holding the first line is now the most recent old file, and the oldest of the earlier three is gone, so three old files remain
 - **AND** the second line is the first line of the new log file
 
 #### Scenario: A large file at start
 - **GIVEN** the log file is larger than 5 MB
 - **WHEN** the plugin starts
-- **THEN** that file is now `.1` and the plugin writes to a new, empty file
+- **THEN** that file is now the most recent old file and the plugin writes to a new, empty file
 
 #### Scenario: Rotation with a custom path
 - **GIVEN** "Log-file path" is a custom path and that file reaches 5 MB
 - **WHEN** the plugin logs the next line
-- **THEN** the custom file was renamed with `.1` appended to its full name and the line starts a new file at the custom path
+- **THEN** the old file is in the same folder as the custom file, and the line starts a new file at the custom path
 
 ### Requirement: An unwritable log file is reported once and logging goes on in the developer console
 When the log file's folder cannot be created or the file cannot be written, the plugin SHALL show one notice that names the path and the reason. It SHALL then write every line at the current level to the developer console instead, and keep working. It SHALL try a file again when "Log-file path" changes or the plugin next starts. A custom path's folder SHALL NOT be created; it must already exist.
