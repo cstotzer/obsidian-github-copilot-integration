@@ -417,7 +417,7 @@ test('Status shows the runtime state and updates in place, without a redraw', as
   world.created[0].startGate.resolve();
   await settle();
   assert.equal(ui.setting('Status'), status, 'the same setting, not a redrawn one');
-  assert.equal(status.desc, 'Ready — Running /bin/copilot (known location).');
+  assert.equal(status.desc, 'Ready — Running /bin/copilot (known location), CLI 1.0.117. Signed in as octo through copilot login.');
 });
 
 test('Status shows a failed start with its error and a missing CLI with its reason', async () => {
@@ -544,10 +544,10 @@ test('Status says where the CLI environment came from, including a fallback and 
   world.plans.push({ ...world.defaultPlan, environment: { source: 'login-shell', shell: 'zsh', durationMs: 412 } });
   await plugin.runtime.start();
   openTab(plugin);
-  assert.equal(ui.setting('Status').desc, 'Ready — Running /bin/copilot (known location). Environment: login shell (zsh, 0.4 s).');
+  assert.equal(ui.setting('Status').desc, 'Ready — Running /bin/copilot (known location), CLI 1.0.117. Signed in as octo through copilot login. Environment: login shell (zsh, 0.4 s).');
   world.plans.push({ ...world.defaultPlan, environment: { source: 'process', shell: 'zsh', durationMs: 10000, fallbackReason: 'the login shell took longer than 10 s' } });
   await plugin.runtime.reconnect('test');
-  assert.equal(ui.setting('Status').desc, "Ready — Running /bin/copilot (known location). Environment: Obsidian's environment (fallback: the login shell took longer than 10 s).");
+  assert.equal(ui.setting('Status').desc, "Ready — Running /bin/copilot (known location), CLI 1.0.117. Signed in as octo through copilot login. Environment: Obsidian's environment (fallback: the login shell took longer than 10 s).");
   world.plans.push({ ...world.defaultPlan, environment: { source: 'process', durationMs: 0, loginShellOff: true } });
   await plugin.runtime.reconnect('test');
   assert.match(ui.setting('Status').desc, /Environment: Obsidian's environment \(login shell off\)\.$/);

@@ -62,24 +62,24 @@ Start only on a branch with runtime-connection 4a applied (`runtime-manager` and
 
 ## 4. Manager and launcher
 
-- [ ] 4.1 The start step with the version and auth checks (Decision 3, steps 3–5). Verify: `tests/runtime-manager.test.cjs`:
+- [x] 4.1 The start step with the version and auth checks (Decision 3, steps 3–5). Verify: `tests/runtime-manager.test.cjs`:
   - protocol mismatch → `incompatible`, with the probed version;
   - version below the minimum → `incompatible`, the CLI stopped;
   - newer version → `ready`;
   - signed out → `signed-out` with the runtime kept;
   - `getStatus` or `getAuthStatus` failing → `ready` with `checkError` and a warn line.
-- [ ] 4.2 The 30 s start timeout (Decision 3, step 6). Verify: with fake timers, a held-open start → `forceStop` on that runtime, `failed` with "Copilot did not start within 30 s", the warn line with the pid, a late result ignored, and the queue free for the next start.
-- [ ] 4.3 "Check again" (`checkSignIn`) and the lost sign-in (Decision 7). Verify:
+- [x] 4.2 The 30 s start timeout (Decision 3, step 6). Verify: with fake timers, a held-open start → `forceStop` on that runtime, `failed` with "Copilot did not start within 30 s", the warn line with the pid, a late result ignored, and the queue free for the next start.
+- [x] 4.3 "Check again" (`checkSignIn`) and the lost sign-in (Decision 7). Verify:
   - "Check again" signed in → `ready`;
   - still signed out → exactly one Reconnect;
   - a failing `createSession` while `ready` with a signed-out CLI → `signed-out` and `RuntimeNotRunning`;
   - a failing `createSession` with a signed-in CLI → the original error;
   - two concurrent failures → one `getAuthStatus` call.
-- [ ] 4.4 Launcher: the override check (`missing`, `not-executable`) and the WinGet listing (Decisions 8, 9). Verify: `tests/cli-launch.test.cjs` and `tests/cli-discovery.test.cjs`:
+- [x] 4.4 Launcher: the override check (`missing`, `not-executable`) and the WinGet listing (Decisions 8, 9). Verify: `tests/cli-launch.test.cjs` and `tests/cli-discovery.test.cjs`:
   - an override that doesn't exist → `missing` with the plugin's text, and no "COPILOT_CLI_PATH" anywhere;
   - a WinGet package folder found as a known location;
   - the debug line.
-- [ ] 4.5 Group check: `npm test`, `npm run build:release` pass.
+- [x] 4.5 Group check: `npm test`, `npm run build:release` pass.
 
 ## 5. UI, notices, catalog
 

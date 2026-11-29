@@ -588,3 +588,167 @@ test('a variables change while a reply runs is deferred like a path change', asy
   await flush();
   assert.equal(world.created.length, 2);
 });
+
+// ── runtime-health-checks: version, protocol, sign-in, start timeout (tasks 4.1–4.3) ──
+
+const { CliProtocolMismatch } = loadSource('core/ports/copilot-runtime.ts');
+
+test('after a start: version and sign-in are read, logged at info, and carried by ready', async () => {
+  const { manager, lines } = setup();
+  const state = await manager.start();
+  assert.equal(state.status, 'ready');
+  assert.equal(state.version, '1.0.117');
+  assert.deepEqual(state.auth, { signedIn: true, kind: 'copilot-login', login: 'octo' });
+  assert.ok(lines('info').includes('Copilot CLI 1.0.117, protocol 4'));
+  assert.ok(lines('info').includes('Signed in as octo through copilot login'));
+});
+
+test('protocol mismatch at start → incompatible with the probed version; the CLI is ended; no error line', async () => {
+  const { manager, world, lines } = setup();
+  world.factory.minCliVersion = '1.0.117';
+  world.startError = new CliProtocolMismatch('cli-too-old', 3, 'SDK protocol version mismatch: …');
+  world.probedVersion = '1.0.90';
+  world.defaultPlan = { ...world.defaultPlan, launch: { ...world.defaultPlan.launch, cliPath: '/opt/homebrew/lib/node_modules/@github/copilot/node_modules/@github/copilot-darwin-arm64/copilot' } };
+  const state = await manager.start();
+  assert.equal(state.status, 'incompatible');
+  assert.equal(state.direction, 'cli-too-old');
+  assert.equal(state.version, '1.0.90');
+  assert.equal(state.required, '1.0.117');
+  assert.equal(state.updateHint, 'Update it with: npm install -g @github/copilot');
+  assert.ok(world.calls.includes('forceStop 1'));
+  assert.deepEqual(lines('error'), []);
+});
+
+test('protocol mismatch, plugin too old, version unknown', async () => {
+  const { manager, world } = setup();
+  world.factory.minCliVersion = '1.0.117';
+  world.startError = new CliProtocolMismatch('plugin-too-old', 9, 'SDK protocol version mismatch: …');
+  const state = await manager.start();
+  assert.deepEqual([state.status, state.direction, state.version], ['incompatible', 'plugin-too-old', null]);
+});
+
+test('a version below the minimum → incompatible, the CLI stopped; a newer one is ready', async () => {
+  const older = setup();
+  older.world.factory.minCliVersion = '1.0.117';
+  older.world.status = { version: '1.0.116', protocolVersion: 4 };
+  const state = await older.manager.start();
+  assert.deepEqual([state.status, state.version, state.direction], ['incompatible', '1.0.116', 'cli-too-old']);
+  assert.ok(older.world.calls.includes('stop 1'));
+  assert.equal(older.world.live, 0);
+  await assert.rejects(older.manager.createSession({ model: 'auto', systemMessage: '' }), (e) => e.name === 'RuntimeNotRunning' && e.state.status === 'incompatible');
+
+  const newer = setup();
+  newer.world.factory.minCliVersion = '1.0.117';
+  newer.world.status = { version: '1.1.0', protocolVersion: 4 };
+  assert.equal((await newer.manager.start()).status, 'ready');
+});
+
+test('nobody signed in → signed-out; the CLI keeps running; sessions and models are refused', async () => {
+  const { manager, world, lines } = setup();
+  world.auth = { signedIn: false, kind: null, message: 'Not logged in' };
+  const state = await manager.start();
+  assert.equal(state.status, 'signed-out');
+  assert.equal(state.message, 'Not logged in');
+  assert.equal(world.live, 1, 'the CLI keeps running');
+  await assert.rejects(manager.createSession({ model: 'auto', systemMessage: '' }), (e) => e.state.status === 'signed-out');
+  await assert.rejects(manager.listModels(), (e) => e.state.status === 'signed-out');
+  assert.ok(lines('info').some((t) => t.startsWith('Copilot CLI is not signed in')));
+  assert.deepEqual(lines('error'), []);
+});
+
+test('a failing version or sign-in check keeps ready, with checkError and a warn', async () => {
+  const { manager, world, lines } = setup();
+  world.auth = new Error('auth.getStatus timed out');
+  const state = await manager.start();
+  assert.equal(state.status, 'ready');
+  assert.equal(state.auth, null);
+  assert.equal(state.checkError, 'auth.getStatus timed out');
+  assert.ok(lines('warn').some((t) => t.startsWith('Could not check the sign-in')));
+  const second = setup();
+  second.world.status = new Error('status.get failed');
+  const s2 = await second.manager.start();
+  assert.deepEqual([s2.status, s2.version, s2.checkError], ['ready', null, 'status.get failed']);
+  assert.ok(second.lines('warn').some((t) => t.startsWith('Could not read the Copilot CLI version')));
+});
+
+test('a start that hangs is ended after 30 s: forceStop, failed, the warn with the pid, a late result ignored', async () => {
+  const { manager, world, timers, lines } = setup();
+  world.holdStart = true;
+  const starting = manager.start();
+  await flush();
+  world.created[0].processId = 4242;
+  timers.advance(29_999);
+  await flush();
+  assert.equal(manager.state.status, 'starting');
+  timers.advance(1);
+  const state = await starting;
+  assert.deepEqual([state.status, state.reason], ['failed', 'Copilot did not start within 30 s']);
+  assert.ok(world.calls.includes('forceStop 1'));
+  assert.ok(lines('warn').includes('Copilot did not start within 30 s; ended the CLI (pid 4242)'));
+  world.created[0].startGate.resolve();
+  await flush();
+  assert.equal(manager.state.status, 'failed', 'the late start is ignored');
+  world.holdStart = false;
+  assert.equal((await manager.reconnect('user')).status, 'ready', 'the queue is free');
+});
+
+test('a prepare that hangs is ended too; no CLI is started afterwards', async () => {
+  const { manager, world, timers, lines } = setup();
+  world.holdPrepare = deferred();
+  const starting = manager.start();
+  await flush();
+  timers.advance(30_000);
+  assert.equal((await starting).status, 'failed');
+  assert.ok(lines('warn').includes('Copilot did not start within 30 s'));
+  world.holdPrepare.resolve();
+  await flush();
+  assert.equal(world.created.length, 0, 'no CLI after the timeout');
+});
+
+test('Check again: signed in now → ready; still signed out → exactly one Reconnect', async () => {
+  const { manager, world, lines } = setup();
+  world.auth = { signedIn: false, kind: null };
+  await manager.start();
+  world.auth = { signedIn: true, kind: 'github-cli', login: 'octo' };
+  assert.equal((await manager.checkSignIn()).status, 'ready');
+  assert.equal(world.created.length, 1, 'no restart needed');
+  assert.ok(lines('info').includes('Check again: signed in as octo through the GitHub CLI'));
+
+  const second = setup();
+  second.world.auth = { signedIn: false, kind: null };
+  await second.manager.start();
+  const state = await second.manager.checkSignIn();
+  assert.equal(state.status, 'signed-out');
+  assert.equal(second.world.created.length, 2, 'one Reconnect');
+  assert.ok(second.lines('info').includes('Check again: still signed out; restarting the CLI once'));
+});
+
+test('a failing createSession while ready: signed out now → signed-out and RuntimeNotRunning; signed in → the original error; one check for two failures', async () => {
+  const { manager, world } = setup();
+  await manager.start();
+  world.createSessionError = new Error('Session creation failed');
+  world.auth = { signedIn: false, kind: null };
+  const before = world.authCalls;
+  const results = await Promise.allSettled([
+    manager.createSession({ model: 'auto', systemMessage: '' }),
+    manager.createSession({ model: 'auto', systemMessage: '' }),
+  ]);
+  assert.equal(world.authCalls - before, 1, 'one sign-in check for both');
+  assert.ok(results.every((r) => r.status === 'rejected' && r.reason.name === 'RuntimeNotRunning'));
+  assert.equal(manager.state.status, 'signed-out');
+
+  const other = setup();
+  await other.manager.start();
+  other.world.createSessionError = new Error('model unavailable');
+  await assert.rejects(other.manager.createSession({ model: 'auto', systemMessage: '' }), /model unavailable/);
+  assert.equal(other.manager.state.status, 'ready');
+});
+
+test('a failing listModels while ready with a signed-out CLI → signed-out', async () => {
+  const { manager, world } = setup();
+  await manager.start();
+  world.listModelsError = new Error('401');
+  world.auth = { signedIn: false, kind: null };
+  await assert.rejects(manager.listModels(), (e) => e.name === 'RuntimeNotRunning');
+  assert.equal(manager.state.status, 'signed-out');
+});

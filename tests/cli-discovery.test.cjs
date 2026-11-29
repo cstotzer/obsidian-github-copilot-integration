@@ -23,6 +23,8 @@ class CopilotClient {
   }
   async start() {}
   async listModels() { return [{ id: 'auto', name: 'Auto' }]; }
+  async getStatus() { return { version: '1.0.117', protocolVersion: 4 }; }
+  async getAuthStatus() { return { isAuthenticated: true, authType: 'user', login: 'octo' }; }
 }
 
 /** Files that exist (the fake probe reads them), per test. */
@@ -189,6 +191,7 @@ test('log: a missing CLI is logged at error, with the same text as the notice; f
 test('override: a path with spaces around it is started trimmed, and nothing is searched', async () => {
   reset();
   world.files.add('/usr/bin/copilot');
+  world.files.add('/custom/bin/copilot');
   const plan = await prepareOn('darwin', createLauncher({ cliPathOverride: true, cliPath: '  /custom/bin/copilot  ' }).launcher);
   assert.equal(launchPath(plan), '/custom/bin/copilot');
   assert.equal(plan.foundBy, 'override');
@@ -224,6 +227,8 @@ test('Reconnect with a new path stops the old CLI and starts the one at the new 
   const plugin = createPlugin();
   plugin.settingsStore = storeWith({ cliPathOverride: true, cliPath: '/first/copilot' });
   clients.length = 0;
+  world.files.add('/first/copilot');
+  world.files.add('/second/copilot');
   plugin.runtime = plugin.createRuntime({ launcherOptions: depsFor('darwin').options });
   await onPlatform('darwin', () => plugin.runtime.start());
   let stops = 0;

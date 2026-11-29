@@ -28,6 +28,14 @@ function fakeRuntimeWorld() {
       launch: { cliPath: '/bin/copilot', env: {}, workingDirectory: '/ws', logLevel: 'info' },
     },
     prepares: 0,
+    /** getStatus() result, or an Error to throw (runtime-health-checks). */
+    status: { version: '1.0.117', protocolVersion: 4 },
+    /** getAuthStatus() result, or an Error to throw. */
+    auth: { signedIn: true, kind: 'copilot-login', login: 'octo' },
+    /** Calls of getAuthStatus(), for "Check again" and the lost sign-in. */
+    authCalls: 0,
+    /** What launcher.probeVersion() returns. */
+    probedVersion: null,
   };
 
   function createRuntime() {
@@ -65,6 +73,7 @@ function fakeRuntimeWorld() {
         runtime.status = 'stopped';
       },
       async createSession(options) {
+        if (world.createSessionError) throw world.createSessionError;
         const session = { runtime: id, options };
         runtime.sessions.push(session);
         return session;
@@ -73,7 +82,17 @@ function fakeRuntimeWorld() {
         return { runtime: id, sessionId, options };
       },
       async listModels() {
+        if (world.listModelsError) throw world.listModelsError;
         return world.models;
+      },
+      async getStatus() {
+        if (world.status instanceof Error) throw world.status;
+        return world.status;
+      },
+      async getAuthStatus() {
+        world.authCalls++;
+        if (world.auth instanceof Error) throw world.auth;
+        return world.auth;
       },
       onExit() { return () => {}; },
     };
@@ -81,11 +100,16 @@ function fakeRuntimeWorld() {
     return runtime;
   }
 
-  world.factory = { create: createRuntime };
+  /** minCliVersion: null (no minimum check) unless a test sets it. */
+  world.factory = { create: createRuntime, minCliVersion: null };
   world.launcher = {
     async prepare() {
       world.prepares++;
+      if (world.holdPrepare) await world.holdPrepare.promise;
       return world.plans.length > 0 ? world.plans.shift() : world.defaultPlan;
+    },
+    async probeVersion() {
+      return world.probedVersion;
     },
   };
   return world;

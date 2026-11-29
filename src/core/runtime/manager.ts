@@ -7,13 +7,18 @@
 
 import { Emitter } from '../events/emitter';
 import type { Log } from '../diagnostics/logger';
-import type {
-  CliLauncher,
-  CopilotRuntime,
-  CopilotRuntimeFactory,
-  ModelInfo,
-  SessionOptions,
+import {
+  isCliProtocolMismatch,
+  type CliLaunch,
+  type CliLauncher,
+  type CopilotRuntime,
+  type CopilotRuntimeFactory,
+  type LaunchEnvironment,
+  type ModelInfo,
+  type SessionOptions,
 } from '../ports/copilot-runtime';
+import { describeAuthKind, type AuthStatus } from './auth';
+import { compareVersions, installKind, updateHint } from './versions';
 import type { RuntimeSettings } from './settings';
 import { RESTART_DEBOUNCE_MS, RESTART_FIELDS, launchKey } from './restart-policy';
 import { SerialQueue } from './serial-queue';
@@ -49,6 +54,10 @@ export interface RuntimeManagerOptions<S> {
   now?: () => number;
   restartDebounceMs?: number;
   shutdownTimeoutMs?: number;
+  /** The bound of one start step, checks included (runtime-health-checks, Decision 3). */
+  startTimeoutMs?: number;
+  /** `process.platform`; picks the update hint for the install kind. */
+  platform?: string;
   /** Launch inputs outside the settings data, e.g. the parsed "Environment variables"; part of the launch key. */
   launchInputs?: () => string;
 }
@@ -56,6 +65,14 @@ export interface RuntimeManagerOptions<S> {
 export type ShutdownResult = 'stopped' | 'forced' | 'none';
 
 export const SHUTDOWN_TIMEOUT_MS = 5000;
+
+export const START_TIMEOUT_MS = 30_000;
+
+/** One start step: set when its timer fired, so its later results are ignored. */
+interface StartAttempt<S> {
+  timedOut: boolean;
+  runtime: CopilotRuntime<S> | null;
+}
 
 const defaultTimers: ManagerTimers = {
   setTimeout: (callback, ms) => setTimeout(callback, ms),
@@ -92,6 +109,9 @@ export class RuntimeManager<S> {
   private readonly now: () => number;
   private readonly debounceMs: number;
   private readonly shutdownTimeoutMs: number;
+  private readonly startTimeoutMs: number;
+  /** A sign-in check shared by concurrent failing requests. */
+  private signInCheck: Promise<boolean> | null = null;
   private readonly log: Log;
   private readonly unsubscribeSettings: () => void;
 
@@ -101,6 +121,7 @@ export class RuntimeManager<S> {
     this.now = options.now ?? (() => Date.now());
     this.debounceMs = options.restartDebounceMs ?? RESTART_DEBOUNCE_MS;
     this.shutdownTimeoutMs = options.shutdownTimeoutMs ?? SHUTDOWN_TIMEOUT_MS;
+    this.startTimeoutMs = options.startTimeoutMs ?? START_TIMEOUT_MS;
     this.queue = new SerialQueue(this.log, this.now);
     this.events = new Emitter<RuntimeEvents>((error) => this.log.error('Runtime state listener failed:', error));
     this.unsubscribeSettings = options.store.subscribe('runtime', (event) => this.onSettingsChanged(event.changed));
@@ -206,7 +227,11 @@ export class RuntimeManager<S> {
     this.rejectAfterShutdown();
     const runtime = this.runtime;
     if (!isReady(state) || !runtime) throw new RuntimeNotRunning(state);
-    return runtime.createSession(options);
+    try {
+      return await runtime.createSession(options);
+    } catch (error) {
+      throw await this.afterRequestFailed(runtime, error);
+    }
   }
 
   /** No session is created on a CLI that the unload is stopping. */
@@ -221,9 +246,64 @@ export class RuntimeManager<S> {
   async listModels(): Promise<{ id: string; name: string }[]> {
     const runtime = this.runtime;
     if (!isReady(this.current) || !runtime) throw new RuntimeNotRunning(this.current);
-    const models: ModelInfo[] = await runtime.listModels();
+    let models: ModelInfo[];
+    try {
+      models = await runtime.listModels();
+    } catch (error) {
+      throw await this.afterRequestFailed(runtime, error);
+    }
     if (runtime !== this.runtime) throw new Error('Copilot connection changed while loading models');
     return models.filter((model) => !model.disabledByPolicy).map(({ id, name }) => ({ id, name }));
+  }
+
+  /**
+   * "Check again" (runtime-health-checks, Decision 7): asks the running CLI
+   * whether a user is signed in; when it still says nobody, restarts it once.
+   */
+  checkSignIn(): Promise<RuntimeState> {
+    if (this.shutDown) return Promise.resolve(this.current);
+    return this.queue.run('check sign-in', async () => {
+      const current = this.current;
+      const runtime = this.runtime;
+      if (current.status !== 'signed-out' || !runtime) return current;
+      let auth: AuthStatus | null = null;
+      try {
+        auth = await runtime.getAuthStatus();
+      } catch (error) {
+        this.log.warn('Could not check the sign-in', error);
+      }
+      if (auth?.signedIn && runtime === this.runtime) {
+        this.log.info(`Check again: signed in as ${auth.login ?? 'an unknown user'} through ${describeAuthKind(auth.kind)}`);
+        const { message: _unused, ...rest } = current;
+        void _unused;
+        this.setState({ ...rest, status: 'ready', since: this.now(), auth });
+        return this.current;
+      }
+      this.log.info('Check again: still signed out; restarting the CLI once');
+      return null;
+    }).then((state) => state ?? this.reconnect('Check again'));
+  }
+
+  /** A request failed while ready: asks once whether the user is still signed in (never parses the error). */
+  private async afterRequestFailed(runtime: CopilotRuntime<S>, error: unknown): Promise<unknown> {
+    if (error instanceof Error && (error.name === 'AbortError' || error.name === 'RuntimeNotRunning')) return error;
+    if (runtime !== this.runtime || !isReady(this.current)) return error;
+    if (!this.signInCheck) {
+      this.signInCheck = runtime.getAuthStatus().then((auth) => auth.signedIn, () => true).finally(() => {
+        this.signInCheck = null;
+      });
+    }
+    const signedIn = await this.signInCheck;
+    if (signedIn) return error;
+    const current = this.current;
+    if (isReady(current) && runtime === this.runtime) {
+      this.log.info('Copilot CLI is not signed in');
+      this.setState({
+        status: 'signed-out', cliPath: current.cliPath, foundBy: current.foundBy, since: this.now(),
+        version: current.version ?? null, ...(current.environment ? { environment: current.environment } : {}),
+      });
+    }
+    return new RuntimeNotRunning(this.current);
   }
 
   /** Counts a running reply or action until the returned function is called (once). */
@@ -287,43 +367,142 @@ export class RuntimeManager<S> {
     this.runtimeKey = this.currentLaunchKey();
     this.setState({ status: 'starting', since: began });
 
+    // The whole step, checks included, is bounded (runtime-health-checks, Decision 3).
+    const attempt: StartAttempt<S> = { timedOut: false, runtime: null };
+    let timer: unknown;
+    const timedOut = new Promise<'timeout'>((resolve) => {
+      timer = this.timers.setTimeout(() => resolve('timeout'), this.startTimeoutMs);
+    });
+    const result = await Promise.race([this.runStart(attempt, began), timedOut]);
+    this.timers.clearTimeout(timer);
+    if (result !== 'timeout') return result;
+
+    attempt.timedOut = true;
+    const runtime = attempt.runtime;
+    const seconds = this.startTimeoutMs / 1000;
+    if (runtime) {
+      if (this.runtime === runtime) this.runtime = null;
+      const pid = runtime.processId;
+      await this.forceStop(runtime);
+      this.log.warn(`Copilot did not start within ${seconds} s; ended the CLI${pid === undefined || pid === null ? '' : ` (pid ${pid})`}`);
+    } else {
+      this.log.warn(`Copilot did not start within ${seconds} s`);
+    }
+    this.setState(
+      { status: 'failed', reason: `Copilot did not start within ${seconds} s`, error: null, cliPath: null },
+      { durationMs: this.now() - began },
+    );
+    return this.current;
+  }
+
+  /** The start step's work: launch, start, protocol, version and sign-in. Ignores its results once timed out. */
+  private async runStart(attempt: StartAttempt<S>, began: number): Promise<RuntimeState> {
+    const finish = (state: RuntimeState): RuntimeState => {
+      if (!attempt.timedOut) this.setState(state, { durationMs: this.now() - began });
+      return this.current;
+    };
     let plan;
     try {
       plan = await this.options.launcher.prepare();
     } catch (error) {
       plan = { kind: 'unusable' as const, reason: errorMessage(error), cliPath: null };
     }
-    const environment = plan.environment ? { environment: plan.environment } : {};
-    if (plan.kind === 'missing') {
-      this.setState({ status: 'missing', reason: plan.reason, ...environment }, { durationMs: this.now() - began });
-      return this.current;
-    }
+    if (attempt.timedOut) return this.current;
+    const environment: { environment?: LaunchEnvironment } = plan.environment ? { environment: plan.environment } : {};
+    if (plan.kind === 'missing') return finish({ status: 'missing', reason: plan.reason, ...environment });
     if (plan.kind === 'unusable') {
-      this.setState(
-        { status: 'failed', reason: plan.reason, error: null, cliPath: plan.cliPath, ...environment },
-        { durationMs: this.now() - began },
-      );
+      return finish({ status: 'failed', reason: plan.reason, error: null, cliPath: plan.cliPath, ...environment });
+    }
+
+    const { launch, foundBy } = plan;
+    const runtime = this.options.factory.create();
+    attempt.runtime = runtime;
+    try {
+      await runtime.start(launch);
+    } catch (error) {
+      if (attempt.timedOut) return this.current;
+      await this.forceStop(runtime);
+      if (isCliProtocolMismatch(error)) {
+        const version = (await this.options.launcher.probeVersion?.(launch)) ?? null;
+        return finish(this.incompatible(launch, foundBy, environment, version, error.direction, error.message));
+      }
+      this.log.error('Failed to initialize Copilot SDK client:', error);
+      return finish({ status: 'failed', reason: errorMessage(error), error, cliPath: launch.cliPath, ...environment });
+    }
+    if (attempt.timedOut) {
+      await this.forceStop(runtime);
       return this.current;
     }
 
-    const runtime = this.options.factory.create();
+    // The version (ADR 0006): at least the SDK's own CLI version; newer is fine.
+    let version: string | null = null;
+    let checkError: string | undefined;
     try {
-      await runtime.start(plan.launch);
+      const status = await runtime.getStatus();
+      version = status.version;
+      this.log.info(`Copilot CLI ${status.version}, protocol ${status.protocolVersion}`);
     } catch (error) {
-      this.log.error('Failed to initialize Copilot SDK client:', error);
-      await this.forceStop(runtime);
-      this.setState(
-        { status: 'failed', reason: errorMessage(error), error, cliPath: plan.launch.cliPath, ...environment },
-        { durationMs: this.now() - began },
-      );
-      return this.current;
+      checkError = errorMessage(error);
+      this.log.warn('Could not read the Copilot CLI version', error);
     }
+    if (attempt.timedOut) return this.current;
+    const minimum = this.options.factory.minCliVersion ?? null;
+    if (minimum && version && compareVersions(version, minimum) === -1) {
+      await this.stopQuietly(runtime);
+      return finish(this.incompatible(launch, foundBy, environment, version, 'cli-too-old', `Copilot CLI ${version} is older than ${minimum}`));
+    }
+
+    // The sign-in (ADR 0007).
+    let auth: AuthStatus | null = null;
+    try {
+      auth = await runtime.getAuthStatus();
+    } catch (error) {
+      checkError = errorMessage(error);
+      this.log.warn('Could not check the sign-in', error);
+    }
+    if (attempt.timedOut) return this.current;
     this.runtime = runtime;
-    this.setState(
-      { status: 'ready', cliPath: plan.launch.cliPath, foundBy: plan.foundBy, since: this.now(), ...environment },
-      { durationMs: this.now() - began },
-    );
-    return this.current;
+    if (auth && !auth.signedIn) {
+      if (auth.message) this.log.info('Copilot CLI is not signed in', auth.message);
+      else this.log.info('Copilot CLI is not signed in');
+      return finish({
+        status: 'signed-out', cliPath: launch.cliPath, foundBy, since: this.now(), version,
+        ...(auth.message ? { message: auth.message } : {}), ...environment,
+      });
+    }
+    if (auth) this.log.info(`Signed in as ${auth.login ?? 'an unknown user'} through ${describeAuthKind(auth.kind)}`);
+    return finish({
+      status: 'ready', cliPath: launch.cliPath, foundBy, since: this.now(), version, auth,
+      ...(checkError ? { checkError } : {}), ...environment,
+    });
+  }
+
+  private incompatible(
+    launch: CliLaunch,
+    foundBy: string,
+    environment: { environment?: LaunchEnvironment },
+    version: string | null,
+    direction: 'cli-too-old' | 'plugin-too-old',
+    reason: string,
+  ): RuntimeState {
+    return {
+      status: 'incompatible', cliPath: launch.cliPath, foundBy, version,
+      required: this.options.factory.minCliVersion ?? 'a newer version',
+      direction,
+      updateHint: updateHint(installKind(launch.cliPath, this.options.platform ?? (launch.cliPath.includes('\\') ? 'win32' : 'linux'))),
+      reason,
+      ...environment,
+    };
+  }
+
+  /** Stops a runtime that is not kept (too old): stop(), and forceStop() when that fails. */
+  private async stopQuietly(runtime: CopilotRuntime<S>): Promise<void> {
+    try {
+      await runtime.stop();
+    } catch (error) {
+      this.log.warn('Copilot CLI did not stop cleanly; ending it', error);
+      await this.forceStop(runtime);
+    }
   }
 
   private async stopStep(): Promise<void> {

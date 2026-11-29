@@ -232,3 +232,46 @@ test('log: Windows source line', async () => {
   await l.prepare();
   assert.ok(lines('info').includes('CLI environment: Windows environment with registry Path in 42 ms'));
 });
+
+// ── runtime-health-checks: override that does not exist, WinGet package folder (task 4.4) ──
+
+const { OVERRIDE_MISSING_MESSAGE } = loadSource('adapters/node/cli-launch.ts');
+
+test('an override that does not exist → missing in the plugin\'s words; nothing names COPILOT_CLI_PATH', async () => {
+  const { launcher: l, entries } = launcher({ files: [] }, { cliPathOverride: true, cliPath: ' /nonexistent/copilot-check ' });
+  const plan = await l.prepare();
+  assert.deepEqual([plan.kind, plan.reason], ['missing', "The CLI path set in 'Path to Copilot executable' does not exist: /nonexistent/copilot-check"]);
+  assert.equal(OVERRIDE_MISSING_MESSAGE('/x'), "The CLI path set in 'Path to Copilot executable' does not exist: /x");
+  assert.ok(entries.some((e) => e.level === 'error' && e.text === plan.reason));
+  assert.ok(!entries.some((e) => e.text.includes('COPILOT_CLI_PATH')));
+});
+
+test('an override that is not executable → unusable with the plugin\'s words', async () => {
+  const { launcher: l } = launcher({ files: ['/custom/copilot'], notExecutable: ['/custom/copilot'] }, { cliPathOverride: true, cliPath: '/custom/copilot' });
+  const plan = await l.prepare();
+  assert.deepEqual([plan.kind, plan.reason], ['unusable', "The CLI path set in 'Path to Copilot executable' is not an executable file: /custom/copilot"]);
+});
+
+test('Windows: the newest WinGet package folder is a known location, logged at debug with the others', async () => {
+  const local = 'C:\\Users\\me\\AppData\\Local';
+  const packages = `${local}\\Microsoft\\WinGet\\Packages`;
+  const exe = `${packages}\\GitHub.Copilot_new\\copilot.exe`;
+  const { launcher: l, lines } = launcher({
+    platform: 'win32', home: 'C:\\Users\\me', files: [exe],
+    env: { Path: 'C:\\Windows', LOCALAPPDATA: local, USERPROFILE: 'C:\\Users\\me' },
+    processEnv: { Path: 'C:\\Windows', LOCALAPPDATA: local },
+    listings: { [packages]: [
+      { name: 'GitHub.Copilot_old', mtimeMs: 1, isDirectory: true },
+      { name: 'GitHub.Copilot_new', mtimeMs: 9, isDirectory: true },
+    ] },
+  });
+  const plan = await l.prepare();
+  assert.deepEqual([plan.launch.cliPath, plan.foundBy], [exe, 'known location']);
+  assert.ok(lines('debug').includes('WinGet package folders: GitHub.Copilot_new (chosen), GitHub.Copilot_old'));
+});
+
+test('probeVersion runs the CLI\'s --version through the injected execFile', async () => {
+  const { launcher: l } = launcher({});
+  l.options.execFile = async () => ({ stdout: 'GitHub Copilot CLI 1.0.90.\n', stderr: '' });
+  assert.equal(await l.probeVersion({ cliPath: '/c', env: {}, workingDirectory: '/w', logLevel: 'info' }), '1.0.90');
+});

@@ -218,8 +218,12 @@ test('plugin-settings: each option change in the settings tab is saved right awa
 
 test('runtime-connection: the override path is trimmed and started without searching', async () => {
   const { plugin } = await loadPlugin({ cliPathOverride: true, cliPath: '  /x/copilot  ' });
-  const deps = fakeLauncherDeps({ files: ['/usr/bin/copilot'] });
-  nextClient = { start: async () => {}, listModels: async () => [{ id: 'auto', name: 'Auto' }] };
+  const deps = fakeLauncherDeps({ files: ['/usr/bin/copilot', '/x/copilot'] });
+  nextClient = {
+    start: async () => {}, listModels: async () => [{ id: 'auto', name: 'Auto' }],
+    getStatus: async () => ({ version: '1.0.117', protocolVersion: 4 }),
+    getAuthStatus: async () => ({ isAuthenticated: true, authType: 'user', login: 'octo' }),
+  };
   plugin.runtime = plugin.createRuntime({ launcherOptions: deps.options });
   await plugin.runtime.start();
   await settle();

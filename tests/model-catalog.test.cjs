@@ -109,13 +109,15 @@ const sdkClient = (overrides = {}) => ({
   stop: async () => {},
   forceStop: async () => {},
   listModels: async () => [{ id: 'auto', name: 'Auto' }],
+  getStatus: async () => ({ version: '1.0.117', protocolVersion: 4 }),
+  getAuthStatus: async () => ({ isAuthenticated: true, authType: 'user', login: 'octo' }),
   ...overrides,
 });
 
 /** Starts the plugin's runtime on the real launcher and SDK adapter, then waits for the catalog. */
 async function startReal(plugin) {
   // The real launcher and SDK adapter; the login shell and the file checks are faked.
-  plugin.runtime = plugin.createRuntime({ launcherOptions: fakeLauncherDeps().options });
+  plugin.runtime = plugin.createRuntime({ launcherOptions: fakeLauncherDeps({ files: ['/test/copilot'] }).options });
   await plugin.runtime.start();
   await settle();
 }
