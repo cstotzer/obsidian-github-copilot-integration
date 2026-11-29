@@ -1,116 +1,48 @@
-// The CliLauncher port on Node (runtime-connection): finds the Copilot CLI,
-// builds its environment and creates the plugin-owned working directory
-// (ADR 0009). Discovery and environment are moved unchanged from main.ts by
-// runtime-manager; cli-environment-and-discovery replaces them.
+// The CliLauncher port on Node (runtime-connection; ADR 0017; design.md of
+// cli-environment-and-discovery, Decisions 1–8, 10 and 11). One prepare() per
+// CLI start:
+//   environment source (login shell, Windows registry, or Obsidian's own)
+//   → core merge (denylist, extra PATH, user variables)
+//   → the override, or the core candidates checked on disk
+//   → the native binary behind an npm loader or shim
+//   → the plugin-owned working directory (ADR 0009) → LaunchPlan.
 
-import { exec } from 'child_process';
-import { promisify } from 'util';
-import { existsSync, mkdirSync } from 'fs';
-import { homedir } from 'os';
+import { mkdirSync } from 'fs';
+import { arch as osArch, homedir } from 'os';
 import { cliLogLevel, type LogLevel } from '../../core/diagnostics/levels';
 import type { Log } from '../../core/diagnostics/logger';
-import type { CliLauncher, LaunchPlan } from '../../core/ports/copilot-runtime';
+import type { CliLauncher, LaunchEnvironment, LaunchPlan } from '../../core/ports/copilot-runtime';
+import type { EnvironmentSource, EnvironmentSourceKind, FileProbe } from '../../core/ports/environment';
+import {
+  CLI_NOT_FOUND_MESSAGE,
+  classifyHit,
+  discoveryCandidates,
+  joinPath,
+  knownInstallFolders,
+  nativeBinaryCandidates,
+  notFoundReason,
+  npmPrefix,
+  sandboxFrom,
+  type Candidate,
+} from '../../core/runtime/discovery';
+import {
+  applyDenylist,
+  envGet,
+  logNames,
+  mergeEnvironment,
+  parseEnvironmentLines,
+  parsePathEntries,
+  pathEntries,
+  prependPath,
+  type Environment,
+} from '../../core/runtime/environment';
 import type { RuntimeSettings } from '../../core/runtime/settings';
 import { getWorkspaceDirectory } from '../../sessionPolicy';
+import { NodeFileProbe } from './file-probe';
+import { LoginShellEnvironment } from './login-shell-env';
+import { WindowsRegistryEnvironment } from './windows-registry-path';
 
-const execAsync = promisify(exec);
-
-export const CLI_NOT_FOUND_MESSAGE =
-  'GitHub Copilot CLI not found. Please install it using winget, npm, or your package manager.';
-
-interface FoundCli {
-  path: string;
-  foundBy: string;
-}
-
-async function getCopilotCliPath(log: Log): Promise<FoundCli | null> {
-  const isWindows = process.platform === 'win32';
-
-  // Platform-specific paths to check
-  const knownPaths = isWindows
-    ? [
-        // npm global install (most common on Windows)
-        process.env.APPDATA ? `${process.env.APPDATA}\\npm\\copilot.cmd` : '',
-        process.env.APPDATA ? `${process.env.APPDATA}\\npm\\copilot` : '',
-        // winget install
-        process.env.LOCALAPPDATA ? `${process.env.LOCALAPPDATA}\\Microsoft\\WinGet\\Links\\copilot.cmd` : '',
-        process.env.LOCALAPPDATA ? `${process.env.LOCALAPPDATA}\\Microsoft\\WinGet\\Links\\copilot` : '',
-        // scoop install
-        process.env.USERPROFILE ? `${process.env.USERPROFILE}\\scoop\\shims\\copilot.cmd` : '',
-        process.env.USERPROFILE ? `${process.env.USERPROFILE}\\scoop\\shims\\copilot.exe` : '',
-      ].filter(Boolean)
-    : [
-        '/opt/homebrew/bin/copilot',
-        '/usr/local/bin/copilot',
-      ];
-
-  // Check known paths first
-  for (const path of knownPaths) {
-    if (existsSync(path)) {
-      log.info('Found Copilot CLI at:', path);
-      return { path, foundBy: 'known location' };
-    }
-  }
-
-  // On Windows, use PowerShell to read User+Machine PATH from the registry — Obsidian's process
-  // inherits a restricted PATH that may not include user-installed tools even when the terminal can find them.
-  if (isWindows) {
-    try {
-      const psCmd = [
-        '$u=[System.Environment]::GetEnvironmentVariable("Path","User")',
-        '$m=[System.Environment]::GetEnvironmentVariable("Path","Machine")',
-        '$env:PATH="$u;$m"',
-        '(Get-Command copilot -ErrorAction SilentlyContinue).Source',
-      ].join(';');
-      const { stdout: psOut } = await execAsync(
-        `powershell -NoProfile -NonInteractive -Command "${psCmd}"`,
-        { timeout: 8000 }
-      );
-      const psPath = psOut.trim().split(/\r?\n/)[0];
-      if (psPath && existsSync(psPath)) {
-        log.info('Found Copilot CLI via PowerShell:', psPath);
-        return { path: psPath, foundBy: 'PATH' };
-      }
-    } catch {
-      log.error('PowerShell Copilot CLI lookup failed');
-    }
-  }
-
-  // Final fallback: PATH lookup with inherited process env
-  const pathCommand = isWindows ? 'where copilot' : 'which copilot';
-  try {
-    const { stdout } = await execAsync(pathCommand, { env: { ...process.env } });
-    const path = stdout.trim().split(/\r?\n/)[0];
-    if (path && existsSync(path)) {
-      log.info('Found Copilot CLI via PATH:', path);
-      return { path, foundBy: 'PATH' };
-    }
-  } catch {
-    log.error('Copilot CLI not found in PATH');
-  }
-
-  return null;
-}
-
-function getCopilotCliEnvironment(): Record<string, string> {
-  if (process.platform === 'win32') {
-    const npmGlobal = process.env.APPDATA ? `${process.env.APPDATA}\\npm` : '';
-    const parentPath = process.env.PATH || process.env.Path || '';
-    const systemPath = 'C:\\Windows\\System32;C:\\Windows;C:\\Windows\\System32\\WindowsPowerShell\\v1.0';
-    const pathParts = [npmGlobal, parentPath, systemPath].filter(Boolean);
-    return {
-      Path: pathParts.join(';'),
-      SystemRoot: 'C:\\Windows',
-      ComSpec: 'C:\\Windows\\System32\\cmd.exe',
-      ...(process.env.APPDATA ? { APPDATA: process.env.APPDATA } : {}),
-      ...(process.env.LOCALAPPDATA ? { LOCALAPPDATA: process.env.LOCALAPPDATA } : {}),
-    };
-  }
-
-  return {
-    PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
-  };
-}
+export { CLI_NOT_FOUND_MESSAGE };
 
 export interface NodeCliLauncherOptions {
   /** The current runtime settings (read at every prepare). */
@@ -119,52 +51,199 @@ export interface NodeCliLauncherOptions {
   logLevel(): LogLevel;
   /** The runtime-connection Log. */
   log: Log;
+  /** The "Environment variables" text (KEY=value lines) from secret storage; empty by default. */
+  environmentVariables?: () => string;
+  // Injected by tests; Node's by default.
+  platform?: string;
+  arch?: string;
+  home?: string;
+  processEnv?: Environment;
+  probe?: FileProbe;
+  environmentSource?: (kind: Exclude<EnvironmentSourceKind, 'process'>) => EnvironmentSource;
+  ensureDirectory?: (dir: string) => void;
 }
+
+function processEnvironment(): Environment {
+  const env: Environment = {};
+  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+  return env;
+}
+
+const CHECK_TEXT = { found: 'found', missing: 'missing', 'not-executable': 'not executable' } as const;
 
 export class NodeCliLauncher implements CliLauncher {
   constructor(private readonly options: NodeCliLauncherOptions) {}
 
   async prepare(): Promise<LaunchPlan> {
-    const log = this.options.log;
+    const o = this.options;
+    const log = o.log;
+    const platform = o.platform ?? process.platform;
+    const home = o.home ?? homedir();
+    const processEnv = o.processEnv ?? processEnvironment();
+    const probe = o.probe ?? new NodeFileProbe({ platform });
+    const settings = o.runtimeSettings();
     log.debug('Attempting to locate GitHub Copilot CLI...');
 
-    const runtime = this.options.runtimeSettings();
-    const override = runtime.cliPathOverride ? runtime.cliPath.trim() : '';
-    const found: FoundCli | null = override
-      ? { path: override, foundBy: 'override' }
-      : await getCopilotCliPath(log);
+    // 1. The environment: one lookup per start (design.md, Decisions 3–5).
+    const { base, environment } = await this.resolveBase(platform, home, processEnv, probe, settings);
+    const variables = parseEnvironmentLines(o.environmentVariables?.() ?? '', platform);
+    const env = mergeEnvironment({
+      platform,
+      base,
+      processEnv,
+      extraPath: parsePathEntries(settings.extraPathEntries),
+      userVars: variables.vars,
+      home,
+    });
+    log.debug(`CLI environment variables: ${logNames(env).join(', ')}`);
+    log.debug('CLI PATH entries:', pathEntries(env, platform));
 
-    if (!found) {
-      log.error(CLI_NOT_FOUND_MESSAGE);
-      return { kind: 'missing', reason: CLI_NOT_FOUND_MESSAGE };
+    // 2. Sandboxed Obsidian (Flatpak, Snap) can't reach a CLI on the host.
+    const sandbox = sandboxFrom({
+      platform,
+      env: processEnv,
+      flatpakInfoExists: platform === 'linux' && (await probe.exists('/.flatpak-info')),
+    });
+    if (sandbox) log.warn(`Obsidian runs as ${sandbox}; the Copilot CLI on the host is not reachable from it`);
+
+    // 3. The override, or the first candidate that is an executable file.
+    const override = settings.cliPathOverride ? settings.cliPath.trim() : '';
+    let hit: { path: string; foundBy: string } | null = override ? { path: override, foundBy: 'override' } : null;
+    if (!hit) {
+      const prefix = await this.npmPrefixFor(platform, env, home, probe);
+      for (const candidate of discoveryCandidates({ platform, env, home, npmPrefix: prefix })) {
+        if (await this.check(probe, candidate.path) === 'found') {
+          hit = candidate as Candidate;
+          break;
+        }
+      }
+    }
+    if (!hit) {
+      const reason = notFoundReason(sandbox);
+      log.error(reason);
+      return { kind: 'missing', reason, ...(sandbox ? { sandbox } : {}), environment };
     }
 
-    // The CLI and its sessions run in an empty, plugin-owned directory outside
-    // the vault, never in Obsidian's own working directory (ADR 0009).
-    const workingDirectory = getWorkspaceDirectory({
-      platform: process.platform,
-      env: process.env,
-      homedir: homedir(),
-    });
+    // 4. The native binary behind an npm loader or Windows shim (design.md, Decision 8).
+    const resolved = await this.resolveNative(platform, hit, probe, o.arch ?? osArch());
+    if ('unusable' in resolved) return { kind: 'unusable', reason: resolved.unusable, cliPath: hit.path, environment };
+    const { path: cliPath, foundBy } = resolved;
+    log.info(`Found Copilot CLI at: ${cliPath} (${foundBy})`);
+
+    // 5. The CLI and its sessions run in an empty, plugin-owned directory
+    // outside the vault, never in Obsidian's own working directory (ADR 0009).
+    const workingDirectory = getWorkspaceDirectory({ platform, env: processEnv, homedir: home });
     try {
-      mkdirSync(workingDirectory, { recursive: true });
+      (o.ensureDirectory ?? ((dir: string) => mkdirSync(dir, { recursive: true })))(workingDirectory);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       const message = `Copilot could not create its working directory ${workingDirectory}: ${reason}`;
       log.error(message);
-      return { kind: 'unusable', reason: message, cliPath: found.path };
+      return { kind: 'unusable', reason: message, cliPath, environment };
     }
 
-    log.info('Initializing Copilot SDK client with path:', found.path);
+    log.info('Initializing Copilot SDK client with path:', cliPath);
     return {
       kind: 'launch',
-      foundBy: found.foundBy,
-      launch: {
-        cliPath: found.path,
-        env: getCopilotCliEnvironment(),
-        workingDirectory,
-        logLevel: cliLogLevel(this.options.logLevel()),
-      },
+      foundBy,
+      environment,
+      launch: { cliPath, env, workingDirectory, logLevel: cliLogLevel(o.logLevel()) },
     };
+  }
+
+  /** The source's variables, or Obsidian's environment with the known folders first (the fallback). */
+  private async resolveBase(
+    platform: string,
+    home: string,
+    processEnv: Environment,
+    probe: FileProbe,
+    settings: RuntimeSettings,
+  ): Promise<{ base: Environment; environment: LaunchEnvironment }> {
+    const log = this.options.log;
+    const kind = platform === 'win32' ? 'windows-registry'
+      : (platform === 'darwin' || platform === 'linux') && settings.useLoginShellEnvironment ? 'login-shell'
+        : null;
+    let fallbackReason: string | undefined;
+    let shell: string | undefined;
+    let durationMs = 0;
+    if (kind) {
+      const source = this.options.environmentSource?.(kind) ?? this.defaultSource(kind, platform, home, processEnv);
+      const result = await source.resolve();
+      durationMs = result.durationMs;
+      shell = result.shell;
+      if (result.ok) {
+        log.info(kind === 'login-shell'
+          ? `CLI environment: login shell ${result.shell} in ${result.durationMs} ms`
+          : `CLI environment: Windows environment with registry Path in ${result.durationMs} ms`);
+        return { base: result.env, environment: { source: kind, ...(shell ? { shell } : {}), durationMs } };
+      }
+      fallbackReason = result.reason;
+    }
+
+    // Fallback, or the login shell is off: Obsidian's environment with the
+    // known install folders that exist first on PATH (design.md, Decision 5).
+    const prefix = await this.npmPrefixFor(platform, processEnv, home, probe);
+    const folders: string[] = [];
+    for (const folder of knownInstallFolders({ platform, env: processEnv, home, npmPrefix: prefix })) {
+      if (await probe.exists(folder)) folders.push(folder);
+    }
+    const base = prependPath(applyDenylist(processEnv, platform), folders, platform);
+    log.info(`CLI environment: Obsidian's environment (${fallbackReason ?? 'login shell off'})`);
+    const environment: LaunchEnvironment = fallbackReason
+      ? { source: 'process', ...(shell ? { shell } : {}), durationMs, fallbackReason }
+      : { source: 'process', durationMs, loginShellOff: true };
+    return { base, environment };
+  }
+
+  private defaultSource(kind: 'login-shell' | 'windows-registry', platform: string, home: string, processEnv: Environment): EnvironmentSource {
+    const log = this.options.log;
+    return kind === 'windows-registry'
+      ? new WindowsRegistryEnvironment({ log, processEnv })
+      : new LoginShellEnvironment({ log, platform, processEnv, home });
+  }
+
+  /** npm's global prefix on Windows (npm_config_prefix, %USERPROFILE%\.npmrc, %APPDATA%\npm); null elsewhere. */
+  private async npmPrefixFor(platform: string, env: Environment, home: string, probe: FileProbe): Promise<string | null> {
+    if (platform !== 'win32') return null;
+    const profile = envGet(env, 'USERPROFILE', platform) ?? home;
+    const npmrc = await probe.readText(joinPath(platform, profile, '.npmrc'));
+    return npmPrefix({ platform, env, npmrc });
+  }
+
+  private async check(probe: FileProbe, path: string) {
+    const result = await probe.checkExecutable(path);
+    this.options.log.debug(`Checking ${path}: ${CHECK_TEXT[result]}`);
+    return result;
+  }
+
+  private async resolveNative(
+    platform: string,
+    hit: { path: string; foundBy: string },
+    probe: FileProbe,
+    arch: string,
+  ): Promise<{ path: string; foundBy: string } | { unusable: string }> {
+    const log = this.options.log;
+    const kind = classifyHit({ hit: hit.path, real: await probe.realpath(hit.path), platform });
+    if (kind.kind === 'native') return hit;
+    for (const candidate of nativeBinaryCandidates({ packageDir: kind.packageDir, platform, arch, musl: probe.isMusl() })) {
+      if (await this.check(probe, candidate) === 'found') {
+        return { path: candidate, foundBy: `${hit.foundBy}, native binary behind npm ${kind.kind}` };
+      }
+    }
+    if (kind.kind === 'shim') {
+      if (/\.ps1$/i.test(hit.path)) return { unusable: "PowerShell scripts can't be started; choose copilot.exe or copilot.cmd" };
+      log.warn(`No native Copilot CLI binary beside ${hit.path}; starting the shim`);
+      return hit;
+    }
+    // The SDK would start a .js path with process.execPath, which in Obsidian is Obsidian itself.
+    if (/\.js$/i.test(hit.path) || platform === 'win32') {
+      return {
+        unusable: `${hit.path} is the npm loader script, which Obsidian can't start (it needs Node.js). `
+          + 'Install the CLI\'s native binary (npm install -g @github/copilot installs it for this platform) '
+          + 'or point "Path to Copilot executable" at it.',
+      };
+    }
+    log.warn(`No native Copilot CLI binary beside the npm loader ${hit.path}; starting the loader, which needs Node.js on PATH`);
+    return hit;
   }
 }

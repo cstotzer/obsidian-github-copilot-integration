@@ -1,5 +1,6 @@
 const esbuild = require('esbuild');
 const fs = require('fs');
+const { quoteCmdLine } = require('./build-patches/windows-cmd-line.cjs');
 
 const production = process.argv.includes('--production');
 
@@ -27,11 +28,15 @@ const SOURCE_PATCHES = [
     name: 'sdk: spawn Windows .cmd/.bat shims via cmd.exe',
     file: /node_modules\/@microsoft\/copilot-sdk\/dist\/client\.js$/,
     find: 'this.cliProcess = spawn(this.resolvedCliPath, args, {',
+    // cmd.exe /d /e:on /v:off /s /c "<line>" with verbatim arguments and the quoting of
+    // build-patches/windows-cmd-line.cjs (ported from cross-spawn 7.1.1; design.md of
+    // cli-environment-and-discovery, Decision 9), so arguments with spaces arrive intact.
     replace:
       'const _isWinCmd = process.platform === "win32" && /[.](cmd|bat)$/i.test(this.resolvedCliPath);\n' +
-      '        const _spawnCmd = _isWinCmd ? (process.env.ComSpec || "cmd.exe") : this.resolvedCliPath;\n' +
-      '        const _spawnArgs = _isWinCmd ? ["/c", this.resolvedCliPath, ...args] : args;\n' +
-      '        this.cliProcess = spawn(_spawnCmd, _spawnArgs, {',
+      `        const _quoteCmdLine = ${quoteCmdLine.toString()};\n` +
+      '        const _spawnCmd = _isWinCmd ? (process.env.ComSpec || "C:\\\\Windows\\\\System32\\\\cmd.exe") : this.resolvedCliPath;\n' +
+      '        const _spawnArgs = _isWinCmd ? ["/d", "/e:on", "/v:off", "/s", "/c", _quoteCmdLine(this.resolvedCliPath, args)] : args;\n' +
+      '        this.cliProcess = spawn(_spawnCmd, _spawnArgs, { windowsVerbatimArguments: _isWinCmd,',
   },
 ];
 
@@ -96,7 +101,8 @@ async function build() {
       // Licence notices of bundled code that carries no /*! comment for esbuild
       // to keep (diagnostics-logging, design.md "Licence notice").
       banner: {
-        js: '/*! rotating-file-stream — MIT License — Copyright (c) 2015 Daniele Ricci — https://github.com/iccicci/rotating-file-stream/blob/master/LICENSE */',
+        js: '/*! rotating-file-stream — MIT License — Copyright (c) 2015 Daniele Ricci — https://github.com/iccicci/rotating-file-stream/blob/master/LICENSE */\n'
+          + '/*! Windows command-line quoting from cross-spawn 7.1.1 — MIT License — Copyright (c) 2018 Made With MOXY Lda — https://github.com/moxystudio/node-cross-spawn/blob/master/LICENSE */',
       },
       platform: 'node',
       outfile: 'dist/main.js',

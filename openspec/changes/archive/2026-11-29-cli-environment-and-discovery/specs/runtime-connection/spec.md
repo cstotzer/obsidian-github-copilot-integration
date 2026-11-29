@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: The plugin finds the Copilot CLI
-When the CLI path override is off, the plugin SHALL look for `copilot` on the `PATH` of the environment it gives the CLI, then in the operating system's well-known install locations, and use the first file that exists. On Windows that `PATH` SHALL include the user and machine `PATH` stored in the registry at the time of the start, which Obsidian's own process may not see, and the search SHALL use the file extensions in `PATHEXT`.
+When the CLI path override is off, the plugin SHALL look for `copilot` on the `PATH` of the environment it gives the CLI, then in the operating system's well-known install locations, and use the first file that exists. On Windows that `PATH` SHALL include the user and machine `PATH` stored in the registry at the time of the start, which Obsidian's own process may not see, and the search SHALL try, in the order of `PATHEXT`, those of its file extensions that the plugin can start.
 
 #### Scenario: npm global install on Windows
 - **GIVEN** the override is off and the CLI was installed with `npm install -g` into `%APPDATA%\npm`

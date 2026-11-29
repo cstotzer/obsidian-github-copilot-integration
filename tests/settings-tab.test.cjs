@@ -55,10 +55,16 @@ async function loadPlugin(initial, { listModels = async () => models } = {}) {
   return { plugin, file };
 }
 
+/** In-memory "Environment variables" for the tab's context (secret storage available unless `available` is false). */
+function memoryVariables({ available = true, text = '' } = {}) {
+  const vars = { text, sets: [], available: () => available, get: () => vars.text, set: (t) => { vars.text = t; vars.sets.push(t); } };
+  return vars;
+}
+
 /** Opens the tab; `context` overrides parts of its context (platform, confirm, loadCatalog). */
 function openTab(plugin, context = {}) {
   const tab = plugin.createSettingTab();
-  tab.context = { ...tab.context, confirm: async () => true, ...context };
+  tab.context = { ...tab.context, confirm: async () => true, environmentVariables: memoryVariables(), ...context };
   tab.containerEl = ui.container();
   tab.display();
   return tab;
@@ -90,7 +96,11 @@ test('the tab shows the sections Copilot CLI, Chat, Editor actions and Diagnosti
   assert.deepEqual(top, ['Copilot CLI', 'Chat', 'Editor actions', 'Diagnostics']);
   assert.equal(headings().at(-1), 'Diagnostics');
   // MODIFIED by runtime-manager: the runtime status, and Reconnect always shown right below it.
-  assert.deepEqual(under('Copilot CLI'), ['Status', 'Reconnect', 'Use custom CLI path', 'Path to Copilot executable', 'Model catalog']);
+  // MODIFIED by cli-environment-and-discovery: the three environment settings after the path field.
+  assert.deepEqual(under('Copilot CLI'), [
+    'Status', 'Reconnect', 'Use custom CLI path', 'Path to Copilot executable',
+    'Use login shell environment', 'Extra PATH entries', 'Environment variables', 'Model catalog',
+  ]);
   assert.deepEqual(under('Chat'), ['Default chat model']);
   const actions = under('Editor actions');
   assert.equal(actions[0], 'Default action model');
@@ -186,7 +196,7 @@ test('opening the tab with an empty catalog loads it in the background, once', a
 
 for (const [platform, must, mustNot] of [
   ['darwin', ['/opt/homebrew/bin/copilot', 'which copilot', '⌘⇧G'], []],
-  ['win32', ['copilot.cmd', 'where copilot'], ['⌘⇧G']],
+  ['win32', ['copilot.exe', 'GitHubCopilotCLI', 'where copilot'], ['⌘⇧G']],
   ['linux', ['/home/you/.local/bin/copilot', 'which copilot'], ['⌘⇧G', 'copilot.cmd']],
 ]) {
   test(`the path field explains where to find the CLI on ${platform}`, async () => {
@@ -481,4 +491,83 @@ test('closing the tab stops the Status updates', async () => {
   world.created[0].startGate.resolve();
   await settle();
   assert.match(status.desc, /^Starting…/, 'no update after hide()');
+});
+
+// ── cli-environment-and-discovery: environment settings, Status environment line, path hint ──
+
+test('"Use login shell environment" is shown on macOS and Linux, not on Windows; Extra PATH and variables on all three', async () => {
+  for (const [platform, shown] of [['darwin', true], ['linux', true], ['win32', false]]) {
+    const { plugin } = await loadPlugin({});
+    openTab(plugin, { platform });
+    const names = under('Copilot CLI');
+    assert.equal(names.includes('Use login shell environment'), shown, platform);
+    assert.ok(names.includes('Extra PATH entries') && names.includes('Environment variables'), platform);
+  }
+});
+
+test('the login-shell toggle and Extra PATH entries save to the runtime settings', async () => {
+  const { plugin, file } = await loadPlugin({});
+  openTab(plugin, { platform: 'darwin' });
+  const toggle = ui.setting('Use login shell environment').controls[0];
+  assert.equal(toggle.value, true, 'on by default');
+  await toggle.handler(false);
+  const area = ui.setting('Extra PATH entries').controls.find((c) => c.kind === 'textarea');
+  await area.handler('/opt/tools\n~/bin');
+  assert.equal(file.data.useLoginShellEnvironment, false);
+  assert.equal(file.data.extraPathEntries, '/opt/tools\n~/bin');
+});
+
+test('"Environment variables" goes to secret storage, not data.json, and names ignored lines by number', async () => {
+  const { plugin, file } = await loadPlugin({});
+  const vars = memoryVariables();
+  openTab(plugin, { platform: 'linux', environmentVariables: vars });
+  const setting = ui.setting('Environment variables');
+  const area = setting.controls.find((c) => c.kind === 'textarea');
+  await area.handler('HTTPS_PROXY=http://proxy.example:8080\nNOEQUALS\n1BAD=x');
+  assert.deepEqual(vars.sets, ['HTTPS_PROXY=http://proxy.example:8080\nNOEQUALS\n1BAD=x']);
+  assert.ok(!JSON.stringify(file.data ?? {}).includes('proxy.example'));
+  assert.ok(setting.desc.includes("Line 2 ignored: no '='."), setting.desc);
+  assert.ok(setting.desc.includes('Line 3 ignored: invalid name "1BAD".'), setting.desc);
+  assert.ok(setting.desc.includes('secret storage'));
+});
+
+test('without secret storage "Environment variables" is not shown, and Extra PATH entries says why', async () => {
+  const { plugin } = await loadPlugin({});
+  openTab(plugin, { platform: 'darwin', environmentVariables: memoryVariables({ available: false }) });
+  assert.ok(!under('Copilot CLI').includes('Environment variables'));
+  assert.ok(ui.setting('Extra PATH entries').desc.includes('Obsidian 1.11.4 or newer'));
+});
+
+test('Status says where the CLI environment came from, including a fallback and why', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world } = realRuntime(plugin);
+  world.plans.push({ ...world.defaultPlan, environment: { source: 'login-shell', shell: 'zsh', durationMs: 412 } });
+  await plugin.runtime.start();
+  openTab(plugin);
+  assert.equal(ui.setting('Status').desc, 'Ready — Running /bin/copilot (known location). Environment: login shell (zsh, 0.4 s).');
+  world.plans.push({ ...world.defaultPlan, environment: { source: 'process', shell: 'zsh', durationMs: 10000, fallbackReason: 'the login shell took longer than 10 s' } });
+  await plugin.runtime.reconnect('test');
+  assert.equal(ui.setting('Status').desc, "Ready — Running /bin/copilot (known location). Environment: Obsidian's environment (fallback: the login shell took longer than 10 s).");
+  world.plans.push({ ...world.defaultPlan, environment: { source: 'process', durationMs: 0, loginShellOff: true } });
+  await plugin.runtime.reconnect('test');
+  assert.match(ui.setting('Status').desc, /Environment: Obsidian's environment \(login shell off\)\.$/);
+  world.plans.push({ ...world.defaultPlan, environment: { source: 'windows-registry', durationMs: 30 } });
+  await plugin.runtime.reconnect('test');
+  assert.match(ui.setting('Status').desc, /Environment: Windows environment with the registry Path\.$/);
+  world.plans.push({ kind: 'missing', reason: 'GitHub Copilot CLI not found.', environment: { source: 'login-shell', shell: 'bash', durationMs: 90 } });
+  await plugin.runtime.reconnect('test');
+  assert.equal(ui.setting('Status').desc, 'Not found — GitHub Copilot CLI not found. Environment: login shell (bash, 0.1 s).');
+});
+
+test('Browse on Windows offers .exe, .cmd and .bat, not .js', async () => {
+  const { plugin } = await loadPlugin({ cliPathOverride: true });
+  const inputs = [];
+  ui.Setting.document = {
+    createElement: () => { const el = { style: {}, addEventListener() {}, click() {} }; inputs.push(el); return el; },
+    body: { appendChild() {}, removeChild() {} },
+  };
+  openTab(plugin, { platform: 'win32' });
+  ui.button('Browse').handler();
+  assert.equal(inputs[0].accept, '.exe,.cmd,.bat');
+  ui.Setting.document = null;
 });

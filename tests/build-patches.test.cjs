@@ -22,13 +22,30 @@ test('every SDK client patch matches the pinned SDK exactly once', () => {
   }
 });
 
-test('the shim patch starts .cmd and .bat files through cmd.exe and leaves other paths alone', () => {
+test('the shim patch starts .cmd and .bat files as cmd.exe /d /e:on /v:off /s /c "<line>" with verbatim arguments, and leaves other paths alone', () => {
   assert.ok(shimPatch, 'the shim patch exists');
   const patched = sdkClient.split(shimPatch.find).join(shimPatch.replace);
   assert.match(patched, /_isWinCmd = process\.platform === "win32" && \/\[\.\]\(cmd\|bat\)\$\/i\.test\(this\.resolvedCliPath\)/);
-  assert.match(patched, /_spawnCmd = _isWinCmd \? \(process\.env\.ComSpec \|\| "cmd\.exe"\) : this\.resolvedCliPath/);
-  assert.match(patched, /_spawnArgs = _isWinCmd \? \["\/c", this\.resolvedCliPath, \.\.\.args\] : args/);
-  assert.equal(matches(patched, 'this.cliProcess = spawn(_spawnCmd, _spawnArgs, {'), 1);
+  assert.match(patched, /_spawnCmd = _isWinCmd \? \(process\.env\.ComSpec \|\| "C:\\\\Windows\\\\System32\\\\cmd\.exe"\) : this\.resolvedCliPath/);
+  assert.match(patched, /_spawnArgs = _isWinCmd \? \["\/d", "\/e:on", "\/v:off", "\/s", "\/c", _quoteCmdLine\(this\.resolvedCliPath, args\)\] : args/);
+  assert.equal(matches(patched, 'this.cliProcess = spawn(_spawnCmd, _spawnArgs, { windowsVerbatimArguments: _isWinCmd,'), 1);
+});
+
+test('the injected quoting function behaves like build-patches/windows-cmd-line.cjs', () => {
+  const { quoteCmdLine } = require('../build-patches/windows-cmd-line.cjs');
+  const patched = sdkClient.split(shimPatch.find).join(shimPatch.replace);
+  const line = patched.split('\n').find((l) => l.includes('const _quoteCmdLine = '));
+  assert.ok(line, 'the function is injected');
+  const start = patched.indexOf('const _quoteCmdLine = ');
+  const end = patched.indexOf('const _spawnCmd', start);
+  const injected = new Function(`${patched.slice(start, end)}; return _quoteCmdLine;`)();
+  for (const [file, args] of [
+    ['C:\\Program Files (x86)\\npm\\copilot.cmd', ['--headless', '--log-dir', 'C:\\probe\\log dir\\']],
+    ['C:\\100%\\c.bat', ['say "hi"', 'a\\"b', '&|<>^!']],
+  ]) {
+    assert.equal(injected(file, args), quoteCmdLine(file, args));
+  }
+  assert.throws(() => injected('c.cmd', ['a\nb']), /line breaks/);
 });
 
 // The SDK adapter reads the spawned child from the SDK's private field

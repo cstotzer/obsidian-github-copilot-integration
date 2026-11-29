@@ -19,7 +19,7 @@ import { actionsSection, type ActionSettings } from './core/actions/settings';
 import { chatSection } from './core/chat/settings';
 import { chatSessionSection, type ChatSessionSettings } from './core/chat-session/settings';
 import type { ChatData } from './core/chat/types';
-import { runtimeSection, type RuntimeSettings } from './core/runtime/settings';
+import { CLI_ENVIRONMENT_SECRET_ID, runtimeSection, type RuntimeSettings } from './core/runtime/settings';
 import { SettingsStore, type SettingsIssue } from './core/settings/store';
 import { ObsidianSettingsStorage } from './adapters/obsidian/settings-storage';
 import { CopilotSettingTab } from './ui/settings/settings-tab';
@@ -39,8 +39,11 @@ import { openFolder } from './adapters/electron/shell';
 import { diagnosticsSettingsSection } from './ui/settings/diagnostics-section';
 import { RuntimeManager, type RuntimeManagerOptions } from './core/runtime/manager';
 import { describeRuntimeState, isRuntimeNotRunning, type RuntimeStateChanged } from './core/runtime/state';
-import { NodeCliLauncher } from './adapters/node/cli-launch';
+import { NodeCliLauncher, type NodeCliLauncherOptions } from './adapters/node/cli-launch';
 import { SdkCopilotRuntimeFactory } from './adapters/sdk/copilot-runtime';
+import { ObsidianSecretStore } from './adapters/obsidian/secret-store';
+import type { SecretStore } from './core/ports/environment';
+import { parseEnvironmentLines } from './core/runtime/environment';
 
 // ── Utilities ──────────────────────────────────────────────────────────────────
 
@@ -112,6 +115,9 @@ class CopilotActionModal extends FuzzySuggestModal<CopilotAction> {
 export default class CopilotPlugin extends Plugin {
   /** The one copy of the plugin's settings and chat data (plugin-settings). */
   settingsStore!: SettingsStore<PluginSettings>;
+  /** Secret storage for "Environment variables" (runtime-connection); null before onload(). */
+  private secrets: SecretStore | null = null;
+  private stopWatchingSecrets: (() => void) | null = null;
   /** The Copilot runtime (runtime-connection); null before onload() and after onunload(). */
   runtime: RuntimeManager<CopilotSession> | null = null;
   availableModels: { id: string; name: string }[] = [];
@@ -150,6 +156,8 @@ export default class CopilotPlugin extends Plugin {
   async onload() {
     await this.loadSettings();
     this.startDiagnostics();
+    // "Environment variables" live in Obsidian's secret storage, not in data.json.
+    this.useSecretStore(new ObsidianSecretStore(this.app));
     this.runtime = this.createRuntime();
     this.addSettingTab(this.createSettingTab());
 
@@ -237,22 +245,58 @@ export default class CopilotPlugin extends Plugin {
    * The runtime manager on the Node launcher and the SDK adapter (runtime-connection).
    * `ports` replaces them; only tests pass it.
    */
-  createRuntime(ports: Partial<Pick<RuntimeManagerOptions<CopilotSession>, 'launcher' | 'factory'>> = {}): RuntimeManager<CopilotSession> {
+  createRuntime(
+    ports: Partial<Pick<RuntimeManagerOptions<CopilotSession>, 'launcher' | 'factory'>> & {
+      /** Replaces the launcher's Node dependencies (file probe, environment source, …); tests only. */
+      launcherOptions?: Partial<NodeCliLauncherOptions>;
+    } = {},
+  ): RuntimeManager<CopilotSession> {
     const log = this.logger.forSource('runtime-connection');
     const manager = new RuntimeManager<CopilotSession>({
       launcher: ports.launcher ?? new NodeCliLauncher({
         runtimeSettings: () => this.settingsStore.get('runtime'),
         logLevel: () => this.settingsStore.get('diagnostics').logLevel,
         log,
+        environmentVariables: () => this.environmentVariablesText(),
+        ...ports.launcherOptions,
       }),
       factory: ports.factory ?? new SdkCopilotRuntimeFactory(log),
       store: this.settingsStore,
       log,
+      // The parsed variables, so a comment line or blank line does not restart the CLI.
+      launchInputs: () => JSON.stringify(parseEnvironmentLines(this.environmentVariablesText(), process.platform).vars),
       // Chat sessions are bound to the old CLI; close them while it still runs.
       beforeStop: () => this.closeChatSessions(),
     });
     manager.subscribe((event) => this.onRuntimeStateChanged(event));
     return manager;
+  }
+
+  /**
+   * Attaches the secret store of "Environment variables": registers every value
+   * with the logger (so it is masked in every log line) now and on each change,
+   * and restarts the CLI on a change like a CLI setting.
+   */
+  useSecretStore(secrets: SecretStore): void {
+    this.stopWatchingSecrets?.();
+    this.secrets = secrets;
+    this.registerVariableSecrets(this.environmentVariablesText());
+    this.stopWatchingSecrets = secrets.onChange(CLI_ENVIRONMENT_SECRET_ID, (value) => {
+      this.registerVariableSecrets(value ?? '');
+      this.runtime?.notifyLaunchInputChanged();
+    });
+  }
+
+  /** The "Environment variables" text (KEY=value lines); empty without secret storage. */
+  environmentVariablesText(): string {
+    return this.secrets?.get(CLI_ENVIRONMENT_SECRET_ID) ?? '';
+  }
+
+  private registerVariableSecrets(text: string): void {
+    for (const [, value] of parseEnvironmentLines(text, process.platform).vars) {
+      // A shorter value is masked anyway: only variable names are logged.
+      if (value.length >= 4) this.logger.addSecret(value);
+    }
   }
 
   /** Cancels running chat turns and closes every chat session. */
@@ -701,6 +745,11 @@ export default class CopilotPlugin extends Plugin {
       defaultLogFilePath: this.defaultLogFilePath,
       openLogFolder: () => this.openLogFolder(),
       log: this.logger.forSource('runtime-connection'),
+      environmentVariables: {
+        available: () => this.secrets?.available ?? false,
+        get: () => this.environmentVariablesText(),
+        set: (text) => this.secrets?.set(CLI_ENVIRONMENT_SECRET_ID, text),
+      },
     };
     return new CopilotSettingTab(this.app, this, context, SETTINGS_TAB_SECTIONS);
   }

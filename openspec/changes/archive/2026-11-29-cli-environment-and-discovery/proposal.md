@@ -22,13 +22,13 @@ The CLI starts with a fixed, minimal environment (F10), so npm-installed CLIs, `
   All three apply without Reconnect, through runtime-manager's deferred restart.
 - **Discovery order:**
   1. the path override;
-  2. `copilot` on the resolved `PATH` (on Windows with `PATHEXT`);
+  2. `copilot` on the resolved `PATH` (on Windows with the `PATHEXT` extensions it can start: `.com`, `.exe`, `.bat`, `.cmd`);
   3. the known install folders per OS, now including `~/.local/bin`, Linuxbrew and WinGet's `GitHubCopilotCLI` folder;
   4. not found.
 
   The PowerShell lookup is removed.
 - **The native CLI binary comes first.** When the found file is the npm loader or a Windows `.cmd`/`.ps1` shim, the plugin starts the native `copilot` binary installed beside it, for the override too. The shim stays the fallback.
-- **`.cmd` shims keep their arguments.** The `build.js` patch starts them as `cmd.exe /d /s /c "<quoted line>"` with verbatim arguments, using its own quoting (design.md Decision 9).
+- **`.cmd` shims keep their arguments.** The `build.js` patch starts them as `cmd.exe /d /e:on /v:off /s /c "<quoted line>"` with verbatim arguments, using quoting ported from cross-spawn 7.1.1's batch-file escaping (design.md Decision 9).
 - **A `.js` loader path is never handed to the SDK.** The SDK would start it with `process.execPath`, which in Obsidian is Obsidian itself. When no native binary sits beside it, the start fails with a reason that says what to pick instead. Found while writing this proposal.
 - **Flatpak and Snap Obsidian are detected.** When no CLI is found there, the not-found notice says that sandboxed installs are not supported in this version.
 - **Log levels follow ADR 0015.** Normal fallbacks are info or debug, not errors. New lines cover the environment source and its duration, the CLI path and how it was found, the candidates, the variable names (never values) and the `PATH` entries.
@@ -82,7 +82,7 @@ None.
 
 - **Code:**
   - New in core: `src/core/runtime/environment.ts` (merge, denylist, additions, log names), `src/core/runtime/discovery.ts` (candidates, native-binary paths), `src/core/runtime/shell-env.ts` (shell flags, markers and parsing; pure), `src/core/ports/environment.ts` (`EnvironmentSource`, `FileProbe`, `SecretStore`).
-  - New in `src/adapters/node/`: `login-shell-env.ts`, `windows-registry-path.ts`, `cli-locator.ts`, which replaces runtime-manager's moved discovery in `cli-launch.ts`, and `sandbox.ts`.
+  - New in `src/adapters/node/`: `login-shell-env.ts`, `windows-registry-path.ts` and `file-probe.ts` (file checks, `realpath`, musl). `cli-launch.ts` is rewritten: it composes the sources, the core candidates and the native lookup, replacing runtime-manager's moved discovery; the sandbox check is core's `sandboxFrom()` plus a `/.flatpak-info` check in the launcher.
   - New in `src/adapters/obsidian/`: `secret-store.ts`.
   - Changed: `build.js`, `src/core/runtime/settings.ts`, `src/core/runtime/restart-policy.ts`, `src/ui/settings/runtime-section.ts`, `src/main.ts`.
   - New in `build-patches/`: `windows-cmd-line.cjs`.

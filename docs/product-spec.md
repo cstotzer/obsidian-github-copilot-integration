@@ -100,7 +100,7 @@ The project splits into 14 capabilities. Each is one OpenSpec spec folder, named
 | --- | --- | --- | --- | --- |
 | `plugin-settings` | Settings storage and defaults, migration when options are renamed or removed, a validation framework with fallback for broken data, change events so settings apply live, the settings tab structure (one section per capability, hidden when not applicable) | The individual options, their meaning and defaults (each capability owns its own section) | none | Inherited (partial), extend |
 | `diagnostics-logging` | One logger used by every capability, log levels (error, warn, info, debug, default info), file sink at the configured path, the two logging settings applied live, redaction of tokens and credentials, a clear error when the path is not writable | What each capability logs and when (each owns its own log points) | plugin-settings | New |
-| `runtime-connection` | Finding the user-installed CLI (well-known locations, `PATH`, path override; ADR 0006), `CopilotClient` lifecycle, version check, sign-in status, restart after a crash, the model catalog of the connection | Anything about sessions; choosing a model for a conversation | diagnostics-logging | Inherited, extend |
+| `runtime-connection` | Finding the user-installed CLI (well-known locations, `PATH`, path override; ADR 0006), the CLI's environment (login shell or registry `Path`, denylist, user additions; ADR 0017), `CopilotClient` lifecycle, version check, sign-in status, restart after a crash, the model catalog of the connection | Anything about sessions; choosing a model for a conversation | diagnostics-logging | Inherited, extend |
 | `chat-session` | Creating and resuming a session per conversation, send and stream, cancel (`abort()`), choosing the conversation's model from the catalog, showing tool, MCP and sub-agent events | Message-level actions, persistence | runtime-connection | Inherited, extend |
 | `chat-controls` | Edit and resend, regenerate, copy, insert into note, delete a message, the rule for what happens to the turns after an edited prompt | Session mechanics | chat-session, conversation-history | Copy and Insert inherited; the rest new |
 | `conversation-history` | Saving conversations, listing, switching, renaming, deleting, resuming after a restart, session retention | Rendering | chat-session | Inherited, extend |
@@ -149,7 +149,7 @@ flowchart LR
 
 ## Getting started
 
-Steps 1 to 5b, `plugin-settings` and `diagnostics-logging` are done; next is `runtime-connection` (4a).
+Steps 1 to 5b, `plugin-settings`, `diagnostics-logging` and `runtime-connection` 4a are done; next is `runtime-connection` 4b.
 
 - [x] **1. Run the fork as it is.** Dev vault only, build and copy, chat works with the `copilot` CLI, own plugin `id` (`copilot-agents`) and `name` in `manifest.json`, `docs/product-spec.md` committed, `AGENTS.md` and `CLAUDE.md` reviewed.
 - [x] **2. Set up OpenSpec.** `openspec init` for GitHub Copilot and Claude Code, a custom profile with the verify workflow, and `openspec/config.yaml` with project context, artifact rules and archive guidance (verify before archiving; only the human accepts warnings).
@@ -160,6 +160,8 @@ Steps 1 to 5b, `plugin-settings` and `diagnostics-logging` are done; next is `ru
 - [ ] **6. First features, smallest first.** `plugin-settings`, then `diagnostics-logging`, then `runtime-connection` (4a: extract the runtime manager; 4b: version, sign-in, crash). This closes M0.
 
   `plugin-settings` done in two changes: `plugin-settings-store` (one store in core, versions, change events; ADRs 0012, 0013) and `plugin-settings-tab` (one section per capability, both default models, restore and confirmations; ADR 0014). Known gaps are tracked in `docs/known-gaps.md`.
+
+  `runtime-connection` 4a done in two changes: `runtime-manager` (the runtime manager in core with a serialized lifecycle, background start, status and Reconnect, CLI settings that apply without Reconnect) and `cli-environment-and-discovery` (the CLI environment of ADR 0017, discovery per OS with the native binary first, `.cmd` shims with their own quoting). 4b (version and protocol check, sign-in, crash and orphan handling) is next.
 
   `diagnostics-logging` done in one change: one logger with named sources and redaction, a rotating log file on `rotating-file-stream` outside the vault, the Diagnostics settings section, and the CLI log level at each start (ADRs 0015, 0016).
 
@@ -199,4 +201,4 @@ The answers change the scope of several specs, so settle them before writing the
 | Upstream code is vibe coded and may not be structured for extension | Baseline specs first, tests for the touched requirements before each refactor |
 | Agents with write tools can damage notes | Deny all tools until approval exists (ADR 0009), then approval by default, scoped folders, diff preview and an undo journal (`tool-permissions`, `vault-tools`) |
 | Obsidian's Electron cannot run as Node, so the CLI must be a separate binary | Handled in `runtime-connection`, with clear errors per OS |
-| User-configured MCP servers fail in the plugin's restricted environment (ADR 0010, review F10) | Environment policy in `runtime-connection`; failure detection in `mcp-servers` |
+| User-configured MCP servers fail in the plugin's restricted environment (ADR 0010, review F10) | Environment policy in `runtime-connection` (ADR 0017, built in `cli-environment-and-discovery`); failure detection in `mcp-servers` |

@@ -44,8 +44,7 @@ let lastClientOptions;
 class CopilotClient {
   constructor(options) { lastClientOptions = options; return nextClient; }
 }
-const existsCalls = [];
-const execCalls = [];
+const { fakeLauncherDeps } = require('./helpers/fake-launcher.cjs');
 
 const diag = diagnosticsStubs();
 const mocks = {
@@ -62,10 +61,7 @@ const mocks = {
   './requestPositionTracker': { trackSelectionRange: () => null, getTrackedRange: () => null, releaseTrackedRange: () => {} },
   './inlineEditPopup': {},
   './inlineDiffView': {},
-  fs: { existsSync: (p) => { existsCalls.push(p); return false; }, mkdirSync: () => {} },
-  child_process: {
-    exec: (cmd, ...rest) => { execCalls.push(cmd); rest[rest.length - 1](new Error('not found')); },
-  },
+  fs: { existsSync: () => false, mkdirSync: () => {} },
 };
 mocks['./chatTypes'] = loadSource('chatTypes.ts', mocks);
 mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
@@ -222,27 +218,24 @@ test('plugin-settings: each option change in the settings tab is saved right awa
 
 test('runtime-connection: the override path is trimmed and started without searching', async () => {
   const { plugin } = await loadPlugin({ cliPathOverride: true, cliPath: '  /x/copilot  ' });
-  existsCalls.length = 0;
-  execCalls.length = 0;
+  const deps = fakeLauncherDeps({ files: ['/usr/bin/copilot'] });
   nextClient = { start: async () => {}, listModels: async () => [{ id: 'auto', name: 'Auto' }] };
-  plugin.runtime = plugin.createRuntime();
+  plugin.runtime = plugin.createRuntime({ launcherOptions: deps.options });
   await plugin.runtime.start();
   await settle();
   assert.equal(lastClientOptions.runtime.path, '/x/copilot');
-  assert.deepEqual(existsCalls, []);
-  assert.deepEqual(execCalls, []);
+  assert.ok(!deps.probe.checked.includes('/usr/bin/copilot'), 'no candidate was checked');
 });
 
 test('runtime-connection: the override with an empty path searches as when it is off', async () => {
   const { plugin } = await loadPlugin({ cliPathOverride: true, cliPath: '   ' });
-  existsCalls.length = 0;
-  execCalls.length = 0;
+  const deps = fakeLauncherDeps();
   notices.length = 0;
-  plugin.runtime = plugin.createRuntime();
+  plugin.runtime = plugin.createRuntime({ launcherOptions: deps.options });
   await plugin.runtime.start();
   await settle();
-  assert.ok(existsCalls.length > 0, 'the well-known locations are checked');
-  assert.ok(execCalls.some((cmd) => /\b(which|where) copilot\b/.test(cmd)), 'PATH is searched');
+  assert.ok(deps.probe.checked.includes('/usr/bin/copilot'), 'the resolved PATH is searched');
+  assert.ok(deps.probe.checked.includes('/opt/homebrew/bin/copilot'), 'the well-known locations are checked');
   assert.ok(notices.some((n) => n.includes('not found')));
 });
 

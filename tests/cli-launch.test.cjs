@@ -1,0 +1,234 @@
+// NodeCliLauncher.prepare() (runtime-connection; design.md of
+// cli-environment-and-discovery, Decisions 2–8, 10 and 11): environment source
+// by OS and setting, the merge, the override or the candidates, the native
+// binary, unusable loaders and .ps1, the sandbox reason, and the log points.
+// The file system and the environment source are faked
+// (tests/helpers/fake-launcher.cjs).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+const { recordingLogger } = require('./helpers/recording-log.cjs');
+const { fakeLauncherDeps } = require('./helpers/fake-launcher.cjs');
+
+const { NodeCliLauncher } = loadSource('adapters/node/cli-launch.ts');
+const { CLI_NOT_FOUND_MESSAGE, SANDBOX_UNSUPPORTED } = loadSource('core/runtime/discovery.ts');
+
+const defaults = { cliPathOverride: false, cliPath: '', useLoginShellEnvironment: true, extraPathEntries: '' };
+
+function launcher(depsInput = {}, settings = {}) {
+  const deps = fakeLauncherDeps({ ensureDirectory: () => {}, ...depsInput });
+  const { logger, entries } = recordingLogger();
+  const runtime = { ...defaults, ...settings };
+  const l = new NodeCliLauncher({ runtimeSettings: () => runtime, logLevel: () => 'debug', log: logger.forSource('runtime-connection'), ...deps.options });
+  const lines = (level) => entries.filter((e) => e.source === 'runtime-connection' && (!level || e.level === level)).map((e) => e.text);
+  return { launcher: l, deps, entries, lines, runtime, logger };
+}
+
+const LOADER = '/opt/homebrew/lib/node_modules/@github/copilot/npm-loader.js';
+const NATIVE = '/opt/homebrew/lib/node_modules/@github/copilot/node_modules/@github/copilot-darwin-arm64/copilot';
+
+// ── Environment source ───────────────────────────────────────────────────────
+
+test('macOS: the login shell environment, merged (denylist, extra PATH, variables), is what the CLI gets', async () => {
+  const { launcher: l } = launcher({
+    files: ['/opt/homebrew/bin/copilot'],
+    env: { PATH: '/opt/homebrew/bin:/usr/bin', HOME: '/Users/me', ELECTRON_RUN_AS_NODE: '1', GH_TOKEN: 'gho_abc' },
+    environmentVariables: () => 'HTTPS_PROXY=http://proxy.example:8080',
+  }, { extraPathEntries: '~/tools' });
+  const plan = await l.prepare();
+  assert.equal(plan.kind, 'launch');
+  assert.deepEqual(plan.launch.env, {
+    PATH: '/Users/me/tools:/opt/homebrew/bin:/usr/bin', HOME: '/Users/me', GH_TOKEN: 'gho_abc', HTTPS_PROXY: 'http://proxy.example:8080',
+  });
+  assert.deepEqual(plan.environment, { source: 'login-shell', shell: 'zsh', durationMs: 42 });
+});
+
+test('the source by OS and setting: login shell on macOS and Linux, registry on Windows, none with the login shell off', async () => {
+  for (const [platform, settings, expected] of [
+    ['darwin', {}, ['login-shell']],
+    ['linux', {}, ['login-shell']],
+    ['win32', {}, ['windows-registry']],
+    ['darwin', { useLoginShellEnvironment: false }, []],
+    ['win32', { useLoginShellEnvironment: false }, ['windows-registry']],
+  ]) {
+    const { launcher: l, deps } = launcher({ platform }, settings);
+    await l.prepare();
+    assert.deepEqual(deps.sources, expected, `${platform} ${JSON.stringify(settings)}`);
+  }
+});
+
+test('login shell off: Obsidian\'s environment with the known folders that exist first on PATH', async () => {
+  const { launcher: l, lines } = launcher({
+    files: ['/opt/homebrew/bin/copilot'],
+    dirs: ['/opt/homebrew/bin', '/Users/me/.local/bin'],
+    processEnv: { PATH: '/usr/bin:/bin', HOME: '/Users/me', NODE_OPTIONS: '--x' },
+  }, { useLoginShellEnvironment: false });
+  const plan = await l.prepare();
+  assert.deepEqual(plan.launch.env, { PATH: '/opt/homebrew/bin:/Users/me/.local/bin:/usr/bin:/bin', HOME: '/Users/me' });
+  assert.deepEqual(plan.environment, { source: 'process', durationMs: 0, loginShellOff: true });
+  assert.ok(lines('info').includes("CLI environment: Obsidian's environment (login shell off)"));
+});
+
+test('a failed lookup falls back to Obsidian\'s environment with the known folders, and keeps the reason', async () => {
+  const { launcher: l, lines } = launcher({
+    files: ['/opt/homebrew/bin/copilot'],
+    dirs: ['/opt/homebrew/bin'],
+    resolution: { ok: false, source: 'login-shell', shell: 'zsh', reason: 'the login shell took longer than 10 s', durationMs: 10000 },
+  });
+  const plan = await l.prepare();
+  assert.equal(plan.launch.env.PATH, '/opt/homebrew/bin:/usr/bin:/bin');
+  assert.deepEqual(plan.environment, { source: 'process', shell: 'zsh', durationMs: 10000, fallbackReason: 'the login shell took longer than 10 s' });
+  assert.ok(lines('info').includes("CLI environment: Obsidian's environment (the login shell took longer than 10 s)"));
+});
+
+test('the environment is read again at each prepare (each start, Reconnect and settings restart)', async () => {
+  const { launcher: l, deps } = launcher({ files: ['/usr/bin/copilot'] });
+  await l.prepare();
+  await l.prepare();
+  assert.equal(deps.source.calls, 2);
+});
+
+// ── Discovery ────────────────────────────────────────────────────────────────
+
+test('the resolved PATH comes first: a CLI earlier on the shell PATH wins over /opt/homebrew/bin', async () => {
+  const { launcher: l } = launcher({ files: ['/Users/me/.volta/bin/copilot', '/opt/homebrew/bin/copilot'], env: { PATH: '/Users/me/.volta/bin:/usr/bin' } });
+  const plan = await l.prepare();
+  assert.deepEqual([plan.launch.cliPath, plan.foundBy], ['/Users/me/.volta/bin/copilot', 'PATH']);
+});
+
+test('a known location is used when the PATH has none', async () => {
+  const { launcher: l, lines } = launcher({ files: ['/Users/me/.local/bin/copilot'], env: { PATH: '/usr/bin' } });
+  const plan = await l.prepare();
+  assert.deepEqual([plan.launch.cliPath, plan.foundBy], ['/Users/me/.local/bin/copilot', 'known location']);
+  assert.deepEqual(lines('error'), [], 'a fallback is no error');
+  assert.ok(lines('info').includes('Found Copilot CLI at: /Users/me/.local/bin/copilot (known location)'));
+});
+
+test('a file that is not executable is skipped', async () => {
+  const { launcher: l, lines } = launcher({ files: ['/usr/bin/copilot', '/opt/homebrew/bin/copilot'], notExecutable: ['/usr/bin/copilot'], env: { PATH: '/usr/bin' } });
+  const plan = await l.prepare();
+  assert.equal(plan.launch.cliPath, '/opt/homebrew/bin/copilot');
+  assert.ok(lines('debug').includes('Checking /usr/bin/copilot: not executable'));
+});
+
+test('Windows: WinGet\'s GitHubCopilotCLI copilot.exe found through the registry Path', async () => {
+  const exe = 'C:\\Users\\me\\AppData\\Local\\GitHubCopilotCLI\\copilot.exe';
+  const { launcher: l } = launcher({
+    platform: 'win32', home: 'C:\\Users\\me', files: [exe],
+    env: { Path: 'C:\\Windows;C:\\Users\\me\\AppData\\Local\\GitHubCopilotCLI', PATHEXT: '.COM;.EXE;.BAT;.CMD', LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' },
+    processEnv: { Path: 'C:\\Windows', LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' },
+  });
+  const plan = await l.prepare();
+  assert.deepEqual([plan.launch.cliPath, plan.foundBy], [exe, 'PATH']);
+});
+
+test('Windows: the npm prefix from %USERPROFILE%\\.npmrc is a known location', async () => {
+  const cmd = 'C:\\npm\\prefix\\copilot.cmd';
+  const { launcher: l } = launcher({
+    platform: 'win32', home: 'C:\\Users\\me', files: [cmd],
+    texts: { 'C:\\Users\\me\\.npmrc': 'prefix=C:\\npm\\prefix\n' },
+    env: { Path: 'C:\\Windows', USERPROFILE: 'C:\\Users\\me', APPDATA: 'C:\\Users\\me\\AppData\\Roaming' },
+  });
+  const plan = await l.prepare();
+  assert.deepEqual([plan.launch.cliPath, plan.foundBy], [cmd, 'known location']);
+});
+
+test('not found: missing with the not-found reason, logged at error; in Flatpak with the sandbox sentence and a warn', async () => {
+  const plain = launcher({ platform: 'linux', home: '/home/me', env: { PATH: '/usr/bin' } });
+  const plan = await plain.launcher.prepare();
+  assert.deepEqual([plan.kind, plan.reason], ['missing', CLI_NOT_FOUND_MESSAGE]);
+  assert.deepEqual(plain.lines('error'), [CLI_NOT_FOUND_MESSAGE]);
+
+  const flatpak = launcher({ platform: 'linux', home: '/home/me', env: { PATH: '/usr/bin' }, processEnv: { FLATPAK_ID: 'md.obsidian.Obsidian' } });
+  const sandboxed = await flatpak.launcher.prepare();
+  assert.equal(sandboxed.reason, `${CLI_NOT_FOUND_MESSAGE} ${SANDBOX_UNSUPPORTED}`);
+  assert.equal(sandboxed.sandbox, 'flatpak');
+  assert.ok(flatpak.lines('warn').includes('Obsidian runs as flatpak; the Copilot CLI on the host is not reachable from it'));
+});
+
+// ── Override and native binary ───────────────────────────────────────────────
+
+test('override: trimmed and used without searching', async () => {
+  const { launcher: l, deps } = launcher({ files: ['/custom/copilot', '/usr/bin/copilot'] }, { cliPathOverride: true, cliPath: '  /custom/copilot ' });
+  const plan = await l.prepare();
+  assert.deepEqual([plan.launch.cliPath, plan.foundBy], ['/custom/copilot', 'override']);
+  assert.ok(!deps.probe.checked.includes('/usr/bin/copilot'), 'nothing searched');
+});
+
+test('macOS npm install: the loader symlink on PATH starts the native binary beside it', async () => {
+  const { launcher: l, lines } = launcher({
+    files: ['/opt/homebrew/bin/copilot', NATIVE], links: { '/opt/homebrew/bin/copilot': LOADER }, env: { PATH: '/opt/homebrew/bin' },
+  });
+  const plan = await l.prepare();
+  assert.deepEqual([plan.launch.cliPath, plan.foundBy], [NATIVE, 'PATH, native binary behind npm loader']);
+  assert.ok(lines('info').includes(`Found Copilot CLI at: ${NATIVE} (PATH, native binary behind npm loader)`));
+  assert.ok(lines('info').includes(`Initializing Copilot SDK client with path: ${NATIVE}`));
+});
+
+test('override at an npm shim on Windows starts the native copilot.exe of that installation', async () => {
+  const shim = 'C:\\Users\\me\\AppData\\Roaming\\npm\\copilot.cmd';
+  const exe = 'C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@github\\copilot\\node_modules\\@github\\copilot-win32-x64\\copilot.exe';
+  const { launcher: l } = launcher({ platform: 'win32', arch: 'x64', home: 'C:\\Users\\me', files: [shim, exe], env: { Path: 'C:\\Windows' } }, { cliPathOverride: true, cliPath: shim });
+  const plan = await l.prepare();
+  assert.deepEqual([plan.launch.cliPath, plan.foundBy], [exe, 'override, native binary behind npm shim']);
+});
+
+test('a .cmd shim without a native binary is started, with a warn', async () => {
+  const shim = 'C:\\Program Files (x86)\\npm\\copilot.cmd';
+  const { launcher: l, lines } = launcher({ platform: 'win32', arch: 'x64', home: 'C:\\Users\\me', files: [shim], env: { Path: 'C:\\Program Files (x86)\\npm' } });
+  const plan = await l.prepare();
+  assert.equal(plan.launch.cliPath, shim);
+  assert.ok(lines('warn').includes(`No native Copilot CLI binary beside ${shim}; starting the shim`));
+});
+
+test('a .ps1 without a native binary is unusable', async () => {
+  const ps1 = 'C:\\tools\\copilot.ps1';
+  const { launcher: l } = launcher({ platform: 'win32', home: 'C:\\Users\\me', files: [ps1], env: { Path: 'C:\\tools' } }, { cliPathOverride: true, cliPath: ps1 });
+  const plan = await l.prepare();
+  assert.deepEqual(plan, {
+    kind: 'unusable', cliPath: ps1,
+    reason: "PowerShell scripts can't be started; choose copilot.exe or copilot.cmd",
+    environment: { source: 'windows-registry', durationMs: 42 },
+  });
+});
+
+test('the override at the loader script without a native binary is unusable: nothing is started', async () => {
+  const { launcher: l } = launcher({ files: [LOADER] }, { cliPathOverride: true, cliPath: LOADER });
+  const plan = await l.prepare();
+  assert.equal(plan.kind, 'unusable');
+  assert.match(plan.reason, /npm-loader\.js is the npm loader script, which Obsidian can't start \(it needs Node\.js\)\. Install the CLI's native binary/);
+});
+
+test('a POSIX loader symlink without a native binary is started as today, with a warn', async () => {
+  const { launcher: l, lines } = launcher({ files: ['/opt/homebrew/bin/copilot'], links: { '/opt/homebrew/bin/copilot': LOADER }, env: { PATH: '/opt/homebrew/bin' } });
+  const plan = await l.prepare();
+  assert.equal(plan.launch.cliPath, '/opt/homebrew/bin/copilot');
+  assert.ok(lines('warn').includes('No native Copilot CLI binary beside the npm loader /opt/homebrew/bin/copilot; starting the loader, which needs Node.js on PATH'));
+});
+
+// ── Log points ───────────────────────────────────────────────────────────────
+
+test('log: source and duration at info; candidates, variable names and PATH entries at debug; values never', async () => {
+  const { launcher: l, entries, lines, logger } = launcher({
+    files: ['/opt/homebrew/bin/copilot'],
+    env: { PATH: '/usr/bin:/opt/homebrew/bin', HOME: '/Users/me', GH_TOKEN: 'gho_secretvalue123' },
+    environmentVariables: () => 'MY_API_KEY=s3cr3t-value',
+  });
+  logger.addSecret('s3cr3t-value'); // main.ts registers each variable value
+  await l.prepare();
+  assert.ok(lines('info').includes('CLI environment: login shell zsh in 42 ms'));
+  assert.ok(lines('debug').includes('Checking /usr/bin/copilot: missing'));
+  assert.ok(lines('debug').includes('Checking /opt/homebrew/bin/copilot: found'));
+  assert.ok(lines('debug').includes('CLI environment variables: GH_TOKEN, HOME, MY_API_KEY, PATH'));
+  assert.ok(lines('debug').some((t) => t.startsWith('CLI PATH entries:') && t.includes('/usr/bin') && t.includes('/opt/homebrew/bin')));
+  const all = entries.map((e) => e.text).join('\n');
+  assert.ok(!all.includes('s3cr3t-value'), 'a variable value is not logged');
+  assert.ok(!all.includes('gho_secretvalue123'), 'a token value is not logged');
+  assert.ok(!all.includes('PowerShell'), 'no PowerShell lookup');
+});
+
+test('log: Windows source line', async () => {
+  const { launcher: l, lines } = launcher({ platform: 'win32', home: 'C:\\Users\\me', env: { Path: 'C:\\Windows' } });
+  await l.prepare();
+  assert.ok(lines('info').includes('CLI environment: Windows environment with registry Path in 42 ms'));
+});

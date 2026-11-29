@@ -1,9 +1,11 @@
 // Settings tab section of runtime-connection: the runtime status, Reconnect,
-// the Copilot CLI path override and the model catalog.
+// the Copilot CLI path override, the CLI environment settings
+// (cli-environment-and-discovery, Decision 6) and the model catalog.
 
 import { Setting, type ButtonComponent, type TextComponent } from 'obsidian';
 import { runtimeTabSection } from '../../core/runtime/settings';
-import { describeRuntimeState, type PendingRestart, type RuntimeState } from '../../core/runtime/state';
+import { parseEnvironmentLines } from '../../core/runtime/environment';
+import { describeEnvironment, describeRuntimeState, type PendingRestart, type RuntimeState } from '../../core/runtime/state';
 import type { CatalogState, SettingsTabSection } from './context';
 
 type ElectronWithWebUtils = { webUtils?: { getPathForFile(file: File): string } };
@@ -28,7 +30,7 @@ export function getPickedFilePath(file: File, win: WindowWithRequire): string | 
 /** The description of the path field for the platform Obsidian runs on. */
 export function pathDescription(platform: string): string {
   if (platform === 'win32') {
-    return 'Full path to copilot.cmd or copilot.exe, for example C:\\Users\\you\\AppData\\Roaming\\npm\\copilot.cmd. '
+    return 'Full path to copilot.exe or copilot.cmd, for example C:\\Users\\you\\AppData\\Local\\GitHubCopilotCLI\\copilot.exe. '
       + 'Run "where copilot" in a terminal to find it.';
   }
   if (platform === 'darwin') {
@@ -54,11 +56,31 @@ export function catalogDescription(catalog: CatalogState, available: number): st
 export const PENDING_RESTART_TEXT =
   'A restart is pending: it runs when the running reply or action ends. Reconnect applies it now and stops running replies.';
 
-/** The description of "Status": the state, its reason or the CLI in use, and a pending restart. */
+/** The description of "Status": the state, its reason or the CLI in use, the environment source, and a pending restart. */
 export function statusDescription(state: RuntimeState, pending: PendingRestart | null): string {
   const text = describeRuntimeState(state);
-  const line = `${text.label} — ${text.detail}`;
-  return pending ? `${line} ${PENDING_RESTART_TEXT}` : line;
+  const parts = [`${text.label} — ${text.detail}`];
+  const environment = 'environment' in state ? describeEnvironment(state.environment) : null;
+  if (environment) parts.push(`Environment: ${environment}.`);
+  if (pending) parts.push(PENDING_RESTART_TEXT);
+  return parts.join(' ');
+}
+
+export const LOGIN_SHELL_DESCRIPTION =
+  'Start the Copilot CLI with the environment your login shell sets up (PATH, Node version managers, proxies), as in a terminal. '
+  + 'Off: Obsidian\'s environment with the known install folders first on PATH.';
+
+export const EXTRA_PATH_DESCRIPTION = 'Folders put first on the CLI\'s PATH, one per line. ~/ is your home folder.';
+
+export const NO_SECRET_STORAGE_NOTE = 'Environment variables need Obsidian 1.11.4 or newer.';
+
+export const VARIABLES_DESCRIPTION =
+  'KEY=value per line, applied last. Kept in Obsidian\'s secret storage, not in the plugin\'s data file; values never appear in the log.';
+
+/** The description of "Environment variables", naming the lines that are ignored. */
+export function variablesDescription(text: string, platform: string): string {
+  const { ignored } = parseEnvironmentLines(text, platform);
+  return [VARIABLES_DESCRIPTION, ...ignored.map((i) => `Line ${i.line} ignored: ${i.reason}.`)].join(' ');
 }
 
 export const RECONNECT_DESCRIPTION =
@@ -120,7 +142,7 @@ export const runtimeSettingsSection: SettingsTabSection = {
       .addText((text) => {
         pathInput = text;
         text
-          .setPlaceholder(context.platform === 'win32' ? 'C:\\…\\copilot.cmd' : '/…/copilot')
+          .setPlaceholder(context.platform === 'win32' ? 'C:\\…\\copilot.exe' : '/…/copilot')
           .setValue(runtime.cliPath)
           .onChange(async (value) => {
             runtime.cliPath = value;
@@ -135,7 +157,8 @@ export const runtimeSettingsSection: SettingsTabSection = {
           const doc = button.buttonEl.ownerDocument;
           const input = doc.createElement('input');
           input.type = 'file';
-          if (context.platform === 'win32') input.accept = '.exe,.cmd,.bat,.js';
+          // No .js: Obsidian can't start the npm loader script (it needs Node.js).
+          if (context.platform === 'win32') input.accept = '.exe,.cmd,.bat';
           input.style.display = 'none';
           doc.body.appendChild(input);
           input.addEventListener('change', async () => {
@@ -152,6 +175,50 @@ export const runtimeSettingsSection: SettingsTabSection = {
         }),
       );
     showWhenOverride(pathSetting);
+
+    // The CLI environment (ADR 0017). Each change restarts the CLI like a path change.
+    if (context.platform === 'darwin' || context.platform === 'linux') {
+      new Setting(containerEl)
+        .setName('Use login shell environment')
+        .setDesc(LOGIN_SHELL_DESCRIPTION)
+        .addToggle((toggle) =>
+          toggle.setValue(runtime.useLoginShellEnvironment).onChange(async (value) => {
+            runtime.useLoginShellEnvironment = value;
+            await context.store.save('runtime');
+          }),
+        );
+    }
+
+    const variables = context.environmentVariables;
+    new Setting(containerEl)
+      .setName('Extra PATH entries')
+      .setDesc(variables.available() ? EXTRA_PATH_DESCRIPTION : `${EXTRA_PATH_DESCRIPTION} ${NO_SECRET_STORAGE_NOTE}`)
+      .addTextArea((area) => {
+        area
+          .setPlaceholder(context.platform === 'win32' ? 'C:\\tools\\bin' : '~/.local/bin')
+          .setValue(runtime.extraPathEntries)
+          .onChange(async (value) => {
+            runtime.extraPathEntries = value;
+            await context.store.save('runtime');
+          });
+        area.inputEl.rows = 3;
+      });
+
+    if (variables.available()) {
+      const variablesSetting = new Setting(containerEl)
+        .setName('Environment variables')
+        .setDesc(variablesDescription(variables.get(), context.platform))
+        .addTextArea((area) => {
+          area
+            .setPlaceholder('HTTPS_PROXY=http://proxy.example:8080')
+            .setValue(variables.get())
+            .onChange((value) => {
+              variables.set(value);
+              variablesSetting.setDesc(variablesDescription(value, context.platform));
+            });
+          area.inputEl.rows = 3;
+        });
+    }
 
     let retry: ButtonComponent | null = null;
     const catalogSetting = new Setting(containerEl)
