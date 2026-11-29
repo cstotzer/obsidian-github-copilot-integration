@@ -1,11 +1,13 @@
-# GitHub Copilot Integration
+# Copilot Agents
 
-![Build](https://github.com/Go2Engle/obsidian-github-copilot-integration/actions/workflows/main.yml/badge.svg)
-![Latest Release](https://img.shields.io/github/v/release/Go2Engle/obsidian-github-copilot-integration)
-![Obsidian Downloads](https://img.shields.io/badge/dynamic/json?logo=obsidian&color=%23483699&label=downloads&query=%24%5B%22github-copilot-integration%22%5D.downloads&url=https%3A%2F%2Fraw.githubusercontent.com%2Fobsidianmd%2Fobsidian-releases%2Fmaster%2Fcommunity-plugin-stats.json)
-![License](https://img.shields.io/github/license/Go2Engle/obsidian-github-copilot-integration)
+![Build](https://github.com/cstotzer/obsidian-github-copilot-integration/actions/workflows/main.yml/badge.svg)
+![Latest Release](https://img.shields.io/github/v/release/cstotzer/obsidian-github-copilot-integration)
+![Obsidian Downloads](https://img.shields.io/badge/dynamic/json?logo=obsidian&color=%23483699&label=downloads&query=%24%5B%22copilot-agents%22%5D.downloads&url=https%3A%2F%2Fraw.githubusercontent.com%2Fobsidianmd%2Fobsidian-releases%2Fmaster%2Fcommunity-plugin-stats.json)
+![License](https://img.shields.io/github/license/cstotzer/obsidian-github-copilot-integration)
 
-GitHub Copilot Integration is an Obsidian plugin that integrates GitHub Copilot with Obsidian, allowing you to chat with your documents, generate notes, rewrite text, and more using AI directly from your vault.
+Copilot Agents is an Obsidian plugin that integrates GitHub Copilot with Obsidian, allowing you to chat with your documents, generate notes, rewrite text, and more using AI directly from your vault.
+
+This is a fork of [GitHub Copilot Integration](https://github.com/Go2Engle/obsidian-github-copilot-integration) by Chris Engle ([@Go2Engle](https://github.com/Go2Engle)), maintained by [Christoph Stotzer](https://github.com/cstotzer). See [Credits](#credits).
 
 <img src="demo.gif" width="600">
 
@@ -49,7 +51,7 @@ GitHub Copilot Integration is an Obsidian plugin that integrates GitHub Copilot 
 ### Getting Started
 
 1. **Install**: Place the plugin folder in your vault's `.obsidian/plugins` directory, or install from the Community Plugins browser (after approval).
-2. **Enable**: Go to Settings → Community Plugins → Enable GitHub Copilot Integration.
+2. **Enable**: Go to Settings → Community Plugins → Enable Copilot Agents.
 
 ### Using the Chat Interface
 
@@ -59,6 +61,10 @@ GitHub Copilot Integration is an Obsidian plugin that integrates GitHub Copilot 
 4. **Insert Responses**: Hover over any AI response and click "Insert into document" to add it to your active note.
 5. **New Conversation**: Click the "+" button in the chat toolbar to start a fresh conversation.
 6. **Abort Streaming**: Press Escape to stop an in-progress response.
+
+If the model catalog fails to load, check your network connection and use **Retry**
+under **Model catalog** in the plugin settings. The chat model selector updates
+when the catalog loads.
 
 ### Using Inline Edit
 
@@ -86,7 +92,7 @@ GitHub Copilot Integration is an Obsidian plugin that integrates GitHub Copilot 
 ## Installation (Developers)
 
 1. Clone this repository.
-2. Run `mv copy-to-obsidian.sh.sample copy-to-obsidian.sh` and update the `OBSIDIAN_PLUGIN_DIR=` variable to point to your `github-copilot-integration` directory inside the plugins folder within your Obsidian vault.
+2. Run `mv copy-to-obsidian.sh.sample copy-to-obsidian.sh` and update the `OBSIDIAN_PLUGIN_DIR=` variable to point to your `copilot-agents` directory inside the plugins folder within your Obsidian vault.
 3. Run `npm install` to install dependencies.
 4. Run `npm run build` to build the plugin and copy files to your Obsidian plugins folder automatically.
 5. (Optional) Run `npm run dev` to watch for changes and auto-copy files on every modification.
@@ -96,7 +102,7 @@ GitHub Copilot Integration is an Obsidian plugin that integrates GitHub Copilot 
 
 ## Technical Details
 
-This plugin uses the official [@github/copilot-sdk](https://github.com/github/copilot-sdk) for TypeScript/Node.js. Key features:
+This plugin uses the official [@microsoft/copilot-sdk](https://github.com/microsoft/copilot-sdk) for TypeScript/Node.js. Key features:
 
 - **CopilotClient**: Manages the connection to GitHub Copilot CLI
 - **Session Management**:
@@ -118,11 +124,17 @@ The SDK automatically handles:
 - Message formatting and protocol communication
 - Streaming chunk buffering and delivery
 
+## Credits
+
+Copilot Agents is built on [GitHub Copilot Integration](https://github.com/Go2Engle/obsidian-github-copilot-integration), written by Chris Engle ([@Go2Engle](https://github.com/Go2Engle)). His plugin is the foundation of this one: the Copilot SDK integration, the streaming chat sidebar with saved conversations, inline edit, send-to-chat, and the action palette with its built-in actions all come from it. Thank you, Chris, for building it and releasing it under the MIT licence.
+
+This fork is extending it towards Copilot agents (custom agents, MCP servers, tool permissions, semantic context; see [docs/product-spec.md](docs/product-spec.md)) and restructuring the code along the way. Please report issues with this fork here, not in the original repository.
+
 ## License
 
-MIT
+[MIT](LICENSE). Copyright (c) 2026 go2engle (the original plugin) and Copyright (c) 2026 Christoph Stotzer (changes in this fork).
 
 ---
 
-> **Disclaimer:** This entire plugin was vibe coded using GitHub Copilot. Use at your own risk!
+> **Disclaimer:** The original plugin was, in its author's words, vibe coded using GitHub Copilot. Use at your own risk!
 

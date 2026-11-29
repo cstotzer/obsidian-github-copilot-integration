@@ -1,10 +1,13 @@
 import { App, Editor, MarkdownView, Menu, Plugin, PluginManifest, PluginSettingTab, Setting, Notice, FuzzySuggestModal, TextComponent, type EventRef } from 'obsidian';
-import { CopilotClient, CopilotSession, approveAll, type CopilotClientOptions, type ModelInfo } from '@github/copilot-sdk';
+import { CopilotClient, CopilotSession, RuntimeConnection, type CopilotClientOptions } from '@microsoft/copilot-sdk';
 import type { EditorView } from '@codemirror/view';
 import { exec } from 'child_process';
 import { promisify } from 'util';
-import { existsSync } from 'fs';
+import { existsSync, mkdirSync } from 'fs';
+import { homedir } from 'os';
 import { spinnerPlugin, SpinnerPlugin } from './spinnerPlugin';
+import { denyAllTools, getWorkspaceDirectory } from './sessionPolicy';
+import { runTurn, type TurnResult } from './turnRunner';
 import {
   requestPositionTracker,
   trackSelectionRange,
@@ -12,6 +15,7 @@ import {
   releaseTrackedRange,
 } from './requestPositionTracker';
 import { CopilotChatView, VIEW_TYPE_COPILOT_CHAT } from './chatView';
+import type { CopilotChatSettings } from './chatTypes';
 import { InlineEditPopup, InlineEditMode } from './inlineEditPopup';
 import { inlineDiffField, showInlineDiff } from './inlineDiffView';
 
@@ -23,10 +27,6 @@ interface EditorWithCm extends Editor {
   cm?: EditorView;
 }
 
-type DisconnectableSession = CopilotSession & {
-  disconnect?: () => Promise<void>;
-};
-
 type WorkspaceWithEditorMenu = {
   on(
     name: 'editor-menu',
@@ -35,13 +35,7 @@ type WorkspaceWithEditorMenu = {
 };
 
 async function disconnectSession(session: CopilotSession): Promise<void> {
-  const disconnectableSession = session as DisconnectableSession;
-  if (typeof disconnectableSession.disconnect === 'function') {
-    await disconnectableSession.disconnect();
-    return;
-  }
-
-  await (session as unknown as { destroy: () => Promise<void> }).destroy();
+  await session.disconnect();
 }
 
 async function getCopilotCliPath(): Promise<string | null> {
@@ -296,11 +290,15 @@ class CopilotActionModal extends FuzzySuggestModal<CopilotAction> {
 export default class CopilotPlugin extends Plugin {
   settings!: CopilotPluginSettings;
   copilotClient: CopilotClient | null = null;
+  /** Working directory the current client was started with (ADR 0009). */
+  workspaceDirectory: string | null = null;
   availableModels: { id: string; name: string }[] = [];
   private abortControllers: AbortController[] = [];
   private escapeHandler: (event: KeyboardEvent) => void;
   private activeInlineEditPopup: InlineEditPopup | null = null;
   private pendingDiffReview = false;
+  /** Tail of the queue of writes to the plugin data file (see updateData). */
+  private dataWrite: Promise<void> | null = null;
 
   constructor(app: App, manifest: PluginManifest) {
     super(app, manifest);
@@ -400,9 +398,14 @@ export default class CopilotPlugin extends Plugin {
   async initializeCopilotClient(): Promise<void> {
     // Stop and discard any existing client before (re-)connecting
     if (this.copilotClient) {
+      // Chat sessions are bound to the old client; close them while it is still running.
+      await Promise.all(this.getChatViews().map((view) => view.resetSessions()));
       try { await this.copilotClient.stop(); } catch { /* ignore */ }
       this.copilotClient = null;
     }
+    this.workspaceDirectory = null;
+    this.availableModels = [];
+    this.updateChatModelSelectors();
 
     try {
       console.log('Attempting to locate GitHub Copilot CLI...');
@@ -418,39 +421,101 @@ export default class CopilotPlugin extends Plugin {
         return;
       }
 
-      console.log('Initializing Copilot SDK client with path:', cliPath);
-
-      const isWindows = process.platform === 'win32';
-      const clientOptions: CopilotClientOptions = {
-        cliPath,
-        autoStart: true,
-        env: getCopilotCliEnvironment(),
-      };
-
-      if (isWindows) {
-        console.log('Windows detected - using TCP mode');
-        clientOptions.useStdio = false;
-      } else {
-        console.log('Unix/macOS detected - using stdio mode');
-        clientOptions.useStdio = true;
+      // The CLI and its sessions run in an empty, plugin-owned directory outside
+      // the vault, never in Obsidian's own working directory (ADR 0009).
+      const workspaceDirectory = getWorkspaceDirectory({
+        platform: process.platform,
+        env: process.env,
+        homedir: homedir(),
+      });
+      try {
+        mkdirSync(workspaceDirectory, { recursive: true });
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        const message = `Copilot could not create its working directory ${workspaceDirectory}: ${reason}`;
+        console.error(message);
+        new Notice(message, 8000);
+        return;
       }
 
+      console.log('Initializing Copilot SDK client with path:', cliPath);
+
+      // Always pass an explicit path: without one the SDK would download and
+      // run its own bundled runtime instead of the detected CLI.
+      const isWindows = process.platform === 'win32';
+      if (isWindows) {
+        console.log('Windows detected - using TCP mode');
+      } else {
+        console.log('Unix/macOS detected - using stdio mode');
+      }
+
+      // Spawned connections keep the runtime in a separate CLI process. The SDK's
+      // default (in-process native runtime) is deliberately not used.
+      const processOptions = {
+        path: cliPath,
+        env: getCopilotCliEnvironment(),
+        workingDirectory: workspaceDirectory,
+      };
+      const clientOptions: CopilotClientOptions = {
+        mode: 'coding-agent',
+        runtime: isWindows
+          ? RuntimeConnection.forSpawnedTcp(processOptions)
+          : RuntimeConnection.forSpawnedStdio(processOptions),
+      };
+
       this.copilotClient = new CopilotClient(clientOptions);
+      this.workspaceDirectory = workspaceDirectory;
 
       console.log('Starting Copilot client...');
       await this.copilotClient.start();
       console.log('Copilot client started successfully');
-
-      const models: ModelInfo[] = await this.copilotClient.listModels();
-      this.availableModels = models
-        .filter((model) => !model.policy || model.policy.state !== 'disabled')
-        .map((model) => ({ id: model.id, name: model.name }));
-      console.log('Successfully fetched models:', this.availableModels.length);
-      new Notice('GitHub Copilot initialized successfully');
     } catch (error) {
       console.error('Failed to initialize Copilot SDK client:', error);
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       new Notice(`Copilot failed to initialize: ${errorMessage}`, 8000);
+      return;
+    }
+
+    try {
+      await this.fetchModels();
+      new Notice('GitHub Copilot initialized successfully');
+    } catch (error) {
+      console.error('Failed to fetch available models:', error);
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      new Notice(`Copilot could not load models: ${errorMessage}. Retry in plugin settings.`, 8000);
+    }
+  }
+
+  async fetchModels(): Promise<void> {
+    const client = this.copilotClient;
+    if (!client) {
+      throw new Error('Copilot client is not connected');
+    }
+    const models = await client.listModels();
+    if (client !== this.copilotClient) {
+      throw new Error('Copilot connection changed while loading models');
+    }
+    const availableModels = models
+      .filter((model) => !model.policy || model.policy.state !== 'disabled')
+      .map((model) => ({ id: model.id, name: model.name }));
+    if (availableModels.length === 0) {
+      throw new Error('No available models were returned');
+    }
+    this.availableModels = availableModels;
+    console.log('Successfully fetched models:', this.availableModels.length);
+    this.updateChatModelSelectors();
+  }
+
+  private getChatViews(): CopilotChatView[] {
+    return this.app.workspace
+      .getLeavesOfType(VIEW_TYPE_COPILOT_CHAT)
+      .map((leaf) => leaf.view)
+      .filter((view): view is CopilotChatView => view instanceof CopilotChatView);
+  }
+
+  private updateChatModelSelectors(): void {
+    for (const view of this.getChatViews()) {
+      view.populateModelSelect();
     }
   }
 
@@ -633,34 +698,41 @@ export default class CopilotPlugin extends Plugin {
     };
 
     let session: CopilotSession | null = null;
-    let accumulatedText = '';
+    let result: TurnResult | null = null;
 
     try {
       // Create a new session with streaming enabled
       session = await this.copilotClient.createSession({
         model: action.model || this.settings.defaultModel,
-        streaming: true,
-        includeSubAgentStreamingEvents: false,
-        onPermissionRequest: approveAll,
+        events: {
+          streaming: true,
+          includeSubAgentStreamingEvents: false,
+        },
+        // No tool runs until the approval dialog exists (ADR 0009).
+        permissions: {
+          onRequest: denyAllTools,
+        },
+        workingDirectory: this.workspaceDirectory ?? undefined,
         systemMessage: {
           content: action.system,
         },
       });
 
-      // Set up event handlers for streaming into decoration (not document)
-      session.on('assistant.message_delta', (event) => {
-        if (abortController.signal.aborted) return;
-        const deltaContent = event.data.deltaContent || '';
-        accumulatedText += deltaContent;
-        onUpdate(accumulatedText);
+      // Stream into the decoration (not the document). Escape aborts the
+      // controller, which cancels the turn on the CLI.
+      let streamedText = '';
+      result = await runTurn(session, action.prompt + (selection ? '\n\n' + selection : ''), {
+        signal: abortController.signal,
+        onDelta: (delta) => {
+          streamedText += delta;
+          onUpdate(streamedText);
+        },
       });
 
-      session.on('assistant.message', () => {
-        // Final message received - handled by finally block
-      });
-
-      // Send the prompt and wait
-      await session.sendAndWait({ prompt: action.prompt + (selection ? '\n\n' + selection : '') });
+      if (result.status === 'failed' || result.status === 'inactive') {
+        console.error('Copilot SDK error:', result.error);
+        new Notice('Copilot error: ' + (result.error ?? 'Unknown error'));
+      }
 
     } catch (error: unknown) {
       if (!abortController.signal.aborted) {
@@ -673,21 +745,21 @@ export default class CopilotPlugin extends Plugin {
       hideSpinner?.();
       this.app.workspace.updateOptions();
 
-      // Clean up session
+      // Clean up the session in the background: after a cancel the CLI did
+      // not confirm, disconnecting may not return.
       if (session) {
-        try {
-          await disconnectSession(session);
-        } catch (error) {
-          console.error('Error destroying session:', error);
-        }
+        disconnectSession(session).catch((error: unknown) => {
+          console.error('Error disconnecting session:', error);
+        });
       }
 
       // Remove this abort controller from the list
       this.abortControllers = this.abortControllers.filter((ac) => ac !== abortController);
 
-      // Insert the final accumulated text into the document if not aborted
-      if (!abortController.signal.aborted) {
-        const finalText = accumulatedText.trim();
+      // Insert only a completed reply; a failed, timed-out or cancelled turn
+      // changes nothing in the note.
+      if (result?.status === 'completed') {
+        const finalText = result.text.trim();
         if (finalText) {
           const trackedRange = selectionTrackerId
             ? getTrackedRange(editorView, selectionTrackerId)
@@ -754,8 +826,28 @@ export default class CopilotPlugin extends Plugin {
     }
   }
 
+  /** Saves the plugin options; other parts of the data file (chat history) are kept. */
   async saveSettings() {
-    await this.saveData(this.settings);
+    await this.updateData((data) => ({ ...data, ...this.settings }));
+  }
+
+  /** Saves the chat history under `chatSettings`; the plugin options are kept. */
+  async saveChatSettings(chatSettings: CopilotChatSettings) {
+    await this.updateData((data) => ({ ...data, chatSettings }));
+  }
+
+  /**
+   * The only write path to the plugin data file. Writes run one after another;
+   * each reads the current file and applies its change on top, so no save
+   * drops what another one wrote. A failed write rejects for its caller only.
+   */
+  updateData(apply: (data: Record<string, unknown>) => Record<string, unknown>): Promise<void> {
+    const write = (this.dataWrite ?? Promise.resolve()).then(async () => {
+      const loaded: unknown = await this.loadData();
+      await this.saveData(apply(isRecord(loaded) ? loaded : {}));
+    });
+    this.dataWrite = write.catch(() => { /* the caller gets the error; later writes still run */ });
+    return write;
   }
 }
 
@@ -763,22 +855,21 @@ export default class CopilotPlugin extends Plugin {
 
 class CopilotSettingTab extends PluginSettingTab {
   plugin: CopilotPlugin;
-  private availableModels: { id: string; name: string }[] = [];
 
   constructor(app: App, plugin: CopilotPlugin) {
     super(app, plugin);
     this.plugin = plugin;
   }
 
-  private async fetchModels(): Promise<void> {
-    if (!this.plugin.copilotClient) return;
+  private async fetchModels(): Promise<boolean> {
     try {
-      const models = await this.plugin.copilotClient.listModels();
-      this.availableModels = models
-        .filter((m) => !m.policy || m.policy.state !== 'disabled')
-        .map((m) => ({ id: m.id, name: m.name }));
+      await this.plugin.fetchModels();
+      return true;
     } catch (e) {
       console.error('Failed to fetch available models:', e);
+      const message = e instanceof Error ? e.message : 'Unknown error';
+      new Notice(`Copilot could not load models: ${message}`, 8000);
+      return false;
     }
   }
 
@@ -792,11 +883,11 @@ class CopilotSettingTab extends PluginSettingTab {
       if (includeDefault) {
         dropdown.addOption('', 'Use default model');
       }
-      for (const model of this.availableModels) {
+      for (const model of this.plugin.availableModels) {
         dropdown.addOption(model.id, model.name);
       }
       // Preserve current value even if not in the fetched list
-      if (currentValue && !this.availableModels.some((m) => m.id === currentValue)) {
+      if (currentValue && !this.plugin.availableModels.some((m) => m.id === currentValue)) {
         dropdown.addOption(currentValue, currentValue);
       }
       dropdown.setValue(currentValue);
@@ -809,9 +900,9 @@ class CopilotSettingTab extends PluginSettingTab {
     containerEl.empty();
 
     // Fetch models asynchronously, then re-render to populate dropdowns
-    if (this.availableModels.length === 0) {
-      void this.fetchModels().then(() => {
-        if (this.availableModels.length > 0) this.display();
+    if (this.plugin.availableModels.length === 0 && this.plugin.copilotClient) {
+      void this.fetchModels().then((success) => {
+        if (success && this.plugin.availableModels.length > 0) this.display();
       });
     }
 
@@ -893,11 +984,21 @@ class CopilotSettingTab extends PluginSettingTab {
           .setCta()
           .onClick(async () => {
             await this.plugin.initializeCopilotClient();
+            this.display();
           })
       );
     reconnectSetting.settingEl.style.display = this.plugin.settings.cliPathOverride ? '' : 'none';
 
     // ── Default model ───────────────────────────────────────────────────────────
+
+    new Setting(containerEl)
+      .setName('Model catalog')
+      .setDesc('Retry loading available models after a connection or network failure.')
+      .addButton((btn) =>
+        btn.setButtonText('Retry').onClick(async () => {
+          if (await this.fetchModels()) this.display();
+        })
+      );
 
     // Default model setting
     const defaultModelSetting = new Setting(containerEl)

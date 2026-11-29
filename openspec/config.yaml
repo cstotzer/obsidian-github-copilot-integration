@@ -1,0 +1,66 @@
+schema: spec-driven
+
+githubCopilot:
+  cloudAgent: false
+
+# Constraints an agent cannot infer from the code. Codebase facts live in CLAUDE.md / AGENTS.md.
+context: |
+  Product: an Obsidian desktop plugin that runs GitHub Copilot agents inside the vault
+  (custom agents, MCP servers, chat controls, semantic context from Smart Connections).
+  Goals, requirements, capability list and build order: docs/product-spec.md.
+
+  Capabilities: specs live in openspec/specs/<capability>/ and use exactly these names:
+  plugin-settings, diagnostics-logging, runtime-connection, chat-session, chat-controls,
+  conversation-history, vault-context, custom-agents, mcp-servers, tool-permissions,
+  semantic-context, vault-tools, editor-actions.
+  Do not invent new capability names; a new capability needs a product-spec update first.
+
+  Constraints:
+  - Copilot is reached only through @microsoft/copilot-sdk (v2) and the Copilot CLI.
+    No undocumented Copilot endpoints, no other model providers.
+  - Obsidian's Electron cannot run as Node; the CLI always runs as a separate process.
+  - Desktop only; behaviour must hold on Windows, macOS and Linux.
+  - The SDK and CLI versions are pinned, and build.js patches the bundled SDK.
+    Any SDK or CLI version change is its own change and re-checks those patches.
+  - Smart Connections has no documented public API; all access goes through one adapter.
+  - Tokens and MCP credentials never appear in logs or in plain-text plugin data.
+  - Agent writes to the vault require user approval by default.
+
+  Artifacts are written in English.
+
+rules:
+  proposal:
+    - Name the affected capabilities, using the names from docs/product-spec.md
+    - State what is out of scope
+    - Say whether the change adds or changes settings (plugin-settings) or log output (diagnostics-logging)
+  specs:
+    - Describe user-visible behaviour, not implementation details
+    - Every requirement uses SHALL or MUST and has at least one WHEN/THEN scenario
+    - Settings a capability owns are specified with name, allowed values and default
+    - Baseline specs for inherited capabilities describe current behaviour as it is; record bugs and gaps in the proposal, not as requirements
+  design:
+    - Follow the target architecture in docs/architecture.md and ADR 0011 - domain logic in src/core with ports, outside systems in src/adapters, Obsidian UI in src/ui; name the folders and ports a change adds or uses
+    - Call out platform differences (Windows TCP vs stdio, CLI discovery paths)
+    - A decision that affects more than one capability or constrains future changes becomes an ADR in docs/adr/ (copy docs/adr/template.md, next number); design.md links to it instead of repeating it
+    - Check existing ADRs in docs/adr/ and do not contradict an accepted ADR; supersede it with a new ADR instead
+  tasks:
+    - Every task group ends with npm test and npm run build:release passing
+    - Tests use the existing node:test harness in tests/; each new requirement gets at least one test where it can be tested without Obsidian
+    - Add a task to update docs/architecture.md when the change alters structure, and AGENTS.md when commands, pitfalls or workflow change
+    - Do not bump versions in manifest.json or package.json; releases are separate
+    - Manual checks are written so an agent can run them through the Obsidian CLI against the dev vault (see AGENTS.md, Manual checks in Obsidian); state the exact steps and expected result, and mark only what truly needs a human as "(human)"
+    - Checks of Copilot CLI behaviour that do not need Obsidian go into the opt-in integration tests (npm run test:integration)
+    - A change that refactors code covered by baseline requirements first adds tests for the requirements it touches, against the current code, before moving code
+
+operations:
+  apply:
+    guidance:
+      - Run npm test after each task group and report failures before continuing
+      - Do not change the SDK version or the build.js patches unless the change is about them
+  archive:
+    guidance:
+      - Run the OpenSpec verify workflow (openspec-verify-change) on the change first, and run it again after every fix
+      - Archive only when verify reports no critical issues and every warning is either fixed or accepted by the human
+      - The agent may fix critical issues and warnings on its own (code and tests, or the artifacts via openspec-update-change when the spec or design was wrong); it must not accept a warning without fixing it. Ask the human instead, and record each accepted warning with its reason in tasks.md
+      - Checks verify reports as Not verified are listed in the summary; they do not count as passed
+      - Before archiving, check that the capability table in docs/product-spec.md is still accurate
