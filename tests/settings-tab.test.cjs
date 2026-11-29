@@ -4,7 +4,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
+const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
 const { createSettingStub } = require('./helpers/setting-stub.cjs');
+const { useRecordingLogger } = require('./helpers/recording-log.cjs');
 
 const notices = [];
 class Notice {
@@ -12,7 +14,9 @@ class Notice {
 }
 const ui = createSettingStub();
 
+const diag = diagnosticsStubs();
 const mocks = {
+  ...diag.mocks,
   obsidian: {
     Plugin: class {}, PluginSettingTab: class { constructor(app, plugin) { this.app = app; this.plugin = plugin; } },
     FuzzySuggestModal: class {}, ItemView: class {}, Notice, Setting: ui.Setting, Modal: class {},
@@ -39,6 +43,7 @@ const models = [{ id: 'auto', name: 'Auto' }, { id: 'gpt-x', name: 'GPT X' }];
 
 async function loadPlugin(initial, { listModels = async () => models } = {}) {
   const plugin = Object.create(Plugin.prototype);
+  plugin.logged = useRecordingLogger(plugin);
   const file = { data: initial === undefined ? null : structuredClone(initial), writes: 0 };
   plugin.loadData = async () => { await tick(); return file.data === null ? null : structuredClone(file.data); };
   plugin.saveData = async (data) => { await tick(); file.data = structuredClone(data); file.writes++; };
@@ -61,7 +66,7 @@ function openTab(plugin, context = {}) {
 const headings = () => ui.settings.filter((s) => s.heading).map((s) => s.name);
 /** The setting names between a heading and the next top-level heading (action blocks have their own headings). */
 function under(heading) {
-  const tops = ['Copilot CLI', 'Chat', 'Editor actions'];
+  const tops = ['Copilot CLI', 'Chat', 'Editor actions', 'Diagnostics'];
   const start = ui.settings.findIndex((s) => s.heading && s.name === heading);
   const names = [];
   for (const s of ui.settings.slice(start + 1)) {
@@ -75,18 +80,22 @@ const dropdown = (name) => ui.setting(name).controls.find((c) => c.kind === 'dro
 
 // ── plugin-settings: sections and buttons ─────────────────────────────────────
 
-test('the tab shows the sections Copilot CLI, Chat and Editor actions, each setting under its owner', async () => {
+test('the tab shows the sections Copilot CLI, Chat, Editor actions and Diagnostics, each setting under its owner', async () => {
   const { plugin } = await loadPlugin({ cliPathOverride: true });
   plugin.availableModels = models;
   openTab(plugin);
-  // The three section headings come first, in this order; the action blocks' own headings follow.
-  assert.deepEqual(headings().slice(0, 3), ['Copilot CLI', 'Chat', 'Editor actions']);
+  // The section headings in this order; the action blocks' own headings sit between Editor actions and Diagnostics.
+  const top = headings().filter((h) => ['Copilot CLI', 'Chat', 'Editor actions', 'Diagnostics'].includes(h));
+  assert.deepEqual(top, ['Copilot CLI', 'Chat', 'Editor actions', 'Diagnostics']);
+  assert.equal(headings().at(-1), 'Diagnostics');
   assert.deepEqual(under('Copilot CLI'), ['Use custom CLI path', 'Path to Copilot executable', 'Reconnect', 'Model catalog']);
   assert.deepEqual(under('Chat'), ['Default chat model']);
   const actions = under('Editor actions');
   assert.equal(actions[0], 'Default action model');
   assert.equal(actions[1], 'Actions');
   assert.ok(actions.includes('Prompt'), 'the action blocks are in this section');
+  assert.ok(!actions.includes('Log level'));
+  assert.deepEqual(under('Diagnostics'), ['Log level', 'Log-file path', 'Open log folder']);
 });
 
 test('button styles: only Reconnect is call to action; Delete and Restore are destructive; the rest default', async () => {
@@ -99,7 +108,7 @@ test('button styles: only Reconnect is call to action; Delete and Restore are de
   assert.equal(destructive.filter((t) => t === 'Delete').length, BUILT_IN_ACTIONS.length);
   assert.ok(destructive.includes('Restore default actions'));
   assert.deepEqual(all.filter((b) => b.warning), [], 'the deprecated setWarning() is not used when setDestructive() exists');
-  for (const text of ['Browse', 'Retry', 'Add action']) {
+  for (const text of ['Browse', 'Retry', 'Add action', 'Open log folder']) {
     const button = all.find((b) => b.text === text);
     assert.ok(button, text);
     assert.equal(button.cta || button.destructive || button.warning, false, `${text} uses the default style`);
@@ -152,15 +161,10 @@ test('a failed Retry shows the notice, reports the failure, and Retry can be cli
   plugin.availableModels = models;
   notices.length = 0;
   openTab(plugin, { loadCatalog: async () => { throw new Error('network down'); } });
-  const error = console.error;
-  console.error = () => {};
-  try {
-    ui.button('Retry').handler();
-    await settle();
-  } finally {
-    console.error = error;
-  }
+  ui.button('Retry').handler();
+  await settle();
   assert.ok(notices.some((n) => n.includes('could not load models') && n.includes('network down')));
+  assert.ok(plugin.logged.some((e) => e.level === 'error' && e.source === 'runtime-connection' && e.text.startsWith('Failed to fetch available models: Error: network down')));
   const catalog = ui.setting('Model catalog');
   assert.equal(catalog.desc, 'Could not load models: network down');
   assert.equal(catalog.controls[0].text, 'Retry');
@@ -170,14 +174,8 @@ test('a failed Retry shows the notice, reports the failure, and Retry can be cli
 test('opening the tab with an empty catalog loads it in the background, once', async () => {
   let loads = 0;
   const { plugin } = await loadPlugin({}, { listModels: async () => { loads++; throw new Error('offline'); } });
-  const error = console.error;
-  console.error = () => {};
-  try {
-    openTab(plugin);
-    await settle();
-  } finally {
-    console.error = error;
-  }
+  openTab(plugin);
+  await settle();
   assert.equal(loads, 1, 'a failed background load is not retried in a loop');
   assert.match(ui.setting('Model catalog').desc, /Could not load models: offline/);
 });
@@ -243,13 +241,7 @@ test('an action without its own model uses Default action model, not the chat mo
     getSelection: () => 'text', getCursor: () => ({ line: 0, ch: 0 }), posToOffset: () => 0,
     offsetToPos: () => ({ line: 0, ch: 0 }), lastLine: () => 0, replaceRange: () => {}, cm: { plugin: () => undefined },
   };
-  const error = console.error;
-  console.error = () => {};
-  try {
-    await plugin.executeAction(editor, { name: 'A', icon: '', system: 's', prompt: 'p' });
-  } finally {
-    console.error = error;
-  }
+  await plugin.executeAction(editor, { name: 'A', icon: '', system: 's', prompt: 'p' });
   assert.deepEqual(created, ['gpt-action']);
 });
 
@@ -334,4 +326,51 @@ test('Add action adds an action in append mode with an empty prompt; naming it a
   assert.deepEqual([saved.name, saved.prompt], ['Translate to German', 'Translate the text to German.']);
   // The action palette reads this list when it opens.
   assert.equal(plugin.settingsStore.get('actions').actions.at(-1).name, 'Translate to German');
+});
+
+// ── diagnostics-logging: the Diagnostics section (task 5.3) ───────────────────
+
+test('Log level offers the four levels and saves the choice', async () => {
+  const { plugin, file } = await loadPlugin({});
+  openTab(plugin);
+  const level = dropdown('Log level');
+  assert.deepEqual(level.options, [
+    { value: 'error', label: 'Error' }, { value: 'warn', label: 'Warning' },
+    { value: 'info', label: 'Info' }, { value: 'debug', label: 'Debug' },
+  ]);
+  assert.equal(level.value, 'info');
+  await level.handler('debug');
+  await settle();
+  assert.equal(file.data.logLevel, 'debug');
+  await level.handler('verbose');
+  assert.equal(plugin.settingsStore.get('diagnostics').logLevel, 'debug', 'an unknown value is ignored');
+});
+
+test('the Log level description says the CLI uses a new level from its next start', async () => {
+  const { plugin } = await loadPlugin({});
+  openTab(plugin);
+  assert.match(ui.setting('Log level').desc, /at once/);
+  assert.match(ui.setting('Log level').desc, /Copilot CLI uses it from its next start/);
+});
+
+test('Log-file path shows the default as placeholder and saves what is typed', async () => {
+  const { plugin, file } = await loadPlugin({});
+  plugin.defaultLogFilePath = '/Users/me/Library/Logs/copilot-agents/Vault-abc123.log';
+  openTab(plugin);
+  const field = ui.setting('Log-file path').controls[0];
+  assert.equal(field.placeholder, '/Users/me/Library/Logs/copilot-agents/Vault-abc123.log');
+  assert.equal(field.value, '');
+  await field.handler('/tmp/a.log');
+  await settle();
+  assert.equal(file.data.logFilePath, '/tmp/a.log');
+});
+
+test('Open log folder uses the default style and calls openLogFolder', async () => {
+  const { plugin } = await loadPlugin({});
+  let opened = 0;
+  openTab(plugin, { openLogFolder: async () => { opened++; } });
+  const button = ui.button('Open log folder');
+  assert.equal(button.cta || button.destructive || button.warning, false);
+  button.handler();
+  assert.equal(opened, 1);
 });

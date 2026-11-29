@@ -3,8 +3,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
+const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
 const { fakeTimers } = require('./helpers/fake-timers.cjs');
 const { storeWith } = require('./helpers/settings-store.cjs');
+const { recordingLogger } = require('./helpers/recording-log.cjs');
+
+/** One recording logger for the whole file; tests that check log lines clear `logged` first. */
+const { logger: testLogger, entries: logged } = recordingLogger();
+const chatLog = testLogger.forSource('chat-session');
 
 const notices = [];
 class Notice {
@@ -13,7 +19,9 @@ class Notice {
   }
 }
 
+const diag = diagnosticsStubs();
 const mocks = {
+  ...diag.mocks,
   obsidian: {
     Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice,
   },
@@ -74,7 +82,7 @@ const thread = () => ({ id: 't1', model: 'auto', messages: [], created: 0, updat
 test('chat: an unconfirmed cancel drops the session and the next message gets a new one', async () => {
   const timers = fakeTimers();
   const client = fakeClient();
-  const manager = new ChatSessionManager({ copilotClient: client, workspaceDirectory: '/ws' }, { timers });
+  const manager = new ChatSessionManager({ copilotClient: client, workspaceDirectory: '/ws' }, chatLog, { timers });
   const t = thread();
   const controller = new AbortController();
 
@@ -98,7 +106,7 @@ test('chat: an unconfirmed cancel drops the session and the next message gets a 
 test('chat: a confirmed cancel keeps the session for the next message', async () => {
   const timers = fakeTimers();
   const client = fakeClient();
-  const manager = new ChatSessionManager({ copilotClient: client, workspaceDirectory: '/ws' }, { timers });
+  const manager = new ChatSessionManager({ copilotClient: client, workspaceDirectory: '/ws' }, chatLog, { timers });
   const t = thread();
   const controller = new AbortController();
 
@@ -124,7 +132,7 @@ test('chat: a confirmed cancel keeps the session for the next message', async ()
 function createChat() {
   const chat = Object.create(CopilotChatView.prototype);
   const t = thread();
-  chat.plugin = { copilotClient: {} };
+  chat.plugin = { copilotClient: {}, logger: testLogger };
   chat.settings = { threads: [t], currentThreadId: t.id, defaultChatModel: 'auto', autoIncludeContext: false };
   chat.currentThreadId = t.id;
   chat.messagesContainer = { appendChild() {} };
@@ -273,10 +281,63 @@ test('chat view: an inactive turn shows the inactivity message', async () => {
   assert.equal(t.messages[1].content, `_Error: ${turnRunner.INACTIVITY_MESSAGE}_`);
 });
 
+// Baseline next to the replaced console calls (diagnostics-logging, task 1.3).
+
+test('chat view: a session that cannot be created fails the turn with "Failed to create session"', async () => {
+  notices.length = 0;
+  const { chat, thread: t } = createChat();
+  chat.plugin = { copilotClient: { createSession: async () => { throw new Error('not signed in'); } }, logger: testLogger };
+  chat.sessionManager = new ChatSessionManager(chat.plugin, chatLog);
+  await chat.send('one');
+  assert.equal(t.messages[1].content, '_Error: Failed to create session_');
+  assert.equal(t.messages[1].streaming, false);
+  assert.ok(notices.some((n) => n.includes('Failed to create session')));
+});
+
+test('chat view: when the active note cannot be read, the message is still sent without it', async () => {
+  const { chat } = createChat();
+  chat.settings.autoIncludeContext = true;
+  chat.app = {
+    workspace: { getActiveFile: () => ({ basename: 'Note' }) },
+    vault: { read: async () => { throw new Error('EIO'); } },
+  };
+  const pending = chat.send('hello');
+  await flush();
+  assert.equal(chat.turns.length, 1);
+  assert.equal(chat.turns[0].prompt, 'hello');
+  chat.turns[0].finish({ status: 'completed', text: 'ok', cancelConfirmed: true });
+  await pending;
+});
+
+// diagnostics-logging "Messages the plugin already reports are logged" (task 6.2).
+
+test('log: a session that cannot be created and the failed send are logged at error from chat-session', async () => {
+  logged.length = 0;
+  const { chat } = createChat();
+  chat.plugin = { copilotClient: { createSession: async () => { throw new Error('not signed in'); } }, logger: testLogger };
+  chat.sessionManager = new ChatSessionManager(chat.plugin, chatLog);
+  await chat.send('one');
+  assert.ok(logged.some((e) => e.level === 'error' && e.source === 'chat-session' && e.text.startsWith('Failed to create Copilot session: Error: not signed in')));
+  assert.ok(logged.some((e) => e.level === 'error' && e.source === 'chat-session' && e.text === 'Error sending message: Failed to create session'));
+});
+
+test('log: a note that cannot be read for context is logged at error from vault-context', async () => {
+  logged.length = 0;
+  const { chat } = createChat();
+  chat.settings.autoIncludeContext = true;
+  chat.app = { workspace: { getActiveFile: () => ({ basename: 'Note' }) }, vault: { read: async () => { throw new Error('EIO'); } } };
+  const pending = chat.send('hello');
+  await flush();
+  chat.turns[0].finish({ status: 'completed', text: 'ok', cancelConfirmed: true });
+  await pending;
+  assert.ok(logged.some((e) => e.level === 'error' && e.source === 'vault-context' && e.text.startsWith('Error reading file for context: Error: EIO')));
+});
+
 // ── executeAction ─────────────────────────────────────────────────────────────
 
 function createActionPlugin() {
   const plugin = Object.create(Plugin.prototype);
+  Object.defineProperty(plugin, 'logger', { value: testLogger, configurable: true });
   const client = fakeClient();
   plugin.copilotClient = client;
   plugin.workspaceDirectory = '/ws';
@@ -332,6 +393,18 @@ test('action: a failed turn inserts nothing and shows a notice', async () => {
   assert.ok(notices.some((n) => n.includes('model unavailable')));
 });
 
+test('log: a failed action is logged at error from editor-actions', async () => {
+  const { plugin, client, editor } = createActionPlugin();
+  logged.length = 0;
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  const session = client.sessions[0];
+  session.emit('session.error', { message: 'model unavailable' });
+  session.emit('session.idle');
+  await run;
+  assert.ok(logged.some((e) => e.level === 'error' && e.source === 'editor-actions' && e.text === 'Copilot SDK error: model unavailable'));
+});
+
 test('action: Escape stops the turn on the CLI and inserts nothing', async () => {
   const { plugin, client, editor, inserted } = createActionPlugin();
   const run = plugin.executeAction(editor, { ...appendAction, replaceSelection: true });
@@ -379,13 +452,7 @@ test('action: 5 minutes without an event stops the turn on the CLI, inserts noth
   t.mock.timers.tick(1);
   assert.equal(session.aborts, 1, 'stopped on the CLI');
   session.emit('session.idle');
-  const error = console.error;
-  console.error = () => {};
-  try {
-    await run;
-  } finally {
-    console.error = error;
-  }
+  await run;
   assert.deepEqual(inserted, []);
   assert.ok(notices.some((n) => n.includes(turnRunner.INACTIVITY_MESSAGE)), notices.join(' | '));
 });

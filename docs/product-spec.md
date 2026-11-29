@@ -72,7 +72,7 @@ New settings planned so far. Settings that exist today are specified in the capa
 
 | Setting | Values | Default | Capability |
 | --- | --- | --- | --- |
-| Log-file path | file path | OS log folder outside the vault, one file per vault (ADR 0008) | diagnostics-logging |
+| Log-file path | file path | OS log folder outside the vault, one file per vault: `<vault>-<id>.log` (ADRs 0008, 0016) | diagnostics-logging |
 | Log level | error, warn, info, debug | info | diagnostics-logging |
 | Smart Connections integration | on, off | on when Smart Connections is installed (proposed) | semantic-context |
 | Semantic tools for agents | on, off | on (proposed) | semantic-context |
@@ -149,7 +149,7 @@ flowchart LR
 
 ## Getting started
 
-Steps 1 to 5b and `plugin-settings` are done; next is `diagnostics-logging`.
+Steps 1 to 5b, `plugin-settings` and `diagnostics-logging` are done; next is `runtime-connection` (4a).
 
 - [x] **1. Run the fork as it is.** Dev vault only, build and copy, chat works with the `copilot` CLI, own plugin `id` (`copilot-agents`) and `name` in `manifest.json`, `docs/product-spec.md` committed, `AGENTS.md` and `CLAUDE.md` reviewed.
 - [x] **2. Set up OpenSpec.** `openspec init` for GitHub Copilot and Claude Code, a custom profile with the verify workflow, and `openspec/config.yaml` with project context, artifact rules and archive guidance (verify before archiving; only the human accepts warnings).
@@ -160,6 +160,8 @@ Steps 1 to 5b and `plugin-settings` are done; next is `diagnostics-logging`.
 - [ ] **6. First features, smallest first.** `plugin-settings`, then `diagnostics-logging`, then `runtime-connection` (4a: extract the runtime manager; 4b: version, sign-in, crash). This closes M0.
 
   `plugin-settings` done in two changes: `plugin-settings-store` (one store in core, versions, change events; ADRs 0012, 0013) and `plugin-settings-tab` (one section per capability, both default models, restore and confirmations; ADR 0014). Known gaps are tracked in `docs/known-gaps.md`.
+
+  `diagnostics-logging` done in one change: one logger with named sources and redaction, a rotating log file on `rotating-file-stream` outside the vault, the Diagnostics settings section, and the CLI log level at each start (ADRs 0015, 0016).
 
 ## Open questions and risks
 

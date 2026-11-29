@@ -6,6 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
+const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
 
 const notices = [];
 class Notice {
@@ -45,7 +46,9 @@ class CopilotClient {
 const existsCalls = [];
 const execCalls = [];
 
+const diag = diagnosticsStubs();
 const mocks = {
+  ...diag.mocks,
   obsidian: {
     Plugin: class {}, Modal: class {}, PluginSettingTab: class { constructor(app, plugin) { this.app = app; this.plugin = plugin; } },
     FuzzySuggestModal: class {}, ItemView: class {}, Notice, Setting,

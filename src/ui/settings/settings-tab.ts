@@ -54,7 +54,7 @@ export class CopilotSettingTab extends PluginSettingTab implements SettingsTabSh
       const count = await this.context.loadCatalog();
       this.catalog = { state: 'loaded', count };
     } catch (e) {
-      console.error('Failed to fetch available models:', e);
+      this.context.log.error('Failed to fetch available models:', e);
       const message = e instanceof Error ? e.message : 'Unknown error';
       new Notice(`Copilot could not load models: ${message}`, 8000);
       this.catalog = { state: 'failed', error: message };

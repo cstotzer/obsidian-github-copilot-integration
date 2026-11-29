@@ -1,10 +1,11 @@
-import { App, Editor, MarkdownView, Menu, Plugin, PluginManifest, Notice, FuzzySuggestModal, type EventRef } from 'obsidian';
+import { App, Editor, FileSystemAdapter, MarkdownView, Menu, Plugin, PluginManifest, Notice, FuzzySuggestModal, type EventRef } from 'obsidian';
 import { CopilotClient, CopilotSession, RuntimeConnection, type CopilotClientOptions } from '@microsoft/copilot-sdk';
 import type { EditorView } from '@codemirror/view';
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import { existsSync, mkdirSync } from 'fs';
 import { homedir } from 'os';
+import { dirname } from 'path';
 import { spinnerPlugin, SpinnerPlugin } from './spinnerPlugin';
 import { denyAllTools, getWorkspaceDirectory } from './sessionPolicy';
 import { runTurn, type TurnResult } from './turnRunner';
@@ -31,6 +32,15 @@ import { runtimeSettingsSection } from './ui/settings/runtime-section';
 import { chatSettingsSection } from './ui/settings/chat-section';
 import { actionsSettingsSection } from './ui/settings/actions-section';
 import { inlineDiffField, showInlineDiff } from './inlineDiffView';
+import { ConsoleSink } from './core/diagnostics/console-sink';
+import { cliLogLevel } from './core/diagnostics/levels';
+import { Logger, type Log } from './core/diagnostics/logger';
+import { DiagnosticsService } from './core/diagnostics/service';
+import { diagnosticsSection, type DiagnosticsSettings } from './core/diagnostics/settings';
+import { FileLogSink } from './adapters/node/file-log-sink';
+import { defaultLogFilePath, resolveLogFilePath } from './adapters/node/log-paths';
+import { openFolder } from './adapters/electron/shell';
+import { diagnosticsSettingsSection } from './ui/settings/diagnostics-section';
 
 const execAsync = promisify(exec);
 
@@ -51,7 +61,7 @@ async function disconnectSession(session: CopilotSession): Promise<void> {
   await session.disconnect();
 }
 
-async function getCopilotCliPath(): Promise<string | null> {
+async function getCopilotCliPath(log: Log): Promise<string | null> {
   const isWindows = process.platform === 'win32';
 
   // Platform-specific paths to check
@@ -75,7 +85,7 @@ async function getCopilotCliPath(): Promise<string | null> {
   // Check known paths first
   for (const path of knownPaths) {
     if (existsSync(path)) {
-      console.log('Found Copilot CLI at:', path);
+      log.info('Found Copilot CLI at:', path);
       return path;
     }
   }
@@ -96,11 +106,11 @@ async function getCopilotCliPath(): Promise<string | null> {
       );
       const psPath = psOut.trim().split(/\r?\n/)[0];
       if (psPath && existsSync(psPath)) {
-        console.log('Found Copilot CLI via PowerShell:', psPath);
+        log.info('Found Copilot CLI via PowerShell:', psPath);
         return psPath;
       }
     } catch {
-      console.error('PowerShell Copilot CLI lookup failed');
+      log.error('PowerShell Copilot CLI lookup failed');
     }
   }
 
@@ -110,11 +120,11 @@ async function getCopilotCliPath(): Promise<string | null> {
     const { stdout } = await execAsync(pathCommand, { env: { ...process.env } });
     const path = stdout.trim().split(/\r?\n/)[0];
     if (path && existsSync(path)) {
-      console.log('Found Copilot CLI via PATH:', path);
+      log.info('Found Copilot CLI via PATH:', path);
       return path;
     }
   } catch {
-    console.error('Copilot CLI not found in PATH');
+    log.error('Copilot CLI not found in PATH');
   }
 
   return null;
@@ -148,16 +158,18 @@ const SETTINGS_SECTIONS = {
   chatSession: chatSessionSection,
   actions: actionsSection,
   chat: chatSection,
+  diagnostics: diagnosticsSection,
 };
 
 /** The settings tab sections (ADR 0014); a capability with settings in the tab adds its section here. */
-const SETTINGS_TAB_SECTIONS = [runtimeSettingsSection, chatSettingsSection, actionsSettingsSection];
+const SETTINGS_TAB_SECTIONS = [runtimeSettingsSection, chatSettingsSection, actionsSettingsSection, diagnosticsSettingsSection];
 
 export type PluginSettings = {
   runtime: RuntimeSettings;
   chatSession: ChatSessionSettings;
   actions: ActionSettings;
   chat: ChatData;
+  diagnostics: DiagnosticsSettings;
 };
 
 // ── Action Palette Modal ───────────────────────────────────────────────────────
@@ -199,6 +211,22 @@ export default class CopilotPlugin extends Plugin {
   private escapeHandler: (event: KeyboardEvent) => void;
   private activeInlineEditPopup: InlineEditPopup | null = null;
   private pendingDiffReview = false;
+  private diagnosticsConsole?: ConsoleSink;
+  private diagnosticsLogger?: Logger;
+  /** Applies the log settings live; null before onload() and after onunload(). */
+  diagnostics: DiagnosticsService | null = null;
+  /** The default log file for this vault (ADR 0008, ADR 0016). */
+  defaultLogFilePath = '';
+
+  /** The developer console sink of the logger (warn and error, or everything when the file fails). */
+  get consoleSink(): ConsoleSink {
+    return (this.diagnosticsConsole ??= new ConsoleSink());
+  }
+
+  /** The plugin's one logger (diagnostics-logging, ADR 0015). Exists before the settings load. */
+  get logger(): Logger {
+    return (this.diagnosticsLogger ??= new Logger(this.consoleSink));
+  }
 
   constructor(app: App, manifest: PluginManifest) {
     super(app, manifest);
@@ -213,6 +241,7 @@ export default class CopilotPlugin extends Plugin {
 
   async onload() {
     await this.loadSettings();
+    this.startDiagnostics();
     this.addSettingTab(this.createSettingTab());
 
     // Register CM6 editor extensions for decoration-based streaming
@@ -307,17 +336,18 @@ export default class CopilotPlugin extends Plugin {
     this.availableModels = [];
     this.updateChatModelSelectors();
 
+    const log = this.logger.forSource('runtime-connection');
     try {
-      console.log('Attempting to locate GitHub Copilot CLI...');
+      log.debug('Attempting to locate GitHub Copilot CLI...');
 
       const runtime = this.settingsStore.get('runtime');
       const cliPath = runtime.cliPathOverride && runtime.cliPath.trim()
         ? runtime.cliPath.trim()
-        : await getCopilotCliPath();
+        : await getCopilotCliPath(log);
 
       if (!cliPath) {
         const message = 'GitHub Copilot CLI not found. Please install it using winget, npm, or your package manager.';
-        console.error(message);
+        log.error(message);
         new Notice(message, 8000);
         return;
       }
@@ -334,20 +364,20 @@ export default class CopilotPlugin extends Plugin {
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         const message = `Copilot could not create its working directory ${workspaceDirectory}: ${reason}`;
-        console.error(message);
+        log.error(message);
         new Notice(message, 8000);
         return;
       }
 
-      console.log('Initializing Copilot SDK client with path:', cliPath);
+      log.info('Initializing Copilot SDK client with path:', cliPath);
 
       // Always pass an explicit path: without one the SDK would download and
       // run its own bundled runtime instead of the detected CLI.
       const isWindows = process.platform === 'win32';
       if (isWindows) {
-        console.log('Windows detected - using TCP mode');
+        log.debug('Windows detected - using TCP mode');
       } else {
-        console.log('Unix/macOS detected - using stdio mode');
+        log.debug('Unix/macOS detected - using stdio mode');
       }
 
       // Spawned connections keep the runtime in a separate CLI process. The SDK's
@@ -359,6 +389,8 @@ export default class CopilotPlugin extends Plugin {
       };
       const clientOptions: CopilotClientOptions = {
         mode: 'coding-agent',
+        // The CLI takes its level only when it starts (diagnostics-logging design.md).
+        observability: { logLevel: cliLogLevel(this.settingsStore.get('diagnostics').logLevel) },
         runtime: isWindows
           ? RuntimeConnection.forSpawnedTcp(processOptions)
           : RuntimeConnection.forSpawnedStdio(processOptions),
@@ -367,11 +399,11 @@ export default class CopilotPlugin extends Plugin {
       this.copilotClient = new CopilotClient(clientOptions);
       this.workspaceDirectory = workspaceDirectory;
 
-      console.log('Starting Copilot client...');
+      log.debug('Starting Copilot client...');
       await this.copilotClient.start();
-      console.log('Copilot client started successfully');
+      log.info('Copilot client started successfully');
     } catch (error) {
-      console.error('Failed to initialize Copilot SDK client:', error);
+      log.error('Failed to initialize Copilot SDK client:', error);
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       new Notice(`Copilot failed to initialize: ${errorMessage}`, 8000);
       return;
@@ -381,7 +413,7 @@ export default class CopilotPlugin extends Plugin {
       await this.fetchModels();
       new Notice('GitHub Copilot initialized successfully');
     } catch (error) {
-      console.error('Failed to fetch available models:', error);
+      log.error('Failed to fetch available models:', error);
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       new Notice(`Copilot could not load models: ${errorMessage}. Retry in plugin settings.`, 8000);
     }
@@ -403,7 +435,7 @@ export default class CopilotPlugin extends Plugin {
       throw new Error('No available models were returned');
     }
     this.availableModels = availableModels;
-    console.log('Successfully fetched models:', this.availableModels.length);
+    this.logger.forSource('runtime-connection').info('Successfully fetched models:', this.availableModels.length);
     this.updateChatModelSelectors();
   }
 
@@ -425,10 +457,15 @@ export default class CopilotPlugin extends Plugin {
     this.abortControllers.forEach((ac) => ac.abort());
     this.abortControllers = [];
 
+    // Write what is pending to the log file; later lines reach the console only.
+    const diagnostics = this.diagnostics;
+    this.diagnostics = null;
+    void diagnostics?.close();
+
     // Clean up Copilot SDK client
     if (this.copilotClient) {
       void this.copilotClient.stop().catch((error: unknown) => {
-        console.error('Error stopping Copilot SDK client:', error);
+        this.logger.forSource('runtime-connection').error('Error stopping Copilot SDK client:', error);
       });
     }
   }
@@ -598,6 +635,7 @@ export default class CopilotPlugin extends Plugin {
       this.app.workspace.updateOptions();
     };
 
+    const actionLog = this.logger.forSource('editor-actions');
     let session: CopilotSession | null = null;
     let result: TurnResult | null = null;
 
@@ -631,13 +669,13 @@ export default class CopilotPlugin extends Plugin {
       });
 
       if (result.status === 'failed' || result.status === 'inactive') {
-        console.error('Copilot SDK error:', result.error);
+        actionLog.error('Copilot SDK error:', result.error);
         new Notice('Copilot error: ' + (result.error ?? 'Unknown error'));
       }
 
     } catch (error: unknown) {
       if (!abortController.signal.aborted) {
-        console.error('Copilot SDK error:', error);
+        actionLog.error('Copilot SDK error:', error);
         const message = error instanceof Error ? error.message : 'Unknown error';
         new Notice('Copilot error: ' + message);
       }
@@ -650,7 +688,7 @@ export default class CopilotPlugin extends Plugin {
       // not confirm, disconnecting may not return.
       if (session) {
         disconnectSession(session).catch((error: unknown) => {
-          console.error('Error disconnecting session:', error);
+          actionLog.error('Error disconnecting session:', error);
         });
       }
 
@@ -717,9 +755,51 @@ export default class CopilotPlugin extends Plugin {
 
   /** Opens the settings store on the plugin data file; reports when this session cannot save. */
   async loadSettings() {
-    this.settingsStore = await SettingsStore.open(new ObsidianSettingsStorage(this), SETTINGS_SECTIONS);
+    const settingsLog = this.logger.forSource('plugin-settings');
+    this.settingsStore = await SettingsStore.open(new ObsidianSettingsStorage(this), SETTINGS_SECTIONS, {
+      onListenerError: (error) => settingsLog.error('Settings listener failed:', error),
+    });
     if (this.settingsStore.issue) this.reportSettingsIssue(this.settingsStore.issue);
     this.settingsStore.onIssue((issue) => this.reportSettingsIssue(issue));
+  }
+
+  /** Starts the log file and applies the log settings live (diagnostics-logging). */
+  startDiagnostics(): void {
+    const adapter = this.app.vault.adapter;
+    this.defaultLogFilePath = defaultLogFilePath({
+      platform: process.platform,
+      env: process.env,
+      homedir: homedir(),
+      pluginId: this.manifest.id,
+      vaultName: this.app.vault.getName(),
+      vaultBasePath: adapter instanceof FileSystemAdapter ? adapter.getBasePath() : null,
+    });
+    const service = new DiagnosticsService({
+      logger: this.logger,
+      consoleSink: this.consoleSink,
+      store: this.settingsStore,
+      resolvePath: (setting) => resolveLogFilePath(setting, this.defaultLogFilePath, process.platform),
+      openSink: (path, createFolder, handlers) => new FileLogSink({ path, createFolder, handlers }),
+    });
+    service.onFileFailed((failure) => {
+      new Notice(
+        `Copilot Agents can't write its log file ${failure.path}: ${failure.reason}. Logs go to the developer console until the log-file path changes.`,
+        10000,
+      );
+    });
+    this.diagnostics = service;
+    service.start();
+  }
+
+  /** Opens the folder of the current log file, or says that it does not exist. */
+  async openLogFolder(): Promise<void> {
+    const folder = dirname(this.diagnostics?.currentPath ?? this.defaultLogFilePath);
+    if (!existsSync(folder)) {
+      new Notice(`Log folder does not exist: ${folder}`);
+      return;
+    }
+    const error = await openFolder(folder);
+    if (error) new Notice(`Copilot Agents could not open ${folder}: ${error}`);
   }
 
   /** The settings tab with one section per capability (ADR 0014). */
@@ -735,6 +815,9 @@ export default class CopilotPlugin extends Plugin {
       },
       reconnect: () => this.initializeCopilotClient(),
       confirm: (options) => confirmDialog(this.app, options),
+      defaultLogFilePath: this.defaultLogFilePath,
+      openLogFolder: () => this.openLogFolder(),
+      log: this.logger.forSource('runtime-connection'),
     };
     return new CopilotSettingTab(this.app, this, context, SETTINGS_TAB_SECTIONS);
   }
@@ -743,7 +826,7 @@ export default class CopilotPlugin extends Plugin {
     const message = issue.kind === 'newer-version'
       ? 'Copilot Agents: settings were saved by a newer version of the plugin. Changes in this session will not be saved.'
       : 'Copilot Agents: settings could not be read. Changes in this session will not be saved.';
-    console.warn(message, issue);
+    this.logger.forSource('plugin-settings').warn(message, issue);
     new Notice(message, 10000);
   }
 }

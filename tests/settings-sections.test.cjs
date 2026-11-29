@@ -123,3 +123,32 @@ test('chat-session: an invalid value moved by the 1 → 2 migration falls back t
   assert.equal(chatSessionSection.read(migrated).defaultChatModel, 'auto');
   assert.equal('defaultChatModel' in chatSection.read(migrated), false, 'the chat data no longer has it');
 });
+
+// ── diagnostics ───────────────────────────────────────────────────────────────
+
+const { diagnosticsSection, diagnosticsTabSection } = loadSource('core/diagnostics/settings.ts');
+const { SETTINGS_VERSION } = loadSource('core/settings/migrations.ts');
+
+test('diagnostics: defaults are level info and an empty path', () => {
+  assert.deepEqual(diagnosticsSection.read({}), { logLevel: 'info', logFilePath: '' });
+});
+
+test('diagnostics: each field falls back on its own', () => {
+  assert.deepEqual(diagnosticsSection.read({ logLevel: 'verbose', logFilePath: '/var/log/x.log' }), { logLevel: 'info', logFilePath: '/var/log/x.log' });
+  assert.deepEqual(diagnosticsSection.read({ logLevel: 'debug', logFilePath: 42 }), { logLevel: 'debug', logFilePath: '' });
+  for (const level of ['error', 'warn', 'info', 'debug']) assert.equal(diagnosticsSection.read({ logLevel: level }).logLevel, level);
+});
+
+test('diagnostics: writes only its own two keys; adding them needs no new settings version', () => {
+  assert.deepEqual(diagnosticsSection.keys, ['logLevel', 'logFilePath']);
+  assert.deepEqual(diagnosticsSection.write({ logLevel: 'warn', logFilePath: '' }), { logLevel: 'warn', logFilePath: '' });
+  assert.equal(SETTINGS_VERSION, 2);
+});
+
+test('diagnostics: the tab section comes after the others, at 900', () => {
+  const { runtimeTabSection } = loadSource('core/runtime/settings.ts');
+  const { chatSessionTabSection } = loadSource('core/chat-session/settings.ts');
+  const { actionsTabSection } = loadSource('core/actions/settings.ts');
+  assert.deepEqual(diagnosticsTabSection, { id: 'diagnostics-logging', heading: 'Diagnostics', order: 900 });
+  assert.deepEqual([runtimeTabSection, chatSessionTabSection, actionsTabSection, diagnosticsTabSection].map((s) => s.order), [100, 200, 300, 900]);
+});
