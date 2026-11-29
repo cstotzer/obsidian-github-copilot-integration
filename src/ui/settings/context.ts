@@ -8,6 +8,7 @@ import type { ChatSessionSettings } from '../../core/chat-session/settings';
 import type { ActionSettings } from '../../core/actions/settings';
 import type { DiagnosticsSettings } from '../../core/diagnostics/settings';
 import type { Log } from '../../core/diagnostics/logger';
+import type { PendingRestart, RuntimeState, RuntimeStateChanged } from '../../core/runtime/state';
 
 /** The settings sections the tab reads and writes. */
 export type TabSettings = {
@@ -30,11 +31,16 @@ export interface SettingsTabContext {
   platform: string;
   /** The current model catalog. */
   models(): readonly { id: string; name: string }[];
-  hasConnection(): boolean;
+  /** The current runtime state (runtime-connection). */
+  runtimeState(): RuntimeState;
+  /** A settings restart waiting for running replies and actions, or null. */
+  pendingRestart(): PendingRestart | null;
+  /** Listens for runtime state changes; the returned function stops listening. */
+  subscribeRuntime(listener: (event: RuntimeStateChanged) => void): () => void;
   /** Loads the model catalog again; resolves to the number of models, rejects on failure. */
   loadCatalog(): Promise<number>;
-  /** Restarts the Copilot connection with the current settings. */
-  reconnect(): Promise<void>;
+  /** Restarts the Copilot connection with the current settings; resolves with the state afterwards. */
+  reconnect(): Promise<RuntimeState>;
   /** Asks the user to confirm; resolves true only when the user confirms. */
   confirm(options: ConfirmOptions): Promise<boolean>;
   /** The default log file for this vault, shown as the placeholder of "Log-file path". */
@@ -60,6 +66,8 @@ export interface SettingsTabShell {
   reloadCatalog(): Promise<void>;
   /** Lets the runtime section show the loading state in place, without a redraw. */
   showCatalogLoading?: () => void;
+  /** Runs `cleanup` when the tab is redrawn or closed (e.g. to stop a subscription). */
+  onCleanup(cleanup: () => void): void;
 }
 
 export interface SettingsTabSection {

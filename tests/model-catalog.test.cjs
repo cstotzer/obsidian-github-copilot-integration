@@ -1,9 +1,15 @@
+// The model catalog, Reconnect, unload, the working directory, the CLI log
+// level and the start notices (runtime-connection), through main.ts and the
+// runtime manager. Tests that check what reaches the SDK run the real launcher
+// and SDK adapter with the SDK and the file system stubbed; the others use the
+// fake runtime ports (tests/helpers/plugin-runtime.cjs).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { useRecordingLogger } = require('./helpers/recording-log.cjs');
 const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
 const { storeWith } = require('./helpers/settings-store.cjs');
+const { attachRuntime, readyRuntime, settle } = require('./helpers/plugin-runtime.cjs');
 
 const notices = [];
 class Notice {
@@ -44,10 +50,13 @@ const mocks = {
       forSpawnedTcp: (options) => options,
     },
   },
-  './chatSession': {},
   './chatTypes': { VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
   './spinnerPlugin': {},
-  './requestPositionTracker': {},
+  './requestPositionTracker': {
+    trackSelectionRange: () => null,
+    getTrackedRange: () => null,
+    releaseTrackedRange: () => {},
+  },
   './inlineEditPopup': {},
   './inlineDiffView': {},
   // Turns are covered in turn-runner and chat-turns tests; here a turn just ends.
@@ -56,6 +65,9 @@ const mocks = {
 };
 const sessionPolicy = loadSource('sessionPolicy.ts', mocks);
 mocks['./sessionPolicy'] = sessionPolicy;
+mocks['../../sessionPolicy'] = sessionPolicy;
+const { ChatSessionManager } = loadSource('chatSession.ts', mocks);
+mocks['./chatSession'] = { ChatSessionManager };
 const { CopilotChatView } = loadSource('chatView.ts', mocks);
 mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
 const Plugin = loadSource('main.ts', mocks).default;
@@ -64,7 +76,7 @@ function createPlugin() {
   const plugin = Object.create(Plugin.prototype);
   useRecordingLogger(plugin);
   plugin.settingsStore = storeWith({ cliPathOverride: true, cliPath: '/test/copilot' });
-  plugin.copilotClient = null;
+  plugin.runtime = null;
   plugin.availableModels = [];
   const chat = Object.create(CopilotChatView.prototype);
   chat.plugin = plugin;
@@ -90,11 +102,27 @@ function createPlugin() {
   return { plugin, chat };
 }
 
+/** A stubbed SDK client for the real adapters; `nextClient` is what `new CopilotClient()` returns. */
+const sdkClient = (overrides = {}) => ({
+  start: async () => {},
+  stop: async () => {},
+  forceStop: async () => {},
+  listModels: async () => [{ id: 'auto', name: 'Auto' }],
+  ...overrides,
+});
+
+/** Starts the plugin's runtime on the real launcher and SDK adapter, then waits for the catalog. */
+async function startReal(plugin) {
+  plugin.runtime = plugin.createRuntime();
+  await plugin.runtime.start();
+  await settle();
+}
+
 test('a failed startup catalog fetch can be retried and updates open chat', async () => {
   notices.length = 0;
   let attempts = 0;
-  nextClient = {
-    start: async () => {},
+  const { plugin, chat } = createPlugin();
+  await readyRuntime(plugin, {
     listModels: async () => {
       if (++attempts === 1) throw new Error('network unavailable');
       return [
@@ -102,9 +130,7 @@ test('a failed startup catalog fetch can be retried and updates open chat', asyn
         { id: 'disabled', name: 'Disabled', policy: { state: 'disabled' } },
       ];
     },
-  };
-  const { plugin, chat } = createPlugin();
-  await plugin.initializeCopilotClient();
+  });
   assert.deepEqual(plugin.availableModels, []);
   assert.ok(notices.some((message) => message.includes('network unavailable')));
 
@@ -116,14 +142,20 @@ test('a failed startup catalog fetch can be retried and updates open chat', asyn
 
 test('a response from an old connection cannot replace the current catalog', async () => {
   const { plugin, chat } = createPlugin();
-  let resolveModels;
-  plugin.copilotClient = {
-    listModels: () => new Promise((resolve) => { resolveModels = resolve; }),
-  };
+  const resolvers = [];
+  let first = true;
+  await readyRuntime(plugin, {
+    listModels: () => {
+      if (first) { first = false; return [{ id: 'start', name: 'Start' }]; }
+      return new Promise((resolve) => { resolvers.push(resolve); });
+    },
+  });
   const pending = plugin.fetchModels();
-  plugin.copilotClient = {};
+  const [resolveOld] = resolvers;
+  await plugin.runtime.reconnect('test');
   plugin.availableModels = [{ id: 'new', name: 'New' }];
-  resolveModels([{ id: 'old', name: 'Old' }]);
+  chat.modelSelect.options = [];
+  resolveOld([{ id: 'old', name: 'Old' }]);
   await assert.rejects(pending, /connection changed/);
   assert.deepEqual(plugin.availableModels, [{ id: 'new', name: 'New' }]);
   assert.deepEqual(chat.modelSelect.options, []);
@@ -131,18 +163,21 @@ test('a response from an old connection cannot replace the current catalog', asy
 
 test('an empty catalog is reported as an error and does not erase existing models', async () => {
   const { plugin } = createPlugin();
-  plugin.copilotClient = { listModels: async () => [] };
-  plugin.availableModels = [{ id: 'existing', name: 'Existing' }];
+  let models = [{ id: 'existing', name: 'Existing' }];
+  await readyRuntime(plugin, { listModels: async () => models });
+  models = [];
   await assert.rejects(plugin.fetchModels(), /No available models/);
   assert.deepEqual(plugin.availableModels, [{ id: 'existing', name: 'Existing' }]);
 });
 
 test('a refreshed catalog without the thread model closes its session and saves the fallback', async () => {
   const { plugin, chat } = createPlugin();
+  await readyRuntime(plugin, { listModels: async () => [{ id: 'auto', name: 'Auto' }] });
   chat.settings.threads = [{ id: 't1', model: 'gone', messages: [] }];
   chat.settings.currentThreadId = 't1';
   chat.currentThreadId = 't1';
-  plugin.copilotClient = { listModels: async () => [{ id: 'auto', name: 'Auto' }] };
+  chat.destroyedSessions = [];
+  chat.saveCount = 0;
   await plugin.fetchModels();
   assert.equal(chat.settings.threads[0].model, 'auto');
   assert.deepEqual(chat.destroyedSessions, ['t1']);
@@ -151,10 +186,12 @@ test('a refreshed catalog without the thread model closes its session and saves 
 
 test('a refreshed catalog that still has the thread model keeps its session', async () => {
   const { plugin, chat } = createPlugin();
+  await readyRuntime(plugin, { listModels: async () => [{ id: 'auto', name: 'Auto' }] });
   chat.settings.threads = [{ id: 't1', model: 'auto', messages: [] }];
   chat.settings.currentThreadId = 't1';
   chat.currentThreadId = 't1';
-  plugin.copilotClient = { listModels: async () => [{ id: 'auto', name: 'Auto' }] };
+  chat.destroyedSessions = [];
+  chat.saveCount = 0;
   await plugin.fetchModels();
   assert.deepEqual(chat.destroyedSessions, []);
   assert.equal(chat.saveCount, 0);
@@ -163,83 +200,77 @@ test('a refreshed catalog that still has the thread model keeps its session', as
 test('reconnecting closes chat sessions before stopping the old client', async () => {
   const { plugin, chat } = createPlugin();
   const order = [];
+  const world = await readyRuntime(plugin);
   chat.sessionManager.destroyAllSessions = async () => { order.push('sessions closed'); };
-  plugin.copilotClient = { stop: async () => { order.push('client stopped'); } };
-  nextClient = { start: async () => {}, listModels: async () => [{ id: 'auto', name: 'Auto' }] };
-  await plugin.initializeCopilotClient();
+  world.created[0].stop = async () => { order.push('client stopped'); };
+  await plugin.createSettingTab().context.reconnect();
   assert.deepEqual(order, ['sessions closed', 'client stopped']);
-  assert.equal(plugin.copilotClient, nextClient);
+  assert.equal(plugin.runtime.state.status, 'ready');
+  assert.equal(world.created.length, 2);
 });
 
 test('the CLI process starts in the plugin-owned working directory', async () => {
   createdDirectories.length = 0;
   mkdirError = null;
-  nextClient = { start: async () => {}, listModels: async () => [{ id: 'auto', name: 'Auto' }] };
+  nextClient = sdkClient();
   const { plugin } = createPlugin();
-  await plugin.initializeCopilotClient();
+  await startReal(plugin);
   assert.equal(createdDirectories.length, 1);
   const { dir, options } = createdDirectories[0];
   assert.match(dir, /copilot-agents[\\/]workspace$/);
   assert.deepEqual(options, { recursive: true });
   assert.equal(lastClientOptions.runtime.workingDirectory, dir);
-  assert.equal(plugin.workspaceDirectory, dir);
 });
 
 test('a working directory that cannot be created stops the start', async () => {
   notices.length = 0;
   mkdirError = new Error('EACCES: permission denied');
   lastClientOptions = undefined;
-  nextClient = { start: async () => { throw new Error('must not start'); } };
+  nextClient = sdkClient({ start: async () => { throw new Error('must not start'); } });
   const { plugin } = createPlugin();
   try {
-    await plugin.initializeCopilotClient();
+    await startReal(plugin);
   } finally {
     mkdirError = null;
   }
-  assert.equal(plugin.copilotClient, null);
-  assert.equal(plugin.workspaceDirectory, null);
+  assert.equal(plugin.runtime.state.status, 'failed');
   assert.equal(lastClientOptions, undefined);
   assert.ok(notices.some((message) =>
-    message.includes('copilot-agents') && message.includes('EACCES')));
+    message.includes('copilot-agents') && message.includes('EACCES') && !message.startsWith('Copilot failed to initialize')));
 });
 
 test('chat sessions deny tools and run in the plugin-owned working directory', async () => {
-  const { ChatSessionManager } = loadSource('chatSession.ts', mocks);
+  createdDirectories.length = 0;
   const createdWith = [];
-  const plugin = {
-    workspaceDirectory: '/state/copilot-agents/workspace',
-    copilotClient: {
-      createSession: async (config) => {
-        createdWith.push(config);
-        return { on: () => () => {} };
-      },
+  nextClient = sdkClient({
+    createSession: async (config) => {
+      createdWith.push(config);
+      return { on: () => () => {} };
     },
-  };
-  const manager = new ChatSessionManager(plugin, { error() {}, warn() {}, info() {}, debug() {} });
+  });
+  const { plugin } = createPlugin();
+  await startReal(plugin);
+  const manager = new ChatSessionManager(() => plugin.runtime, { error() {}, warn() {}, info() {}, debug() {} });
   await manager.getOrCreateSession({ id: 't1', model: 'auto', messages: [] });
   assert.equal(createdWith.length, 1);
   assert.equal(createdWith[0].permissions.onRequest, sessionPolicy.denyAllTools);
-  assert.equal(createdWith[0].workingDirectory, '/state/copilot-agents/workspace');
+  assert.equal(createdWith[0].workingDirectory, createdDirectories[0].dir);
+  assert.equal(createdWith[0].model, 'auto');
 });
 
 test('editor-action sessions deny tools and run in the plugin-owned working directory', async () => {
+  createdDirectories.length = 0;
   const createdWith = [];
-  const tracker = mocks['./requestPositionTracker'];
-  Object.assign(tracker, {
-    trackSelectionRange: () => null,
-    getTrackedRange: () => null,
-    releaseTrackedRange: () => {},
-  });
-  const { plugin } = createPlugin();
-  plugin.workspaceDirectory = '/state/copilot-agents/workspace';
-  plugin.abortControllers = [];
-  plugin.app.workspace.updateOptions = () => {};
-  plugin.copilotClient = {
+  nextClient = sdkClient({
     createSession: async (config) => {
       createdWith.push(config);
       return { on: () => () => {}, sendAndWait: async () => undefined, disconnect: async () => {} };
     },
-  };
+  });
+  const { plugin } = createPlugin();
+  await startReal(plugin);
+  plugin.abortControllers = [];
+  plugin.app.workspace.updateOptions = () => {};
   const editor = {
     getSelection: () => 'some text',
     getCursor: () => ({ line: 0, ch: 0 }),
@@ -250,84 +281,114 @@ test('editor-action sessions deny tools and run in the plugin-owned working dire
   await plugin.executeAction(editor, { name: 'Generate code', icon: '', system: 'sys', prompt: 'p', replaceSelection: false });
   assert.equal(createdWith.length, 1);
   assert.equal(createdWith[0].permissions.onRequest, sessionPolicy.denyAllTools);
-  assert.equal(createdWith[0].workingDirectory, '/state/copilot-agents/workspace');
+  assert.equal(createdWith[0].workingDirectory, createdDirectories[0].dir);
+  assert.deepEqual(createdWith[0].systemMessage, { content: 'sys' });
 });
 
 // ── Baseline next to the replaced console calls (diagnostics-logging, task 1.2) ──
-// "A missing CLI is reported and nothing starts" is covered in cli-discovery.test.cjs,
-// which stubs the PATH lookup.
+// "A missing CLI is reported and nothing starts" is covered in cli-discovery.test.cjs
+// (the launcher) and below (the notice).
+
+test('a missing CLI gives the not-found notice and starts nothing', async () => {
+  notices.length = 0;
+  const { plugin } = createPlugin();
+  const world = attachRuntime(plugin);
+  world.plans.push({ kind: 'missing', reason: 'GitHub Copilot CLI not found. Please install it using winget, npm, or your package manager.' });
+  await plugin.runtime.start();
+  await settle();
+  assert.equal(world.created.length, 0);
+  assert.ok(notices.includes('GitHub Copilot CLI not found. Please install it using winget, npm, or your package manager.'));
+});
 
 test('a failed CLI start shows the error and loads no catalog', async () => {
   notices.length = 0;
   let listed = 0;
-  nextClient = {
+  nextClient = sdkClient({
     start: async () => { throw new Error('spawn EACCES'); },
     listModels: async () => { listed++; return [{ id: 'auto', name: 'Auto' }]; },
-  };
+  });
   const { plugin } = createPlugin();
-  await plugin.initializeCopilotClient();
+  await startReal(plugin);
   assert.ok(notices.some((message) => message === 'Copilot failed to initialize: spawn EACCES'));
   assert.equal(listed, 0);
   assert.deepEqual(plugin.availableModels, []);
+  assert.equal(plugin.runtime.state.status, 'failed');
 });
 
 test('a catalog that fails at start is reported with a hint to retry in the settings', async () => {
   notices.length = 0;
-  nextClient = { start: async () => {}, listModels: async () => { throw new Error('offline'); } };
   const { plugin } = createPlugin();
-  await plugin.initializeCopilotClient();
+  await readyRuntime(plugin, { listModels: async () => { throw new Error('offline'); } });
   assert.ok(notices.some((message) => message.includes('offline') && message.includes('Retry in plugin settings')));
-  assert.equal(plugin.copilotClient, nextClient);
+  assert.equal(plugin.runtime.state.status, 'ready');
+});
+
+test('a started CLI with a loaded catalog says Copilot is initialized', async () => {
+  notices.length = 0;
+  const { plugin } = createPlugin();
+  await readyRuntime(plugin);
+  assert.ok(notices.includes('GitHub Copilot initialized successfully'));
+  assert.deepEqual(plugin.availableModels, [{ id: 'auto', name: 'Auto' }]);
 });
 
 test('unloading the plugin stops the CLI', async () => {
   const { plugin } = createPlugin();
-  let stops = 0;
+  const world = await readyRuntime(plugin);
   plugin.abortControllers = [];
-  plugin.copilotClient = { stop: async () => { stops++; } };
   plugin.onunload();
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(stops, 1);
+  await settle();
+  assert.ok(world.calls.includes('stop 1'));
+  assert.equal(plugin.runtime, null);
+});
+
+test('unloading closes chat sessions before it stops the CLI', async () => {
+  const { plugin, chat } = createPlugin();
+  const order = [];
+  const world = await readyRuntime(plugin);
+  chat.sessionManager.destroyAllSessions = async () => { order.push('sessions closed'); };
+  world.created[0].stop = async () => { order.push('cli stopped'); };
+  plugin.abortControllers = [];
+  plugin.onunload();
+  await settle();
+  assert.deepEqual(order, ['sessions closed', 'cli stopped']);
 });
 
 // ── runtime-connection "The CLI starts with the plugin's log level" (task 5.2) ──
 
-const startedClient = () => ({ start: async () => {}, stop: async () => {}, listModels: async () => [{ id: 'auto', name: 'Auto' }] });
-
 test('the CLI starts with log level info by default', async () => {
-  nextClient = startedClient();
+  nextClient = sdkClient();
   const { plugin } = createPlugin();
-  await plugin.initializeCopilotClient();
+  await startReal(plugin);
   assert.deepEqual(lastClientOptions.observability, { logLevel: 'info' });
 });
 
 test('"Log level" warn starts the CLI with warning', async () => {
-  nextClient = startedClient();
+  nextClient = sdkClient();
   const { plugin } = createPlugin();
   plugin.settingsStore.get('diagnostics').logLevel = 'warn';
-  await plugin.initializeCopilotClient();
+  await startReal(plugin);
   assert.deepEqual(lastClientOptions.observability, { logLevel: 'warning' });
 });
 
 test('a level change alone keeps the running CLI; Reconnect starts the new one with the new level', async () => {
   let stops = 0;
-  const first = { ...startedClient(), stop: async () => { stops++; } };
+  const first = sdkClient({ stop: async () => { stops++; } });
   nextClient = first;
   const { plugin } = createPlugin();
   plugin.manifest = { id: 'copilot-agents' };
   plugin.app.vault = { getName: () => 'Vault', adapter: {} };
   plugin.startDiagnostics();
-  await plugin.initializeCopilotClient();
+  await startReal(plugin);
   const optionsAtStart = lastClientOptions;
 
   await plugin.settingsStore.update('diagnostics', (d) => { d.logLevel = 'debug'; });
+  await settle();
   assert.equal(plugin.logger.level, 'debug', 'the plugin uses the new level at once');
   assert.equal(lastClientOptions, optionsAtStart, 'no new client');
   assert.equal(stops, 0, 'the running CLI is not stopped');
-  assert.equal(plugin.copilotClient, first);
 
-  nextClient = startedClient();
-  await plugin.initializeCopilotClient();
+  nextClient = sdkClient();
+  await plugin.runtime.reconnect('test');
   assert.equal(stops, 1);
   assert.deepEqual(lastClientOptions.observability, { logLevel: 'debug' });
   await plugin.diagnostics.close();
@@ -335,27 +396,31 @@ test('a level change alone keeps the running CLI; Reconnect starts the new one w
 
 // ── diagnostics-logging "Messages the plugin already reports are logged" (task 6.1) ──
 
-
 test('log: a failed start is logged at error with the error as a detail, redacted', async () => {
   const token = 'ghp_' + 'T'.repeat(36);
-  nextClient = { start: async () => { throw new Error(`spawn failed for ${token}`); }, listModels: async () => [] };
+  nextClient = sdkClient({ start: async () => { throw new Error(`spawn failed for ${token}`); } });
   const { plugin } = createPlugin();
   const entries = useRecordingLogger(plugin);
-  await plugin.initializeCopilotClient();
+  await startReal(plugin);
   const entry = entries.find((e) => e.text.startsWith('Failed to initialize Copilot SDK client:'));
   assert.equal(entry.level, 'error');
   assert.equal(entry.source, 'runtime-connection');
   assert.match(entry.text, /^Failed to initialize Copilot SDK client: Error: spawn failed for \[REDACTED\]/);
-  assert.ok(!entry.text.includes(token));
+  assert.ok(!entries.some((e) => e.text.includes(token)));
 });
 
 test('log: a catalog that fails at start is logged at error; a loaded one at info with the count', async () => {
-  nextClient = { start: async () => {}, listModels: async () => { throw new Error('offline'); } };
   const { plugin } = createPlugin();
   const entries = useRecordingLogger(plugin);
-  await plugin.initializeCopilotClient();
+  let fail = true;
+  await readyRuntime(plugin, {
+    listModels: async () => {
+      if (fail) throw new Error('offline');
+      return [{ id: 'auto', name: 'Auto' }, { id: 'x', name: 'X' }];
+    },
+  });
   assert.ok(entries.some((e) => e.level === 'error' && e.text.startsWith('Failed to fetch available models: Error: offline')));
-  plugin.copilotClient.listModels = async () => [{ id: 'auto', name: 'Auto' }, { id: 'x', name: 'X' }];
+  fail = false;
   await plugin.fetchModels();
   assert.ok(entries.some((e) => e.level === 'info' && e.source === 'runtime-connection' && e.text === 'Successfully fetched models: 2'));
 });

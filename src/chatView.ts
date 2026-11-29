@@ -10,6 +10,10 @@ import {
 } from './chatTypes';
 import type { TurnResult } from './turnRunner';
 
+
+/** Shown in the reply while a message waits for Copilot to start. */
+export const STARTING_TEXT = '_Copilot is starting…_';
+
 /** Text a finished chat reply keeps, by how its turn ended. */
 function finalMessageText(result: TurnResult): string {
   const received = result.text;
@@ -46,7 +50,7 @@ export class CopilotChatView extends ItemView {
   constructor(leaf: WorkspaceLeaf, plugin: CopilotPlugin) {
     super(leaf);
     this.plugin = plugin;
-    this.sessionManager = new ChatSessionManager(plugin, plugin.logger.forSource('chat-session'));
+    this.sessionManager = new ChatSessionManager(() => plugin.runtime, plugin.logger.forSource('chat-session'));
     this.settings = { ...DEFAULT_CHAT_SETTINGS };
   }
 
@@ -468,11 +472,6 @@ export class CopilotChatView extends ItemView {
       return;
     }
 
-    if (!this.plugin.copilotClient) {
-      new Notice('Copilot client not initialized');
-      return;
-    }
-
     // Capture and clear selection context before sending
     const selectionContext = this.pendingSelectionContext;
     this.clearSelectionContext();
@@ -519,6 +518,10 @@ export class CopilotChatView extends ItemView {
     let result: TurnResult;
     let accumulatedText = '';
     let turnEnded = false;
+    // Until the first output, say that the message waits for Copilot to start.
+    if (this.plugin.runtime?.state.status === 'starting') {
+      this.updateMessageContent(assistantMessage.id, STARTING_TEXT);
+    }
     try {
       // Build prompt with context
       const promptWithContext = await this.buildPromptWithContext(content, selectionContext);
@@ -535,8 +538,15 @@ export class CopilotChatView extends ItemView {
         controller.signal
       );
     } catch (error) {
-      // Errors before the turn started, e.g. the session could not be created.
-      result = { status: 'failed', text: accumulatedText, error: error instanceof Error ? error.message : 'Unknown error' };
+      // Errors before the turn started: Stop while waiting for Copilot to start,
+      // Copilot not running (the message says why and points to Reconnect), or
+      // a session that could not be created.
+      if (error instanceof Error && error.name === 'AbortError') {
+        result = { status: 'cancelled', text: accumulatedText, cancelConfirmed: true };
+      } else {
+        const message = error instanceof Error ? error.message : 'Unknown error';
+        result = { status: 'failed', text: accumulatedText, error: message };
+      }
     } finally {
       turnEnded = true;
       if (this.abortController === controller) {

@@ -1,13 +1,10 @@
 import { App, Editor, FileSystemAdapter, MarkdownView, Menu, Plugin, PluginManifest, Notice, FuzzySuggestModal, type EventRef } from 'obsidian';
-import { CopilotClient, CopilotSession, RuntimeConnection, type CopilotClientOptions } from '@microsoft/copilot-sdk';
+import type { CopilotSession } from '@microsoft/copilot-sdk';
 import type { EditorView } from '@codemirror/view';
-import { exec } from 'child_process';
-import { promisify } from 'util';
-import { existsSync, mkdirSync } from 'fs';
+import { existsSync } from 'fs';
 import { homedir } from 'os';
 import { dirname } from 'path';
 import { spinnerPlugin, SpinnerPlugin } from './spinnerPlugin';
-import { denyAllTools, getWorkspaceDirectory } from './sessionPolicy';
 import { runTurn, type TurnResult } from './turnRunner';
 import {
   requestPositionTracker,
@@ -33,16 +30,17 @@ import { chatSettingsSection } from './ui/settings/chat-section';
 import { actionsSettingsSection } from './ui/settings/actions-section';
 import { inlineDiffField, showInlineDiff } from './inlineDiffView';
 import { ConsoleSink } from './core/diagnostics/console-sink';
-import { cliLogLevel } from './core/diagnostics/levels';
-import { Logger, type Log } from './core/diagnostics/logger';
+import { Logger } from './core/diagnostics/logger';
 import { DiagnosticsService } from './core/diagnostics/service';
 import { diagnosticsSection, type DiagnosticsSettings } from './core/diagnostics/settings';
 import { FileLogSink } from './adapters/node/file-log-sink';
 import { defaultLogFilePath, resolveLogFilePath } from './adapters/node/log-paths';
 import { openFolder } from './adapters/electron/shell';
 import { diagnosticsSettingsSection } from './ui/settings/diagnostics-section';
-
-const execAsync = promisify(exec);
+import { RuntimeManager, type RuntimeManagerOptions } from './core/runtime/manager';
+import { describeRuntimeState, isRuntimeNotRunning, type RuntimeStateChanged } from './core/runtime/state';
+import { NodeCliLauncher } from './adapters/node/cli-launch';
+import { SdkCopilotRuntimeFactory } from './adapters/sdk/copilot-runtime';
 
 // ── Utilities ──────────────────────────────────────────────────────────────────
 
@@ -59,95 +57,6 @@ type WorkspaceWithEditorMenu = {
 
 async function disconnectSession(session: CopilotSession): Promise<void> {
   await session.disconnect();
-}
-
-async function getCopilotCliPath(log: Log): Promise<string | null> {
-  const isWindows = process.platform === 'win32';
-
-  // Platform-specific paths to check
-  const knownPaths = isWindows
-    ? [
-        // npm global install (most common on Windows)
-        process.env.APPDATA ? `${process.env.APPDATA}\\npm\\copilot.cmd` : '',
-        process.env.APPDATA ? `${process.env.APPDATA}\\npm\\copilot` : '',
-        // winget install
-        process.env.LOCALAPPDATA ? `${process.env.LOCALAPPDATA}\\Microsoft\\WinGet\\Links\\copilot.cmd` : '',
-        process.env.LOCALAPPDATA ? `${process.env.LOCALAPPDATA}\\Microsoft\\WinGet\\Links\\copilot` : '',
-        // scoop install
-        process.env.USERPROFILE ? `${process.env.USERPROFILE}\\scoop\\shims\\copilot.cmd` : '',
-        process.env.USERPROFILE ? `${process.env.USERPROFILE}\\scoop\\shims\\copilot.exe` : '',
-      ].filter(Boolean)
-    : [
-        '/opt/homebrew/bin/copilot',
-        '/usr/local/bin/copilot',
-      ];
-
-  // Check known paths first
-  for (const path of knownPaths) {
-    if (existsSync(path)) {
-      log.info('Found Copilot CLI at:', path);
-      return path;
-    }
-  }
-
-  // On Windows, use PowerShell to read User+Machine PATH from the registry — Obsidian's process
-  // inherits a restricted PATH that may not include user-installed tools even when the terminal can find them.
-  if (isWindows) {
-    try {
-      const psCmd = [
-        '$u=[System.Environment]::GetEnvironmentVariable("Path","User")',
-        '$m=[System.Environment]::GetEnvironmentVariable("Path","Machine")',
-        '$env:PATH="$u;$m"',
-        '(Get-Command copilot -ErrorAction SilentlyContinue).Source',
-      ].join(';');
-      const { stdout: psOut } = await execAsync(
-        `powershell -NoProfile -NonInteractive -Command "${psCmd}"`,
-        { timeout: 8000 }
-      );
-      const psPath = psOut.trim().split(/\r?\n/)[0];
-      if (psPath && existsSync(psPath)) {
-        log.info('Found Copilot CLI via PowerShell:', psPath);
-        return psPath;
-      }
-    } catch {
-      log.error('PowerShell Copilot CLI lookup failed');
-    }
-  }
-
-  // Final fallback: PATH lookup with inherited process env
-  const pathCommand = isWindows ? 'where copilot' : 'which copilot';
-  try {
-    const { stdout } = await execAsync(pathCommand, { env: { ...process.env } });
-    const path = stdout.trim().split(/\r?\n/)[0];
-    if (path && existsSync(path)) {
-      log.info('Found Copilot CLI via PATH:', path);
-      return path;
-    }
-  } catch {
-    log.error('Copilot CLI not found in PATH');
-  }
-
-  return null;
-}
-
-function getCopilotCliEnvironment(): Record<string, string> {
-  if (process.platform === 'win32') {
-    const npmGlobal = process.env.APPDATA ? `${process.env.APPDATA}\\npm` : '';
-    const parentPath = process.env.PATH || process.env.Path || '';
-    const systemPath = 'C:\\Windows\\System32;C:\\Windows;C:\\Windows\\System32\\WindowsPowerShell\\v1.0';
-    const pathParts = [npmGlobal, parentPath, systemPath].filter(Boolean);
-    return {
-      Path: pathParts.join(';'),
-      SystemRoot: 'C:\\Windows',
-      ComSpec: 'C:\\Windows\\System32\\cmd.exe',
-      ...(process.env.APPDATA ? { APPDATA: process.env.APPDATA } : {}),
-      ...(process.env.LOCALAPPDATA ? { LOCALAPPDATA: process.env.LOCALAPPDATA } : {}),
-    };
-  }
-
-  return {
-    PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
-  };
 }
 
 // ── Settings ───────────────────────────────────────────────────────────────────
@@ -203,9 +112,8 @@ class CopilotActionModal extends FuzzySuggestModal<CopilotAction> {
 export default class CopilotPlugin extends Plugin {
   /** The one copy of the plugin's settings and chat data (plugin-settings). */
   settingsStore!: SettingsStore<PluginSettings>;
-  copilotClient: CopilotClient | null = null;
-  /** Working directory the current client was started with (ADR 0009). */
-  workspaceDirectory: string | null = null;
+  /** The Copilot runtime (runtime-connection); null before onload() and after onunload(). */
+  runtime: RuntimeManager<CopilotSession> | null = null;
   availableModels: { id: string; name: string }[] = [];
   private abortControllers: AbortController[] = [];
   private escapeHandler: (event: KeyboardEvent) => void;
@@ -242,6 +150,7 @@ export default class CopilotPlugin extends Plugin {
   async onload() {
     await this.loadSettings();
     this.startDiagnostics();
+    this.runtime = this.createRuntime();
     this.addSettingTab(this.createSettingTab());
 
     // Register CM6 editor extensions for decoration-based streaming
@@ -262,9 +171,6 @@ export default class CopilotPlugin extends Plugin {
 
     // Listen for Escape to abort streaming
     this.registerDomEvent(activeDocument, 'keydown', this.escapeHandler);
-
-    // Initialize Copilot SDK client (but don't fail plugin load if this fails)
-    await this.initializeCopilotClient();
 
     // Chat commands
     this.addCommand({
@@ -322,115 +228,80 @@ export default class CopilotPlugin extends Plugin {
 
     // Register individual action commands
     this.registerActionCommands();
+
+    // Everything is registered: find and start the CLI in the background (F6).
+    void this.runtime.start();
   }
 
-  async initializeCopilotClient(): Promise<void> {
-    // Stop and discard any existing client before (re-)connecting
-    if (this.copilotClient) {
-      // Chat sessions are bound to the old client; close them while it is still running.
-      await Promise.all(this.getChatViews().map((view) => view.resetSessions()));
-      try { await this.copilotClient.stop(); } catch { /* ignore */ }
-      this.copilotClient = null;
-    }
-    this.workspaceDirectory = null;
-    this.availableModels = [];
-    this.updateChatModelSelectors();
-
+  /**
+   * The runtime manager on the Node launcher and the SDK adapter (runtime-connection).
+   * `ports` replaces them; only tests pass it.
+   */
+  createRuntime(ports: Partial<Pick<RuntimeManagerOptions<CopilotSession>, 'launcher' | 'factory'>> = {}): RuntimeManager<CopilotSession> {
     const log = this.logger.forSource('runtime-connection');
-    try {
-      log.debug('Attempting to locate GitHub Copilot CLI...');
+    const manager = new RuntimeManager<CopilotSession>({
+      launcher: ports.launcher ?? new NodeCliLauncher({
+        runtimeSettings: () => this.settingsStore.get('runtime'),
+        logLevel: () => this.settingsStore.get('diagnostics').logLevel,
+        log,
+      }),
+      factory: ports.factory ?? new SdkCopilotRuntimeFactory(log),
+      store: this.settingsStore,
+      log,
+      // Chat sessions are bound to the old CLI; close them while it still runs.
+      beforeStop: () => this.closeChatSessions(),
+    });
+    manager.subscribe((event) => this.onRuntimeStateChanged(event));
+    return manager;
+  }
 
-      const runtime = this.settingsStore.get('runtime');
-      const cliPath = runtime.cliPathOverride && runtime.cliPath.trim()
-        ? runtime.cliPath.trim()
-        : await getCopilotCliPath(log);
+  /** Cancels running chat turns and closes every chat session. */
+  async closeChatSessions(): Promise<void> {
+    await Promise.all(this.getChatViews().map((view) => view.resetSessions()));
+  }
 
-      if (!cliPath) {
-        const message = 'GitHub Copilot CLI not found. Please install it using winget, npm, or your package manager.';
-        log.error(message);
-        new Notice(message, 8000);
+  /** Notices and the model catalog follow the runtime state. */
+  private onRuntimeStateChanged({ previous, current }: RuntimeStateChanged): void {
+    if (previous === current) return; // only the pending restart changed
+    switch (current.status) {
+      case 'starting':
+      case 'stopped':
+        if (this.availableModels.length > 0) {
+          this.availableModels = [];
+          this.updateChatModelSelectors();
+        }
         return;
-      }
-
-      // The CLI and its sessions run in an empty, plugin-owned directory outside
-      // the vault, never in Obsidian's own working directory (ADR 0009).
-      const workspaceDirectory = getWorkspaceDirectory({
-        platform: process.platform,
-        env: process.env,
-        homedir: homedir(),
-      });
-      try {
-        mkdirSync(workspaceDirectory, { recursive: true });
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        const message = `Copilot could not create its working directory ${workspaceDirectory}: ${reason}`;
-        log.error(message);
-        new Notice(message, 8000);
+      case 'missing':
+        new Notice(current.reason, 8000);
         return;
-      }
-
-      log.info('Initializing Copilot SDK client with path:', cliPath);
-
-      // Always pass an explicit path: without one the SDK would download and
-      // run its own bundled runtime instead of the detected CLI.
-      const isWindows = process.platform === 'win32';
-      if (isWindows) {
-        log.debug('Windows detected - using TCP mode');
-      } else {
-        log.debug('Unix/macOS detected - using stdio mode');
-      }
-
-      // Spawned connections keep the runtime in a separate CLI process. The SDK's
-      // default (in-process native runtime) is deliberately not used.
-      const processOptions = {
-        path: cliPath,
-        env: getCopilotCliEnvironment(),
-        workingDirectory: workspaceDirectory,
-      };
-      const clientOptions: CopilotClientOptions = {
-        mode: 'coding-agent',
-        // The CLI takes its level only when it starts (diagnostics-logging design.md).
-        observability: { logLevel: cliLogLevel(this.settingsStore.get('diagnostics').logLevel) },
-        runtime: isWindows
-          ? RuntimeConnection.forSpawnedTcp(processOptions)
-          : RuntimeConnection.forSpawnedStdio(processOptions),
-      };
-
-      this.copilotClient = new CopilotClient(clientOptions);
-      this.workspaceDirectory = workspaceDirectory;
-
-      log.debug('Starting Copilot client...');
-      await this.copilotClient.start();
-      log.info('Copilot client started successfully');
-    } catch (error) {
-      log.error('Failed to initialize Copilot SDK client:', error);
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      new Notice(`Copilot failed to initialize: ${errorMessage}`, 8000);
-      return;
+      case 'failed':
+        // A launch that could not even be prepared (e.g. the working directory) keeps its own message.
+        new Notice(current.error === null ? current.reason : `Copilot failed to initialize: ${current.reason}`, 8000);
+        return;
+      case 'ready':
+        void this.loadCatalogAfterStart();
+        return;
     }
+  }
 
+  private async loadCatalogAfterStart(): Promise<void> {
     try {
       await this.fetchModels();
       new Notice('GitHub Copilot initialized successfully');
     } catch (error) {
-      log.error('Failed to fetch available models:', error);
+      this.logger.forSource('runtime-connection').error('Failed to fetch available models:', error);
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       new Notice(`Copilot could not load models: ${errorMessage}. Retry in plugin settings.`, 8000);
     }
   }
 
   async fetchModels(): Promise<void> {
-    const client = this.copilotClient;
-    if (!client) {
+    const runtime = this.runtime;
+    if (!runtime) {
       throw new Error('Copilot client is not connected');
     }
-    const models = await client.listModels();
-    if (client !== this.copilotClient) {
-      throw new Error('Copilot connection changed while loading models');
-    }
-    const availableModels = models
-      .filter((model) => !model.policy || model.policy.state !== 'disabled')
-      .map((model) => ({ id: model.id, name: model.name }));
+    // The manager discards a list from a connection that was replaced meanwhile.
+    const availableModels = await runtime.listModels();
     if (availableModels.length === 0) {
       throw new Error('No available models were returned');
     }
@@ -457,17 +328,20 @@ export default class CopilotPlugin extends Plugin {
     this.abortControllers.forEach((ac) => ac.abort());
     this.abortControllers = [];
 
-    // Write what is pending to the log file; later lines reach the console only.
+    // Close chat sessions, then stop the CLI with a bounded wait; then write
+    // what is pending to the log file (later lines reach the console only).
+    // Obsidian does not await onunload(), so this runs on in the background.
+    const runtime = this.runtime;
+    this.runtime = null;
     const diagnostics = this.diagnostics;
     this.diagnostics = null;
-    void diagnostics?.close();
-
-    // Clean up Copilot SDK client
-    if (this.copilotClient) {
-      void this.copilotClient.stop().catch((error: unknown) => {
+    void (runtime ? runtime.shutdown() : Promise.resolve('none'))
+      .catch((error: unknown) => {
         this.logger.forSource('runtime-connection').error('Error stopping Copilot SDK client:', error);
+      })
+      .finally(() => {
+        void diagnostics?.close();
       });
-    }
   }
 
   async activateChatView() {
@@ -576,8 +450,9 @@ export default class CopilotPlugin extends Plugin {
   }
 
   async executeAction(editor: Editor, action: CopilotAction) {
-    if (!this.copilotClient) {
-      new Notice('Copilot SDK client not initialized. Please reload the plugin.');
+    const runtime = this.runtime;
+    if (!runtime) {
+      new Notice(describeRuntimeState({ status: 'stopped' }).notRunning);
       return;
     }
 
@@ -638,24 +513,18 @@ export default class CopilotPlugin extends Plugin {
     const actionLog = this.logger.forSource('editor-actions');
     let session: CopilotSession | null = null;
     let result: TurnResult | null = null;
+    // A settings restart waits until this action, including its diff review, has ended.
+    const endActivity = runtime.beginActivity();
 
     try {
-      // Create a new session with streaming enabled
-      session = await this.copilotClient.createSession({
+      if (runtime.state.status === 'starting') new Notice('Copilot is starting…');
+      // A new session for every action; it waits while Copilot is starting
+      // (Escape cancels the wait). Streaming, the denied tools and the working
+      // directory (ADR 0009) are set by the runtime.
+      session = await runtime.createSession({
         model: action.model || this.settingsStore.get('actions').defaultModel,
-        events: {
-          streaming: true,
-          includeSubAgentStreamingEvents: false,
-        },
-        // No tool runs until the approval dialog exists (ADR 0009).
-        permissions: {
-          onRequest: denyAllTools,
-        },
-        workingDirectory: this.workspaceDirectory ?? undefined,
-        systemMessage: {
-          content: action.system,
-        },
-      });
+        systemMessage: action.system,
+      }, abortController.signal);
 
       // Stream into the decoration (not the document). Escape aborts the
       // controller, which cancels the turn on the CLI.
@@ -674,7 +543,11 @@ export default class CopilotPlugin extends Plugin {
       }
 
     } catch (error: unknown) {
-      if (!abortController.signal.aborted) {
+      if (isRuntimeNotRunning(error)) {
+        // Copilot isn't running: say why and where Reconnect is; no session was attempted.
+        actionLog.warn('Action not run:', error.message);
+        new Notice(error.message, 8000);
+      } else if (!abortController.signal.aborted) {
         actionLog.error('Copilot SDK error:', error);
         const message = error instanceof Error ? error.message : 'Unknown error';
         new Notice('Copilot error: ' + message);
@@ -744,6 +617,7 @@ export default class CopilotPlugin extends Plugin {
       }
 
       releaseTracker();
+      endActivity();
     }
   }
 
@@ -808,12 +682,14 @@ export default class CopilotPlugin extends Plugin {
       store: this.settingsStore,
       platform: process.platform,
       models: () => this.availableModels,
-      hasConnection: () => this.copilotClient !== null,
+      runtimeState: () => this.runtime?.state ?? { status: 'stopped' },
+      pendingRestart: () => this.runtime?.pendingRestart ?? null,
+      subscribeRuntime: (listener) => this.runtime?.subscribe(listener) ?? (() => {}),
       loadCatalog: async () => {
         await this.fetchModels();
         return this.availableModels.length;
       },
-      reconnect: () => this.initializeCopilotClient(),
+      reconnect: async () => (this.runtime ? this.runtime.reconnect('Reconnect') : { status: 'stopped' }),
       confirm: (options) => confirmDialog(this.app, options),
       defaultLogFilePath: this.defaultLogFilePath,
       openLogFolder: () => this.openLogFolder(),

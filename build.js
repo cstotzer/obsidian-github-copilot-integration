@@ -113,4 +113,7 @@ async function build() {
   }
 }
 
-build();
+// Run only as a script; tests require this file for SOURCE_PATCHES.
+if (require.main === module) build();
+
+module.exports = { SOURCE_PATCHES };

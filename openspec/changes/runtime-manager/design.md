@@ -178,6 +178,8 @@ The catalog load stays in `main.ts` (`fetchModels()`), triggered by the change t
 - The wait counts against the turn: `runTurn` starts after the session exists, and its 5-minute inactivity limit is unchanged. A start always settles, because `prepare()` has its own timeouts (the shell timeout of 10 s in `cli-environment-and-discovery`) and `CopilotClient.start()` either connects or rejects when the process exits.
 - Why wait instead of refusing: a message typed in the first seconds after Obsidian opens would otherwise fail although nothing is wrong. Waiting matches what the user wanted, and Stop gives control back.
 
+**When a session waits** (`whenSettled`, added while building): while the state is `starting`; while it is `stopped` and a start is queued (plugin load, or between the stop and the start of a Reconnect); and while a Reconnect has not yet stopped the old CLI, so no session is created on a CLI that is about to stop. A shutdown ends every wait.
+
 **Not running.** `createSession` throws `RuntimeNotRunning(state)`. chat and actions show `describeRuntimeState(state).notRunning`, for example "Copilot isn't running: Copilot CLI not found. Use Reconnect in Settings → Copilot Agents → Copilot CLI after installing it." In chat the text goes into the assistant message and a notice; in actions it goes into a notice. No session is attempted.
 
 **Activity.** `beginActivity()` is called by `ChatSessionManager.sendMessage` around `getOrCreateSession` and `runTurn`, and by `executeAction` around its whole turn, including the diff review. It returns an idempotent release function. A count of 0 runs a pending restart (Decision 6).
@@ -226,12 +228,13 @@ onunload() {
 
 ### 9. Settings tab
 
+- The tab shell gains `onCleanup(fn)`: a section's subscriptions end when the tab redraws or closes.
 - `SettingsTabContext` changes:
   - `hasConnection()` becomes `runtimeState()`.
   - `subscribeRuntime(listener)` is added; it returns an unsubscribe function, and the tab shell calls it in `hide()`.
   - `reconnect()` resolves with the settled state.
   - `pendingRestart()` is added.
-- The runtime section adds a "Status" setting before "Use custom CLI path". Its name is the state label ("Ready", "Starting…", "Not found", "Failed", "Stopped"). Its description is the reason, or the path in use. When a restart is pending it adds "A restart is pending: it runs when the running reply or action ends. Reconnect applies it now and stops running replies."
+- The runtime section adds a "Status" setting before "Use custom CLI path". Its description is "<label> — <detail>", for example "Ready — Running /opt/homebrew/bin/copilot (known location)." The label is "Ready", "Starting…", "Not found", "Failed" or "Stopped"; the detail is the reason, or the path in use. (As built: the setting keeps the fixed name "Status", so the tab's layout and tests don't depend on the state.) When a restart is pending it adds "A restart is pending: it runs when the running reply or action ends. Reconnect applies it now and stops running replies."
 - Reconnect moves directly under Status and is always shown. Its description becomes "Restart the Copilot CLI with the current settings. Replies that are still running are stopped." (no longer "with the path above"). While a Reconnect runs, the button shows "Reconnecting…" and is disabled (ADR 0014, a running operation shows its state).
 - The section updates the Status setting in place on `RuntimeStateChanged`, without redrawing the tab, so a half-typed path keeps its focus.
 - "Model catalog" uses `isReady(runtimeState())` where it used `hasConnection()`.
@@ -249,6 +252,11 @@ Source `runtime-connection` for all (ADR 0015).
 | debug | manager `shutdown` | "Stopping Copilot CLI on unload (waiting up to 5 s)", then "Copilot CLI stopped on unload in X ms" | none |
 | warn | manager `shutdown` | "Copilot CLI did not stop within 5 s; ending it" | none |
 | error | manager start step | "Failed to initialize Copilot SDK client:" with the error as a detail (existing text, now logged where the error is translated into `failed`) | structural |
+| warn | manager stop step and shutdown | "Copilot CLI did not stop cleanly; ending it" with the stop error as a detail (then `forceStop()`) | structural |
+| warn | manager | "Closing chat sessions before the stop failed" with the error as a detail; the stop goes on | structural |
+| error | manager | "Copilot CLI could not be ended:" when `forceStop()` fails | structural |
+| error | manager | "Runtime state listener failed:" when a `RuntimeStateChanged` listener throws (the other listeners still run) | structural |
+| info | manager `reconnect` | "Reconnect (<reason>) took X ms" | none |
 
 Kept unchanged: "Attempting to locate GitHub Copilot CLI..." (debug), "Found Copilot CLI at: …" / "via PATH" (info), "Initializing Copilot SDK client with path:" (info), the transport line (debug), "Starting Copilot client..." (debug), "Copilot client started successfully" (info), "Successfully fetched models:" (info), the not-found message (error). These move with their code to `adapters/node/cli-launch.ts` and `adapters/sdk/copilot-runtime.ts`. diagnostics-logging's "Messages the plugin already reports are logged" stays true.
 
@@ -301,4 +309,4 @@ No data migration. Rollback: revert the change. Settings are unchanged.
 
 ## Open Questions
 
-- Shutdown timeout of 5 s: the SDK's graceful stop usually takes well under 1 s (dev vault, not measured precisely). Measured during manual check 7.6. Changing the constant changes no spec text ("bounded").
+- Shutdown timeout of 5 s: measured in manual check 7.6 on 2026-11-29 (macOS, stdio): the stop on disable took 921 ms, including closing the chat sessions. 5 s leaves room for a slow MCP shutdown. Changing the constant changes no spec text ("bounded").
