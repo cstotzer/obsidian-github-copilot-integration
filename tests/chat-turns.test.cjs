@@ -344,3 +344,48 @@ test('action: Escape stops the turn on the CLI and inserts nothing', async () =>
   await run;
   assert.deepEqual(inserted, []);
 });
+
+// The action path through executeAction, with node:test's mock timers
+// (executeAction uses runTurn's default timers).
+
+test('action: a reply that streams for more than 60 seconds is inserted when it completes', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { plugin, client, editor, inserted } = createActionPlugin();
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  const session = client.sessions[0];
+  session.emit('assistant.message_delta', { deltaContent: 'Part one. ' });
+  t.mock.timers.tick(90_000);
+  session.emit('assistant.message_delta', { deltaContent: 'Part two. ' });
+  t.mock.timers.tick(90_000);
+  session.emit('assistant.message_delta', { deltaContent: 'Part three.' });
+  session.emit('session.idle');
+  await run;
+  assert.equal(inserted.length, 1);
+  assert.match(inserted[0], /Part one\. Part two\. Part three\./);
+  assert.equal(session.aborts, 0);
+});
+
+test('action: 5 minutes without an event stops the turn on the CLI, inserts nothing and says Copilot did not respond', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  notices.length = 0;
+  const { plugin, client, editor, inserted } = createActionPlugin();
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  const session = client.sessions[0];
+  session.emit('assistant.message_delta', { deltaContent: 'partial' });
+  t.mock.timers.tick(turnRunner.INACTIVITY_LIMIT_MS - 1);
+  assert.equal(session.aborts, 0, 'not before the limit');
+  t.mock.timers.tick(1);
+  assert.equal(session.aborts, 1, 'stopped on the CLI');
+  session.emit('session.idle');
+  const error = console.error;
+  console.error = () => {};
+  try {
+    await run;
+  } finally {
+    console.error = error;
+  }
+  assert.deepEqual(inserted, []);
+  assert.ok(notices.some((n) => n.includes(turnRunner.INACTIVITY_MESSAGE)), notices.join(' | '));
+});
