@@ -13,6 +13,15 @@ An Obsidian desktop plugin that runs GitHub Copilot agents inside the vault: cus
 - **Runtime model:** the SDK is a JSON-RPC client for the Copilot CLI, and the CLI runs the agent loop, the MCP servers and the sub-agents. The plugin is the UI and configuration layer on top.
 - **How to use this doc:** each capability in the breakdown below becomes one OpenSpec spec (`openspec/specs/<capability>/`) and is built through one or more changes.
 
+## Related documents
+
+| Document | Answers |
+| --- | --- |
+| `docs/architecture.md` | How the code is built today |
+| `docs/adr/` | Why: decisions that span capabilities or constrain future changes |
+| `openspec/specs/` | What the plugin does, one spec per capability |
+| `docs/known-gaps.md` | Known gaps: current behaviour that is wrong or missing, and which change fixes it |
+
 ## Goals and non-goals
 
 The plugin succeeds when you can work with your own Copilot agents and MCP tools on vault notes as easily as in VS Code Chat.

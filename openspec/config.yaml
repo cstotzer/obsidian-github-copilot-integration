@@ -33,6 +33,7 @@ rules:
     - Name the affected capabilities, using the names from docs/product-spec.md
     - State what is out of scope
     - Say whether the change adds or changes settings (plugin-settings) or log output (diagnostics-logging)
+    - Name the known gaps from docs/known-gaps.md the change fixes, partly fixes or adds; the change updates that file (status, notes, new rows). Archived changes are never edited
   specs:
     - Describe user-visible behaviour, not implementation details
     - Every requirement uses SHALL or MUST and has at least one WHEN/THEN scenario
@@ -64,3 +65,4 @@ operations:
       - The agent may fix critical issues and warnings on its own (code and tests, or the artifacts via openspec-update-change when the spec or design was wrong); it must not accept a warning without fixing it. Ask the human instead, and record each accepted warning with its reason in tasks.md
       - Checks verify reports as Not verified are listed in the summary; they do not count as passed
       - Before archiving, check that the capability table in docs/product-spec.md is still accurate
+      - Before archiving, check that docs/known-gaps.md reflects the gaps this change fixed, partly fixed or found. Never edit an archived change; record later notes in docs/known-gaps.md

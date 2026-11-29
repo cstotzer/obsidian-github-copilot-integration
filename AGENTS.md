@@ -13,6 +13,7 @@ Obsidian desktop plugin that runs GitHub Copilot inside the vault. It talks to a
 | `docs/product-spec.md` | Where the product is going: goals, capabilities, build order |
 | `docs/architecture.md` | How the code is built today |
 | `docs/adr/` | Why: decisions that span capabilities or constrain future changes |
+| `docs/known-gaps.md` | Known gaps: current behaviour that is wrong or missing, which change fixes it, status. Update it when a change fixes or finds a gap |
 | `openspec/specs/` | What the plugin does, one spec per capability |
 | `openspec/config.yaml` | Rules for OpenSpec artifacts |
 
