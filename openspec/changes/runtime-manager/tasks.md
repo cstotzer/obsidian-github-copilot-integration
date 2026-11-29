@@ -87,6 +87,12 @@ Each check: `npm run build` → `obsidian plugin:reload id=copilot-agents` → a
   - If the "started" line says "via cmd.exe", the logged pid is the `cmd.exe` shim and the real `copilot.exe` is its child: only `Get-Process` proves that one ended.
   - Before the human run, the same check runs on any OS as `tests-integration/runtime-lifecycle.test.cjs` (task 8.5); on Windows it uses TCP and `tasklist`.
   - Open: ticked by the human after the review of the Windows log.
+  - 2026-11-29, Windows run (`1.5.0-dev.3`, log level debug), reviewed:
+    - CLI: native WinGet `copilot.exe` (`…\WinGet\Packages\GitHub.Copilot_…\copilot.exe`), found by `where` after the PowerShell lookup failed (known gap, fixed by cli-environment-and-discovery). Transport tcp, no `cmd.exe` shim, so the logged pid is `copilot.exe` itself.
+    - Reconnect: pid 24692 → 3436 → 4064. Each Reconnect logs the old pid's `exited (code null, signal SIGTERM)` and `Live Copilot CLI processes: 0` before the new `started` and `Live … 1 (pids …)`. The log never shows two live processes. The two Reconnects were about 10 s apart (each logs its own "Reconnect (Reconnect) took …", and there is no "joined" line), so they ran one after the other; the join was not exercised on Windows.
+    - Unload: `Stopping Copilot CLI on unload`, `pid 4064 exited … after 19.8 s`, `Live Copilot CLI processes: 0`, `stopped on unload in 631 ms`, `ready → stopped`. This matches the pass rule.
+    - `Get-Process`: output 2 shows only `copilot` 4064, which matches the log. Output 3 was taken after a re-enable and another Reconnect (pids 9080 → 1032) and shows only `copilot` 1032, so 4064 and 9080 had ended; it is not the check 5 s after the disable. Output 1 shows no `copilot`, although the log has pid 24692 live from 20:08:46; it was probably taken before the start. The `StartTime` column is empty because the command had `StartTime.` (with a dot), so the times can't confirm this.
+    - No new known gap.
 
 ## 8. Fixes from the verify report (2026-11-29)
 
