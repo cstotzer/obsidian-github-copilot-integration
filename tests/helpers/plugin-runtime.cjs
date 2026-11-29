@@ -43,6 +43,7 @@ function stubRuntime({ listModels = async () => [], createSession, state = { sta
   return {
     state,
     pendingRestart: null,
+    waiting: false,
     subscribe: () => () => {},
     beginActivity: () => () => {},
     reconnect: async () => state,

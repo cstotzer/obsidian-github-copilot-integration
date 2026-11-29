@@ -42,9 +42,11 @@ export type RuntimeConnectionStatus = 'idle' | 'starting' | 'ready' | 'stopped' 
 /** One CLI process. Used once: a stopped or failed runtime is dropped and a new one created. */
 export interface CopilotRuntime<S> {
   readonly status: RuntimeConnectionStatus;
+  /** The OS process id of the spawned CLI, for log lines; null or absent when unknown. */
+  readonly processId?: number | null;
   /** Starts the CLI and connects; rejects with the start error. */
   start(launch: CliLaunch): Promise<void>;
-  /** Asks the CLI to stop and waits for it. */
+  /** Asks the CLI to stop and waits for it, including the process's exit. */
   stop(): Promise<void>;
   /** Ends the CLI process without waiting for it. */
   forceStop(): Promise<void>;

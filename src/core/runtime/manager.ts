@@ -112,6 +112,15 @@ export class RuntimeManager<S> {
     return this.pending;
   }
 
+  /**
+   * True while a session request would wait: the CLI is starting, a start is
+   * queued, or a Reconnect has not yet stopped the old CLI. Chat and actions
+   * show "Copilot is starting" while it is true. False after a shutdown.
+   */
+  get waiting(): boolean {
+    return !this.isSettled();
+  }
+
   /** Listens for RuntimeStateChanged; the returned function stops listening. */
   subscribe(listener: (event: RuntimeStateChanged) => void): () => void {
     return this.events.subscribe('RuntimeStateChanged', listener);
@@ -189,10 +198,21 @@ export class RuntimeManager<S> {
 
   /** A new session on the running CLI; waits while Copilot is starting, throws RuntimeNotRunning otherwise. */
   async createSession(options: SessionOptions, signal?: AbortSignal): Promise<S> {
+    this.rejectAfterShutdown();
     const state = await this.whenSettled(signal);
+    // A shutdown ends every wait, also one whose start finished in the same turn.
+    this.rejectAfterShutdown();
     const runtime = this.runtime;
     if (!isReady(state) || !runtime) throw new RuntimeNotRunning(state);
     return runtime.createSession(options);
+  }
+
+  /** No session is created on a CLI that the unload is stopping. */
+  private rejectAfterShutdown(): void {
+    if (!this.shutDown) return;
+    const state: RuntimeState = { status: 'stopped' };
+    this.log.debug(`Session request rejected: the plugin is unloading (state ${this.current.status})`);
+    throw new RuntimeNotRunning(state);
   }
 
   /** The models of the running CLI without those disabled by policy. A list from a replaced runtime is discarded. */
@@ -240,7 +260,9 @@ export class RuntimeManager<S> {
       if (stopped) {
         this.log.debug(`Copilot CLI stopped on unload in ${this.now() - began} ms`);
       } else {
-        this.log.warn(`Copilot CLI did not stop within ${seconds} s; ending it`);
+        const pid = runtime.processId;
+        const which = pid === undefined || pid === null ? 'Copilot CLI' : `Copilot CLI (pid ${pid})`;
+        this.log.warn(`${which} did not stop within ${seconds} s; ending it`);
         await this.forceStop(runtime);
         result = 'forced';
       }
@@ -395,12 +417,13 @@ export class RuntimeManager<S> {
   // ── State ──────────────────────────────────────────────────────────────────
 
   private isSettled(): boolean {
-    if (this.current.status === 'starting') return false;
+    // A shutdown ends every wait: no start follows it.
     if (this.shutDown) return true;
+    if (this.current.status === 'starting') return false;
     // A Reconnect is about to replace the running CLI: wait for the new one.
     if (this.reconnectsQueued > 0) return false;
     // Stopped, but a start is queued (plugin load, or between the stop and the start of a Reconnect).
-    if (this.current.status === 'stopped' && this.startsQueued > 0 && !this.shutDown) return false;
+    if (this.current.status === 'stopped' && this.startsQueued > 0) return false;
     return true;
   }
 

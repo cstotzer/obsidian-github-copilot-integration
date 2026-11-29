@@ -450,3 +450,93 @@ test('log: a state change without details has no empty detail', async () => {
   await manager.start();
   assert.ok(lines('info').includes('Copilot runtime: stopped → starting'));
 });
+
+// ── A shutdown ends every wait (verify suggestion 1) ──────────────────────────
+
+test('shutdown while starting: a waiting createSession rejects with RuntimeNotRunning, and no session is created on the CLI being stopped', async () => {
+  const { manager, world, lines } = setup();
+  world.holdStart = true;
+  void manager.start();
+  await flush();
+  const pending = manager.createSession({ model: 'auto', systemMessage: '' });
+  let outcome = null;
+  pending.then(() => { outcome = 'resolved'; }, (error) => { outcome = error; });
+  const done = manager.shutdown();
+  await flush();
+  assert.equal(outcome?.name, 'RuntimeNotRunning', 'the wait ends at the shutdown, before the start finishes');
+  // The start finishes after the shutdown began; the shutdown then stops that CLI.
+  world.created[0].startGate.resolve();
+  await done;
+  assert.equal(world.created[0].sessions.length, 0, 'no session on the CLI being stopped');
+  assert.ok(lines('debug').some((t) => t.startsWith('Session request rejected: the plugin is unloading')));
+});
+
+test('createSession after shutdown began rejects, even while the old CLI still runs', async () => {
+  const { manager, world } = setup();
+  await manager.start();
+  world.created[0].stopGate = deferred();
+  const done = manager.shutdown();
+  await flush();
+  await assert.rejects(manager.createSession({ model: 'auto', systemMessage: '' }), (error) => error.name === 'RuntimeNotRunning');
+  world.created[0].stopGate.resolve();
+  await done;
+  assert.equal(world.created[0].sessions.length, 0);
+});
+
+test('a session request that settles in the same turn as a shutdown is rejected', async () => {
+  const { manager, world } = setup();
+  world.holdStart = true;
+  void manager.start();
+  await flush();
+  const pending = manager.createSession({ model: 'auto', systemMessage: '' });
+  // The start ends (waiters resolve), and the shutdown begins before the waiter continues.
+  world.created[0].startGate.resolve();
+  manager.subscribe((e) => { if (e.current.status === 'ready') void manager.shutdown(); });
+  await assert.rejects(pending, (error) => error.name === 'RuntimeNotRunning');
+  await flush();
+  assert.equal(world.created[0].sessions.length, 0);
+});
+
+test('shutdown timeout: the warning names the pid when the runtime knows it', async () => {
+  const { manager, world, timers, lines } = setup();
+  await manager.start();
+  world.created[0].processId = 4242;
+  world.created[0].stopGate = { promise: new Promise(() => {}) };
+  const done = manager.shutdown();
+  await flush();
+  timers.advance(5000);
+  await done;
+  assert.ok(lines('warn').includes('Copilot CLI (pid 4242) did not stop within 5 s; ending it'));
+});
+
+// ── The waiting flag (verify suggestion 3) ────────────────────────────────────
+
+test('waiting: true while starting, while a start is queued, and while a Reconnect has not stopped the old CLI; false when settled and after shutdown', async () => {
+  const { manager, world } = setup();
+  assert.equal(manager.waiting, false, 'stopped, nothing queued');
+  world.holdStart = true;
+  const starting = manager.start();
+  assert.equal(manager.state.status, 'stopped');
+  assert.equal(manager.waiting, true, 'stopped with a start queued');
+  await flush();
+  assert.equal(manager.state.status, 'starting');
+  assert.equal(manager.waiting, true, 'starting');
+  world.created[0].startGate.resolve();
+  await starting;
+  assert.equal(manager.waiting, false, 'ready');
+  world.holdStart = false;
+  world.created[0].stopGate = deferred();
+  const reconnecting = manager.reconnect('user');
+  await flush();
+  assert.equal(manager.state.status, 'ready');
+  assert.equal(manager.waiting, true, 'ready, but a Reconnect has not stopped the old CLI yet');
+  world.created[0].stopGate.resolve();
+  await reconnecting;
+  assert.equal(manager.waiting, false);
+  world.holdStart = true;
+  void manager.reconnect('user');
+  await flush();
+  assert.equal(manager.waiting, true);
+  void manager.shutdown();
+  assert.equal(manager.waiting, false, 'a shutdown ends every wait');
+});

@@ -593,3 +593,80 @@ test('action: during startup it says Copilot is starting, waits, and then runs',
   await pending;
   assert.equal(inserted.length, 1);
 });
+
+// ── Verify suggestions 2 and 3: no leaked activity; "starting" whenever a request waits ──
+
+const { deferred } = require('./helpers/fake-runtime.cjs');
+
+test('action: an insert that throws still ends the activity; a later settings change restarts instead of staying pending', async () => {
+  const world = fakeRuntimeWorld();
+  const timers = fakeTimers();
+  const store = storeWith({ cliPathOverride: true, cliPath: '/a' });
+  const sessions = [];
+  const factory = {
+    create() {
+      const runtime = world.factory.create();
+      runtime.createSession = async () => { const s = fakeSession(); sessions.push(s); return s; };
+      return runtime;
+    },
+  };
+  const manager = new RuntimeManager({
+    launcher: world.launcher, factory, store, log: testLogger.forSource('runtime-connection'), timers,
+  });
+  await manager.start();
+  const { plugin, editor } = createActionPlugin();
+  plugin.runtime = manager;
+  editor.replaceRange = () => { throw new Error('editor closed'); };
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  sessions[0].emit('assistant.message_delta', { deltaContent: 'Summary' });
+  sessions[0].emit('session.idle');
+  await run.catch(() => {});
+  assert.equal(manager['activity'], 0, 'the activity ended');
+
+  store.get('runtime').cliPath = '/b';
+  await store.save('runtime');
+  timers.advance(1000);
+  await flush();
+  assert.equal(manager.pendingRestart, null, 'not deferred behind a leaked activity');
+  for (let i = 0; i < 10; i++) await flush();
+  assert.equal(world.created.length, 2, 'the settings change restarted the CLI');
+});
+
+test('action: sent during a queued Reconnect, it says Copilot is starting, waits, and runs on the new CLI', async () => {
+  notices.length = 0;
+  const { world, manager, sessions } = managerWorld();
+  await manager.start();
+  world.created[0].stopGate = deferred();
+  const reconnecting = manager.reconnect('user');
+  await flush();
+  assert.equal(manager.state.status, 'ready', 'the old CLI has not stopped yet');
+  const { plugin, editor, inserted } = createActionPlugin();
+  plugin.runtime = manager;
+  const pending = plugin.executeAction(editor, appendAction);
+  await flush();
+  assert.ok(notices.includes('Copilot is starting…'), notices.join(' | '));
+  assert.equal(sessions.length, 0, 'no session on the CLI that is about to stop');
+  world.created[0].stopGate.resolve();
+  await reconnecting;
+  for (let i = 0; i < 10; i++) await flush();
+  assert.equal(sessions.length, 1);
+  sessions[0].emit('assistant.message_delta', { deltaContent: 'Summary' });
+  sessions[0].emit('session.idle');
+  await pending;
+  assert.equal(inserted.length, 1);
+});
+
+test('chat view: a message sent while stopped with a start queued shows that Copilot is starting', async () => {
+  const { world, manager, sessions } = managerWorld({ holdStart: true });
+  void manager.start(); // queued, not begun: the state is still stopped
+  assert.equal(manager.state.status, 'stopped');
+  const { chat } = chatOn(manager);
+  const pending = chat.send('hello');
+  assert.ok(chat.updates.some((u) => u.content === STARTING_TEXT), 'the reply says Copilot is starting');
+  await flush();
+  world.created[0].startGate.resolve();
+  for (let i = 0; i < 10; i++) await flush();
+  sessions[0].emit('session.idle');
+  await pending;
+});

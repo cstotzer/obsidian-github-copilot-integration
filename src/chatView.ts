@@ -518,8 +518,9 @@ export class CopilotChatView extends ItemView {
     let result: TurnResult;
     let accumulatedText = '';
     let turnEnded = false;
-    // Until the first output, say that the message waits for Copilot to start.
-    if (this.plugin.runtime?.state.status === 'starting') {
+    // Until the first output, say that the message waits for Copilot to start:
+    // while starting, with a start queued, or during a Reconnect (runtime.waiting).
+    if (this.plugin.runtime?.waiting) {
       this.updateMessageContent(assistantMessage.id, STARTING_TEXT);
     }
     try {

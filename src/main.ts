@@ -517,7 +517,8 @@ export default class CopilotPlugin extends Plugin {
     const endActivity = runtime.beginActivity();
 
     try {
-      if (runtime.state.status === 'starting') new Notice('Copilot is starting…');
+      // The request waits: starting, a start queued, or a Reconnect not yet past its stop.
+      if (runtime.waiting) new Notice('Copilot is starting…');
       // A new session for every action; it waits while Copilot is starting
       // (Escape cancels the wait). Streaming, the denied tools and the working
       // directory (ADR 0009) are set by the runtime.
@@ -568,56 +569,62 @@ export default class CopilotPlugin extends Plugin {
       // Remove this abort controller from the list
       this.abortControllers = this.abortControllers.filter((ac) => ac !== abortController);
 
-      // Insert only a completed reply; a failed, timed-out or cancelled turn
-      // changes nothing in the note.
-      if (result?.status === 'completed') {
-        const finalText = result.text.trim();
-        if (finalText) {
-          const trackedRange = selectionTrackerId
-            ? getTrackedRange(editorView, selectionTrackerId)
-            : null;
-          const mappedRange = trackedRange || {
-            from: cursorOffsetFrom,
-            to: cursorOffsetTo,
-            insertAfter: cursorOffsetTo,
-          };
+      // The diff review and the insert have their own finally: a throw in
+      // showInlineDiff or replaceRange still ends the activity, so a settings
+      // restart does not wait for it forever.
+      try {
+        // Insert only a completed reply; a failed, timed-out or cancelled turn
+        // changes nothing in the note.
+        if (result?.status === 'completed') {
+          const finalText = result.text.trim();
+          if (finalText) {
+            const trackedRange = selectionTrackerId
+              ? getTrackedRange(editorView, selectionTrackerId)
+              : null;
+            const mappedRange = trackedRange || {
+              from: cursorOffsetFrom,
+              to: cursorOffsetTo,
+              insertAfter: cursorOffsetTo,
+            };
 
-          if (action.replaceSelection && selection) {
-            // Show diff review and wait for user decision
-            this.pendingDiffReview = true;
-            const decision = await showInlineDiff(
-              editorView,
-              mappedRange.from,
-              mappedRange.to,
-              finalText,
-            );
-            this.pendingDiffReview = false;
+            if (action.replaceSelection && selection) {
+              // Show diff review and wait for user decision
+              this.pendingDiffReview = true;
+              const decision = await showInlineDiff(
+                editorView,
+                mappedRange.from,
+                mappedRange.to,
+                finalText,
+              );
+              this.pendingDiffReview = false;
 
-            if (decision === 'keep') {
-              const fromPos = editor.offsetToPos(mappedRange.from);
-              const toPos = editor.offsetToPos(mappedRange.to);
-              editor.replaceRange(finalText, fromPos, toPos);
-              new Notice(action.icon + ' ' + action.name + ' - done!');
+              if (decision === 'keep') {
+                const fromPos = editor.offsetToPos(mappedRange.from);
+                const toPos = editor.offsetToPos(mappedRange.to);
+                editor.replaceRange(finalText, fromPos, toPos);
+                new Notice(action.icon + ' ' + action.name + ' - done!');
+              } else {
+                new Notice(action.icon + ' ' + action.name + ' - undone');
+              }
             } else {
-              new Notice(action.icon + ' ' + action.name + ' - undone');
+              // Insert after selection
+              const insertOffset = mappedRange.insertAfter;
+              const insertPos = editor.offsetToPos(insertOffset);
+              const isLastLine = editor.lastLine() === insertPos.line;
+              const text = this.processText(finalText, selection || '');
+              editor.replaceRange(isLastLine ? '\n' + text : text, {
+                ch: 0,
+                line: insertPos.line + 1,
+              });
+              new Notice(action.icon + ' ' + action.name + ' - done!');
             }
-          } else {
-            // Insert after selection
-            const insertOffset = mappedRange.insertAfter;
-            const insertPos = editor.offsetToPos(insertOffset);
-            const isLastLine = editor.lastLine() === insertPos.line;
-            const text = this.processText(finalText, selection || '');
-            editor.replaceRange(isLastLine ? '\n' + text : text, {
-              ch: 0,
-              line: insertPos.line + 1,
-            });
-            new Notice(action.icon + ' ' + action.name + ' - done!');
           }
         }
+      } finally {
+        this.pendingDiffReview = false;
+        releaseTracker();
+        endActivity();
       }
-
-      releaseTracker();
-      endActivity();
     }
   }
 
