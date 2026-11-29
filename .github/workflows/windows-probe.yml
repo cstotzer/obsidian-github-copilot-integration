@@ -1,0 +1,118 @@
+name: Windows probe
+
+# Manual probe: installs the Copilot CLI through WinGet and npm on a hosted
+# Windows runner and reports where it lands, what each entry point is, the
+# environment Windows gives a process, how .cmd paths with spaces and
+# parentheses spawn, and whether the SDK's TCP transport starts.
+# Tooling only: it changes no plugin code and publishes nothing.
+#
+# Triggers: GitHub only offers workflow_dispatch for workflows that exist on the
+# default branch, and this workflow stays off main (probe branch only). The push
+# trigger, limited to this branch and the probe files, is how it actually runs;
+# workflow_dispatch is kept for the day it is on the default branch.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ci/windows-probe
+    paths:
+      - .github/workflows/windows-probe.yml
+      - .github/probe/**
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      COPILOT_CLI_VERSION: 1.0.117
+      CROSS_SPAWN_VERSION: 7.0.6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Leave no token in .git/config for the probe steps to see.
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          # The @github/copilot npm package needs Node 22 or later.
+          node-version: 22
+          cache: npm
+
+      - name: Prepare report folder
+        run: |
+          "PROBE_OUT=$env:RUNNER_TEMP\probe-out" | Add-Content $env:GITHUB_ENV
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\probe-out" | Out-Null
+
+      - name: npm ci (SDK 2.0.4 and esbuild for the TCP probe)
+        continue-on-error: true
+        run: npm ci --no-fund --no-audit
+
+      - name: Runner facts
+        continue-on-error: true
+        run: ./.github/probe/runner.ps1
+
+      - name: Environment before installs
+        continue-on-error: true
+        run: ./.github/probe/env-snapshot.ps1 -Label before
+
+      - name: WinGet install
+        continue-on-error: true
+        run: ./.github/probe/winget.ps1
+
+      - name: Environment after WinGet
+        continue-on-error: true
+        run: ./.github/probe/env-snapshot.ps1 -Label after-winget
+
+      - name: npm global install
+        continue-on-error: true
+        run: ./.github/probe/npm.ps1 -Version $env:COPILOT_CLI_VERSION
+
+      - name: Environment after npm
+        continue-on-error: true
+        run: ./.github/probe/env-snapshot.ps1 -Label after-npm
+
+      - name: Install into paths with spaces and parentheses
+        continue-on-error: true
+        run: ./.github/probe/prefixes.ps1 -Version $env:COPILOT_CLI_VERSION -CrossSpawn $env:CROSS_SPAWN_VERSION
+
+      - name: Spawn cases
+        continue-on-error: true
+        run: node .github/probe/spawn-cases.mjs
+
+      - name: TCP transport
+        continue-on-error: true
+        run: node .github/probe/tcp-matrix.mjs
+
+      - name: Registry PATH lookup timing
+        continue-on-error: true
+        run: node .github/probe/timing.mjs
+
+      - name: Write report
+        if: always()
+        continue-on-error: true
+        run: node .github/probe/report.mjs
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-probe-report
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/probe-out
+            !${{ runner.temp }}/probe-out/*.cjs
+
+      - name: Fail if the report is missing
+        if: always()
+        run: |
+          if (-not (Test-Path "$env:PROBE_OUT\probe-report.json")) {
+            Write-Output '::error::probe-report.json was not written'
+            exit 1
+          }
