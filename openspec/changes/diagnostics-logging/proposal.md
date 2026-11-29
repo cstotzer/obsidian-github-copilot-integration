@@ -13,8 +13,8 @@ This comes next in M0 because every later capability logs through it, starting w
   - Each line names its source (the capability or module that wrote it), with time and level.
   - Logging never throws into the caller and never waits for the disk.
 - **Redaction before anything is written.** GitHub tokens, `Authorization` and Bearer values, values of keys or environment variables that look like secrets, and MCP header values are replaced before any line reaches the file or the developer console.
-- **A log file outside the vault (ADR 0008).**
-  - The default is the OS log folder, one file per vault, named after the vault.
+- **A log file outside the vault (ADR 0008, file name per ADR 0016).**
+  - The default is the OS log folder, one file per vault: the vault's name plus a short id of its folder path (`Notes-3f2a1c.log`). Two vaults with the same name in different folders get separate files. Moving the vault starts a new file.
   - The user can set a custom path.
   - The file rotates at 5 MB and keeps three older files, with a custom path too. Their names are set in design.md: `.1` to `.3` in the library's classical mode.
   - Pending lines are written when the plugin unloads.
@@ -55,9 +55,10 @@ This comes next in M0 because every later capability logs through it, starting w
 - *diagnostics-logging:* this change creates the log output. Existing messages keep their text. Developer console change: info and debug lines that used to show there (for example "Found Copilot CLI at: …") now go to the log file only, while errors and warnings still show in the console. When the file can't be written, every line at the current level goes to the console.
 
 **Known gaps (`docs/known-gaps.md`):**
-- Fixes row "ADR 0008": the CLI log level is set and the log file exists. The status is `in progress (diagnostics-logging)` now and becomes `fixed` when the change is applied.
+- Fixes row "ADR 0008": the CLI log level is set and the log file exists.
+- Fixes the row "Two vaults with the same name share one default log file", found while proposing this change, with the vault id (ADR 0016).
+- Both rows are `in progress (diagnostics-logging)` now and become `fixed` when the change is applied.
 - Adds open rows:
-  - Two vaults with the same name share one default log file (ADR 0008 as decided).
   - CLI discovery logs normal fallbacks as errors: "PowerShell Copilot CLI lookup failed" and "Copilot CLI not found in PATH". Kept unchanged, since this change adds no log points and changes no levels; for runtime-connection 4a.
   - The CLI's stderr and crash output, and the SDK's own `[copilot-sdk]` debug lines, don't reach the plugin log; for runtime-connection 4b.
   - `main.js` bundles MIT packages (`@microsoft/copilot-sdk`, `vscode-jsonrpc`) without their licence notices. This change adds a notice only for `rotating-file-stream`.
@@ -84,6 +85,7 @@ This comes next in M0 because every later capability logs through it, starting w
   - `src/adapters/electron/`, a new adapter folder: opening the log folder in the system file manager.
   - `src/ui/settings/diagnostics-section.ts`.
   - ADR 0015 (Proposed): one logger with named sources, central redaction, no direct `console` use.
+  - ADR 0016 (Proposed): the default log file name carries a short id of the vault's path. It replaces only the file-name part of ADR 0008. ADR 0008's status changes to "file name superseded by 0016" when 0016 is accepted, at archive time.
 - **Dependency:** `rotating-file-stream` `3.2.10` in `dependencies`, pinned like the other runtime dependencies. It is MIT-licensed with no dependencies of its own, and uses only Node built-ins: `fs`, `fs/promises`, `path`, `stream`, `timers`, `util`, `zlib`, `child_process`. They are bundled, not external. Its MIT licence notice ships in `main.js` through esbuild's legal comments, which is checked in the tasks.
 - **Changed:**
   - `src/main.ts`: creates the logger before the settings load, wires the sinks and the store's listener errors, registers both sections, and sets `observability.logLevel`. Its `console.*` calls are replaced.

@@ -62,7 +62,7 @@ Because Reconnect is shown only while "Use custom CLI path" is on (F9), the desc
 | | `service.ts` | `DiagnosticsService`: applies the section live (level at once, path debounced), swaps file sinks, switches to the console fallback and emits `LogFileFailed` |
 | `src/core/ports/` | `log-sink.ts` | `LogSink`, `LogRecord`, `LogSinkFailure` |
 | `src/adapters/node/` (new) | `file-log-sink.ts` | `FileLogSink`: the `LogSink` on `rotating-file-stream`; tracks unwritten records and reports the first failure |
-| | `log-paths.ts` | `defaultLogFilePath({ platform, env, homedir, pluginId, vaultName })`, `sanitizeFileName()`, `resolveLogFilePath(setting, defaultPath)` |
+| | `log-paths.ts` | `defaultLogFilePath({ platform, env, homedir, pluginId, vaultName, vaultBasePath })`, `sanitizeFileName()`, `vaultPathId()`, `resolveLogFilePath(setting, defaultPath)` |
 | `src/adapters/electron/` (new) | `shell.ts` | `openFolder(path)`: Electron `shell.openPath` |
 | `src/ui/settings/` | `diagnostics-section.ts` | The Diagnostics tab section |
 
@@ -147,13 +147,13 @@ The placeholder is `[REDACTED]`. If redaction throws (it shouldn't), the line be
 
 ### Log paths
 
-`defaultLogFilePath()` in `adapters/node/log-paths.ts`, following ADR 0008, with the plugin id from `manifest.json` (`copilot-agents`):
+`defaultLogFilePath()` in `adapters/node/log-paths.ts`: the folder from ADR 0008 and the file name from [ADR 0016](../../../docs/adr/0016-log-file-name-with-vault-path-id.md). The plugin id comes from `manifest.json` (`copilot-agents`), and `<file>` is `<vault>-<id>.log`:
 
 | OS | Path |
 | --- | --- |
-| macOS (`darwin`) | `<home>/Library/Logs/copilot-agents/<vault>.log` |
-| Windows (`win32`) | `%LOCALAPPDATA%\copilot-agents\logs\<vault>.log`; without `LOCALAPPDATA`, `<home>\AppData\Local\copilot-agents\logs\<vault>.log` |
-| Linux and others | `$XDG_STATE_HOME/copilot-agents/logs/<vault>.log` when `XDG_STATE_HOME` is absolute, else `<home>/.local/state/copilot-agents/logs/<vault>.log` (same rule as `getWorkspaceDirectory`) |
+| macOS (`darwin`) | `<home>/Library/Logs/copilot-agents/<file>` |
+| Windows (`win32`) | `%LOCALAPPDATA%\copilot-agents\logs\<file>`; without `LOCALAPPDATA`, `<home>\AppData\Local\copilot-agents\logs\<file>` |
+| Linux and others | `$XDG_STATE_HOME/copilot-agents/logs/<file>` when `XDG_STATE_HOME` is absolute, else `<home>/.local/state/copilot-agents/logs/<file>` (same rule as `getWorkspaceDirectory`) |
 
 - **Joining:** `path.win32.join` on Windows and `path.posix.join` elsewhere, chosen by the `platform` argument, so tests run every OS on any OS.
 - **Vault name** (`app.vault.getName()`), sanitised by `sanitizeFileName()`:
@@ -163,14 +163,19 @@ The placeholder is `[REDACTED]`. If redaction throws (it shouldn't), the line be
   - the name is cut to 100 characters
   - an empty result becomes `vault`
 
-  The same rule on every OS, so a synced vault gets the same file name everywhere.
+  The same rule on every OS.
+- **Vault id** (ADR 0016): `vaultPathId(basePath, platform)` = the first 6 hex characters of `sha256` (`node:crypto`, in the adapter) of the normalised vault path.
+  - The path comes from `FileSystemAdapter.getBasePath()` (`node_modules/obsidian/obsidian.d.ts:4503`), read in `main.ts` with an `instanceof FileSystemAdapter` check.
+  - Normalising: resolve it with the platform's `path.resolve`, drop trailing separators, and lower-case it on `win32` and `darwin`, whose default file systems are case-insensitive. So `C:\Vaults\Notes\` and `c:\vaults\notes` give the same id.
+  - Without a `FileSystemAdapter`, there is no id and the name is `<vault>.log`. That isn't expected, since the plugin is desktop-only.
+  - The file is `${sanitizeFileName(vaultName)}-${id}.log`, for example `Notes-3f2a1c.log`.
+  - Moving or renaming the vault folder changes the id: the log continues in a new file, and the old one stays (ADR 0016, Consequences).
 - **Custom path:** `resolveLogFilePath(setting, defaultPath)`:
   - after trimming, empty gives the default, with `createFolder: true`
-  - an absolute path (`path.isAbsolute` for the platform) gives itself, with `createFolder: false`
+  - an absolute path (`path.isAbsolute` for the platform) gives itself, with `createFolder: false`; the id doesn't apply
   - anything else gives a failure with the reason "the log-file path must be absolute", reported like an unwritable path
 
   No `~` expansion: the placeholder shows a full path to copy from.
-- **Two vaults with the same name** share one default file, as ADR 0008 decides. Lines from both interleave, and both rotate the same file. This is not changed here (brief); it is recorded as an open gap in `docs/known-gaps.md`. A later fix could add a short hash of the vault path to the name, which would need a new ADR superseding that part of ADR 0008.
 
 ### The file sink on `rotating-file-stream`
 
@@ -338,7 +343,7 @@ Today's `main.js` carries no notice for the other bundled MIT packages either (`
 
 - **Paths:** per OS, as in the table above. Windows uses `LOCALAPPDATA`, Linux uses `XDG_STATE_HOME`.
 - **Windows rename:** in classical mode the library closes the file before renaming it (`reclose()` before `move()`/`classical()` in `dist/cjs/index.js:158-234`). An antivirus scanner or an editor can still hold the file. A failed rename arrives as an `error` event: one notice, then the console. The README's Windows note (`bash.exe` as the npm script shell) only concerns running the package's own tests.
-- **Sanitising:** the same rule on every OS, the strictest one (Windows), so a vault synced between systems uses the same name.
+- **Sanitising and the id:** the sanitising rule is the same on every OS, the strictest one (Windows). The id is lower-cased on Windows and macOS (case-insensitive file systems) and kept as is on Linux. A synced vault has a different id per device when its path differs, which is harmless: logs are per device.
 - **Node version:** 3.2.10 needs Node ≥ 14. Obsidian's oldest supported Electron (18) has Node 16.
 - **CLI transport:** unchanged. `observability.logLevel` works with spawned TCP (Windows) and spawned stdio (macOS/Linux), as `dist/client.js:769` and `:3536-3539` show.
 - **Open log folder:** `shell.openPath` opens Finder, Explorer or the desktop's file manager. On Linux without a file manager it resolves with an error string, and the plugin shows it as a notice.
@@ -354,7 +359,7 @@ The final `path:line` values are filled in when the change is applied. Until the
 | DL: A level change applies at once | `service.ts` subscription → `logger.setLevel` | `tests/diagnostics-service.test.cjs` |
 | DL: A level change reaches the Copilot CLI at its next start | `src/main.ts` `initializeCopilotClient` (`observability`); `diagnostics-section.ts` description | `tests/model-catalog.test.cjs` (client options per start, no restart on change), `tests/settings-tab.test.cjs` (description) |
 | DL: Tokens and credentials never reach the log | `redact.ts`; `logger.ts` (redact before record) | `tests/diagnostics-redact.test.cjs`, `tests/diagnostics-logger.test.cjs` (sinks get only redacted lines) |
-| DL: The log file is outside the vault by default, one per vault | `src/adapters/node/log-paths.ts` `defaultLogFilePath`, `sanitizeFileName` | `tests/log-paths.test.cjs` |
+| DL: The log file is outside the vault by default, one per vault | `src/adapters/node/log-paths.ts` `defaultLogFilePath`, `sanitizeFileName`, `vaultPathId`; `main.ts` (`getBasePath()`) | `tests/log-paths.test.cjs` (per OS, same name in two folders, stable id, case on win32/darwin, no `FileSystemAdapter`), `tests/settings-plugin.test.cjs` (the base path reaches the resolver) |
 | DL: The user can set the log-file path | `log-paths.ts` `resolveLogFilePath`; `service.ts` debounce and swap; `diagnostics-section.ts` placeholder | `tests/log-paths.test.cjs`, `tests/diagnostics-service.test.cjs`, `tests/settings-tab.test.cjs` |
 | DL: The log file rotates by size | `src/adapters/node/file-log-sink.ts` (`createStream` with `rotate: 3`, the name generator) | `tests/file-log-sink.test.cjs` (real library, temp dir, `size: '1K'`) |
 | DL: An unwritable log file is reported once … | `file-log-sink.ts` (folder check, `error` event → `onFailure`); `service.ts` fallback, `LogFileFailed`; `main.ts` notice | `tests/file-log-sink.test.cjs`, `tests/diagnostics-service.test.cjs`, `tests/settings-plugin.test.cjs` (notice) |
@@ -380,7 +385,7 @@ The final `path:line` values are filled in when the change is applied. Until the
    - These go into a new `tests/cli-discovery.test.cjs` and into `tests/model-catalog.test.cjs` and `tests/chat-turns.test.cjs`. The missing-CLI case lives in `cli-discovery`, because `model-catalog` doesn't stub the PATH lookup and would find a real CLI on the machine.
 2. **Core:** levels, redaction (each pattern, positive and negative), format, logger (filtering, sources, startup buffer and `takeBuffer`, never throws, sinks see only redacted lines), console sink, section read and validation, service (fake timers: level at once, path debounced, swap order, stale-attempt failures ignored, failure → console `all` + one event, recovery).
 3. **Adapters:**
-   - `log-paths` for darwin, win32 and linux, with and without the env variables, and sanitising.
+   - `log-paths` for darwin, win32 and linux, with and without the env variables, sanitising, and the vault id (two folders with the same name give different files, the same folder gives the same file, case and trailing separators on win32 and darwin, no base path gives `<vault>.log`).
    - `file-log-sink`:
      - *Real library against a temp dir, `size: '1K'`:* names `.1`–`.3`, a fourth rotation drops the oldest, a file over the size rotates on open, one write is never split, a custom path gets `.1` on its full name. Also no file or folder appears outside the temp dir: a regression check for the `maxFiles` pitfall.
      - *Fake stream:* an `error` event → `onFailure` once with the pending records; a `warning` → `onWarning`; the 1 MB cap with its dropped line; `close()` waits for `finish` with the cap.
@@ -401,7 +406,7 @@ The final `path:line` values are filled in when the change is applied. Until the
 - [Quitting Obsidian can lose lines still in the stream's memory buffer] → Usually none, since writes finish within milliseconds. Disabling the plugin closes the stream fully. Accepted.
 - [A redaction pattern misses a secret format] → The patterns cover the formats this plugin handles: GitHub tokens, Authorization headers, env and MCP config. Structural redaction catches secret-named keys whatever their value looks like. `addSecret` is the hook for known values. New formats get a pattern and a test in the change that brings them.
 - [A pattern redacts too much] → Negative tests. Redacting a harmless value costs readability, not safety.
-- [Two vaults with the same name share one file (ADR 0008)] → Recorded in known gaps; changing it needs an ADR.
+- [Moving or renaming a vault leaves its old log files behind (ADR 0016)] → Each location's files are bounded by rotation (about 20 MB). "Open log folder" shows them. Cleaning up old files is not planned.
 - [Info lines no longer show in the developer console] → The log file has them, and "Open log folder" finds it. When the file fails, the console gets everything.
 - [Discovery logs normal fallbacks as errors] → Kept unchanged on purpose (no level changes beyond the mapping); a known-gaps row for runtime-connection 4a.
 - [`--log-level debug` makes the SDK write `[copilot-sdk]` lines to Obsidian's stderr] → They are harmless and invisible to users; recorded with the 4b row.

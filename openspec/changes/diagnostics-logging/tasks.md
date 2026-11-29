@@ -91,11 +91,17 @@
   - `dist/main.js` grows by about 11 KB (record the before and after sizes here)
   - `grep -o 'require("[^"]*")' dist/main.js | sort -u` shows no new non-built-in module
 - [ ] 4.2 Add the licence notice: an esbuild `banner.js` in `build.js` with "rotating-file-stream — MIT License — Copyright (c) 2015 Daniele Ricci — https://github.com/iccicci/rotating-file-stream/blob/master/LICENSE" (design.md, Licence notice). The patch list and its checks stay unchanged. Verify `head -c 300 dist/main.js` shows the notice after `npm run build:release`.
-- [ ] 4.3 Add `src/adapters/node/log-paths.ts` (`defaultLogFilePath`, `sanitizeFileName`, `resolveLogFilePath`). Add `tests/log-paths.test.cjs`:
+- [ ] 4.3 Add `src/adapters/node/log-paths.ts` (`defaultLogFilePath`, `sanitizeFileName`, `vaultPathId`, `resolveLogFilePath`; design.md, Log paths; ADR 0016). Add `tests/log-paths.test.cjs`:
   - darwin
   - win32 with and without `LOCALAPPDATA`
   - linux with an absolute `XDG_STATE_HOME`, a relative one, and none
   - sanitising `Work: 2026/Q4`, `CON`, `nul.txt`, trailing dots, the empty name and 150 characters
+  - the vault id:
+    - the file is `<vault>-<6 hex>.log`
+    - two base paths ending in `Notes` give two different files
+    - the same base path gives the same file on every call
+    - on win32 and darwin, case and a trailing separator don't change the id; on linux, case does
+    - no base path gives `<vault>.log`
   - empty setting → the default with `createFolder: true`
   - an absolute custom path → itself with `createFolder: false`
   - a relative path → an error
@@ -131,13 +137,14 @@
   - create the `Logger` with a `ConsoleSink` first in `onload()`
   - pass `onListenerError` to `SettingsStore.open()`
   - register `diagnostics` in `SETTINGS_SECTIONS`
-  - create and `start()` the `DiagnosticsService` after the settings load, with `resolveLogFilePath`/`defaultLogFilePath` bound to `process.platform`, `process.env`, `homedir()`, `this.manifest.id` and `this.app.vault.getName()`, and `FileLogSink` as the sink factory
+  - create and `start()` the `DiagnosticsService` after the settings load, with `resolveLogFilePath`/`defaultLogFilePath` bound to `process.platform`, `process.env`, `homedir()`, `this.manifest.id`, `this.app.vault.getName()` and the vault's base path (`getBasePath()` when `this.app.vault.adapter instanceof FileSystemAdapter`, else none), and `FileLogSink` as the sink factory
   - show the unwritable notice on `LogFileFailed` (text in design.md)
   - close the service in `onunload()` before stopping the client
 
   Add the stubs for `./adapters/node/file-log-sink`, `./adapters/node/log-paths` and `./adapters/electron/shell` to the `mocks` of every test that loads `main.ts` or `chatView.ts`. Extend `tests/settings-plugin.test.cjs`:
   - an unwritable path shows the notice once
   - unload closes the service
+  - the vault's base path reaches the path resolver, and a non-`FileSystemAdapter` gives no id
 
   Verify `npm test` passes.
 - [ ] 5.2 Set `observability: { logLevel: cliLogLevel(store.get('diagnostics').logLevel) }` in `initializeCopilotClient()`. Extend `tests/model-catalog.test.cjs`:
@@ -180,7 +187,7 @@
 - [ ] 7.1 Update `docs/architecture.md`:
   - source files: `src/core/diagnostics/`, `src/core/ports/log-sink.ts`, `src/adapters/node/`, `src/adapters/electron/`, `src/ui/settings/diagnostics-section.ts`
   - Ports: `LogSink` **Built**, on `rotating-file-stream` 3.2.10
-  - Modules per capability: the diagnostics-logging row **Built**, with ADR 0015
+  - Modules per capability: the diagnostics-logging row **Built**, with ADRs 0015 and 0016
   - Key patterns: a "Logging" entry for the logger, sources, redaction, console mirror and file sink, and the CLI level at spawn
   - Build: the licence banner
   - the settings tab order with Diagnostics 900
@@ -200,7 +207,8 @@
   - `git diff openspec/config.yaml` shows the proposal rule unchanged
 - [ ] 7.5 Update `docs/known-gaps.md`:
   - row "ADR 0008" → `fixed (diagnostics-logging)`
-  - check that the rows added in the proposal (same-name vaults, discovery levels, CLI stderr, licence notices) and the F9 note are still accurate
+  - row "Two vaults with the same name share one default log file" → `fixed (diagnostics-logging)`, with a note pointing to ADR 0016
+  - check that the other rows added in the proposal (discovery levels, CLI stderr, licence notices) and the F9 note are still accurate
 
   Verify the file renders as one table.
 - [ ] 7.6 Run `npm run lint`, `npm run typecheck`, `npm test` and `npm run build:release`; all pass.
@@ -212,7 +220,7 @@ Each check: `npm run build` → `obsidian plugin:reload id=copilot-agents` → a
 - [ ] 8.1 Confirm the dev vault: `obsidian eval code="app.vault.getName()"` returns the dev vault's name. Otherwise stop and ask.
 - [ ] 8.2 **The library runs in the renderer, default file:**
   1. After the reload, `obsidian dev:errors` is empty and `obsidian dev:console level=error` shows nothing from `rotating-file-stream`.
-  2. `ls ~/Library/Logs/copilot-agents/` (macOS) shows `<vault>.log`.
+  2. `ls ~/Library/Logs/copilot-agents/` (macOS) shows `<vault>-<id>.log`. The id matches the first 6 hex characters of `printf %s "<vault path, lower-cased>" | shasum -a 256` (ADR 0016).
   3. Its last lines include info lines from `[runtime-connection]` with the found CLI path, "Copilot client started successfully" and "Successfully fetched models: N". There are no debug lines.
 
   If this fails, stop and report before the other checks.
@@ -236,14 +244,14 @@ Each check: `npm run build` → `obsidian plugin:reload id=copilot-agents` → a
   4. Clear the field.
   5. `rm -r /tmp/copilot-agents-check`.
 - [ ] 8.7 **Rotation:**
-  1. With the plugin disabled (`obsidian plugin:disable id=copilot-agents`), `truncate -s 5242880 ~/Library/Logs/copilot-agents/<vault>.log`. This changes only this dev vault's own log file.
-  2. Enable the plugin. `ls -l` shows `<vault>.log.1` at 5 MB and a new small `<vault>.log` that starts with the startup lines (rotation on open).
+  1. With the plugin disabled (`obsidian plugin:disable id=copilot-agents`), `truncate -s 5242880 ~/Library/Logs/copilot-agents/<vault>-<id>.log`. This changes only this dev vault's own log file.
+  2. Enable the plugin. `ls -l` shows `<vault>-<id>.log.1` at 5 MB and a new small `<vault>-<id>.log` that starts with the startup lines (rotation on open).
   3. No date-stamped file and no `.txt` history file appear in the folder.
 - [ ] 8.8 **Open log folder** (human): click "Open log folder" in the Diagnostics section. Finder opens `~/Library/Logs/copilot-agents/` with the log file. The agent checks that no error appears in `obsidian dev:errors`; the human confirms the Finder window.
 - [ ] 8.9 **Settings tab:** `obsidian dev:screenshot path=…` of the settings tab shows "Diagnostics" last, with "Log level", "Log-file path" (placeholder = the default path) and "Open log folder" in the default style.
-- [ ] 8.10 **Windows and Linux** (human): on Windows, the file is at `%LOCALAPPDATA%\copilot-agents\logs\<vault>.log` and rotates (repeat 8.7 with a 5 MB file, which also checks the rename on Windows). On Linux, it is at `~/.local/state/copilot-agents/logs/<vault>.log`. Only if a machine is available; otherwise record it as not verified.
+- [ ] 8.10 **Windows and Linux** (human): on Windows, the file is at `%LOCALAPPDATA%\copilot-agents\logs\<vault>-<id>.log` and rotates (repeat 8.7 with a 5 MB file, which also checks the rename on Windows). On Linux, it is at `~/.local/state/copilot-agents/logs/<vault>-<id>.log`. Only if a machine is available; otherwise record it as not verified.
 
 ## Workflow follow-up
 
 - Run `openspec-verify-change` before archiving and after every fix; archive only with no critical issues and every warning fixed or accepted by the human.
-- Before archiving, set ADR 0015 to Accepted if the human accepts it, check the capability table in `docs/product-spec.md`, and check `docs/known-gaps.md`.
+- Before archiving, set ADR 0015 and ADR 0016 to Accepted if the human accepts them. With 0016 accepted, set ADR 0008's status to "Accepted; file name superseded by 0016" and add the superseded line to `docs/adr/README.md`. Then check the capability table in `docs/product-spec.md`, and check `docs/known-gaps.md`.

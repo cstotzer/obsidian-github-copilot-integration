@@ -22,3 +22,4 @@ Decisions that span more than one capability or constrain future changes. Per-ch
 | [0013](0013-settings-versions-and-newer-data.md) | One settings version, forward migrations, and no writes over data the plugin cannot handle | Accepted |
 | [0014](0014-settings-tab-sections-and-button-styles.md) | Settings tab: one section per capability in a fixed order, and one button-style rule | Accepted |
 | [0015](0015-one-logger-with-named-sources.md) | One logger with named sources, redaction in core, no direct console use | Proposed |
+| [0016](0016-log-file-name-with-vault-path-id.md) | The default log file name carries a short id of the vault's path | Proposed |
