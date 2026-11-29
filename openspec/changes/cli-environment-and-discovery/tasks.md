@@ -101,10 +101,10 @@ Start only after `runtime-manager` is applied (its `NodeCliLauncher`, `RuntimeMa
 
 ## 5. Spawning `.cmd` shims (F12)
 
-- [ ] 5.1 `build-patches/windows-cmd-line.cjs` (Decision 9) with the MIT credit. Verify: `tests/windows-cmd-line.test.cjs`, covering a spaced path, `(x86)`, spaced arguments, `&`, `%`, `^`, `"` and a trailing `\`.
-- [ ] 5.2 Rewrite the `build.js` shim patch (`/d /s /c`, `windowsVerbatimArguments`, injected function) and add the banner line; export `SOURCE_PATCHES` for tests. Verify: `tests/build-patches.test.cjs` checks one match per patch against SDK 2.0.4 and that the injected function behaves like the module. `npm run build:release` passes. A deliberately broken `find` fails the build (checked once, then reverted).
-- [ ] 5.3 AGENTS.md "SDK patches" pitfall: name `/d /s /c` with verbatim arguments and `build-patches/`. Verify: the text matches `build.js`.
-- [ ] 5.4 Group check: `npm test`, `npm run build:release` pass.
+- [x] 5.1 `build-patches/windows-cmd-line.cjs` (Decision 9, ported from cross-spawn 7.1.1's batch-file escaping) with the MIT credit. Verify: `tests/windows-cmd-line.test.cjs`, covering a spaced path, `(x86)`, spaced arguments, `&`, `%`, `^`, `"`, a trailing `\`, backslashes before a quote, a line break (throws), and the same output as cross-spawn's `batchCommand`/`batchArgument` when that package is installed.
+- [x] 5.2 Rewrite the `build.js` shim patch (`/d /e:on /v:off /s /c`, `windowsVerbatimArguments`, injected function) and add the banner line; export `SOURCE_PATCHES` for tests. Verify: `tests/build-patches.test.cjs` checks one match per patch against SDK 2.0.4 and that the injected function behaves like the module. `npm run build:release` passes. A deliberately broken `find` fails the build (checked once, then reverted).
+- [x] 5.3 AGENTS.md "SDK patches" pitfall: name `/d /e:on /v:off /s /c` with verbatim arguments and `build-patches/`. Verify: the text matches `build.js`.
+- [x] 5.4 Group check: `npm test`, `npm run build:release` pass.
 
 ## 6. Settings and the "Copilot CLI" section
 

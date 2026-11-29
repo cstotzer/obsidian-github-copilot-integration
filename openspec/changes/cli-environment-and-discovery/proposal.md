@@ -28,7 +28,7 @@ The CLI starts with a fixed, minimal environment (F10), so npm-installed CLIs, `
 
   The PowerShell lookup is removed.
 - **The native CLI binary comes first.** When the found file is the npm loader or a Windows `.cmd`/`.ps1` shim, the plugin starts the native `copilot` binary installed beside it, for the override too. The shim stays the fallback.
-- **`.cmd` shims keep their arguments.** The `build.js` patch starts them as `cmd.exe /d /s /c "<quoted line>"` with verbatim arguments, using its own quoting (design.md Decision 9).
+- **`.cmd` shims keep their arguments.** The `build.js` patch starts them as `cmd.exe /d /e:on /v:off /s /c "<quoted line>"` with verbatim arguments, using quoting ported from cross-spawn 7.1.1's batch-file escaping (design.md Decision 9).
 - **A `.js` loader path is never handed to the SDK.** The SDK would start it with `process.execPath`, which in Obsidian is Obsidian itself. When no native binary sits beside it, the start fails with a reason that says what to pick instead. Found while writing this proposal.
 - **Flatpak and Snap Obsidian are detected.** When no CLI is found there, the not-found notice says that sandboxed installs are not supported in this version.
 - **Log levels follow ADR 0015.** Normal fallbacks are info or debug, not errors. New lines cover the environment source and its duration, the CLI path and how it was found, the candidates, the variable names (never values) and the `PATH` entries.

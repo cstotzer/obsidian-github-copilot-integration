@@ -209,26 +209,37 @@ Outcome:
   - **A POSIX symlink to the loader** (`/opt/homebrew/bin/copilot` today) → start the symlink, as the plugin does today. Its `#!/usr/bin/env node` shebang finds Node on the resolved `PATH`. Log warn "No native Copilot CLI binary beside the npm loader <path>; starting the loader, which needs Node.js on PATH".
 - The override path goes through the same classification and lookup.
 
-### 9. F12: `.cmd` shims, own quoting (chosen over `cross-spawn`)
+### 9. F12: `.cmd` shims, own quoting (chosen over `cross-spawn` as a package)
 
-**Choice: change the `build.js` patch to `cmd.exe /d /s /c "<quoted line>"` with `windowsVerbatimArguments: true`, with quoting ported from cross-spawn 7.0.6 (`lib/util/escape.js`, MIT).**
+**Choice: change the `build.js` patch to `cmd.exe /d /e:on /v:off /s /c "<quoted line>"` with `windowsVerbatimArguments: true`, with the batch-file quoting ported from cross-spawn 7.1.1 (`lib/util/escape.js`, `escapeBatchCommand` and `escapeBatchArgument`, MIT).**
 
-Why not `cross-spawn` 7.0.6 inside the patch:
-- **Double escaping.** cross-spawn double-escapes metacharacters only when the file matches `node_modules[\\/].bin[\\/][^\\/]+\.cmd$`, its `isCmdShimRegExp`. npm's *global* shims (`%APPDATA%\npm\copilot.cmd`, `C:\npm\prefix\copilot.cmd`) are the same cmd-shim scripts, whose `%*` is parsed by `cmd.exe` a second time. cross-spawn would escape those only once. The ported function double-escapes for every `.cmd`/`.bat`; with native-binary-first, the targets that remain are npm cmd-shims.
+Revised 2026-11-29 while applying. The first version of this decision ported cross-spawn 7.0.6, which escapes meta characters with `^` twice for cmd-shims. cross-spawn 7.1.0 (published 2026-11-28) replaced that for batch files with the approach Rust took after BatBadBut (CVE-2024-24576): `%*` and `%~1` make `cmd.exe` parse the line a second time, after the `^` escapes are already consumed, so `^` escaping can't keep arguments literal. The human chose the 7.1.x port.
+
+How the line is built:
+- **The command** (the `.cmd` or `.bat` path) is put in double quotes. Windows file names can't contain `"`, and meta characters are literal inside quotes.
+- **Each argument** is quoted by the Microsoft C runtime rules: backslashes are doubled only before a `"` or the closing quote. A `"` inside the argument becomes `""`, which keeps `cmd.exe`'s quoting balanced in both parses. There are no `^` escapes.
+- **`%`** becomes `%%cd:~,%`, an empty substring of the dynamic `%cd%`, because `%VAR%` expands even inside quotes. `/e:on` enables the command extensions this needs. `/v:off` keeps `!VAR!` from expanding when delayed expansion is on in the registry.
+- **A CR or LF** in the command or an argument throws: `cmd.exe` treats them as command separators and can't escape them.
+- `/d` skips AutoRun, and `/s` strips the outer quotes exactly once.
+
+Why not `cross-spawn` as a package inside the patch:
 - **Duplicate work.** The rest of cross-spawn (PATHEXT lookup through `which` 2.x, shebang reading) repeats discovery, which has already resolved an absolute `.cmd` path.
 - **Resolution.** `require('cross-spawn')` from inside the patched SDK file resolves relative to the SDK's folder, and it adds four packages (`which`, `isexe`, `path-key`, `shebang-command`) for a fallback path.
+- **Freshness.** 7.1.x is a day old. Porting the two functions keeps them reviewable in this repository and pinned by its tests.
 
 **`build-patches/windows-cmd-line.cjs`:**
 ```js
-// Ported from cross-spawn 7.0.6 lib/util/escape.js (MIT, © Made With MOXY Lda). Self-contained: build.js injects it with toString().
+// Ported from cross-spawn 7.1.1 lib/util/escape.js (escapeBatchCommand, escapeBatchArgument;
+// MIT, © 2018 Made With MOXY Lda). Self-contained: build.js injects it with toString().
 function quoteCmdLine(file, args) {
-  const meta = /([()\][%!^"`<>&|;, *?])/g;
-  const cmd = (s) => s.replace(meta, '^$1');
-  const arg = (s) => {
-    s = String(s).replace(/(?=(\\+?)?)\1"/g, '$1$1\\"').replace(/(?=(\\+?)?)\1$/, '$1$1');
-    return ('"' + s + '"').replace(meta, '^$1').replace(meta, '^$1'); // double: cmd-shims re-parse %*
+  const noLineBreaks = (s) => {
+    if (/[\r\n]/.test(s)) throw new TypeError('The command and its arguments cannot contain line breaks when executed through cmd.exe');
+    return s;
   };
-  return '"' + [cmd(file), ...args.map(arg)].join(' ') + '"';
+  const percent = (s) => s.replace(/%/g, '%%cd:~,%');
+  const quote = (s) => { /* C runtime rules; a " inside becomes "" */ };
+  const command = '"' + percent(noLineBreaks(file)) + '"';
+  return '"' + [command, ...args.map((a) => percent(quote(noLineBreaks(String(a)))))].join(' ') + '"';
 }
 module.exports = { quoteCmdLine };
 ```
@@ -243,13 +254,13 @@ module.exports = { quoteCmdLine };
 -    'this.cliProcess = spawn(_spawnCmd, _spawnArgs, {',
 +    `const _quoteCmdLine = ${quoteCmdLine.toString()};\n` +
 +    'const _spawnCmd = _isWinCmd ? (process.env.ComSpec || "C:\\\\Windows\\\\System32\\\\cmd.exe") : this.resolvedCliPath;\n' +
-+    'const _spawnArgs = _isWinCmd ? ["/d", "/s", "/c", _quoteCmdLine(this.resolvedCliPath, args)] : args;\n' +
++    'const _spawnArgs = _isWinCmd ? ["/d", "/e:on", "/v:off", "/s", "/c", _quoteCmdLine(this.resolvedCliPath, args)] : args;\n' +
 +    'this.cliProcess = spawn(_spawnCmd, _spawnArgs, { windowsVerbatimArguments: _isWinCmd,',
 ```
-- `/d` skips AutoRun, and `/s` strips the outer quotes exactly once. This is the form Node uses for `shell: true`.
+- This is the form cross-spawn 7.1.1 uses for batch files. Node's `shell: true` uses `/d /s /c`.
 - The `.js` branch above it (`isJsFile`) is not patched, because the plugin never passes a `.js` path (Decision 8).
-- `build.js` adds a second banner line: "Windows command-line quoting from cross-spawn — MIT License — Copyright (c) 2018 Made With MOXY Lda". This follows the rotating-file-stream precedent: MIT code copied into `main.js` carries its notice.
-- **Tests:** `tests/windows-cmd-line.test.cjs` checks the quoted line for a spaced path, a path with `(x86)`, arguments with spaces, `&`, `%`, `^`, `"` and a trailing `\`. `tests/build-patches.test.cjs` applies `SOURCE_PATCHES` to SDK 2.0.4's `client.js` and checks one match per patch, then evaluates the injected function from the patched text and compares it with the module.
+- `build.js` adds a second banner line: "Windows command-line quoting from cross-spawn 7.1.1 — MIT License — Copyright (c) 2018 Made With MOXY Lda". This follows the rotating-file-stream precedent: MIT code copied into `main.js` carries its notice.
+- **Tests:** `tests/windows-cmd-line.test.cjs` checks the quoted line for a spaced path, a path with `(x86)`, arguments with spaces, `&`, `%`, `^`, `"`, a trailing `\` and backslashes before a quote, and that a line break throws. When cross-spawn is installed (today through eslint), the test also compares the port with its own `batchCommand` and `batchArgument`; it skips that comparison when the package is missing. `tests/build-patches.test.cjs` applies `SOURCE_PATCHES` to SDK 2.0.4's `client.js` and checks one match per patch, then evaluates the injected function from the patched text and compares it with the module.
 - **The real argv check is Windows-only:** the probe's `argv-echo.cmd` shim with `--log-dir "C:\probe\log dir"` (tasks 8.2).
 
 ### 10. Flatpak and Snap
@@ -289,7 +300,7 @@ Values of "Environment variables" are registered with `logger.addSecret()` (Deci
 | `PATH` key | `PATH` | `PATH` | `Path` (case-insensitive) + `PATHEXT` |
 | Known folders | Decision 5 | Decision 5 | Decision 5 |
 | Native binary | `copilot-darwin-<arch>/copilot` | `copilot-linux[musl]-<arch>/copilot` | `copilot-win32-<arch>\copilot.exe` |
-| Shim fallback | loader symlink started (needs Node); a `.js` path → `unusable` | same | `.cmd`/`.bat` via `cmd.exe /d /s /c`, `.ps1` → `unusable` |
+| Shim fallback | loader symlink started (needs Node); a `.js` path → `unusable` | same | `.cmd`/`.bat` via `cmd.exe /d /e:on /v:off /s /c`, `.ps1` → `unusable` |
 | Sandbox | — | Flatpak, Snap detected | — |
 | Transport | stdio | stdio | TCP (unchanged) |
 
@@ -301,7 +312,7 @@ Values of "Environment variables" are registered with `logger.addSecret()` (Deci
 | `fix-path` / `shell-path` | 5.0.0 / — | Rejected. `fix-path` writes into Obsidian's `process.env`, which every other plugin shares |
 | `which` | 6.0.1 / 7.0.0 | **Not used.** 7.0.0 needs Node ≥ 22.22.2, and Obsidian runs **22.22.0** (measured). 6.0.1 needs `^20.17.0 \|\| >=22.9.0`; it would run, but older Obsidian installers ship older Electron, and the lookup is 20 lines over a `PATH` that is already resolved and testable as a pure candidate list (Decision 7) |
 | `execa` | — | Not needed. `spawn` with `detached` covers the shell, and `execFile` with `timeout` covers `reg.exe` |
-| `cross-spawn` | 7.0.6 | Not used as a package. Its quoting is ported (Decision 9). 8.0.0 is rejected for now: published 2026-11-29, Node ≥ 22.13 |
+| `cross-spawn` | 7.1.1 | Not used as a package. Its batch-file quoting is ported (Decision 9). The first choice, 7.0.6's double `^` escaping, is replaced (BatBadBut). 8.0.0 is rejected for now: published 2026-11-29, Node ≥ 22.13 |
 | `async-mutex` | — | Not applicable here (runtime-manager: the lock is in core) |
 
 ### Evidence table
@@ -343,7 +354,7 @@ Planned locations; `:line` is filled in when built.
 - [rc files print to stdout] → only the text between the markers is parsed.
 - [More of the user's environment, including secrets, reaches the CLI and its MCP servers] → this is ADR 0017's decision; names only in the log.
 - [`reg.exe` code page garbles non-ASCII paths] → the U+FFFD rule plus a human Windows check (8.4).
-- [Double escaping is wrong for a hand-written `.bat` that doesn't re-parse `%*`] → native first makes `.cmd` rare. The argv-echo check on Windows decides; the escape mode is one line to change.
+- [The ported quoting is a day old upstream (cross-spawn 7.1.0, 2026-11-28)] → unit tests compare it with cross-spawn's own functions, and the argv-echo check on Windows (8.2) decides. Native first makes `.cmd` rare.
 - [`PATH` before the known folders changes which CLI is picked for users with two installs] → it matches their terminal. The found path and `foundBy` are in Status and the log.
 - [A user without secret storage (Obsidian < 1.11.4) can't set variables] → they can still use their shell profile, which the login shell reads.
 
