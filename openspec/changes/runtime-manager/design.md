@@ -250,13 +250,18 @@ Source `runtime-connection` for all (ADR 0015).
 | debug | `SerialQueue` | "Waiting for <running> before <next>", then "<next> started after X ms" | none |
 | debug | manager | "Reconnect joined the one already waiting" | none |
 | debug | manager `shutdown` | "Stopping Copilot CLI on unload (waiting up to 5 s)", then "Copilot CLI stopped on unload in X ms" | none |
-| warn | manager `shutdown` | "Copilot CLI did not stop within 5 s; ending it" | none |
+| warn | manager `shutdown` | "Copilot CLI did not stop within 5 s; ending it"; with a known pid "Copilot CLI (pid N) did not stop within 5 s; ending it" | none |
 | error | manager start step | "Failed to initialize Copilot SDK client:" with the error as a detail (existing text, now logged where the error is translated into `failed`) | structural |
 | warn | manager stop step and shutdown | "Copilot CLI did not stop cleanly; ending it" with the stop error as a detail (then `forceStop()`) | structural |
 | warn | manager | "Closing chat sessions before the stop failed" with the error as a detail; the stop goes on | structural |
 | error | manager | "Copilot CLI could not be ended:" when `forceStop()` fails | structural |
 | error | manager | "Runtime state listener failed:" when a `RuntimeStateChanged` listener throws (the other listeners still run) | structural |
 | info | manager `reconnect` | "Reconnect (<reason>) took X ms" | none |
+| debug | manager `createSession` | "Session request rejected: the plugin is unloading (state <status>)" (added after verify: a shutdown ends every wait) | none |
+| info | SDK adapter `start` | "Copilot CLI started (pid N, transport tcp\|stdio, path …)"; on Windows with a `cmd.exe` shim it adds that the real `copilot.exe` is a child the pid does not cover (added for task 7.8) | none (pids and paths are not secrets) |
+| info | SDK adapter, child `exit` event | "Copilot CLI pid N exited (code C, signal S) after X s" | none |
+| info | SDK adapter, with each start and exit | "Live Copilot CLI processes: n (pids …)", the children the factory's runtimes started that have not exited | none |
+| warn | SDK adapter `start` | "Copilot CLI process id unknown: the SDK client has no cliProcess child; its exit is not logged" (an SDK update dropped the private field) | none |
 
 Kept unchanged: "Attempting to locate GitHub Copilot CLI..." (debug), "Found Copilot CLI at: …" / "via PATH" (info), "Initializing Copilot SDK client with path:" (info), the transport line (debug), "Starting Copilot client..." (debug), "Copilot client started successfully" (info), "Successfully fetched models:" (info), the not-found message (error). These move with their code to `adapters/node/cli-launch.ts` and `adapters/sdk/copilot-runtime.ts`. diagnostics-logging's "Messages the plugin already reports are logged" stays true.
 
