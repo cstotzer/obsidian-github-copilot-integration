@@ -46,6 +46,12 @@ function Add-SummaryTable([string]$Title, [object[]]$Rows, [string[]]$Columns, [
 
 # Runs a native command, returns exit code and combined output; never throws.
 function Invoke-Captured([string]$File, [string[]]$Arguments, [int]$TimeoutSec = 120) {
+  # Resolve a bare name to its full path first: started by bare name, an npm
+  # .cmd shim's %~dp0 resolves to the current directory, not the shim's folder.
+  if ($File -and -not [System.IO.Path]::IsPathRooted($File)) {
+    $resolved = Get-Command $File -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($resolved) { $File = $resolved.Source }
+  }
   $psi = [System.Diagnostics.ProcessStartInfo]::new($File)
   foreach ($a in $Arguments) { $psi.ArgumentList.Add($a) }
   $psi.RedirectStandardOutput = $true

@@ -18,7 +18,13 @@ const FOLDERS = ['C:\\probe\\dir with spaces', 'C:\\probe\\Program Files (x86)\\
 const SPACE_ARGS = ['--log-dir', 'C:\\probe\\log dir'];
 const TIMEOUT_MS = 60_000;
 
-const crossSpawn = createRequire(join(process.env.PROBE_DEPS || '.', 'package.json'))('cross-spawn');
+let crossSpawn;
+let crossSpawnError = null;
+try {
+  crossSpawn = createRequire(join(process.env.PROBE_DEPS || '.', 'package.json'))('cross-spawn');
+} catch (err) {
+  crossSpawnError = err;
+}
 
 const quote = (a) => (/[\s"&()<>^|]/.test(a) ? `"${a}"` : a);
 
@@ -28,7 +34,10 @@ const methods = {
   b: (p, args) => spawn(process.env.ComSpec || 'cmd.exe', ['/c', p, ...args]),
   c: (p, args) => spawn(`"${p}"`, args, { shell: true }),
   d: (p, args) => spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${[`"${p}"`, ...args.map(quote)].join(' ')}"`], { windowsVerbatimArguments: true }),
-  e: (p, args) => crossSpawn(p, args),
+  e: (p, args) => {
+    if (!crossSpawn) throw Object.assign(new Error(`cross-spawn not installed: ${crossSpawnError?.message}`), { code: 'PROBE_NO_CROSS_SPAWN' });
+    return crossSpawn(p, args);
+  },
   f: (p, args) => spawn(p, args),
 };
 

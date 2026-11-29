@@ -74,8 +74,13 @@ $links = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links'
 $data.linksFolder = $links
 $data.links = @(Get-ChildItem -LiteralPath $links -Force -ErrorAction SilentlyContinue | ForEach-Object { Get-FileKind $_.FullName })
 
-# Package folder(s): where the link points, and what the WinGet Packages folder holds.
+# Resolved in a fresh pwsh with the registry PATH (what a newly started app would find).
+$fresh = Get-CopilotInFreshShell
+
+# Package folder(s): where the link points, what the WinGet Packages folder holds,
+# and the folder Get-Command resolves to (the installer may not use Links at all).
 $packageDirs = @()
+if ($fresh.first) { $packageDirs += (Split-Path -Parent $fresh.first) }
 foreach ($l in $data.links) { if ($l.target) { $packageDirs += (Split-Path -Parent $l.target) } }
 $packageDirs += @(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages') -Directory -Filter 'GitHub.Copilot*' -ErrorAction SilentlyContinue | ForEach-Object FullName)
 $packageDirs += @(Get-ChildItem (Join-Path $env:ProgramFiles 'WinGet\Packages') -Directory -Filter 'GitHub.Copilot*' -ErrorAction SilentlyContinue | ForEach-Object FullName)
@@ -90,7 +95,6 @@ $data.packageFolders = @($packageDirs | Select-Object -Unique | ForEach-Object {
   }
 })
 
-$fresh = Get-CopilotInFreshShell
 $data.getCommandFreshShell = $fresh.all
 $data.getCommandFreshShellFirst = $fresh.first
 $data.getCommandFreshShellRaw = $fresh.raw
