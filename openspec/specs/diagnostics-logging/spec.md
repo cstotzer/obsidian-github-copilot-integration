@@ -207,17 +207,22 @@ When the plugin is disabled or Obsidian closes, the plugin SHALL write the lines
 - **THEN** the message is in the log file
 
 ### Requirement: Messages the plugin already reports are logged
-The diagnostic messages the plugin reports today SHALL go to the log at these levels: errors at error, warnings at warn, and progress and results (such as the found CLI path, the client start and the number of loaded models) at info or debug. Each message SHALL keep its text, except for redaction.
+The diagnostic messages the plugin reports SHALL go to the log at these levels: errors at error, warnings at warn, and progress and results (such as the found CLI path, the client start and the number of loaded models) at info or debug. Each message SHALL keep its text, except for redaction. A discovery step that falls back to the next one SHALL NOT be logged as an error; only a CLI that is not found at all is.
 
 #### Scenario: Startup at level info
 - **GIVEN** "Log level" is info and the CLI is installed
 - **WHEN** the plugin starts and loads the model catalog
-- **THEN** the log has, from `runtime-connection`, the found CLI path, the path the client starts with, that the client started, and the number of loaded models
+- **THEN** the log has, from `runtime-connection`, where the CLI's environment came from and how long reading it took, the found CLI path and how it was found, the path the client starts with, that the client started, and the number of loaded models
 
 #### Scenario: Startup at level debug
 - **GIVEN** "Log level" is debug
 - **WHEN** the plugin starts
-- **THEN** the log also has the debug lines from `runtime-connection` that the CLI is being located, which transport is used, and that the client is starting
+- **THEN** the log also has the debug lines from `runtime-connection` that the CLI is being located, each place that was checked, the names of the variables passed to the CLI, its `PATH` entries, which transport is used, and that the client is starting
+
+#### Scenario: CLI found after a fallback
+- **GIVEN** the CLI is not on the `PATH` but in a well-known install folder
+- **WHEN** the plugin starts
+- **THEN** the log has no error line from `runtime-connection`, and says at info that the CLI was found in a known location
 
 ### Requirement: The Diagnostics section offers the log settings and opens the log folder
 The settings tab SHALL have a section "Diagnostics" with "Log level", "Log-file path" and an "Open log folder" button. The button SHALL open the folder of the current log file in the system file manager, and SHALL show a notice naming the folder when it does not exist.

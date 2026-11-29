@@ -191,7 +191,7 @@ The settings tab SHALL group the settings into one section per capability. Each 
 #### Scenario: Open the settings tab
 - **WHEN** the user opens the plugin's settings tab
 - **THEN** it shows the headings "Copilot CLI", "Chat", "Editor actions" and "Diagnostics" in this order
-- **AND** the runtime status, "Use custom CLI path", the path field, Reconnect and "Model catalog" are under "Copilot CLI"
+- **AND** the runtime status, "Use custom CLI path", the path field, "Use login shell environment" (macOS and Linux), "Extra PATH entries", "Environment variables", Reconnect and "Model catalog" are under "Copilot CLI"
 - **AND** "Default chat model" is under "Chat"
 - **AND** "Default action model" and the action list are under "Editor actions"
 - **AND** "Log level", "Log-file path" and "Open log folder" are under "Diagnostics"
