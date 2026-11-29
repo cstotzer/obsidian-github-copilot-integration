@@ -38,7 +38,8 @@ Local setup: copy `copy-to-obsidian.sh.sample` to `copy-to-obsidian.sh` and set 
 - **Transport per OS:** Windows uses TCP (`RuntimeConnection.forSpawnedTcp`), macOS/Linux use stdio (`RuntimeConnection.forSpawnedStdio`).
 - **Externals:** `obsidian`, `electron`, `@codemirror/state`, `@codemirror/view` (provided by Obsidian) and `koffi` (unused in-process transport) are not bundled.
 - **Architecture lint:** `eslint.config.mjs` has one rule block per folder (`src/core/`, `src/adapters/`, `src/ui/`). A new top-level folder under `src/` gets no rules until you add a block for it, and a case in `tests/architecture-rules.test.cjs`.
-- **Tests:** tests transpile `src/*.ts` with TypeScript and replace imports with stubs. A new local import in `main.ts` or `chatView.ts` needs a stub in the test file.
+- **Tests:** tests transpile `src/**/*.ts` with TypeScript (`tests/helpers/load-source.cjs`). A relative import that is not stubbed loads the real module. Stub only modules that touch Obsidian, the SDK, CodeMirror or Node, and list such a new import in the `mocks` of the tests that load `main.ts` or `chatView.ts`.
+- **Settings versions:** renaming, moving or removing a stored setting needs a migration step in `src/core/settings/migrations.ts`, a raised `SETTINGS_VERSION` and a test (ADR 0013). A new setting with a default needs neither.
 
 ## Manual checks in Obsidian
 

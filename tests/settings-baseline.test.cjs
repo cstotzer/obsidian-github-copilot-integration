@@ -1,0 +1,329 @@
+// Baseline for the settings requirements of plugin-settings, runtime-connection,
+// chat-session, editor-actions and conversation-history, written against the
+// code before plugin-settings-store moved it. The assertions go only through
+// what survives that refactor (the data file, what the plugin starts or sends,
+// what the chat shows); only the harness at the top changes with it.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+
+const notices = [];
+class Notice {
+  constructor(message) { notices.push(message); }
+}
+
+// Settings tab controls, by setting name.
+const controls = [];
+class Setting {
+  constructor() { this.settingEl = { style: {} }; this.name = ''; }
+  setName(name) { this.name = name; return this; }
+  setDesc() { return this; }
+  setHeading() { return this; }
+  control(kind) {
+    const c = {
+      kind, name: this.name, handler: null, value: undefined,
+      inputEl: { style: {}, rows: 0, addClass() {} },
+      setValue(v) { c.value = v; return c; }, setPlaceholder() { return c; },
+      onChange(fn) { c.handler = fn; return c; }, addOption() { return c; },
+      setButtonText() { return c; }, setCta() { return c; }, setClass() { return c; }, onClick(fn) { c.handler = fn; return c; },
+    };
+    controls.push(c);
+    return c;
+  }
+  addToggle(cb) { cb(this.control('toggle')); return this; }
+  addText(cb) { cb(this.control('text')); return this; }
+  addTextArea(cb) { cb(this.control('textarea')); return this; }
+  addDropdown(cb) { cb(this.control('dropdown')); return this; }
+  addButton(cb) { cb(this.control('button')); return this; }
+}
+
+let nextClient = null;
+let lastClientOptions;
+class CopilotClient {
+  constructor(options) { lastClientOptions = options; return nextClient; }
+}
+const existsCalls = [];
+const execCalls = [];
+
+const mocks = {
+  obsidian: {
+    Plugin: class {}, PluginSettingTab: class { constructor(app, plugin) { this.app = app; this.plugin = plugin; } },
+    FuzzySuggestModal: class {}, ItemView: class {}, Notice, Setting,
+  },
+  '@microsoft/copilot-sdk': {
+    CopilotClient,
+    RuntimeConnection: { forSpawnedStdio: (o) => o, forSpawnedTcp: (o) => o },
+  },
+  './spinnerPlugin': {},
+  './requestPositionTracker': { trackSelectionRange: () => null, getTrackedRange: () => null, releaseTrackedRange: () => {} },
+  './inlineEditPopup': {},
+  './inlineDiffView': {},
+  fs: { existsSync: (p) => { existsCalls.push(p); return false; }, mkdirSync: () => {} },
+  child_process: {
+    exec: (cmd, ...rest) => { execCalls.push(cmd); rest[rest.length - 1](new Error('not found')); },
+  },
+};
+mocks['./chatTypes'] = loadSource('chatTypes.ts', mocks);
+mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
+mocks['./turnRunner'] = loadSource('turnRunner.ts', mocks);
+mocks['./chatSession'] = loadSource('chatSession.ts', mocks);
+const { CopilotChatView } = loadSource('chatView.ts', mocks);
+mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+const main = loadSource('main.ts', mocks);
+const Plugin = main.default;
+const { CopilotSettingTab } = main;
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+/** Lets fire-and-forget saves (read, then write) finish. */
+const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
+
+// ── Harness (the only part the refactor changes) ──────────────────────────────
+
+/** An in-memory data.json behind loadData/saveData. */
+function attachFile(plugin, initial) {
+  const file = { data: initial === undefined ? null : structuredClone(initial), writes: 0 };
+  plugin.loadData = async () => { await tick(); return file.data === null ? null : structuredClone(file.data); };
+  plugin.saveData = async (data) => { await tick(); file.data = structuredClone(data); file.writes++; };
+  return file;
+}
+
+/** The plugin with its settings loaded from `initial` (the saved data). */
+async function loadPlugin(initial) {
+  const plugin = Object.create(Plugin.prototype);
+  const file = attachFile(plugin, initial);
+  plugin.app = { workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
+  plugin.availableModels = [];
+  plugin.copilotClient = null;
+  plugin.abortControllers = [];
+  await plugin.loadSettings();
+  return { plugin, file };
+}
+
+/** The plugin options as the plugin uses them. */
+function options(plugin) {
+  const { cliPathOverride, cliPath } = plugin.settingsStore.get('runtime');
+  const { defaultModel, actions } = plugin.settingsStore.get('actions');
+  return { cliPathOverride, cliPath, defaultModel, actions };
+}
+
+/** A chat view of `plugin` with its DOM replaced by plain objects, opened on the saved data. */
+async function openChat(plugin) {
+  const chat = new CopilotChatView({}, plugin);
+  chat.rendered = [];
+  chat.messagesContainer = { empty() { chat.rendered = []; }, appendChild(el) { chat.rendered.push(el); } };
+  chat.messageElements = new Map();
+  chat.modelSelect = null;
+  chat.inputElement = { value: '', setCssProps() {} };
+  chat.sendButton = { setText() {}, setAttribute() {}, addClass() {}, removeClass() {} };
+  chat.pendingSelectionContext = null;
+  chat.selectionContextChip = null;
+  chat.abortController = null;
+  chat.renderMessage = (message) => ({ message, removeClass() {} });
+  chat.scrollToBottom = () => {};
+  chat.updateMessageContent = () => {};
+  chat.turns = [];
+  chat.sessionManager = {
+    sendMessage(thread, prompt, onDelta) {
+      return new Promise((resolve) => chat.turns.push({ prompt, onDelta, finish: resolve }));
+    },
+  };
+  await chat.loadSettings();
+  return chat;
+}
+
+// ── Helpers that only use the harness ─────────────────────────────────────────
+
+async function settingsTab(plugin) {
+  controls.length = 0;
+  const tab = new CopilotSettingTab({}, plugin);
+  tab.containerEl = { empty() {}, createDiv: () => ({}) };
+  tab.display();
+  return (kind, name, index = 0) => controls.filter((c) => c.kind === kind && c.name === name)[index];
+}
+
+async function sendAndComplete(chat, text, reply) {
+  chat.inputElement.value = text;
+  const pending = chat.handleSendMessage();
+  await tick();
+  const turn = chat.turns[chat.turns.length - 1];
+  turn.onDelta(reply);
+  turn.finish({ status: 'completed', text: reply });
+  await pending;
+}
+
+const conversation = (id, messages = []) => ({ id, model: 'auto', messages, created: 1, updated: 1 });
+const message = (id, role, content) => ({ id, role, content, timestamp: 1 });
+
+let builtIns;
+test.before(async () => {
+  builtIns = options((await loadPlugin(null)).plugin).actions.map((a) => ({ ...a }));
+});
+
+// ── plugin-settings ───────────────────────────────────────────────────────────
+
+test('plugin-settings: first start uses the default of every option', async () => {
+  const { plugin } = await loadPlugin(null);
+  const o = options(plugin);
+  assert.equal(o.cliPathOverride, false);
+  assert.equal(o.cliPath, '');
+  assert.equal(o.defaultModel, 'auto');
+  assert.ok(o.actions.length >= 8);
+});
+
+test('plugin-settings: data that is not an object loads with the defaults', async () => {
+  const { plugin } = await loadPlugin('just text');
+  const o = options(plugin);
+  assert.equal(o.cliPathOverride, false);
+  assert.equal(o.cliPath, '');
+  assert.equal(o.defaultModel, 'auto');
+  assert.deepEqual(o.actions.map((a) => a.name), builtIns.map((a) => a.name));
+});
+
+test('plugin-settings: an option with the wrong type falls back on its own', async () => {
+  const { plugin } = await loadPlugin({ cliPathOverride: 'yes', cliPath: '/opt/copilot' });
+  assert.equal(options(plugin).cliPathOverride, false);
+  assert.equal(options(plugin).cliPath, '/opt/copilot');
+});
+
+test('plugin-settings: a malformed entry in a list is dropped and the valid ones kept', async () => {
+  const valid1 = { name: 'Mine 1', icon: 'A', system: 's', prompt: 'p1' };
+  const valid2 = { name: 'Mine 2', icon: 'B', system: 's', prompt: 'p2', replaceSelection: true };
+  const broken = { name: 'Broken', icon: 'C', system: 's' }; // no prompt
+  const { plugin } = await loadPlugin({ actions: [valid1, broken, valid2, ...builtIns] });
+  const names = options(plugin).actions.map((a) => a.name);
+  assert.deepEqual(names.slice(0, 2), ['Mine 1', 'Mine 2']);
+  assert.ok(!names.includes('Broken'));
+});
+
+test('plugin-settings: each option change in the settings tab is saved right away', async () => {
+  const { plugin, file } = await loadPlugin({ chatSettings: { threads: [], currentThreadId: null, defaultChatModel: 'auto', autoIncludeContext: true } });
+  const control = await settingsTab(plugin);
+
+  await control('toggle', 'Use custom CLI path').handler(true);
+  assert.equal(file.writes, 1);
+  assert.equal(file.data.cliPathOverride, true);
+
+  const path = control('text', 'Path to Copilot executable');
+  await path.handler('/opt/co');
+  await path.handler('/opt/copilot');
+  assert.equal(file.writes, 3);
+  assert.equal(file.data.cliPath, '/opt/copilot');
+
+  await control('textarea', 'Prompt', 0).handler('A new prompt');
+  assert.equal(file.writes, 4);
+  assert.equal(file.data.actions[0].prompt, 'A new prompt');
+  assert.ok(file.data.chatSettings, 'the conversations stay in the data');
+});
+
+// ── runtime-connection ────────────────────────────────────────────────────────
+
+test('runtime-connection: the override path is trimmed and started without searching', async () => {
+  const { plugin } = await loadPlugin({ cliPathOverride: true, cliPath: '  /x/copilot  ' });
+  existsCalls.length = 0;
+  execCalls.length = 0;
+  nextClient = { start: async () => {}, listModels: async () => [{ id: 'auto', name: 'Auto' }] };
+  await plugin.initializeCopilotClient();
+  assert.equal(lastClientOptions.runtime.path, '/x/copilot');
+  assert.deepEqual(existsCalls, []);
+  assert.deepEqual(execCalls, []);
+});
+
+test('runtime-connection: the override with an empty path searches as when it is off', async () => {
+  const { plugin } = await loadPlugin({ cliPathOverride: true, cliPath: '   ' });
+  existsCalls.length = 0;
+  execCalls.length = 0;
+  notices.length = 0;
+  await plugin.initializeCopilotClient();
+  assert.ok(existsCalls.length > 0, 'the well-known locations are checked');
+  assert.ok(execCalls.some((cmd) => /\b(which|where) copilot\b/.test(cmd)), 'PATH is searched');
+  assert.ok(notices.some((n) => n.includes('not found')));
+});
+
+// ── editor-actions ────────────────────────────────────────────────────────────
+
+test('editor-actions: a fresh install lists the built-in actions, replacing and appending ones', async () => {
+  const { plugin } = await loadPlugin(null);
+  const actions = options(plugin).actions;
+  assert.ok(actions.some((a) => a.replaceSelection === true));
+  assert.ok(actions.some((a) => !a.replaceSelection));
+});
+
+test('editor-actions: a built-in action added by an update is appended after the saved ones', async () => {
+  const custom = { name: 'Translate to German', icon: '🇩🇪', system: 's', prompt: 'Translate' };
+  const edited = { ...builtIns[1], prompt: 'My own prompt' };
+  const newOne = builtIns[builtIns.length - 1];
+  const saved = [custom, builtIns[0], edited, ...builtIns.slice(2, -1)];
+  const { plugin } = await loadPlugin({ actions: saved });
+  const actions = options(plugin).actions;
+  assert.deepEqual(actions.slice(0, saved.length), saved);
+  assert.equal(actions.length, saved.length + 1);
+  assert.deepEqual(actions[saved.length], newOne);
+});
+
+test('editor-actions: an action without its own model uses the default model', async () => {
+  const { plugin } = await loadPlugin({ defaultModel: 'gpt-x' });
+  const created = [];
+  plugin.workspaceDirectory = '/ws';
+  plugin.copilotClient = {
+    createSession: async (config) => {
+      created.push(config.model);
+      throw new Error('stop here');
+    },
+  };
+  const editor = {
+    getSelection: () => 'text', getCursor: () => ({ line: 0, ch: 0 }), posToOffset: () => 0,
+    offsetToPos: () => ({ line: 0, ch: 0 }), lastLine: () => 0, replaceRange: () => {},
+    cm: { plugin: () => undefined },
+  };
+  await plugin.executeAction(editor, { name: 'A', icon: '', system: 's', prompt: 'p' });
+  await plugin.executeAction(editor, { name: 'B', icon: '', system: 's', prompt: 'p', model: 'gpt-y' });
+  assert.deepEqual(created, ['gpt-x', 'gpt-y']);
+});
+
+// ── chat-session and conversation-history ────────────────────────────────────
+
+test('chat-session: a new conversation starts with the saved chat default model', async () => {
+  const { plugin, file } = await loadPlugin({ chatSettings: { threads: [], currentThreadId: null, defaultChatModel: 'gpt-x', autoIncludeContext: true } });
+  const chat = await openChat(plugin);
+  chat.createNewThread();
+  await settle();
+  assert.equal(file.data.chatSettings.threads[0].model, 'gpt-x');
+});
+
+test('chat-session: on a fresh install the first conversation uses auto', async () => {
+  const { plugin, file } = await loadPlugin(null);
+  const chat = await openChat(plugin);
+  chat.createNewThread();
+  await settle();
+  assert.equal(file.data.chatSettings.threads[0].model, 'auto');
+  assert.equal(file.data.chatSettings.currentThreadId, file.data.chatSettings.threads[0].id, 'it is saved as current');
+});
+
+test('conversation-history: a completed reply is saved with the conversation', async () => {
+  const { plugin, file } = await loadPlugin({ chatSettings: { threads: [conversation('t1')], currentThreadId: 't1', defaultChatModel: 'auto', autoIncludeContext: false } });
+  plugin.copilotClient = {};
+  const chat = await openChat(plugin);
+  await sendAndComplete(chat, 'hello', 'Hi there.');
+  const saved = file.data.chatSettings.threads[0].messages;
+  assert.deepEqual(saved.map((m) => [m.role, m.content]), [['user', 'hello'], ['assistant', 'Hi there.']]);
+  assert.equal(file.data.chatSettings.currentThreadId, 't1');
+});
+
+test('conversation-history: the chat reopens the current conversation with its messages in order', async () => {
+  const messages = [message('1', 'user', 'a'), message('2', 'assistant', 'b'), message('3', 'user', 'c'), message('4', 'assistant', 'd')];
+  const { plugin } = await loadPlugin({ chatSettings: { threads: [conversation('t0'), conversation('t1', messages)], currentThreadId: 't1', defaultChatModel: 'auto', autoIncludeContext: true } });
+  const chat = await openChat(plugin);
+  chat.renderMessages();
+  assert.deepEqual(chat.rendered.map((el) => el.message.content), ['a', 'b', 'c', 'd']);
+});
+
+test('conversation-history: a new conversation keeps the previous one in the saved data', async () => {
+  const { plugin, file } = await loadPlugin({ chatSettings: { threads: [conversation('t1', [message('1', 'user', 'a')])], currentThreadId: 't1', defaultChatModel: 'auto', autoIncludeContext: true } });
+  const chat = await openChat(plugin);
+  chat.createNewThread();
+  await settle();
+  const { threads, currentThreadId } = file.data.chatSettings;
+  assert.equal(threads.length, 2);
+  assert.equal(threads[0].id, 't1');
+  assert.equal(currentThreadId, threads[1].id);
+});

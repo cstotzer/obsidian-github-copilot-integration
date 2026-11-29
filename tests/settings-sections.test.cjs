@@ -1,0 +1,109 @@
+// The settings sections of runtime-connection, editor-actions and the stored
+// chat data (src/core/*/settings.ts).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+
+const { runtimeSection } = loadSource('core/runtime/settings.ts');
+const { actionsSection } = loadSource('core/actions/settings.ts');
+const { BUILT_IN_ACTIONS } = loadSource('core/actions/actions.ts');
+const { chatSection } = loadSource('core/chat/settings.ts');
+
+// ── runtime ───────────────────────────────────────────────────────────────────
+
+test('runtime: defaults, and each field falls back on its own', () => {
+  assert.deepEqual(runtimeSection.read({}), { cliPathOverride: false, cliPath: '' });
+  assert.deepEqual(runtimeSection.read({ cliPathOverride: 'yes', cliPath: '/x' }), { cliPathOverride: false, cliPath: '/x' });
+  assert.deepEqual(runtimeSection.read({ cliPathOverride: true, cliPath: 5 }), { cliPathOverride: true, cliPath: '' });
+  assert.deepEqual(runtimeSection.write({ cliPathOverride: true, cliPath: '/x' }), { cliPathOverride: true, cliPath: '/x' });
+});
+
+// ── actions ───────────────────────────────────────────────────────────────────
+
+const names = (actions) => actions.map((a) => a.name);
+const builtInNames = names(BUILT_IN_ACTIONS);
+
+test('actions: without saved actions the built-ins are used, and defaultModel is auto', () => {
+  const value = actionsSection.read({});
+  assert.deepEqual(names(value.actions), builtInNames);
+  assert.equal(value.defaultModel, 'auto');
+  assert.deepEqual(names(actionsSection.read({ actions: 'broken' }).actions), builtInNames);
+});
+
+test('actions: malformed entries are dropped, valid ones kept in order, missing built-ins appended', () => {
+  const mine = { name: 'Mine', icon: 'M', system: 's', prompt: 'p' };
+  const value = actionsSection.read({ actions: [mine, { name: 'No prompt', icon: '', system: '' }, { ...BUILT_IN_ACTIONS[0], model: 3 }] });
+  assert.deepEqual(names(value.actions), ['Mine', ...builtInNames]);
+});
+
+test('actions: defaultModel must be a non-empty string', () => {
+  assert.equal(actionsSection.read({ defaultModel: '' }).defaultModel, 'auto');
+  assert.equal(actionsSection.read({ defaultModel: 7 }).defaultModel, 'auto');
+  assert.equal(actionsSection.read({ defaultModel: 'gpt-x' }).defaultModel, 'gpt-x');
+});
+
+test('actions: editing a loaded built-in action does not change the built-ins', () => {
+  const before = structuredClone(BUILT_IN_ACTIONS);
+  const value = actionsSection.read({});
+  value.actions[0].prompt = 'changed';
+  actionsSection.read({ actions: [] }).actions[1].name = 'renamed';
+  assert.deepEqual(structuredClone(BUILT_IN_ACTIONS), before);
+});
+
+test('actions: unknown fields of a saved action are kept', () => {
+  const saved = { name: 'Mine', icon: 'M', system: 's', prompt: 'p', color: 'red' };
+  assert.equal(actionsSection.read({ actions: [saved] }).actions[0].color, 'red');
+});
+
+// ── chat ──────────────────────────────────────────────────────────────────────
+
+const message = (id, extra = {}) => ({ id, role: 'user', content: `text ${id}`, timestamp: 1, ...extra });
+const thread = (id, messages = [], extra = {}) => ({ id, model: 'auto', messages, created: 1, updated: 2, ...extra });
+const chat = (extra = {}) => ({ chatSettings: { threads: [], currentThreadId: null, defaultChatModel: 'auto', autoIncludeContext: true, ...extra } });
+
+test('chat: no chat data, or chat data that is not an object, gives the defaults', () => {
+  const defaults = { threads: [], currentThreadId: null, defaultChatModel: 'auto', autoIncludeContext: true };
+  assert.deepEqual(chatSection.read({}), defaults);
+  assert.deepEqual(chatSection.read({ chatSettings: 'broken' }), defaults);
+  assert.deepEqual(chatSection.read({ chatSettings: [] }), defaults);
+});
+
+test('chat: a malformed conversation is dropped and the others kept in order', () => {
+  const value = chatSection.read(chat({
+    threads: [thread('a'), { id: 'b', model: 'auto', created: 1, updated: 1 }, thread('c'), thread('d', [], { contextFile: 3 }), 'x'],
+  }));
+  assert.deepEqual(value.threads.map((t) => t.id), ['a', 'c']);
+});
+
+test('chat: a malformed message is dropped and the others kept in order', () => {
+  const messages = [message('1'), message('2', { role: 'robot' }), message('3'), message('4', { timestamp: 'now' }), message('5', { streaming: 'no' }), message('6', { streaming: false })];
+  const value = chatSection.read(chat({ threads: [thread('a', messages)] }));
+  assert.deepEqual(value.threads[0].messages.map((m) => m.id), ['1', '3', '6']);
+});
+
+test('chat: each chat option falls back on its own', () => {
+  const value = chatSection.read(chat({ threads: [thread('a'), thread('b')], currentThreadId: 5, defaultChatModel: '', autoIncludeContext: 'yes' }));
+  assert.equal(value.currentThreadId, null);
+  assert.equal(value.defaultChatModel, 'auto');
+  assert.equal(value.autoIncludeContext, true);
+  assert.equal(value.threads.length, 2);
+  const kept = chatSection.read(chat({ currentThreadId: 'b', defaultChatModel: 'gpt-x', autoIncludeContext: false }));
+  assert.equal(kept.currentThreadId, 'b');
+  assert.equal(kept.defaultChatModel, 'gpt-x');
+  assert.equal(kept.autoIncludeContext, false);
+});
+
+test('chat: unknown keys in the chat data, a conversation and a message are kept', () => {
+  const value = chatSection.read(chat({ pinned: ['a'], threads: [thread('a', [message('1', { tokens: 12 })], { title: 'Hello' })] }));
+  assert.deepEqual(value.pinned, ['a']);
+  assert.equal(value.threads[0].title, 'Hello');
+  assert.equal(value.threads[0].messages[0].tokens, 12);
+  assert.deepEqual(chatSection.write(value), { chatSettings: value });
+});
+
+test('chat: reading copies the stored objects', () => {
+  const data = chat({ threads: [thread('a', [message('1')])] });
+  const value = chatSection.read(data);
+  value.threads[0].messages.push(message('2'));
+  assert.equal(data.chatSettings.threads[0].messages.length, 1);
+});

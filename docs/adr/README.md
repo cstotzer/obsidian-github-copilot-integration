@@ -18,3 +18,5 @@ Decisions that span more than one capability or constrain future changes. Per-ch
 | [0009](0009-deny-tools-and-own-working-directory.md) | Deny all tool requests until approval exists, and run sessions in a plugin-owned directory | Accepted |
 | [0010](0010-use-the-users-copilot-cli-configuration.md) | Use the user's Copilot CLI configuration, no isolation | Accepted |
 | [0011](0011-hexagonal-light-architecture.md) | Hexagonal-light architecture: core, ports, adapters, UI | Accepted |
+| [0012](0012-settings-sections-and-change-events.md) | Settings are sections owned by capabilities, with typed change events per section | Accepted |
+| [0013](0013-settings-versions-and-newer-data.md) | One settings version, forward migrations, and no writes over data the plugin cannot handle | Accepted |

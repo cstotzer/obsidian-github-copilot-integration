@@ -303,6 +303,12 @@
   width: 100%;
 }
 
+/* The CLI path field: wide enough for a full path next to its long description. */
+.copilot-cli-path-input {
+  width: 100%;
+  min-width: 22em;
+}
+
 /* ── Chat View ──────────────────────────────────────────────────────────── */
 
 .copilot-chat-view {

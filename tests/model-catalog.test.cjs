@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
+const { storeWith } = require('./helpers/settings-store.cjs');
 
 const notices = [];
 class Notice {
@@ -57,7 +58,7 @@ const Plugin = loadSource('main.ts', mocks).default;
 
 function createPlugin() {
   const plugin = Object.create(Plugin.prototype);
-  plugin.settings = { cliPathOverride: true, cliPath: '/test/copilot' };
+  plugin.settingsStore = storeWith({ cliPathOverride: true, cliPath: '/test/copilot' });
   plugin.copilotClient = null;
   plugin.availableModels = [];
   const chat = Object.create(CopilotChatView.prototype);
@@ -135,6 +136,7 @@ test('a refreshed catalog without the thread model closes its session and saves 
   const { plugin, chat } = createPlugin();
   chat.settings.threads = [{ id: 't1', model: 'gone', messages: [] }];
   chat.settings.currentThreadId = 't1';
+  chat.currentThreadId = 't1';
   plugin.copilotClient = { listModels: async () => [{ id: 'auto', name: 'Auto' }] };
   await plugin.fetchModels();
   assert.equal(chat.settings.threads[0].model, 'auto');
@@ -146,6 +148,7 @@ test('a refreshed catalog that still has the thread model keeps its session', as
   const { plugin, chat } = createPlugin();
   chat.settings.threads = [{ id: 't1', model: 'auto', messages: [] }];
   chat.settings.currentThreadId = 't1';
+  chat.currentThreadId = 't1';
   plugin.copilotClient = { listModels: async () => [{ id: 'auto', name: 'Auto' }] };
   await plugin.fetchModels();
   assert.deepEqual(chat.destroyedSessions, []);
@@ -225,7 +228,6 @@ test('editor-action sessions deny tools and run in the plugin-owned working dire
   const { plugin } = createPlugin();
   plugin.workspaceDirectory = '/state/copilot-agents/workspace';
   plugin.abortControllers = [];
-  plugin.settings.defaultModel = 'auto';
   plugin.app.workspace.updateOptions = () => {};
   plugin.copilotClient = {
     createSession: async (config) => {

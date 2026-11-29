@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { fakeTimers } = require('./helpers/fake-timers.cjs');
+const { storeWith } = require('./helpers/settings-store.cjs');
 
 const notices = [];
 class Notice {
@@ -125,6 +126,7 @@ function createChat() {
   const t = thread();
   chat.plugin = { copilotClient: {} };
   chat.settings = { threads: [t], currentThreadId: t.id, defaultChatModel: 'auto', autoIncludeContext: false };
+  chat.currentThreadId = t.id;
   chat.messagesContainer = { appendChild() {} };
   chat.inputElement = { value: '', setCssProps() {} };
   chat.sendButton = {
@@ -278,7 +280,7 @@ function createActionPlugin() {
   const client = fakeClient();
   plugin.copilotClient = client;
   plugin.workspaceDirectory = '/ws';
-  plugin.settings = { defaultModel: 'auto', actions: [] };
+  plugin.settingsStore = storeWith({ defaultModel: 'auto', actions: [] });
   plugin.abortControllers = [];
   plugin.pendingDiffReview = false;
   plugin.escapeHandler = (event) => {
