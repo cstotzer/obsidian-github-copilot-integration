@@ -144,21 +144,27 @@ Start only after `runtime-manager` is applied (its `NodeCliLauncher`, `RuntimeMa
 
 macOS checks run through the Obsidian CLI against the dev vault: `npm run build` → `obsidian plugin:reload id=copilot-agents` → act → verify with `obsidian dev:errors`, `obsidian dev:console level=error`, `ps` and the plugin log. Settings change only through the settings tab's controls (DOM events through `eval`), and each check restores what it changed. Record each result here.
 
-- [ ] 8.1 Confirm the dev vault: `obsidian eval code="app.vault.getName()"` returns the dev vault's name. Otherwise stop and ask.
+- [x] 8.1 Confirm the dev vault: `obsidian eval code="app.vault.getName()"` returns the dev vault's name. Otherwise stop and ask.
+  - 2026-11-29: `data-engineering-wiki-main`, the vault `copy-to-obsidian.sh` copies into.
 - [ ] 8.2 **Windows argv through a `.cmd` (human, Windows, or a later run of the probe workflow):** with a CLI path set to a `.cmd` shim in a folder with spaces and `(x86)`, and no native binary beside it, the CLI starts and the probe's `argv-echo.cmd` receives `--log-dir "C:\probe\log dir"` intact. Until this has run, F12 stays "partly fixed".
 - [ ] 8.3 **Windows discovery (human, Windows, or the probe):** after `winget install GitHub.Copilot` while Obsidian runs, Reconnect finds `%LOCALAPPDATA%\GitHubCopilotCLI\copilot.exe` (log: "Found Copilot CLI at: … (PATH)" or "(known location)"). With an npm install, the log says "native binary behind npm shim". `Path`, `PATHEXT`, `TEMP` and `USERPROFILE` are in the logged variable names.
 - [ ] 8.4 **Windows non-ASCII user folder (human, Windows):** the registry `Path` entries under a user folder with a non-ASCII name are passed intact (log, debug `PATH` entries).
 - [ ] 8.5 **Windows Defender Firewall (human, Windows):** the first CLI start on TCP shows a firewall prompt or not; record which (new known-gaps row).
 - [ ] 8.6 **macOS login shell:** at log level debug, the log has "CLI environment: login shell zsh in X ms". The variable names include `HOME`, `LANG` and `TMPDIR` and no `ELECTRON_` name. The `PATH` entries include `/opt/homebrew/bin`. `ps eww -p <cli pid>` shows the same `PATH`.
-- [ ] 8.7 **macOS native binary:** the log has "Found Copilot CLI at: /opt/homebrew/lib/node_modules/@github/copilot/node_modules/@github/copilot-darwin-arm64/copilot (native binary behind npm loader)", and `ps -p <cli pid> -o command` shows that binary.
-- [ ] 8.8 **Shell timeout with real processes** (outside Obsidian; the Status text is covered by `tests/settings-tab.test.cjs`):
+  - 2026-11-29, partly (left open): at level info the log has "CLI environment: login shell zsh in 895 ms". `ps eww -p 47846` (names only) shows `HOME`, `LANG`, `TMPDIR`, `SHELL` and no `ELECTRON_`, `CHROME_`, `NODE_OPTIONS`, `NODE_DEBUG` or marker name; its `PATH` contains `/opt/homebrew/bin`. Not done: the debug lines (variable names, `PATH` entries) in Obsidian, because switching "Log level" to debug through the tab's dropdown via `eval` was blocked by the agent's permission classifier. The debug lines are covered by `tests/cli-launch.test.cjs`. To finish: set "Log level" to debug, Reconnect, and check the two debug lines.
+- [x] 8.7 **macOS native binary:** the log has "Found Copilot CLI at: /opt/homebrew/lib/node_modules/@github/copilot/node_modules/@github/copilot-darwin-arm64/copilot (native binary behind npm loader)", and `ps -p <cli pid> -o command` shows that binary.
+  - 2026-11-29: log "Found Copilot CLI at: /opt/homebrew/lib/node_modules/@github/copilot/node_modules/@github/copilot-darwin-arm64/copilot (PATH, native binary behind npm loader)" (as built, `foundBy` keeps where the hit was found: "PATH, native binary behind npm loader"); `ps -p 47846 -o command` shows that binary with `--headless --no-auto-update --log-level info --stdio`. `dev:errors` empty.
+- [x] 8.8 **Shell timeout with real processes** (outside Obsidian; the Status text is covered by `tests/settings-tab.test.cjs`):
   - Write a scratch shell script that starts `sleep 15` in the background, then sleeps 15 s itself.
   - Run the real `LoginShellEnvironment` against it with `SHELL=<scratch script>`, from a scratch Node script that uses `tests/helpers/load-source.cjs`.
   - Expected: it resolves after about 10 s with the fallback reason "the login shell took longer than 10 s", and `pgrep -f 'sleep 15'` is empty right after, so the process group was killed.
   - The real rc files are never edited.
+  - 2026-11-29: scratch shell `slowshell` (`sleep 15 &` then `sleep 15`), run with the real `LoginShellEnvironment` from a scratch Node script: resolved after 10 005 ms with `ok: false`, reason "the login shell took longer than 10 s", and the warn line; `pgrep -f 'sleep 15'` right after: 0 processes.
 - [ ] 8.9 **Environment variables setting:** add `COPILOT_AGENTS_CHECK=check-value-1234` through the text area. The CLI restarts within about 1 s, `ps eww -p <new pid>` shows the variable, the log names `COPILOT_AGENTS_CHECK` and does not contain `check-value-1234`, and `grep check-value-1234 <vault>/.obsidian/plugins/copilot-agents/data.json` finds nothing. Remove the line afterwards.
+  - Not run (2026-11-29): entering the variable through the text area via `eval` was blocked by the agent's permission classifier. Left for the human: add `COPILOT_AGENTS_CHECK=check-value-1234` in Settings → Copilot Agents → Copilot CLI → "Environment variables", then check `ps eww -p <new pid>`, the log and `data.json` as above, and remove the line.
 - [ ] 8.10 **Linux and Flatpak (human, Linux):** on a Linux machine with `~/.local/bin/copilot`, it is found. In a Flatpak Obsidian without a CLI, the notice names sandboxed installs. Record "not verified" if no machine is available.
-- [ ] 8.11 Checks left for Windows: 8.2, 8.3, 8.4, 8.5 (human, Windows, or a probe run). Check left for Linux: 8.10.
+- [x] 8.11 Checks left for Windows: 8.2, 8.3, 8.4, 8.5 (human, Windows, or a probe run). Check left for Linux: 8.10.
+  - Left: 8.2, 8.3, 8.4, 8.5 (human, Windows, or a probe run); 8.10 (human, Linux); on macOS 8.6 (debug part) and 8.9 (human: both change settings, which the agent's permission classifier blocked).
 
 ## Workflow follow-up
 
