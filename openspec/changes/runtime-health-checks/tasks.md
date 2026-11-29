@@ -94,10 +94,10 @@ Start only on a branch with runtime-connection 4a applied (`runtime-manager` and
 
 ## 6. Documentation
 
-- [ ] 6.1 `docs/architecture.md`: the states (`incompatible`, `signed-out`, the `ready` fields), the port methods, the start step with its checks and timeout, `versions.ts`, `auth.ts` and `cli-version.ts`. Verify: the named paths exist (`git grep`).
-- [ ] 6.2 `docs/known-gaps.md`: F7 fixed; F8 partly fixed (chat-session part open); the override-path and WinGet rows fixed; add rows for anything found and left open. Verify: each row named in proposal.md has its new status.
-- [ ] 6.3 AGENTS.md: the SDK patches pitfall names the `COPILOT_CLI_VERSION` define, which also must be re-checked after an SDK update. Verify: the text matches `build.js`.
-- [ ] 6.4 Group check: `npm test`, `npm run build:release` pass.
+- [x] 6.1 `docs/architecture.md`: the states (`incompatible`, `signed-out`, the `ready` fields), the port methods, the start step with its checks and timeout, `versions.ts`, `auth.ts` and `cli-version.ts`. Verify: the named paths exist (`git grep`).
+- [x] 6.2 `docs/known-gaps.md`: F7 fixed; F8 partly fixed (chat-session part open); the override-path and WinGet rows fixed; add rows for anything found and left open. Verify: each row named in proposal.md has its new status.
+- [x] 6.3 AGENTS.md: the SDK patches pitfall names the `COPILOT_CLI_VERSION` define, which also must be re-checked after an SDK update. Verify: the text matches `build.js`.
+- [x] 6.4 Group check: `npm test`, `npm run build:release` pass.
 
 ## 7. Manual checks
 
