@@ -69,3 +69,10 @@ test('the SDK keeps the spawned CLI child in CopilotClient.cliProcess', () => {
   assert.ok(CLI_PROCESS_FIELD in client, 'a client instance has the field');
   assert.equal(client[CLI_PROCESS_FIELD], null, 'null before start');
 });
+
+// runtime-health-checks: the SDK's minimum CLI version as a build-time constant (Decision 5).
+test('build.js reads COPILOT_CLI_VERSION from the pinned SDK, and throws when it is missing', () => {
+  const { sdkCliVersion } = require('../build.js');
+  assert.equal(sdkCliVersion(), '1.0.117');
+  assert.throws(() => sdkCliVersion('const SOMETHING_ELSE = 1;'), /COPILOT_CLI_VERSION/);
+});

@@ -4,7 +4,7 @@ Start only on a branch with runtime-connection 4a applied (`runtime-manager` and
 
 ## 1. Baseline tests and a measurement
 
-- [ ] 1.1 Confirm the baseline tests for the requirements this change touches, against today's code, and list them here:
+- [x] 1.1 Confirm the baseline tests for the requirements this change touches, against today's code, and list them here:
   - "A missing CLI is reported and nothing starts";
   - "A failed CLI start is reported and the plugin still loads";
   - "The CLI path override replaces discovery";
@@ -14,7 +14,16 @@ Start only on a branch with runtime-connection 4a applied (`runtime-manager` and
   - "Chat and actions report a runtime that isn't running".
 
   Verify: `npm test`.
-- [ ] 1.2 Add a baseline test for "The plugin uses the Copilot CLI's own login and configuration": after a start and a chat turn, the saved data has no token and the launch passes no token option. Verify: new test passes against today's code.
+  - 2026-11-29, green against today's code:
+    - missing: `tests/model-catalog.test.cjs` "a missing CLI gives the not-found notice and starts nothing", `tests/runtime-manager.test.cjs` "missing: …", `tests/cli-launch.test.cjs` "not found: …";
+    - failed start: `model-catalog` "a failed CLI start shows the error and loads no catalog", `runtime-manager` "failed start keeps no runtime…";
+    - override: `cli-discovery` "override: …" (two), `cli-launch` "override: trimmed…", "override at an npm shim…";
+    - Windows known locations: `cli-launch` "Windows: WinGet's GitHubCopilotCLI…", "Windows: the npm prefix from .npmrc…", `cli-discovery` "Windows: an npm global CLI…";
+    - Reconnect: `cli-discovery` "Reconnect with a new path…", `runtime-manager` "reconnect: …" (two);
+    - unload: `model-catalog` "unloading the plugin stops the CLI", "unloading closes chat sessions…";
+    - not running: `runtime-manager` "not running: …", `chat-turns` "chat view: after a failed start…", "action: without a CLI…".
+- [x] 1.2 Add a baseline test for "The plugin uses the Copilot CLI's own login and configuration": after a start and a chat turn, the saved data has no token and the launch passes no token option. Verify: new test passes against today's code.
+  - 2026-11-29: `tests/model-catalog.test.cjs` "the plugin uses the CLI's own login: no token option reaches the SDK, and no token is saved".
 - [ ] 1.3 **(human) Does a running CLI see a `copilot login` done after it started?** On this Mac:
   1. Run `copilot logout` in a terminal.
   2. Start the CLI from a scratch Node script with the SDK. The script prints `getAuthStatus()`, waits for Enter, then prints it again.
@@ -23,33 +32,33 @@ Start only on a branch with runtime-connection 4a applied (`runtime-manager` and
   5. Sign in again if needed.
 
   The design of "Check again" (design.md Decision 7) works either way; the result is recorded for the record.
-- [ ] 1.4 Group check: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
+- [x] 1.4 Group check: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
 
 ## 2. Core: versions, auth texts, states, WinGet candidate
 
-- [ ] 2.1 `src/core/runtime/versions.ts`: `compareVersions`, `installKind`, `updateHint` (Decisions 5, 6). Verify: `tests/versions.test.cjs`:
+- [x] 2.1 `src/core/runtime/versions.ts`: `compareVersions`, `installKind`, `updateHint` (Decisions 5, 6). Verify: `tests/versions.test.cjs`:
   - equal, older and newer versions, `1.0.117` vs `1.0.9` (numeric parts);
   - npm's pre-releases as published: `1.0.117-5` < `1.0.117` < `1.0.118-0`;
   - a pre-release below its release; `1.0.117-1` vs `1.0.117-beta`;
   - unparsable → `null`;
   - install kind and hint for this Mac's npm path, a Homebrew Cellar path, both WinGet layouts, a Windows npm shim, and an unknown path.
-- [ ] 2.2 `src/core/runtime/auth.ts`: `AuthStatus`, `AuthKind`, `describeAuthKind` (Decision 1). Verify: `tests/auth-status.test.cjs`, a text per kind, including an unknown kind and `null`.
-- [ ] 2.3 `state.ts`: the `incompatible` and `signed-out` members and the `ready` fields; `describeRuntimeState` texts (Decision 2). Verify: `tests/runtime-state.test.cjs`:
+- [x] 2.2 `src/core/runtime/auth.ts`: `AuthStatus`, `AuthKind`, `describeAuthKind` (Decision 1). Verify: `tests/auth-status.test.cjs`, a text per kind, including an unknown kind and `null`.
+- [x] 2.3 `state.ts`: the `incompatible` and `signed-out` members and the `ready` fields; `describeRuntimeState` texts (Decision 2). Verify: `tests/runtime-state.test.cjs`:
   - each new state's label, detail and "not running" text;
   - both directions of `incompatible`, and an unknown version;
   - `ready` with an environment token, and with `checkError`;
   - the switch stays exhaustive (`npm run typecheck`).
-- [ ] 2.4 `discovery.ts`: `WINGET_PACKAGE_PREFIX`, `pickWingetPackage`, the candidate after `GitHubCopilotCLI` (Decision 9). Verify: `tests/discovery-candidates.test.cjs`: no folder, one folder, three folders → the newest, non-matching names and files ignored, and the order.
-- [ ] 2.5 Ports: `CopilotRuntime.getStatus`/`getAuthStatus`, `CliStatus`; `FileProbe.listDir`. Verify: `npm run lint`, `npm run typecheck`.
-- [ ] 2.6 Group check: `npm test`, `npm run build:release` pass.
+- [x] 2.4 `discovery.ts`: `WINGET_PACKAGE_PREFIX`, `pickWingetPackage`, the candidate after `GitHubCopilotCLI` (Decision 9). Verify: `tests/discovery-candidates.test.cjs`: no folder, one folder, three folders → the newest, non-matching names and files ignored, and the order.
+- [x] 2.5 Ports: `CopilotRuntime.getStatus`/`getAuthStatus`, `CliStatus`; `FileProbe.listDir`. Verify: `npm run lint`, `npm run typecheck`.
+- [x] 2.6 Group check: `npm test`, `npm run build:release` pass.
 
 ## 3. Adapters
 
-- [ ] 3.1 SDK adapter: `getStatus`, `getAuthStatus` with the `authType` mapping; `classifyStartError`; `MIN_CLI_VERSION` from the build-time constant (Decisions 1, 4, 5). Verify: `tests/sdk-copilot-runtime.test.cjs` (mapping of every `authType`, both calls only after `start()`), and `tests/sdk-protocol-guard.test.cjs`, which runs the SDK's own `verifyProtocolVersion()` with protocol 3, 99 and none, plus the text check in both SDK builds.
-- [ ] 3.2 `build.js`: read `COPILOT_CLI_VERSION` from the SDK and `define` it; fail the build when it is not found. Verify: `tests/build-patches.test.cjs` checks that the regex finds `1.0.117` in SDK 2.0.4. `npm run build:release` passes. A deliberately broken regex fails the build (checked once, then reverted).
-- [ ] 3.3 `src/adapters/node/cli-version.ts`: the `--version` probe, with the `.cmd` path through `cmd.exe` (Decision 5). Verify: `tests/cli-version.test.cjs` with a stubbed `execFile`: the measured output, a timeout, no match, and a `.cmd` path built with `quoteCmdLine`.
-- [ ] 3.4 `file-probe.ts`: `listDir`. Verify: `tests/file-probe.test.cjs` on a temp folder (names, `mtimeMs`, directories; a missing folder gives an empty list).
-- [ ] 3.5 Group check: `npm test`, `npm run build:release` pass.
+- [x] 3.1 SDK adapter: `getStatus`, `getAuthStatus` with the `authType` mapping; `classifyStartError`; `MIN_CLI_VERSION` from the build-time constant (Decisions 1, 4, 5). Verify: `tests/sdk-copilot-runtime.test.cjs` (mapping of every `authType`, both calls only after `start()`), and `tests/sdk-protocol-guard.test.cjs`, which runs the SDK's own `verifyProtocolVersion()` with protocol 3, 99 and none, plus the text check in both SDK builds.
+- [x] 3.2 `build.js`: read `COPILOT_CLI_VERSION` from the SDK and `define` it; fail the build when it is not found. Verify: `tests/build-patches.test.cjs` checks that the regex finds `1.0.117` in SDK 2.0.4. `npm run build:release` passes. A deliberately broken regex fails the build (checked once, then reverted).
+- [x] 3.3 `src/adapters/node/cli-version.ts`: the `--version` probe, with the `.cmd` path through `cmd.exe` (Decision 5). Verify: `tests/cli-version.test.cjs` with a stubbed `execFile`: the measured output, a timeout, no match, and a `.cmd` path built with `quoteCmdLine`.
+- [x] 3.4 `file-probe.ts`: `listDir`. Verify: `tests/file-probe.test.cjs` on a temp folder (names, `mtimeMs`, directories; a missing folder gives an empty list).
+- [x] 3.5 Group check: `npm test`, `npm run build:release` pass.
 
 ## 4. Manager and launcher
 

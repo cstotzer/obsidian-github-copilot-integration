@@ -24,6 +24,8 @@ export interface DiscoveryInput {
   home: string;
   /** npm's global prefix on Windows (npmPrefix()); null elsewhere. */
   npmPrefix: string | null;
+  /** The chosen WinGet package folder name on Windows (pickWingetPackage()), if any. */
+  wingetPackage?: string | null;
 }
 
 const isWin = (platform: string) => platform === 'win32';
@@ -76,6 +78,7 @@ function knownFiles(input: DiscoveryInput): string[] {
   const profile = envGet(input.env, 'USERPROFILE', platform) ?? input.home;
   return [
     local ? joinPath(platform, local, 'GitHubCopilotCLI', 'copilot.exe') : '',
+    local && input.wingetPackage ? joinPath(platform, local, WINGET_PACKAGES_FOLDER, input.wingetPackage, 'copilot.exe') : '',
     local ? joinPath(platform, local, 'Microsoft\\WinGet\\Links', 'copilot.exe') : '',
     input.npmPrefix ? joinPath(platform, input.npmPrefix, 'copilot.cmd') : '',
     profile ? joinPath(platform, profile, 'scoop\\shims', 'copilot.exe') : '',
@@ -83,6 +86,19 @@ function knownFiles(input: DiscoveryInput): string[] {
 }
 
 const DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD';
+
+/** WinGet's portable package folders, under %LOCALAPPDATA% (runtime-health-checks, Decision 9). */
+export const WINGET_PACKAGES_FOLDER = 'Microsoft\\WinGet\\Packages';
+export const WINGET_PACKAGE_PREFIX = 'GitHub.Copilot_';
+
+/** The newest GitHub.Copilot_ package folder; the others, newest first, for the log. */
+export function pickWingetPackage(entries: readonly { name: string; mtimeMs: number; isDirectory: boolean }[]): { chosen: string | null; others: string[] } {
+  const matching = entries
+    .filter((entry) => entry.isDirectory && entry.name.startsWith(WINGET_PACKAGE_PREFIX))
+    .sort((a, b) => b.mtimeMs - a.mtimeMs)
+    .map((entry) => entry.name);
+  return { chosen: matching[0] ?? null, others: matching.slice(1) };
+}
 
 /** The PATHEXT extensions a CLI candidate may have on Windows (design.md, Decision 7). */
 export const STARTABLE_EXTENSIONS: readonly string[] = ['.com', '.exe', '.bat', '.cmd'];

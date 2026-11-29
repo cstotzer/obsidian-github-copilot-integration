@@ -17,15 +17,53 @@ import {
   type CreateSessionOptions,
 } from '@microsoft/copilot-sdk';
 import type { Log } from '../../core/diagnostics/logger';
-import type {
-  CliLaunch,
-  CopilotRuntime,
-  CopilotRuntimeFactory,
-  ModelInfo,
-  RuntimeConnectionStatus,
-  SessionOptions,
+import {
+  CliProtocolMismatch,
+  type CliLaunch,
+  type CliStatus,
+  type CopilotRuntime,
+  type CopilotRuntimeFactory,
+  type ModelInfo,
+  type RuntimeConnectionStatus,
+  type SessionOptions,
 } from '../../core/ports/copilot-runtime';
+import type { AuthKind, AuthStatus } from '../../core/runtime/auth';
 import { denyAllTools } from '../../sessionPolicy';
+
+/** The SDK's COPILOT_CLI_VERSION, put in by build.js (esbuild define); tests set the global. */
+declare const __COPILOT_SDK_CLI_VERSION__: string | undefined;
+
+/** The minimum CLI version: the CLI version the bundled SDK was built for. Null when unknown. */
+export const MIN_CLI_VERSION: string | null =
+  typeof __COPILOT_SDK_CLI_VERSION__ === 'string' ? __COPILOT_SDK_CLI_VERSION__ : null;
+
+const MISMATCH_REPORTS = /SDK protocol version mismatch: SDK supports versions (\d+)-(\d+), but server reports version (\d+)/;
+const MISMATCH_NONE = /SDK protocol version mismatch: .*server does not report a protocol version/;
+
+/**
+ * The one place that reads the SDK's protocol-mismatch texts (design.md of
+ * runtime-health-checks, Decision 4; guarded by tests/sdk-protocol-guard.test.cjs).
+ * Anything else is `other`, so it stays a failed start.
+ */
+export function classifyStartError(error: unknown):
+  | { kind: 'protocol-mismatch'; direction: 'cli-too-old' | 'plugin-too-old'; serverProtocol: number | null }
+  | { kind: 'other' } {
+  const message = error instanceof Error ? error.message : '';
+  const reports = MISMATCH_REPORTS.exec(message);
+  if (reports) {
+    const server = Number(reports[3]);
+    return { kind: 'protocol-mismatch', direction: server > Number(reports[2]) ? 'plugin-too-old' : 'cli-too-old', serverProtocol: server };
+  }
+  if (MISMATCH_NONE.test(message)) return { kind: 'protocol-mismatch', direction: 'cli-too-old', serverProtocol: null };
+  return { kind: 'other' };
+}
+
+const AUTH_KINDS: Record<string, AuthKind> = {
+  env: 'environment-token',
+  token: 'environment-token',
+  user: 'copilot-login',
+  'gh-cli': 'github-cli',
+};
 
 /** The SDK's private CopilotClient field that holds the spawned CLI child (SDK 2.0.4). */
 export const CLI_PROCESS_FIELD = 'cliProcess';
@@ -145,6 +183,10 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
       this.currentStatus = 'failed';
       // A child that was spawned and ended during the start is logged too.
       this.watchProcess(this.client, launch.cliPath, isWindows, { quiet: true });
+      const classified = classifyStartError(error);
+      if (classified.kind === 'protocol-mismatch') {
+        throw new CliProtocolMismatch(classified.direction, classified.serverProtocol, error instanceof Error ? error.message : String(error));
+      }
       throw error;
     }
     this.watchProcess(this.client, launch.cliPath, isWindows, { quiet: false });
@@ -239,6 +281,32 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
     });
   }
 
+  async getStatus(): Promise<CliStatus> {
+    const status = await this.requireStarted().getStatus();
+    return { version: status.version, protocolVersion: status.protocolVersion };
+  }
+
+  async getAuthStatus(): Promise<AuthStatus> {
+    const auth = await this.requireStarted().getAuthStatus();
+    if (!auth.isAuthenticated) {
+      return { signedIn: false, kind: null, ...(auth.statusMessage ? { message: auth.statusMessage } : {}) };
+    }
+    const kind: AuthKind | null = auth.authType ? (AUTH_KINDS[auth.authType] ?? auth.authType) : null;
+    return {
+      signedIn: true,
+      kind,
+      ...(auth.login ? { login: auth.login } : {}),
+      ...(auth.host ? { host: auth.host } : {}),
+      ...(auth.statusMessage ? { message: auth.statusMessage } : {}),
+    };
+  }
+
+  /** The client of a start that resolved: the SDK's getStatus()/getAuthStatus() would otherwise start one. */
+  private requireStarted(): CopilotClient {
+    if (!this.client || this.currentStatus !== 'ready') throw new Error('Copilot client is not connected');
+    return this.client;
+  }
+
   /** Not wired to the CLI process yet: crash detection is runtime-connection 4b. */
   onExit(listener: (info: { code: number | null; signal: string | null }) => void): () => void {
     this.exitListeners.add(listener);
@@ -274,6 +342,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
 
 export class SdkCopilotRuntimeFactory implements CopilotRuntimeFactory<CopilotSession> {
   private readonly tracker: CliProcessTracker;
+  readonly minCliVersion = MIN_CLI_VERSION;
 
   constructor(
     private readonly log: Log,

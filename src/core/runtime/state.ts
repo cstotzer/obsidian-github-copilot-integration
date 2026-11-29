@@ -4,14 +4,44 @@
 // Callers ask isReady(): every other state counts as "not running".
 
 import type { LaunchEnvironment } from '../ports/copilot-runtime';
+import { ENVIRONMENT_TOKEN_NOTE, describeAuthKind, type AuthStatus } from './auth';
 
-/** `environment`: where the CLI's environment came from for that start (cli-environment-and-discovery). */
+/**
+ * `environment`: where the CLI's environment came from for that start
+ * (cli-environment-and-discovery). runtime-health-checks adds `incompatible`
+ * and `signed-out`, and the CLI version and sign-in to `ready`.
+ */
 export type RuntimeState =
   | { status: 'stopped' }
   | { status: 'starting'; since: number }
-  | { status: 'ready'; cliPath: string; foundBy: string; since: number; environment?: LaunchEnvironment }
+  | {
+      status: 'ready'; cliPath: string; foundBy: string; since: number; environment?: LaunchEnvironment;
+      /** The CLI version; null when it could not be read. */
+      version?: string | null;
+      /** Who is signed in; null when it could not be checked. */
+      auth?: AuthStatus | null;
+      /** Why the version or the sign-in could not be read. */
+      checkError?: string;
+    }
   | { status: 'missing'; reason: string; environment?: LaunchEnvironment }
-  | { status: 'failed'; reason: string; error: unknown; cliPath: string | null; environment?: LaunchEnvironment };
+  | { status: 'failed'; reason: string; error: unknown; cliPath: string | null; environment?: LaunchEnvironment }
+  | {
+      status: 'incompatible'; cliPath: string; foundBy: string; environment?: LaunchEnvironment;
+      /** The CLI version found; null when unknown. */
+      version: string | null;
+      /** The minimum CLI version the plugin needs. */
+      required: string;
+      direction: 'cli-too-old' | 'plugin-too-old';
+      /** How to update the CLI for the way it was installed (core/runtime/versions.ts). */
+      updateHint: string;
+      reason: string;
+    }
+  | {
+      status: 'signed-out'; cliPath: string; foundBy: string; since: number; environment?: LaunchEnvironment;
+      version: string | null;
+      /** The CLI's own status text. */
+      message?: string;
+    };
 
 export type RuntimeStatus = RuntimeState['status'];
 
@@ -69,11 +99,7 @@ export function describeRuntimeState(state: RuntimeState): RuntimeStateText {
         notRunning: 'Copilot is starting.',
       };
     case 'ready':
-      return {
-        label: 'Ready',
-        detail: `Running ${state.cliPath} (${state.foundBy}).`,
-        notRunning: '',
-      };
+      return { label: 'Ready', detail: readyDetail(state), notRunning: '' };
     case 'missing':
       return {
         label: 'Not found',
@@ -86,9 +112,41 @@ export function describeRuntimeState(state: RuntimeState): RuntimeStateText {
         detail: `Copilot could not be started: ${sentence(state.reason)}`,
         notRunning: `Copilot isn't running: ${sentence(state.reason)} Use Reconnect in ${RECONNECT_LOCATION} to try again.`,
       };
+    case 'incompatible': {
+      const version = state.version ?? 'of unknown version';
+      if (state.direction === 'plugin-too-old') {
+        return {
+          label: 'Update needed',
+          detail: `Copilot CLI ${version} is newer than this version of Copilot Agents supports. Update Copilot Agents, or install Copilot CLI ${state.required}.`,
+          notRunning: "Copilot isn't running: this Copilot CLI is newer than Copilot Agents supports. Update Copilot Agents.",
+        };
+      }
+      const hint = sentence(state.updateHint);
+      return {
+        label: 'Update needed',
+        detail: `Copilot CLI ${version} is too old: ${state.required} or newer is needed. ${hint}`,
+        notRunning: `Copilot isn't running: the Copilot CLI ${state.version ?? 'version found'} is too old (${state.required} or newer is needed). ${hint} Then use Reconnect in ${RECONNECT_LOCATION}.`,
+      };
+    }
+    case 'signed-out':
+      return {
+        label: 'Signed out',
+        detail: `The Copilot CLI is not signed in${state.message ? `: ${state.message.trim().replace(/[.!]$/, '')}` : ''}. Run copilot login in a terminal, then click Check again.`,
+        notRunning: `Copilot isn't signed in. Run copilot login in a terminal, then use Check again in ${RECONNECT_LOCATION}.`,
+      };
     default:
       return assertNever(state);
   }
+}
+
+function readyDetail(state: Extract<RuntimeState, { status: 'ready' }>): string {
+  const parts = [state.version ? `Running ${state.cliPath} (${state.foundBy}), CLI ${state.version}.` : `Running ${state.cliPath} (${state.foundBy}).`];
+  if (state.auth?.signedIn) {
+    parts.push(`Signed in as ${state.auth.login ?? 'an unknown user'} through ${describeAuthKind(state.auth.kind)}.`);
+    if (state.auth.kind === 'environment-token') parts.push(ENVIRONMENT_TOKEN_NOTE);
+  }
+  if (state.checkError) parts.push(`Sign-in could not be checked: ${sentence(state.checkError)}`);
+  return parts.join(' ');
 }
 
 function assertNever(value: never): never {

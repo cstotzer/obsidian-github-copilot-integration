@@ -426,3 +426,18 @@ test('log: a catalog that fails at start is logged at error; a loaded one at inf
   await plugin.fetchModels();
   assert.ok(entries.some((e) => e.level === 'info' && e.source === 'runtime-connection' && e.text === 'Successfully fetched models: 2'));
 });
+
+// ── runtime-health-checks task 1.2: baseline "The plugin uses the Copilot CLI's own login and configuration" ──
+
+test('the plugin uses the CLI\'s own login: no token option reaches the SDK, and no token is saved', async () => {
+  nextClient = sdkClient();
+  const { plugin } = createPlugin();
+  await startReal(plugin);
+  for (const key of ['gitHubToken', 'githubToken', 'token', 'authToken']) {
+    assert.equal(lastClientOptions[key], undefined, `no ${key} option`);
+  }
+  assert.equal(lastClientOptions.useLoggedInUser, undefined, 'the SDK default (the CLI\'s login) is kept');
+  const saved = JSON.stringify(['runtime', 'chatSession', 'actions', 'chat', 'diagnostics'].map((id) => plugin.settingsStore.get(id)));
+  assert.ok(saved.length > 100, 'the settings were read');
+  assert.ok(!/gh[opsu]_|github_pat_|token/i.test(saved), 'no token in the settings data');
+});

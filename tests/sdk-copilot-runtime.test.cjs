@@ -267,3 +267,67 @@ test('log: without the SDK field cliProcess the pid is unknown, said at warn', a
   assert.ok(entries.some((e) => e.level === 'warn' && e.text.startsWith('Copilot CLI process id unknown')));
   await runtime.stop();
 });
+
+// ── runtime-health-checks: getStatus, getAuthStatus, the protocol mismatch, the minimum version ──
+
+test('getStatus and getAuthStatus reach the client; authType is mapped to a kind', async () => {
+  const { runtime } = runtimeOn('darwin');
+  await runtime.start(launch);
+  const client = clients.at(-1);
+  client.getStatus = async () => ({ version: '1.0.117', protocolVersion: 4, hostDiagnostics: {} });
+  assert.deepEqual(await runtime.getStatus(), { version: '1.0.117', protocolVersion: 4 });
+  for (const [authType, kind] of [['env', 'environment-token'], ['token', 'environment-token'], ['user', 'copilot-login'], ['gh-cli', 'github-cli'], ['api-key', 'api-key'], [undefined, null]]) {
+    client.getAuthStatus = async () => ({ isAuthenticated: true, authType, login: 'octo', host: 'https://github.com', statusMessage: 'octo (via gh)' });
+    assert.deepEqual(await runtime.getAuthStatus(), { signedIn: true, kind, login: 'octo', host: 'https://github.com', message: 'octo (via gh)' }, String(authType));
+  }
+  client.getAuthStatus = async () => ({ isAuthenticated: false });
+  assert.deepEqual(await runtime.getAuthStatus(), { signedIn: false, kind: null });
+});
+
+test('getStatus and getAuthStatus are refused before a start (the SDK would start a client itself)', async () => {
+  const { runtime } = runtimeOn('darwin');
+  await assert.rejects(runtime.getStatus(), /not connected/);
+  await assert.rejects(runtime.getAuthStatus(), /not connected/);
+});
+
+const { classifyStartError } = loadSource('adapters/sdk/copilot-runtime.ts', mocks);
+const { isCliProtocolMismatch } = loadSource('core/ports/copilot-runtime.ts');
+
+test('classifyStartError: the SDK\'s two mismatch texts, both directions; anything else is other', () => {
+  const tooOld = new Error('SDK protocol version mismatch: SDK supports versions 4-4, but server reports version 3. Please update your SDK or server to ensure compatibility.');
+  const tooNew = new Error('SDK protocol version mismatch: SDK supports versions 4-4, but server reports version 9. Please update your SDK or server to ensure compatibility.');
+  const none = new Error('SDK protocol version mismatch: SDK supports versions 4-4, but server does not report a protocol version. Please update your server to ensure compatibility.');
+  assert.deepEqual(classifyStartError(tooOld), { kind: 'protocol-mismatch', direction: 'cli-too-old', serverProtocol: 3 });
+  assert.deepEqual(classifyStartError(tooNew), { kind: 'protocol-mismatch', direction: 'plugin-too-old', serverProtocol: 9 });
+  assert.deepEqual(classifyStartError(none), { kind: 'protocol-mismatch', direction: 'cli-too-old', serverProtocol: null });
+  assert.deepEqual(classifyStartError(new Error('spawn EACCES')), { kind: 'other' });
+  assert.deepEqual(classifyStartError('not an error'), { kind: 'other' });
+});
+
+test('a start that fails with a protocol mismatch rejects with CliProtocolMismatch; other errors pass unchanged', async () => {
+  CopilotClient.startError = new Error('SDK protocol version mismatch: SDK supports versions 4-4, but server reports version 3. Please update your SDK or server to ensure compatibility.');
+  try {
+    const { runtime } = runtimeOn('darwin');
+    await assert.rejects(runtime.start(launch), (error) => {
+      assert.ok(isCliProtocolMismatch(error));
+      assert.equal(error.direction, 'cli-too-old');
+      assert.equal(error.serverProtocol, 3);
+      return true;
+    });
+  } finally {
+    CopilotClient.startError = null;
+  }
+});
+
+test('the factory names the minimum CLI version from the build-time constant', () => {
+  const { logger } = recordingLogger();
+  globalThis.__COPILOT_SDK_CLI_VERSION__ = '1.0.117';
+  try {
+    const fresh = loadSource('adapters/sdk/copilot-runtime.ts', mocks);
+    assert.equal(new fresh.SdkCopilotRuntimeFactory(logger.forSource('runtime-connection')).minCliVersion, '1.0.117');
+  } finally {
+    delete globalThis.__COPILOT_SDK_CLI_VERSION__;
+  }
+  const without = loadSource('adapters/sdk/copilot-runtime.ts', mocks);
+  assert.equal(new without.SdkCopilotRuntimeFactory(logger.forSource('runtime-connection')).minCliVersion, null);
+});

@@ -4,7 +4,7 @@
 // as `launcherOptions` to plugin.createRuntime().
 //   const deps = fakeLauncherDeps({ files: ['/opt/homebrew/bin/copilot'], env: { PATH: '/opt/homebrew/bin' } });
 
-function fakeProbe({ files = [], notExecutable = [], links = {}, texts = {}, dirs = [], musl = false } = {}) {
+function fakeProbe({ files = [], notExecutable = [], links = {}, texts = {}, dirs = [], musl = false, listings = {} } = {}) {
   const probe = {
     files: new Set(files),
     checked: [],
@@ -24,6 +24,10 @@ function fakeProbe({ files = [], notExecutable = [], links = {}, texts = {}, dir
       return probe.files.has(path) || dirs.includes(path);
     },
     isMusl: () => musl,
+    /** `listings`: folder → [{ name, mtimeMs, isDirectory }]. */
+    async listDir(path) {
+      return listings[path] ?? [];
+    },
   };
   return probe;
 }
@@ -48,6 +52,7 @@ function fakeLauncherDeps({
   dirs,
   musl,
   notExecutable,
+  listings,
   env = { PATH: '/usr/bin:/bin', HOME: '/Users/me' },
   resolution,
   processEnv = { PATH: '/usr/bin:/bin', HOME: '/Users/me' },
@@ -56,7 +61,7 @@ function fakeLauncherDeps({
   environmentVariables = () => '',
   ensureDirectory,
 } = {}) {
-  const probe = fakeProbe({ files, links, texts, dirs, musl, notExecutable });
+  const probe = fakeProbe({ files, links, texts, dirs, musl, notExecutable, listings });
   const source = fixedEnvironment(resolution ?? { ok: true, source: platform === 'win32' ? 'windows-registry' : 'login-shell', shell: platform === 'win32' ? undefined : 'zsh', env, durationMs: 42 });
   const sources = [];
   return {
