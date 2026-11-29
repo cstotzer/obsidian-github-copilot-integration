@@ -11,14 +11,15 @@ Runtime lifecycle (runtime-connection; `src/core/runtime/manager.ts`):
 - **One owner.** `RuntimeManager` owns the CLI: it finds and prepares the launch through the `CliLauncher` port, starts one CLI process per `CopilotRuntime` (the SDK adapter), and publishes one `RuntimeState`: `stopped`, `starting`, `ready` (with the CLI path and how it was found), `missing` (no CLI found) or `failed` (with the reason). A failed start keeps no runtime. runtime-connection 4b adds `incompatible`, `signed-out` and `crashed`.
 - **One at a time.** Start, stop, Reconnect and the unload stop run in a small queue in core (`serial-queue.ts`). A Reconnect that has not yet begun its start is joined, so a double click starts one CLI.
 - **Background start.** `onload()` registers the settings tab, view, ribbon icon and commands first, then calls `runtime.start()` without awaiting it. Chat messages and actions sent while Copilot starts wait for it (Stop or Escape cancels the wait). A request waits while the CLI is starting, while a start is queued, and while a Reconnect has not yet stopped the old CLI; `runtime.waiting` says so, and chat and actions then show "Copilot is starting". In any other state that isn't `ready`, they report that Copilot isn't running and point to Reconnect.
-- **Settings apply without Reconnect.** A change to `cliPathOverride` or `cliPath` restarts the CLI 1 s after the last change, when the CLI to start differs and no chat turn or action runs (`beginActivity()`). Otherwise the restart is pending, shown in the Copilot CLI section, and runs when the last turn or action ends.
+- **Settings apply without Reconnect.** A change to `cliPathOverride`, `cliPath`, `useLoginShellEnvironment`, `extraPathEntries` or the "Environment variables" restarts the CLI 1 s after the last change, when the CLI to start differs and no chat turn or action runs (`beginActivity()`). Otherwise the restart is pending, shown in the Copilot CLI section, and runs when the last turn or action ends.
 - **Unload.** `shutdown()` ends every waiting session request (`RuntimeNotRunning`), cancels chat turns, closes chat sessions, then stops the CLI and ends it after 5 s. The SDK adapter's stop waits for the CLI process's exit event, so the exit is logged before the log file closes afterwards. Obsidian does not await `onunload()` (known gaps).
 
-Copilot CLI discovery (`src/adapters/node/cli-launch.ts`):
+Copilot CLI environment and discovery (`src/adapters/node/cli-launch.ts`, [ADR 0017](adr/0017-cli-environment-policy.md); details in the design of `cli-environment-and-discovery`). Read once per CLI start, including Reconnect and settings restarts:
 
-- **Windows:** npm global (`%APPDATA%\npm`), winget links (`%LOCALAPPDATA%\Microsoft\WinGet\Links`), scoop shims (`%USERPROFILE%\scoop\shims`), then the user and machine `PATH` from the registry via PowerShell (Obsidian's own `PATH` is often restricted), then `where copilot`
-- **macOS/Linux:** `/opt/homebrew/bin/copilot`, `/usr/local/bin/copilot`, then `which copilot`
-- A path set in the settings (CLI path override) takes precedence over discovery
+- **Environment source:** on macOS and Linux the user's login shell (`$SHELL -i -l -c`, `env -0` between random markers, 10 s limit with a process-group kill; `src/adapters/node/login-shell-env.ts`), unless "Use login shell environment" is off. On Windows Obsidian's environment with `Path` rebuilt from the registry (machine, user, then Obsidian-only entries) through `reg.exe` (`src/adapters/node/windows-registry-path.ts`). On failure, or with the login shell off, Obsidian's environment with the known install folders first on `PATH`; Status names the source and the reason.
+- **Merge** (`src/core/runtime/environment.ts`): everything passes except a denylist of Electron, Chromium and Node controls (`ELECTRON_*`, `CHROME_*`, `NODE_OPTIONS`, `NODE_DEBUG`, Node's IPC variables) and the plugin's marker; then "Extra PATH entries" first on `PATH`, then "Environment variables" (secret storage) last. Obsidian's own `process.env` is never changed. The log has variable names, never values.
+- **Discovery order** (`src/core/runtime/discovery.ts`): the path override; `copilot` on the resolved `PATH` (on Windows each `PATHEXT` extension, never `.ps1`); the known folders: macOS `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`; Linux `~/.local/bin`, `/usr/local/bin`, Linuxbrew, `/usr/bin`; Windows `%LOCALAPPDATA%\GitHubCopilotCLI`, WinGet `Links`, the npm prefix (`npm_config_prefix`, `.npmrc`, `%APPDATA%\npm`), scoop. Not found names Flatpak and Snap Obsidian as unsupported.
+- **Native binary first:** when the hit (or the override) is the npm loader or a Windows `.cmd`/`.bat`/`.ps1` shim, the native `copilot-<os>-<arch>` binary of the same install is started (nested, then hoisted; `linuxmusl` first on musl). Without one, a `.cmd` shim is started through `cmd.exe` (Build), a POSIX loader symlink is started as is, and a `.js` path or a `.ps1` is reported as `failed`.
 
 Session policy (ADR 0009, interim until `tool-permissions`):
 
@@ -38,10 +39,17 @@ Session policy (ADR 0009, interim until `tool-permissions`):
   - `state.ts`: `RuntimeState`, `PendingRestart`, `RuntimeStateChanged`, `describeRuntimeState()` (status and "not running" texts), `RuntimeNotRunning`.
   - `serial-queue.ts`: `SerialQueue`, the lock for start, stop and Reconnect.
   - `manager.ts`: `RuntimeManager` (state machine, Reconnect join, waiting while starting, activity count, deferred restart, bounded shutdown).
-  - `restart-policy.ts`: `RESTART_FIELDS`, `launchKey()`, the 1 s debounce.
-  - `settings.ts`: the `runtime` data section (below).
+  - `restart-policy.ts`: `RESTART_FIELDS`, `launchKey()` (with the parsed environment variables as launch inputs), the 1 s debounce.
+  - `settings.ts`: the `runtime` data section (below), and the secret-storage id of "Environment variables".
+  - `environment.ts`: the CLI environment merge, the denylist, the guard variables, `PATH` helpers, parsing of the two text settings, `logNames()`.
+  - `shell-env.ts`: login-shell flags per shell, the marker command and the output parser.
+  - `discovery.ts`: discovery candidates and known folders per OS, the npm prefix, `classifyHit()` and the native-binary paths, sandbox detection, the not-found reason.
 - **`src/core/ports/copilot-runtime.ts`** — `CopilotRuntime<S>` (one CLI process: start, stop, forceStop, create and resume sessions, list models, exit hook), `CopilotRuntimeFactory`, `CliLauncher` (`prepare()` → `LaunchPlan`) and their core types. `S` is the session type; core never names the SDK's.
-- **`src/adapters/node/cli-launch.ts`** — `NodeCliLauncher`: CLI discovery, the CLI environment and the working directory (ADR 0009), moved from `main.ts`.
+- **`src/core/ports/environment.ts`** — `EnvironmentSource` (one lookup per start), `FileProbe` (executable check, `realpath`, text, existence, musl) and `SecretStore`.
+- **`src/adapters/node/cli-launch.ts`** — `NodeCliLauncher.prepare()`: environment source → core merge → override or candidates → native binary → working directory (ADR 0009) → `LaunchPlan` with its `environment`.
+- **`src/adapters/node/login-shell-env.ts`**, **`windows-registry-path.ts`**, **`file-probe.ts`** — the environment sources and the file checks behind the ports above.
+- **`src/adapters/obsidian/secret-store.ts`** — `ObsidianSecretStore` on `app.secretStorage` (Obsidian ≥ 1.11.4); "Environment variables" live there, not in `data.json`.
+- **`build-patches/windows-cmd-line.cjs`** — the `cmd.exe` line for `.cmd`/`.bat` shims, ported from cross-spawn 7.1.1; `build.js` injects it into the SDK patch.
 - **`src/adapters/sdk/copilot-runtime.ts`** — `SdkCopilotRuntime` on `CopilotClient`: spawned connection with explicit `path` and `env`, TCP on Windows and stdio elsewhere, `mode: 'coding-agent'`, the CLI log level, and the ADR 0009 session options (`denyAllTools`, working directory, streaming) for every session. It logs each spawned CLI process (pid, transport, path), its exit (code, signal, lifetime) and the live count across the factory's runtimes; the pid is read from the SDK's private `CopilotClient.cliProcess` (`CLI_PROCESS_FIELD`), guarded by `tests/build-patches.test.cjs`.
 - **`src/core/ports/settings-storage.ts`** — `SettingsStorage` port: `load()` (null when nothing is stored, rejects when unreadable) and `save(data)`.
 - **`src/core/settings/`** — The settings machinery (plugin-settings):
@@ -67,7 +75,7 @@ Session policy (ADR 0009, interim until `tool-permissions`):
   - `confirm-modal.ts`: the confirmation dialog for deleting or discarding.
   - `model-dropdown.ts`: the model dropdowns.
   - `context.ts`: `SettingsTabContext`, the only way sections reach plugin services.
-- **`src/core/runtime/settings.ts`**, **`src/core/actions/settings.ts`**, **`src/core/chat/settings.ts`** — Settings sections of runtime-connection (`cliPathOverride`, `cliPath`), editor-actions (`actions`, `defaultModel`) and the stored chat data (`chatSettings`). Each has its defaults and validation. `src/core/actions/actions.ts` holds `CopilotAction` and the built-in actions; `src/core/chat/types.ts` holds the chat data types.
+- **`src/core/runtime/settings.ts`**, **`src/core/actions/settings.ts`**, **`src/core/chat/settings.ts`** — Settings sections of runtime-connection (`cliPathOverride`, `cliPath`, `useLoginShellEnvironment`, `extraPathEntries`), editor-actions (`actions`, `defaultModel`) and the stored chat data (`chatSettings`). Each has its defaults and validation. `src/core/actions/actions.ts` holds `CopilotAction` and the built-in actions; `src/core/chat/types.ts` holds the chat data types.
 - **`src/adapters/obsidian/settings-storage.ts`** — `ObsidianSettingsStorage`: the `SettingsStorage` port. It reads `<plugin folder>/data.json` itself through `app.vault.adapter`, because `Plugin.loadData()` returns `undefined` instead of failing for invalid JSON. Invalid JSON rejects. It saves with `Plugin.saveData()`.
 - **`src/inlineEditPopup.ts`** — Floating inline edit popup above the selection (`EditorView.coordsAtPos()`): input, submit, append/replace toggle. Enter submits, Escape dismisses.
 - **`src/inlineDiffView.ts`** — CM6 state field and widgets that show a proposed edit as an inline diff with keep/undo before it is committed (`showInlineDiff()`).
@@ -109,7 +117,7 @@ Session policy (ADR 0009, interim until `tool-permissions`):
 
 ## Build
 
-esbuild (`build.js`): entry `src/main.ts` → `dist/main.js` (CommonJS, ES2018). `build.js` also patches the bundled SDK; see AGENTS.md for the patch list and externals. A `banner` carries the licence notice of `rotating-file-stream`, whose code has no `/*!` comment for esbuild to keep.
+esbuild (`build.js`): entry `src/main.ts` → `dist/main.js` (CommonJS, ES2018). `build.js` also patches the bundled SDK; see AGENTS.md for the patch list and externals. The Windows shim patch starts a `.cmd`/`.bat` CLI as `cmd.exe /d /e:on /v:off /s /c "<line>"` with `windowsVerbatimArguments`, the line quoted by `build-patches/windows-cmd-line.cjs` (cross-spawn 7.1.1's batch-file escaping). A `banner` carries the licence notices of `rotating-file-stream` and of the ported cross-spawn code, which have no `/*!` comment for esbuild to keep.
 
 ## Tests
 
@@ -152,6 +160,9 @@ Enforced by `npm run lint` (`eslint.config.mjs`, also in CI), one block per fold
 |---|---|---|
 | `CopilotRuntime` | start/stop one CLI process, create and resume sessions, list models. The `RuntimeManager` in core owns the state (`stopped`, `starting`, `ready`, `missing`, `failed`; 4b adds `incompatible`, `signed-out`, `crashed`) | `adapters/sdk`. **Built** (`src/core/ports/copilot-runtime.ts`, `src/adapters/sdk/copilot-runtime.ts`); the session type is a parameter until chat-session adds the `CopilotSession` port |
 | `CliLauncher` | find the CLI and prepare its launch (path, environment, working directory, log level) | `adapters/node`. **Built** (`src/adapters/node/cli-launch.ts`) |
+| `EnvironmentSource` | read the CLI's environment for one start | `adapters/node` (login shell; Windows registry `Path`). **Built** (`src/core/ports/environment.ts`, `src/adapters/node/login-shell-env.ts`, `src/adapters/node/windows-registry-path.ts`) |
+| `FileProbe` | check discovery candidates and native binaries on disk | `adapters/node`. **Built** (`src/adapters/node/file-probe.ts`) |
+| `SecretStore` | keep secrets outside the plugin data file | `adapters/obsidian` (`app.secretStorage`). **Built** (`src/adapters/obsidian/secret-store.ts`) |
 | `CopilotSession` | send a prompt, receive core `TurnEvent`s, abort, close | `adapters/sdk` (maps SDK `SessionEvent` to `TurnEvent`) |
 | `PermissionPrompt` | ask the user to approve a tool call | `ui/` (approval dialog, M2); interim deny-all policy in `core/` |
 | `SettingsStorage` | read and write the plugin data file | `adapters/obsidian` (reads `data.json` through the vault adapter, saves with `saveData`). **Built** (`src/core/ports/settings-storage.ts`, `src/adapters/obsidian/settings-storage.ts`) |
@@ -166,7 +177,7 @@ Enforced by `npm run lint` (`eslint.config.mjs`, also in CI), one block per fold
 |---|---|---|---|
 | `plugin-settings` | settings model, defaults, validation, migration, `SettingsStore` with change events. **Built:** `core/settings/`, `core/events/`, sections in `core/runtime/`, `core/actions/`, `core/chat/` ([ADR 0012](adr/0012-settings-sections-and-change-events.md), [ADR 0013](adr/0013-settings-versions-and-newer-data.md)) | `SettingsStorage` (obsidian) | settings tab shell, one section per capability. **Built:** `ui/settings/` ([ADR 0014](adr/0014-settings-tab-sections-and-button-styles.md)) |
 | `diagnostics-logging` | `Logger` (levels, redaction), `DiagnosticsService`. **Built:** `core/diagnostics/` ([ADR 0015](adr/0015-one-logger-with-named-sources.md), [ADR 0016](adr/0016-log-file-name-with-vault-path-id.md)) | `LogSink` (node), "Open log folder" (electron); the CLI log level goes into the launch (`adapters/node/cli-launch.ts`) and the SDK adapter | Diagnostics section. **Built:** `ui/settings/diagnostics-section.ts` |
-| `runtime-connection` | runtime state machine, lock, deferred restart; later version and sign-in rules. **Built (4a, runtime-manager):** `core/runtime/` | `CopilotRuntime` (sdk), `CliLauncher` (node: discovery, env, working directory). **Built;** `getAuthStatus` comes with 4b | runtime status display. **Built:** Status and Reconnect in `ui/settings/runtime-section.ts` |
+| `runtime-connection` | runtime state machine, lock, deferred restart, CLI environment merge and discovery candidates; later version and sign-in rules. **Built (4a, runtime-manager and cli-environment-and-discovery):** `core/runtime/` | `CopilotRuntime` (sdk), `CliLauncher`, `EnvironmentSource`, `FileProbe` (node), `SecretStore` (obsidian). **Built;** `getAuthStatus` comes with 4b | runtime status display. **Built:** Status (with the environment source), Reconnect and the environment settings in `ui/settings/runtime-section.ts` |
 | `chat-session` | `runTurn`, turn and conversation-session lifecycle | `CopilotSession` (sdk) | chat view |
 | `chat-controls` | edit/resend and regenerate rules | — | message actions |
 | `conversation-history` | conversation model, store | `SettingsStorage` or a dedicated storage port | conversation list |
@@ -188,7 +199,7 @@ Enforced by `npm run lint` (`eslint.config.mjs`, also in CI), one block per fold
 - `src/turnRunner.ts` → `core/turn/`. Its `TurnSession` becomes the `CopilotSession` port, and the type-only import of the SDK's `SessionEvent` is replaced by a core `TurnEvent` mapped in `adapters/sdk`.
 - `src/sessionPolicy.ts` → the deny-all policy to `core/permissions/`, `getWorkspaceDirectory` to `adapters/node/` (it reads platform paths).
 - `src/chatSession.ts` → `core/` and `adapters/sdk/` in the `chat-session` change. Its `CopilotSession` type is the `S` of `CopilotRuntime<S>` until then.
-- Done in `runtime-manager`: CLI discovery, the CLI environment and the client lifecycle from `src/main.ts` → `adapters/node/cli-launch.ts`, `adapters/sdk/copilot-runtime.ts` and `core/runtime/`. `cli-environment-and-discovery` replaces the discovery and environment inside the launcher.
+- Done in `runtime-manager`: CLI discovery, the CLI environment and the client lifecycle from `src/main.ts` → `adapters/node/cli-launch.ts`, `adapters/sdk/copilot-runtime.ts` and `core/runtime/`. Done in `cli-environment-and-discovery`: the moved discovery and fixed environment inside the launcher are replaced (PowerShell and `where`/`which` removed).
 - `src/spinnerPlugin.ts`, `src/requestPositionTracker.ts`, `src/inlineDiffView.ts`, `src/inlineEditPopup.ts` → `ui/editor/` when `editor-actions` is touched.
 - `src/chatView.ts` → `ui/chat/`, shrinking as its logic moves to core.
 - Done in `plugin-settings-store`: the settings model, validation and write path from `src/main.ts` and `src/chatView.ts` → `core/settings/`, the section modules, and `adapters/obsidian/`. Done in `plugin-settings-tab`: the settings tab from `src/main.ts` → `ui/settings/`, one section per capability.

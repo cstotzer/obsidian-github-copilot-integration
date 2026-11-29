@@ -129,16 +129,16 @@ Start only after `runtime-manager` is applied (its `NodeCliLauncher`, `RuntimeMa
 
 ## 7. Documentation
 
-- [ ] 7.1 `docs/architecture.md`:
+- [x] 7.1 `docs/architecture.md`:
   - Runtime model: discovery order per OS, the environment sources, the denylist pointer to this design, native binary first;
   - Source files: new core and adapter files and `build-patches/`;
   - Ports: `EnvironmentSource`, `FileProbe`, `SecretStore`;
   - Build: the shim patch form.
 
   Verify: each named path exists (`git grep`).
-- [ ] 7.2 `docs/known-gaps.md`: set the rows listed in proposal.md and add the three new rows. Verify: each row named in proposal.md has its new status.
-- [ ] 7.3 `docs/adr/0017-cli-environment-policy.md` and its row in `docs/adr/README.md` exist (added with this proposal). Verify: the design.md link resolves.
-- [ ] 7.4 Group check: `npm test`, `npm run build:release` pass.
+- [x] 7.2 `docs/known-gaps.md`: set the rows listed in proposal.md and add the three new rows. Verify: each row named in proposal.md has its new status.
+- [x] 7.3 `docs/adr/0017-cli-environment-policy.md` and its row in `docs/adr/README.md` exist (added with this proposal). Verify: the design.md link resolves.
+- [x] 7.4 Group check: `npm test`, `npm run build:release` pass.
 
 ## 8. Manual checks
 
