@@ -108,10 +108,13 @@ Start only after `runtime-manager` is applied (its `NodeCliLauncher`, `RuntimeMa
 
 ## 6. Settings and the "Copilot CLI" section
 
-- [ ] 6.1 `src/core/runtime/settings.ts`: `useLoginShellEnvironment` (default `true`) and `extraPathEntries` (default `''`); no migration, `SETTINGS_VERSION` stays 2. Verify: `tests/settings-sections.test.cjs` (defaults; invalid values fall back) and `tests/settings-migrations.test.cjs` (v2 data without the keys → defaults, version unchanged).
-- [ ] 6.2 `restart-policy.ts`: the two fields in `RESTART_FIELDS` and `launchKey`; the secret change notifies the manager (`notifyLaunchInputChanged`). Verify: `tests/runtime-manager.test.cjs` restarts once per field change and on a secret change, and not when the parsed variables are unchanged (a comment line added).
-- [ ] 6.3 `main.ts`: create `ObsidianSecretStore`, register each variable value with `logger.addSecret()` on load and change, and pass the store to the launcher. Verify: `tests/plugin-data.test.cjs`: the saved data has no variable value; a recording-log test finds no value in any line.
-- [ ] 6.4 `runtime-section.ts`:
+- [x] 6.1 `src/core/runtime/settings.ts`: `useLoginShellEnvironment` (default `true`) and `extraPathEntries` (default `''`); no migration, `SETTINGS_VERSION` stays 2. Verify: `tests/settings-sections.test.cjs` (defaults; invalid values fall back) and `tests/settings-migrations.test.cjs` (v2 data without the keys → defaults, version unchanged).
+  - As built: the v2 test is in `tests/settings-sections.test.cjs` ("version-2 data without the environment keys reads with the defaults; the version stays 2"), next to the defaults test; `tests/settings-plugin.test.cjs` now expects the two defaults in the saved runtime section.
+- [x] 6.2 `restart-policy.ts`: the two fields in `RESTART_FIELDS` and `launchKey`; the secret change notifies the manager (`notifyLaunchInputChanged`). Verify: `tests/runtime-manager.test.cjs` restarts once per field change and on a secret change, and not when the parsed variables are unchanged (a comment line added).
+  - As built: `RuntimeManager` takes `launchInputs()` (main.ts passes the parsed variables as JSON, so a comment line changes nothing) and `notifyLaunchInputChanged()`; `launchKey(settings, inputs)`.
+- [x] 6.3 `main.ts`: create `ObsidianSecretStore`, register each variable value with `logger.addSecret()` on load and change, and pass the store to the launcher. Verify: `tests/plugin-data.test.cjs`: the saved data has no variable value; a recording-log test finds no value in any line.
+  - As built: `useSecretStore()` in main.ts registers the values (length ≥ 4) with `logger.addSecret()` on attach and on change, and calls `notifyLaunchInputChanged()`; the settings context gets `environmentVariables` (`available()`, `get`, `set`). Tests in `tests/plugin-data.test.cjs`.
+- [x] 6.4 `runtime-section.ts`:
   - the three settings in the order of Decision 6;
   - "Use login shell environment" hidden on win32;
   - "Environment variables" hidden without secret storage, with the note;
@@ -119,9 +122,10 @@ Start only after `runtime-manager` is applied (its `NodeCliLauncher`, `RuntimeMa
   - the Environment line in Status;
   - the Windows path hint with `copilot.exe`;
   - Browse without `.js`.
+  - As built: Reconnect stays directly under Status (runtime-manager); the three settings follow the path field, before "Model catalog". The Environment text is part of the Status description ("… Environment: login shell (zsh, 0.4 s)."), from `describeEnvironment()` in `core/runtime/state.ts`.
 
   Verify: `tests/settings-tab.test.cjs`, `tests/settings-tab-sections.test.cjs`.
-- [ ] 6.5 Group check: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
+- [x] 6.5 Group check: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
 
 ## 7. Documentation
 

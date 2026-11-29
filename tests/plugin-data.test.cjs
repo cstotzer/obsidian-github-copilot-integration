@@ -135,3 +135,56 @@ test('a failed write rejects its caller and the next write still runs', async ()
   await saveChat(plugin, savedChat);
   assert.deepEqual(file.data.chatSettings, savedChat);
 });
+
+// ── cli-environment-and-discovery task 6.3: "Environment variables" stay out of data.json and the log ──
+
+const { ObsidianSecretStore } = loadSource('adapters/obsidian/secret-store.ts', mocks);
+const { useRecordingLogger } = require('./helpers/recording-log.cjs');
+
+function secretStorage() {
+  const secrets = new Map();
+  return { secrets, setSecret: (id, v) => secrets.set(id, v), getSecret: (id) => secrets.get(id) ?? null, listSecrets: () => [...secrets.keys()] };
+}
+
+test('environment variables are kept in secret storage: the saved data has no value, and the log masks it', async () => {
+  const { plugin, file } = await createPlugin({ settingsVersion: 2 });
+  const entries = useRecordingLogger(plugin);
+  const storage = secretStorage();
+  plugin.useSecretStore(new ObsidianSecretStore({ secretStorage: storage }));
+  const context = plugin.createSettingTab().context;
+  assert.equal(context.environmentVariables.available(), true);
+  context.environmentVariables.set('MY_API_KEY=s3cr3t-value\nSHORT=abc');
+  await setOption(plugin, 'cliPath', '/x');
+  assert.equal(storage.secrets.get('copilot-agents-cli-environment'), 'MY_API_KEY=s3cr3t-value\nSHORT=abc');
+  assert.ok(!JSON.stringify(file.data).includes('s3cr3t-value'), 'no value in data.json');
+  assert.equal(context.environmentVariables.get(), 'MY_API_KEY=s3cr3t-value\nSHORT=abc');
+  plugin.logger.forSource('runtime-connection').debug('value s3cr3t-value in a line');
+  assert.ok(!entries.some((e) => e.text.includes('s3cr3t-value')), 'the value is masked in the log');
+});
+
+test('values already in secret storage are registered as log secrets when the store is attached', async () => {
+  const { plugin } = await createPlugin({ settingsVersion: 2 });
+  const entries = useRecordingLogger(plugin);
+  const storage = secretStorage();
+  storage.setSecret('copilot-agents-cli-environment', 'TOKEN=already-there-1234');
+  plugin.useSecretStore(new ObsidianSecretStore({ secretStorage: storage }));
+  plugin.logger.forSource('runtime-connection').info('TOKEN is already-there-1234');
+  assert.ok(!entries.some((e) => e.text.includes('already-there-1234')));
+});
+
+test('a change of the variables notifies the runtime manager', async () => {
+  const { plugin } = await createPlugin({ settingsVersion: 2 });
+  let notified = 0;
+  plugin.runtime = { notifyLaunchInputChanged: () => { notified++; } };
+  plugin.useSecretStore(new ObsidianSecretStore({ secretStorage: secretStorage() }));
+  plugin.createSettingTab().context.environmentVariables.set('A=1');
+  assert.equal(notified, 1);
+});
+
+test('without secret storage (Obsidian before 1.11.4) the setting is unavailable and empty', async () => {
+  const { plugin } = await createPlugin({ settingsVersion: 2 });
+  plugin.useSecretStore(new ObsidianSecretStore({}));
+  const context = plugin.createSettingTab().context;
+  assert.equal(context.environmentVariables.available(), false);
+  assert.equal(context.environmentVariables.get(), '');
+});

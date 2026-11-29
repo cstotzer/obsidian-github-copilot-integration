@@ -49,6 +49,13 @@ export interface SettingsTabContext {
   openLogFolder(): Promise<void>;
   /** Log for the tab's own diagnostics (diagnostics-logging). */
   log: Log;
+  /** "Environment variables" (KEY=value lines) in Obsidian's secret storage; not in data.json. */
+  environmentVariables: {
+    /** False without secret storage (Obsidian before 1.11.4): the setting is not shown. */
+    available(): boolean;
+    get(): string;
+    set(text: string): void;
+  };
 }
 
 export type CatalogState =

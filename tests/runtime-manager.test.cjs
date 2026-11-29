@@ -14,7 +14,7 @@ const { RuntimeManager } = loadSource('core/runtime/manager.ts');
 
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)); };
 
-function setup({ settings = { cliPathOverride: false, cliPath: '' }, beforeStop } = {}) {
+function setup({ settings = { cliPathOverride: false, cliPath: '' }, beforeStop, launchInputs } = {}) {
   const world = fakeRuntimeWorld();
   const timers = fakeTimers();
   let clock = 1000;
@@ -29,6 +29,7 @@ function setup({ settings = { cliPathOverride: false, cliPath: '' }, beforeStop 
     beforeStop: beforeStop ?? (async () => { order.push('sessions closed'); }),
     timers,
     now: () => clock,
+    launchInputs,
   });
   const states = [];
   manager.subscribe((e) => states.push(e.current.status));
@@ -539,4 +540,51 @@ test('waiting: true while starting, while a start is queued, and while a Reconne
   assert.equal(manager.waiting, true);
   void manager.shutdown();
   assert.equal(manager.waiting, false, 'a shutdown ends every wait');
+});
+
+// ── cli-environment-and-discovery: environment settings restart the CLI (task 6.2) ──
+
+test('a change of "Use login shell environment" or "Extra PATH entries" restarts the CLI once after the debounce', async () => {
+  for (const change of [(r) => { r.useLoginShellEnvironment = false; }, (r) => { r.extraPathEntries = '/opt/tools'; }]) {
+    const { manager, world, store, timers } = setup({ settings: { cliPathOverride: false, cliPath: '', useLoginShellEnvironment: true, extraPathEntries: '' } });
+    await manager.start();
+    await changeSetting(store, change);
+    timers.advance(999);
+    await flush();
+    assert.equal(world.created.length, 1, 'not before the debounce');
+    timers.advance(1);
+    await flush();
+    assert.equal(world.created.length, 2, 'restarted once');
+  }
+});
+
+test('a change of the environment variables (secret storage) restarts the CLI; an unchanged parse does not', async () => {
+  let vars = '[]';
+  const { manager, world, timers } = setup({ launchInputs: () => vars });
+  await manager.start();
+  // A comment line added: the parsed variables are the same.
+  manager.notifyLaunchInputChanged();
+  timers.advance(1000);
+  await flush();
+  assert.equal(world.created.length, 1, 'no restart for an unchanged parse');
+  vars = '[["HTTPS_PROXY","http://proxy.example:8080"]]';
+  manager.notifyLaunchInputChanged();
+  timers.advance(1000);
+  await flush();
+  assert.equal(world.created.length, 2, 'restarted for a new variable');
+});
+
+test('a variables change while a reply runs is deferred like a path change', async () => {
+  let vars = '[]';
+  const { manager, world, timers } = setup({ launchInputs: () => vars });
+  await manager.start();
+  const end = manager.beginActivity();
+  vars = '[["A","1"]]';
+  manager.notifyLaunchInputChanged();
+  timers.advance(1000);
+  await flush();
+  assert.ok(manager.pendingRestart, 'pending');
+  end();
+  await flush();
+  assert.equal(world.created.length, 2);
 });

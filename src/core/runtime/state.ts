@@ -3,12 +3,15 @@
 // `incompatible`, `signed-out` and `crashed` without changing these members.
 // Callers ask isReady(): every other state counts as "not running".
 
+import type { LaunchEnvironment } from '../ports/copilot-runtime';
+
+/** `environment`: where the CLI's environment came from for that start (cli-environment-and-discovery). */
 export type RuntimeState =
   | { status: 'stopped' }
   | { status: 'starting'; since: number }
-  | { status: 'ready'; cliPath: string; foundBy: string; since: number }
-  | { status: 'missing'; reason: string }
-  | { status: 'failed'; reason: string; error: unknown; cliPath: string | null };
+  | { status: 'ready'; cliPath: string; foundBy: string; since: number; environment?: LaunchEnvironment }
+  | { status: 'missing'; reason: string; environment?: LaunchEnvironment }
+  | { status: 'failed'; reason: string; error: unknown; cliPath: string | null; environment?: LaunchEnvironment };
 
 export type RuntimeStatus = RuntimeState['status'];
 
@@ -90,6 +93,18 @@ export function describeRuntimeState(state: RuntimeState): RuntimeStateText {
 
 function assertNever(value: never): never {
   throw new Error(`Unknown runtime state: ${JSON.stringify(value)}`);
+}
+
+/** The "Environment:" text of the Status setting, or null when the state has none. */
+export function describeEnvironment(environment: LaunchEnvironment | undefined): string | null {
+  if (!environment) return null;
+  if (environment.source === 'login-shell') {
+    return `login shell (${environment.shell ?? 'shell'}, ${(environment.durationMs / 1000).toFixed(1)} s)`;
+  }
+  if (environment.source === 'windows-registry') return 'Windows environment with the registry Path';
+  return environment.fallbackReason
+    ? `Obsidian's environment (fallback: ${environment.fallbackReason})`
+    : "Obsidian's environment (login shell off)";
 }
 
 /** Thrown by the runtime manager when a session or the catalog is asked for while Copilot is not running. */

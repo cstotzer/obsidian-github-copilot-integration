@@ -49,6 +49,8 @@ export interface RuntimeManagerOptions<S> {
   now?: () => number;
   restartDebounceMs?: number;
   shutdownTimeoutMs?: number;
+  /** Launch inputs outside the settings data, e.g. the parsed "Environment variables"; part of the launch key. */
+  launchInputs?: () => string;
 }
 
 export type ShutdownResult = 'stopped' | 'forced' | 'none';
@@ -282,7 +284,7 @@ export class RuntimeManager<S> {
       return this.current;
     }
     const began = this.now();
-    this.runtimeKey = launchKey(this.options.store.get('runtime'));
+    this.runtimeKey = this.currentLaunchKey();
     this.setState({ status: 'starting', since: began });
 
     let plan;
@@ -291,13 +293,14 @@ export class RuntimeManager<S> {
     } catch (error) {
       plan = { kind: 'unusable' as const, reason: errorMessage(error), cliPath: null };
     }
+    const environment = plan.environment ? { environment: plan.environment } : {};
     if (plan.kind === 'missing') {
-      this.setState({ status: 'missing', reason: plan.reason }, { durationMs: this.now() - began });
+      this.setState({ status: 'missing', reason: plan.reason, ...environment }, { durationMs: this.now() - began });
       return this.current;
     }
     if (plan.kind === 'unusable') {
       this.setState(
-        { status: 'failed', reason: plan.reason, error: null, cliPath: plan.cliPath },
+        { status: 'failed', reason: plan.reason, error: null, cliPath: plan.cliPath, ...environment },
         { durationMs: this.now() - began },
       );
       return this.current;
@@ -310,14 +313,14 @@ export class RuntimeManager<S> {
       this.log.error('Failed to initialize Copilot SDK client:', error);
       await this.forceStop(runtime);
       this.setState(
-        { status: 'failed', reason: errorMessage(error), error, cliPath: plan.launch.cliPath },
+        { status: 'failed', reason: errorMessage(error), error, cliPath: plan.launch.cliPath, ...environment },
         { durationMs: this.now() - began },
       );
       return this.current;
     }
     this.runtime = runtime;
     this.setState(
-      { status: 'ready', cliPath: plan.launch.cliPath, foundBy: plan.foundBy, since: this.now() },
+      { status: 'ready', cliPath: plan.launch.cliPath, foundBy: plan.foundBy, since: this.now(), ...environment },
       { durationMs: this.now() - began },
     );
     return this.current;
@@ -374,8 +377,26 @@ export class RuntimeManager<S> {
 
   // ── Settings restart ───────────────────────────────────────────────────────
 
+  /**
+   * A launch input outside the settings data changed (the "Environment
+   * variables" in secret storage): restarts like a settings change.
+   */
+  notifyLaunchInputChanged(): void {
+    this.scheduleRestartCheck();
+  }
+
+  private currentLaunchKey(): string {
+    return launchKey(this.options.store.get('runtime'), this.options.launchInputs?.() ?? '');
+  }
+
   private onSettingsChanged(changed: readonly string[]): void {
-    if (this.shutDown || !changed.some((field) => (RESTART_FIELDS as readonly string[]).includes(field))) return;
+    if (!changed.some((field) => (RESTART_FIELDS as readonly string[]).includes(field))) return;
+    this.scheduleRestartCheck();
+  }
+
+  /** The debounced check of design.md Decision 6: restart when the launch key changed and nothing runs. */
+  private scheduleRestartCheck(): void {
+    if (this.shutDown) return;
     this.clearDebounce();
     this.debounce = this.timers.setTimeout(() => {
       this.debounce = null;
@@ -385,7 +406,7 @@ export class RuntimeManager<S> {
 
   private onSettingsSettled(): void {
     if (this.shutDown) return;
-    if (launchKey(this.options.store.get('runtime')) === this.runtimeKey) {
+    if (this.currentLaunchKey() === this.runtimeKey) {
       // Back to what runs (or last started): nothing to restart.
       this.setPending(null);
       return;
