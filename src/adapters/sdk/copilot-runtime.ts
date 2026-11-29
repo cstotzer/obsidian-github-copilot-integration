@@ -1,0 +1,289 @@
+// The CopilotRuntime port on @microsoft/copilot-sdk (runtime-connection;
+// design.md of runtime-manager, Decision 2). One CopilotClient per CLI process,
+// spawned from the explicit path with the explicit environment (TCP on
+// Windows, stdio elsewhere), and the interim session policy of ADR 0009 on
+// every session: tools denied, the plugin-owned working directory.
+//
+// It also logs the spawned CLI process (pid, exit, live count), so a DEBUG log
+// proves that a Reconnect or an unload ended the old CLI (runtime-manager task
+// 7.8). The SDK has no public pid: the child is read from the SDK's private
+// field `cliProcess` (CLI_PROCESS_FIELD), guarded by tests/build-patches.test.cjs.
+
+import {
+  CopilotClient,
+  CopilotSession,
+  RuntimeConnection,
+  type CopilotClientOptions,
+  type CreateSessionOptions,
+} from '@microsoft/copilot-sdk';
+import type { Log } from '../../core/diagnostics/logger';
+import type {
+  CliLaunch,
+  CopilotRuntime,
+  CopilotRuntimeFactory,
+  ModelInfo,
+  RuntimeConnectionStatus,
+  SessionOptions,
+} from '../../core/ports/copilot-runtime';
+import { denyAllTools } from '../../sessionPolicy';
+
+/** The SDK's private CopilotClient field that holds the spawned CLI child (SDK 2.0.4). */
+export const CLI_PROCESS_FIELD = 'cliProcess';
+
+/** How long stop() waits for the child's exit event after the SDK's stop returned. */
+export const EXIT_WAIT_MS = 5000;
+
+/** The part of Node's ChildProcess the adapter reads. */
+interface CliChild {
+  readonly pid?: number;
+  readonly spawnfile?: string;
+  readonly exitCode: number | null;
+  readonly signalCode: string | null;
+  once(event: 'exit', listener: (code: number | null, signal: string | null) => void): unknown;
+}
+
+function isCliChild(value: unknown): value is CliChild {
+  return typeof value === 'object' && value !== null
+    && typeof (value as { once?: unknown }).once === 'function'
+    && typeof (value as { pid?: unknown }).pid === 'number';
+}
+
+function hasExited(child: CliChild): boolean {
+  return child.exitCode !== null || child.signalCode !== null;
+}
+
+/** The CLI children started by one factory's runtimes that have not exited yet. */
+export class CliProcessTracker {
+  private readonly live = new Set<number>();
+
+  add(pid: number): void {
+    this.live.add(pid);
+  }
+
+  remove(pid: number): void {
+    this.live.delete(pid);
+  }
+
+  describe(): string {
+    const pids = [...this.live];
+    return pids.length === 0
+      ? 'Live Copilot CLI processes: 0'
+      : `Live Copilot CLI processes: ${pids.length} (pids ${pids.join(', ')})`;
+  }
+}
+
+export interface SdkCopilotRuntimeOptions {
+  /** Shared by the runtimes of one factory, so the live count covers all of them. */
+  tracker?: CliProcessTracker;
+  now?: () => number;
+  exitWaitMs?: number;
+}
+
+export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
+  private client: CopilotClient | null = null;
+  private workingDirectory: string | null = null;
+  private currentStatus: RuntimeConnectionStatus = 'idle';
+  private readonly exitListeners = new Set<(info: { code: number | null; signal: string | null }) => void>();
+  private child: CliChild | null = null;
+  /** Resolves on the child's exit event. */
+  private exited: Promise<void> | null = null;
+  private readonly tracker: CliProcessTracker;
+  private readonly now: () => number;
+  private readonly exitWaitMs: number;
+
+  constructor(
+    private readonly log: Log,
+    private readonly platform: string = process.platform,
+    options: SdkCopilotRuntimeOptions = {},
+  ) {
+    this.tracker = options.tracker ?? new CliProcessTracker();
+    this.now = options.now ?? (() => Date.now());
+    this.exitWaitMs = options.exitWaitMs ?? EXIT_WAIT_MS;
+  }
+
+  get status(): RuntimeConnectionStatus {
+    return this.currentStatus;
+  }
+
+  /** The pid of the spawned CLI child; null when unknown (not started, or the SDK field is missing). */
+  get processId(): number | null {
+    return this.child?.pid ?? null;
+  }
+
+  async start(launch: CliLaunch): Promise<void> {
+    const isWindows = this.platform === 'win32';
+    if (isWindows) {
+      this.log.debug('Windows detected - using TCP mode');
+    } else {
+      this.log.debug('Unix/macOS detected - using stdio mode');
+    }
+
+    // Spawned connections keep the runtime in a separate CLI process. The SDK's
+    // default (in-process native runtime) is deliberately not used, and the
+    // explicit path keeps it from downloading its own runtime.
+    const processOptions = {
+      path: launch.cliPath,
+      env: launch.env,
+      workingDirectory: launch.workingDirectory,
+    };
+    const clientOptions: CopilotClientOptions = {
+      mode: 'coding-agent',
+      // The CLI takes its level only when it starts (diagnostics-logging design.md).
+      observability: { logLevel: launch.logLevel },
+      runtime: isWindows
+        ? RuntimeConnection.forSpawnedTcp(processOptions)
+        : RuntimeConnection.forSpawnedStdio(processOptions),
+    };
+
+    this.currentStatus = 'starting';
+    this.client = new CopilotClient(clientOptions);
+    this.workingDirectory = launch.workingDirectory;
+    this.log.debug('Starting Copilot client...');
+    try {
+      await this.client.start();
+    } catch (error) {
+      this.currentStatus = 'failed';
+      // A child that was spawned and ended during the start is logged too.
+      this.watchProcess(this.client, launch.cliPath, isWindows, { quiet: true });
+      throw error;
+    }
+    this.watchProcess(this.client, launch.cliPath, isWindows, { quiet: false });
+    this.currentStatus = 'ready';
+    this.log.info('Copilot client started successfully');
+  }
+
+  /** The SDK's stop, then the child's exit event (at most exitWaitMs), so the exit is logged before stop() resolves. */
+  async stop(): Promise<void> {
+    const client = this.client;
+    this.currentStatus = 'stopped';
+    if (client) await client.stop();
+    await this.waitForExit();
+  }
+
+  async forceStop(): Promise<void> {
+    const client = this.client;
+    this.currentStatus = 'stopped';
+    if (client) await client.forceStop();
+  }
+
+  async createSession(options: SessionOptions): Promise<CopilotSession> {
+    return this.requireClient().createSession(this.sessionConfig(options));
+  }
+
+  async resumeSession(sessionId: string, options: SessionOptions): Promise<CopilotSession> {
+    return this.requireClient().resumeSession(sessionId, this.sessionConfig(options));
+  }
+
+  async listModels(): Promise<ModelInfo[]> {
+    const models = await this.requireClient().listModels();
+    return models.map((model) => ({
+      id: model.id,
+      name: model.name,
+      disabledByPolicy: model.policy?.state === 'disabled',
+    }));
+  }
+
+  private async waitForExit(): Promise<void> {
+    const child = this.child;
+    const exited = this.exited;
+    if (!child || !exited || hasExited(child)) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), this.exitWaitMs);
+    });
+    const outcome = await Promise.race([exited, timedOut]);
+    clearTimeout(timer);
+    if (outcome === 'timeout') {
+      throw new Error(`Copilot CLI pid ${child.pid} did not exit within ${this.exitWaitMs / 1000} s after stop`);
+    }
+  }
+
+  /** Reads the child the SDK spawned, logs it with the live count, and logs its exit. */
+  private watchProcess(client: CopilotClient, cliPath: string, isWindows: boolean, { quiet }: { quiet: boolean }): void {
+    if (this.child) return;
+    const value: unknown = (client as unknown as Record<string, unknown>)[CLI_PROCESS_FIELD];
+    if (!isCliChild(value)) {
+      if (!quiet) {
+        this.log.warn(`Copilot CLI process id unknown: the SDK client has no ${CLI_PROCESS_FIELD} child; its exit is not logged`);
+      }
+      return;
+    }
+    const child = value;
+    const pid = child.pid as number;
+    const began = this.now();
+    this.child = child;
+    const spawned = (child.spawnfile ?? '').split(/[\\/]/).pop()?.toLowerCase() ?? '';
+    const shim = isWindows && (spawned === 'cmd.exe' || spawned === 'cmd')
+      ? ', via cmd.exe: the real copilot.exe is a child of this pid and is not covered by it'
+      : '';
+    this.log.info(`Copilot CLI started (pid ${pid}, transport ${isWindows ? 'tcp' : 'stdio'}, path ${cliPath}${shim})`);
+    this.tracker.add(pid);
+    this.log.info(this.tracker.describe());
+
+    const onExit = (code: number | null, signal: string | null) => {
+      const seconds = ((this.now() - began) / 1000).toFixed(1);
+      this.log.info(`Copilot CLI pid ${pid} exited (code ${code}, signal ${signal}) after ${seconds} s`);
+      this.tracker.remove(pid);
+      this.log.info(this.tracker.describe());
+    };
+    if (hasExited(child)) {
+      onExit(child.exitCode, child.signalCode);
+      this.exited = Promise.resolve();
+      return;
+    }
+    this.exited = new Promise((resolve) => {
+      child.once('exit', (code, signal) => {
+        onExit(code, signal);
+        resolve();
+      });
+    });
+  }
+
+  /** Not wired to the CLI process yet: crash detection is runtime-connection 4b. */
+  onExit(listener: (info: { code: number | null; signal: string | null }) => void): () => void {
+    this.exitListeners.add(listener);
+    return () => {
+      this.exitListeners.delete(listener);
+    };
+  }
+
+  /** The ADR 0009 policy for every plugin session, chat and editor actions alike. */
+  private sessionConfig(options: SessionOptions): CreateSessionOptions {
+    return {
+      model: options.model,
+      events: {
+        streaming: true,
+        includeSubAgentStreamingEvents: false,
+      },
+      // No tool runs until the approval dialog exists (ADR 0009).
+      permissions: {
+        onRequest: denyAllTools,
+      },
+      workingDirectory: this.workingDirectory ?? undefined,
+      systemMessage: {
+        content: options.systemMessage,
+      },
+    };
+  }
+
+  private requireClient(): CopilotClient {
+    if (!this.client) throw new Error('Copilot client is not connected');
+    return this.client;
+  }
+}
+
+export class SdkCopilotRuntimeFactory implements CopilotRuntimeFactory<CopilotSession> {
+  private readonly tracker: CliProcessTracker;
+
+  constructor(
+    private readonly log: Log,
+    private readonly platform: string = process.platform,
+    private readonly options: Omit<SdkCopilotRuntimeOptions, 'tracker'> = {},
+  ) {
+    this.tracker = new CliProcessTracker();
+  }
+
+  create(): SdkCopilotRuntime {
+    return new SdkCopilotRuntime(this.log, this.platform, { ...this.options, tracker: this.tracker });
+  }
+}

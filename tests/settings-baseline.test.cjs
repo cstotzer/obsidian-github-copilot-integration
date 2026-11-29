@@ -7,6 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
+const { stubRuntime } = require('./helpers/plugin-runtime.cjs');
 
 const notices = [];
 class Notice {
@@ -95,7 +96,7 @@ async function loadPlugin(initial) {
   const file = attachFile(plugin, initial);
   plugin.app = { workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
   plugin.availableModels = [];
-  plugin.copilotClient = null;
+  plugin.runtime = null;
   plugin.abortControllers = [];
   await plugin.loadSettings();
   return { plugin, file };
@@ -224,7 +225,9 @@ test('runtime-connection: the override path is trimmed and started without searc
   existsCalls.length = 0;
   execCalls.length = 0;
   nextClient = { start: async () => {}, listModels: async () => [{ id: 'auto', name: 'Auto' }] };
-  await plugin.initializeCopilotClient();
+  plugin.runtime = plugin.createRuntime();
+  await plugin.runtime.start();
+  await settle();
   assert.equal(lastClientOptions.runtime.path, '/x/copilot');
   assert.deepEqual(existsCalls, []);
   assert.deepEqual(execCalls, []);
@@ -235,7 +238,9 @@ test('runtime-connection: the override with an empty path searches as when it is
   existsCalls.length = 0;
   execCalls.length = 0;
   notices.length = 0;
-  await plugin.initializeCopilotClient();
+  plugin.runtime = plugin.createRuntime();
+  await plugin.runtime.start();
+  await settle();
   assert.ok(existsCalls.length > 0, 'the well-known locations are checked');
   assert.ok(execCalls.some((cmd) => /\b(which|where) copilot\b/.test(cmd)), 'PATH is searched');
   assert.ok(notices.some((n) => n.includes('not found')));
@@ -265,13 +270,12 @@ test('editor-actions: a built-in action added by an update is appended after the
 test('editor-actions: an action without its own model uses the default model', async () => {
   const { plugin } = await loadPlugin({ defaultModel: 'gpt-x' });
   const created = [];
-  plugin.workspaceDirectory = '/ws';
-  plugin.copilotClient = {
-    createSession: async (config) => {
-      created.push(config.model);
+  plugin.runtime = stubRuntime({
+    createSession: async (options) => {
+      created.push(options.model);
       throw new Error('stop here');
     },
-  };
+  });
   const editor = {
     getSelection: () => 'text', getCursor: () => ({ line: 0, ch: 0 }), posToOffset: () => 0,
     offsetToPos: () => ({ line: 0, ch: 0 }), lastLine: () => 0, replaceRange: () => {},
@@ -303,7 +307,6 @@ test('chat-session: on a fresh install the first conversation uses auto', async 
 
 test('conversation-history: a completed reply is saved with the conversation', async () => {
   const { plugin, file } = await loadPlugin({ chatSettings: { threads: [conversation('t1')], currentThreadId: 't1', defaultChatModel: 'auto', autoIncludeContext: false } });
-  plugin.copilotClient = {};
   const chat = await openChat(plugin);
   await sendAndComplete(chat, 'hello', 'Hi there.');
   const saved = file.data.chatSettings.threads[0].messages;

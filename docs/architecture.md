@@ -6,7 +6,15 @@ How the plugin is built today. Where it is going is in `product-spec.md`; why it
 
 The plugin runs inside Obsidian's renderer process. It does not call Copilot directly: `@microsoft/copilot-sdk` spawns the locally installed Copilot CLI as a separate process and talks to it over JSON-RPC (stdio on macOS/Linux, TCP on Windows). The CLI runs the agent loop, model calls and tools. See ADR 0002.
 
-Copilot CLI discovery:
+Runtime lifecycle (runtime-connection; `src/core/runtime/manager.ts`):
+
+- **One owner.** `RuntimeManager` owns the CLI: it finds and prepares the launch through the `CliLauncher` port, starts one CLI process per `CopilotRuntime` (the SDK adapter), and publishes one `RuntimeState`: `stopped`, `starting`, `ready` (with the CLI path and how it was found), `missing` (no CLI found) or `failed` (with the reason). A failed start keeps no runtime. runtime-connection 4b adds `incompatible`, `signed-out` and `crashed`.
+- **One at a time.** Start, stop, Reconnect and the unload stop run in a small queue in core (`serial-queue.ts`). A Reconnect that has not yet begun its start is joined, so a double click starts one CLI.
+- **Background start.** `onload()` registers the settings tab, view, ribbon icon and commands first, then calls `runtime.start()` without awaiting it. Chat messages and actions sent while Copilot starts wait for it (Stop or Escape cancels the wait). A request waits while the CLI is starting, while a start is queued, and while a Reconnect has not yet stopped the old CLI; `runtime.waiting` says so, and chat and actions then show "Copilot is starting". In any other state that isn't `ready`, they report that Copilot isn't running and point to Reconnect.
+- **Settings apply without Reconnect.** A change to `cliPathOverride` or `cliPath` restarts the CLI 1 s after the last change, when the CLI to start differs and no chat turn or action runs (`beginActivity()`). Otherwise the restart is pending, shown in the Copilot CLI section, and runs when the last turn or action ends.
+- **Unload.** `shutdown()` ends every waiting session request (`RuntimeNotRunning`), cancels chat turns, closes chat sessions, then stops the CLI and ends it after 5 s. The SDK adapter's stop waits for the CLI process's exit event, so the exit is logged before the log file closes afterwards. Obsidian does not await `onunload()` (known gaps).
+
+Copilot CLI discovery (`src/adapters/node/cli-launch.ts`):
 
 - **Windows:** npm global (`%APPDATA%\npm`), winget links (`%LOCALAPPDATA%\Microsoft\WinGet\Links`), scoop shims (`%USERPROFILE%\scoop\shims`), then the user and machine `PATH` from the registry via PowerShell (Obsidian's own `PATH` is often restricted), then `where copilot`
 - **macOS/Linux:** `/opt/homebrew/bin/copilot`, `/usr/local/bin/copilot`, then `which copilot`
@@ -19,13 +27,22 @@ Session policy (ADR 0009, interim until `tool-permissions`):
 
 ## Source files
 
-- **`src/main.ts`** — Plugin entry point and composition root. `CopilotPlugin` (extends Obsidian `Plugin`) creates the logger first (`logger`, `consoleSink`; lazy getters), opens the settings store (`loadSettings()`) with the list of settings sections and the logger for listener errors, then starts the `DiagnosticsService` (`startDiagnostics()`) with the file sink and the default log path for this vault. It passes the log level to the CLI (`observability.logLevel`) at every client start. It registers the settings tab sections and builds the tab's context (store, model catalog, Retry, Reconnect, confirmation dialog). It also holds action modal and the core `executeAction()` streaming logic. Manages CLI detection, SDK client lifecycle, session creation and text insertion. Registers the inline edit command and the "Send to Copilot Chat" context menu.
+- **`src/main.ts`** — Plugin entry point and composition root. `CopilotPlugin` (extends Obsidian `Plugin`) creates the logger first (`logger`, `consoleSink`; lazy getters), opens the settings store (`loadSettings()`) with the list of settings sections and the logger for listener errors, then starts the `DiagnosticsService` (`startDiagnostics()`) with the file sink and the default log path for this vault. `createRuntime()` wires the `RuntimeManager` to the Node launcher and the SDK adapter; `onRuntimeStateChanged()` shows the start notices and loads the model catalog when the runtime is ready. It registers the settings tab sections and builds the tab's context (store, runtime state, model catalog, Retry, Reconnect, confirmation dialog). It also holds the action modal and `executeAction()` (session through the runtime, streaming, text insertion). Registers the inline edit command and the "Send to Copilot Chat" context menu, then starts the runtime in the background.
 - **`src/chatView.ts`** — Sidebar chat panel (`ItemView`). It shares the store's chat data with every other chat view and keeps its own current conversation. Chat threads, message rendering via `MarkdownRenderer`, streaming responses, selection context chips. `setContextAndFocus()` takes text from the context menu and shows a dismissible chip above the input.
-- **`src/chatSession.ts`** — Manages `CopilotSession` instances per chat thread and runs each message as a turn through `runTurn()`; drops a session whose cancel the CLI did not confirm.
+- **`src/chatSession.ts`** — Manages `CopilotSession` instances per chat thread and runs each message as a turn through `runTurn()`; drops a session whose cancel the CLI did not confirm. It creates sessions through the runtime (`ChatRuntime`: `createSession`, `beginActivity`), so a message waits while Copilot starts and counts as running for a settings restart.
 - **`src/turnRunner.ts`** — `runTurn()`: sends one prompt and waits for the turn to end (completed, cancelled, failed or inactive), with a per-turn event subscription. Takes a narrow session interface and injectable timers, so it runs in unit tests without the SDK.
 - **`src/sessionPolicy.ts`** — Interim session policy from [ADR 0009](adr/0009-deny-tools-and-own-working-directory.md): `denyAllTools` permission handler and `getWorkspaceDirectory()` for the per-OS working directory. Pure functions, no Obsidian or SDK runtime dependency.
 - **`src/chatTypes.ts`** — `VIEW_TYPE_COPILOT_CHAT`, and the chat data types re-exported from `src/core/chat/types.ts` under their old names (`CopilotChatSettings` = `ChatData`).
 - **`src/core/events/emitter.ts`** — Small typed emitter (`subscribe` returns unsubscribe; a listener that throws is reported and does not stop the others).
+- **`src/core/runtime/`** — runtime-connection in core:
+  - `state.ts`: `RuntimeState`, `PendingRestart`, `RuntimeStateChanged`, `describeRuntimeState()` (status and "not running" texts), `RuntimeNotRunning`.
+  - `serial-queue.ts`: `SerialQueue`, the lock for start, stop and Reconnect.
+  - `manager.ts`: `RuntimeManager` (state machine, Reconnect join, waiting while starting, activity count, deferred restart, bounded shutdown).
+  - `restart-policy.ts`: `RESTART_FIELDS`, `launchKey()`, the 1 s debounce.
+  - `settings.ts`: the `runtime` data section (below).
+- **`src/core/ports/copilot-runtime.ts`** — `CopilotRuntime<S>` (one CLI process: start, stop, forceStop, create and resume sessions, list models, exit hook), `CopilotRuntimeFactory`, `CliLauncher` (`prepare()` → `LaunchPlan`) and their core types. `S` is the session type; core never names the SDK's.
+- **`src/adapters/node/cli-launch.ts`** — `NodeCliLauncher`: CLI discovery, the CLI environment and the working directory (ADR 0009), moved from `main.ts`.
+- **`src/adapters/sdk/copilot-runtime.ts`** — `SdkCopilotRuntime` on `CopilotClient`: spawned connection with explicit `path` and `env`, TCP on Windows and stdio elsewhere, `mode: 'coding-agent'`, the CLI log level, and the ADR 0009 session options (`denyAllTools`, working directory, streaming) for every session. It logs each spawned CLI process (pid, transport, path), its exit (code, signal, lifetime) and the live count across the factory's runtimes; the pid is read from the SDK's private `CopilotClient.cliProcess` (`CLI_PROCESS_FIELD`), guarded by `tests/build-patches.test.cjs`.
 - **`src/core/ports/settings-storage.ts`** — `SettingsStorage` port: `load()` (null when nothing is stored, rejects when unreadable) and `save(data)`.
 - **`src/core/settings/`** — The settings machinery (plugin-settings):
   - `section.ts`: the `SettingsSection<T>` interface and field readers with fallback.
@@ -45,7 +62,7 @@ Session policy (ADR 0009, interim until `tool-permissions`):
 - **`src/adapters/electron/shell.ts`** — `openFolder()` through Electron's `shell.openPath` ("Open log folder").
 - **`src/core/chat-session/settings.ts`** — Data section `chatSession` (`defaultChatModel`, "Default chat model") and its tab section info ("Chat", 200).
 - **`src/ui/settings/`** — The settings tab (ADR 0014):
-  - `settings-tab.ts`: the shell, which renders the sections in order with their headings and holds the model catalog's loading state.
+  - `settings-tab.ts`: the shell, which renders the sections in order with their headings, holds the model catalog's loading state, and ends the sections' subscriptions on redraw and close (`onCleanup`).
   - `runtime-section.ts`, `chat-section.ts`, `actions-section.ts`, `diagnostics-section.ts`: one module per capability.
   - `confirm-modal.ts`: the confirmation dialog for deleting or discarding.
   - `model-dropdown.ts`: the model dropdowns.
@@ -60,7 +77,7 @@ Session policy (ADR 0009, interim until `tool-permissions`):
 ## Data flow (editor actions)
 
 1. User triggers an action (command palette or direct command) → `executeAction()`
-2. A Copilot session is created with system prompt plus selection/context
+2. A Copilot session is created through the runtime with system prompt plus selection/context (it waits while Copilot starts; in any other state that isn't ready the action stops with a notice)
 3. `runTurn()` sends the prompt and forwards `assistant.message_delta` chunks while the turn runs
 4. `spinnerPlugin.processText()` updates CM6 decorations for the live preview
 5. When the turn completes (`session.idle`), the text is inserted as one undo step, or reviewed via the inline diff. A failed, inactive or cancelled turn inserts nothing
@@ -96,7 +113,7 @@ esbuild (`build.js`): entry `src/main.ts` → `dist/main.js` (CommonJS, ES2018).
 
 ## Tests
 
-`node --test tests/`. Tests transpile `src/**/*.ts` with TypeScript and stub `obsidian`, the SDK and modules that touch them. Shared helpers live in `tests/helpers/`: `loadSource(file, mocks)` transpiles a module and resolves its imports from `mocks` first, then loads relative imports from `src/` the same way (so core modules run for real). `fakeTimers()` is a manual clock for `runTurn`'s injectable timers. `storeWith(data)` builds a real `SettingsStore` with the plugin's sections on in-memory data. `diagnosticsStubs()` stubs the three diagnostics adapters for tests that load `main.ts` or `chatView.ts`, and records what `main.ts` passes them. `recordingLogger()` / `useRecordingLogger(plugin)` give a real `Logger` whose lines a test can check (source, level, text).
+`node --test tests/`. Tests transpile `src/**/*.ts` with TypeScript and stub `obsidian`, the SDK and modules that touch them. Shared helpers live in `tests/helpers/`: `loadSource(file, mocks)` transpiles a module and resolves its imports from `mocks` first, then loads relative imports from `src/` the same way (so core modules run for real). `fakeTimers()` is a manual clock for `runTurn`'s injectable timers. `storeWith(data)` builds a real `SettingsStore` with the plugin's sections on in-memory data. `diagnosticsStubs()` stubs the three diagnostics adapters for tests that load `main.ts` or `chatView.ts`, and records what `main.ts` passes them. `recordingLogger()` / `useRecordingLogger(plugin)` give a real `Logger` whose lines a test can check (source, level, text). `fakeRuntimeWorld()` (`fake-runtime.cjs`) fakes the `CopilotRuntime` and `CliLauncher` ports, with starts and stops a test can hold open. `attachRuntime()` / `readyRuntime()` / `stubRuntime()` (`plugin-runtime.cjs`) give a test plugin a real `RuntimeManager` on those fakes, or a runtime that is simply ready.
 
 CI (`.github/workflows/ci.yml`) runs on every push and pull request, on Node 20: `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build:release`. The release workflow (`main.yml`) runs `npm ci`, `npm test` and the build again before it publishes.
 
@@ -133,7 +150,8 @@ Enforced by `npm run lint` (`eslint.config.mjs`, also in CI), one block per fold
 
 | Port | Purpose | Adapter |
 |---|---|---|
-| `CopilotRuntime` | start/stop the CLI, state (`starting`, `ready`, `missing`, `incompatible`, `signed-out`, `crashed`), create and resume sessions, list models | `adapters/sdk` |
+| `CopilotRuntime` | start/stop one CLI process, create and resume sessions, list models. The `RuntimeManager` in core owns the state (`stopped`, `starting`, `ready`, `missing`, `failed`; 4b adds `incompatible`, `signed-out`, `crashed`) | `adapters/sdk`. **Built** (`src/core/ports/copilot-runtime.ts`, `src/adapters/sdk/copilot-runtime.ts`); the session type is a parameter until chat-session adds the `CopilotSession` port |
+| `CliLauncher` | find the CLI and prepare its launch (path, environment, working directory, log level) | `adapters/node`. **Built** (`src/adapters/node/cli-launch.ts`) |
 | `CopilotSession` | send a prompt, receive core `TurnEvent`s, abort, close | `adapters/sdk` (maps SDK `SessionEvent` to `TurnEvent`) |
 | `PermissionPrompt` | ask the user to approve a tool call | `ui/` (approval dialog, M2); interim deny-all policy in `core/` |
 | `SettingsStorage` | read and write the plugin data file | `adapters/obsidian` (reads `data.json` through the vault adapter, saves with `saveData`). **Built** (`src/core/ports/settings-storage.ts`, `src/adapters/obsidian/settings-storage.ts`) |
@@ -147,8 +165,8 @@ Enforced by `npm run lint` (`eslint.config.mjs`, also in CI), one block per fold
 | Capability | `core/` | Adapters | `ui/` |
 |---|---|---|---|
 | `plugin-settings` | settings model, defaults, validation, migration, `SettingsStore` with change events. **Built:** `core/settings/`, `core/events/`, sections in `core/runtime/`, `core/actions/`, `core/chat/` ([ADR 0012](adr/0012-settings-sections-and-change-events.md), [ADR 0013](adr/0013-settings-versions-and-newer-data.md)) | `SettingsStorage` (obsidian) | settings tab shell, one section per capability. **Built:** `ui/settings/` ([ADR 0014](adr/0014-settings-tab-sections-and-button-styles.md)) |
-| `diagnostics-logging` | `Logger` (levels, redaction), `DiagnosticsService`. **Built:** `core/diagnostics/` ([ADR 0015](adr/0015-one-logger-with-named-sources.md), [ADR 0016](adr/0016-log-file-name-with-vault-path-id.md)) | `LogSink` (node), "Open log folder" (electron); CLI log level set in `main.ts` until `CopilotRuntime` exists | Diagnostics section. **Built:** `ui/settings/diagnostics-section.ts` |
-| `runtime-connection` | runtime state machine, version and sign-in rules | `CopilotRuntime` (sdk: discovery, env, start/stop, `getAuthStatus`) | runtime status display |
+| `diagnostics-logging` | `Logger` (levels, redaction), `DiagnosticsService`. **Built:** `core/diagnostics/` ([ADR 0015](adr/0015-one-logger-with-named-sources.md), [ADR 0016](adr/0016-log-file-name-with-vault-path-id.md)) | `LogSink` (node), "Open log folder" (electron); the CLI log level goes into the launch (`adapters/node/cli-launch.ts`) and the SDK adapter | Diagnostics section. **Built:** `ui/settings/diagnostics-section.ts` |
+| `runtime-connection` | runtime state machine, lock, deferred restart; later version and sign-in rules. **Built (4a, runtime-manager):** `core/runtime/` | `CopilotRuntime` (sdk), `CliLauncher` (node: discovery, env, working directory). **Built;** `getAuthStatus` comes with 4b | runtime status display. **Built:** Status and Reconnect in `ui/settings/runtime-section.ts` |
 | `chat-session` | `runTurn`, turn and conversation-session lifecycle | `CopilotSession` (sdk) | chat view |
 | `chat-controls` | edit/resend and regenerate rules | — | message actions |
 | `conversation-history` | conversation model, store | `SettingsStorage` or a dedicated storage port | conversation list |
@@ -162,14 +180,15 @@ Enforced by `npm run lint` (`eslint.config.mjs`, also in CI), one block per fold
 
 ### Events and errors
 
-- Core services expose typed events (for example `RuntimeStateChanged`, `SettingsChanged`, `TurnEvent`, `McpServerFailed`) through a small subscribe/unsubscribe emitter in `core/`; the UI subscribes, core never calls the UI.
+- Core services expose typed events (for example `RuntimeStateChanged` (built, `core/runtime/state.ts`), `SettingsChanged`, `TurnEvent`, `McpServerFailed`) through a small subscribe/unsubscribe emitter in `core/`; the UI subscribes, core never calls the UI.
 - Failures cross the boundary as core error types with a user-facing reason (`CliMissing`, `CliIncompatible`, `SignedOut`, `McpServerFailed`, `TurnInactive`, …). Adapters translate SDK and OS errors into these; the UI decides how to show them (notice, inline message, status). Logging happens where the error is translated.
 
 ### Migration of existing code
 
 - `src/turnRunner.ts` → `core/turn/`. Its `TurnSession` becomes the `CopilotSession` port, and the type-only import of the SDK's `SessionEvent` is replaced by a core `TurnEvent` mapped in `adapters/sdk`.
 - `src/sessionPolicy.ts` → the deny-all policy to `core/permissions/`, `getWorkspaceDirectory` to `adapters/node/` (it reads platform paths).
-- `src/chatSession.ts`, CLI discovery and client lifecycle from `src/main.ts` → `adapters/sdk/` and `core/` in the `chat-session` and `runtime-connection` changes.
+- `src/chatSession.ts` → `core/` and `adapters/sdk/` in the `chat-session` change. Its `CopilotSession` type is the `S` of `CopilotRuntime<S>` until then.
+- Done in `runtime-manager`: CLI discovery, the CLI environment and the client lifecycle from `src/main.ts` → `adapters/node/cli-launch.ts`, `adapters/sdk/copilot-runtime.ts` and `core/runtime/`. `cli-environment-and-discovery` replaces the discovery and environment inside the launcher.
 - `src/spinnerPlugin.ts`, `src/requestPositionTracker.ts`, `src/inlineDiffView.ts`, `src/inlineEditPopup.ts` → `ui/editor/` when `editor-actions` is touched.
 - `src/chatView.ts` → `ui/chat/`, shrinking as its logic moves to core.
 - Done in `plugin-settings-store`: the settings model, validation and write path from `src/main.ts` and `src/chatView.ts` → `core/settings/`, the section modules, and `adapters/obsidian/`. Done in `plugin-settings-tab`: the settings tab from `src/main.ts` → `ui/settings/`, one section per capability.

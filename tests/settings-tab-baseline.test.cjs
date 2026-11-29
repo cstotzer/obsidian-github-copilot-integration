@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
 const { createSettingStub, fakeDocument } = require('./helpers/setting-stub.cjs');
+const { stubRuntime } = require('./helpers/plugin-runtime.cjs');
 
 const notices = [];
 class Notice {
@@ -50,7 +51,7 @@ async function loadPlugin(initial, { listModels = async () => models } = {}) {
   plugin.saveData = async (data) => { await tick(); file.data = structuredClone(data); file.writes++; };
   plugin.app = { workspace: { getLeavesOfType: () => [] } };
   plugin.availableModels = [];
-  plugin.copilotClient = { listModels: (...args) => listModels(...args) };
+  plugin.runtime = stubRuntime({ listModels: (...args) => listModels(...args) });
   await plugin.loadSettings();
   return { plugin, file };
 }

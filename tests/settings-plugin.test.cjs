@@ -51,7 +51,7 @@ async function loadPlugin(initial, { loadError } = {}) {
   };
   plugin.saveData = async (data) => { await tick(); file.data = structuredClone(data); file.writes++; };
   plugin.availableModels = [];
-  plugin.copilotClient = {};
+  plugin.runtime = null;
   notices.length = 0;
   await plugin.loadSettings();
   return { plugin, file };
@@ -213,7 +213,7 @@ test('a data.json that is not valid JSON in the plugin folder: defaults, a notic
   assert.equal(plugin.settingsStore.get('runtime').cliPathOverride, false);
   assert.deepEqual(notices.filter((n) => /could not be read/.test(n)).length, 1);
   plugin.availableModels = [];
-  plugin.copilotClient = {};
+  plugin.runtime = null;
   const chat = await openChat(plugin);
   chat.createNewThread(); // what the chat view does when it opens without conversations
   await settle();
@@ -306,7 +306,7 @@ async function withDiagnostics(initial, { adapter } = {}) {
   plugin.manifest = { id: 'copilot-agents', dir: '.obsidian/plugins/copilot-agents' };
   plugin.app = { workspace: { getLeavesOfType: () => [] }, vault: { getName: () => 'Vault', adapter: adapter ?? new FileSystemAdapter('/vaults/Vault') } };
   plugin.abortControllers = [];
-  plugin.copilotClient = null;
+  plugin.runtime = null;
   notices.length = 0;
   plugin.startDiagnostics();
   return { plugin, file };

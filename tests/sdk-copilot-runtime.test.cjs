@@ -1,0 +1,269 @@
+// The CopilotRuntime port on the SDK (src/adapters/sdk/copilot-runtime.ts):
+// the per-OS transport, an explicit path and environment, coding-agent mode,
+// the ADR 0009 session policy, the model mapping and the log lines.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+const { recordingLogger } = require('./helpers/recording-log.cjs');
+
+const clients = [];
+class CopilotClient {
+  constructor(options) {
+    this.options = options;
+    this.calls = [];
+    this.startError = null;
+    clients.push(this);
+  }
+  async start() {
+    this.calls.push('start');
+    // Like the SDK: the spawned child is kept in the private field cliProcess.
+    if (CopilotClient.nextChild) { this.cliProcess = CopilotClient.nextChild; CopilotClient.nextChild = null; }
+    if (CopilotClient.startError) throw CopilotClient.startError;
+  }
+  async stop() {
+    this.calls.push('stop');
+    // Like the SDK, stop() ends the child unless a test holds the exit back.
+    const child = this.cliProcess;
+    if (child && !child.holdExit) child.exitWith(0, null);
+  }
+  async forceStop() { this.calls.push('forceStop'); }
+  async createSession(config) { this.calls.push('createSession'); return { config }; }
+  async resumeSession(id, config) { this.calls.push('resumeSession'); return { id, config }; }
+  async listModels() {
+    return [
+      { id: 'auto', name: 'Auto' },
+      { id: 'gpt', name: 'GPT', policy: { state: 'enabled' } },
+      { id: 'off', name: 'Off', policy: { state: 'disabled' } },
+    ];
+  }
+}
+CopilotClient.startError = null;
+CopilotClient.nextChild = null;
+
+const { EventEmitter } = require('node:events');
+/** A spawned child as Node's ChildProcess shows it: pid, spawnfile, exitCode, signalCode and the exit event. */
+function fakeChild(pid, spawnfile = '/bin/copilot') {
+  const child = new EventEmitter();
+  Object.assign(child, { pid, spawnfile, exitCode: null, signalCode: null, holdExit: false });
+  child.exitWith = (code, signal) => {
+    child.exitCode = code;
+    child.signalCode = signal;
+    child.emit('exit', code, signal);
+  };
+  return child;
+}
+
+const mocks = {
+  '@microsoft/copilot-sdk': {
+    CopilotClient,
+    RuntimeConnection: {
+      forSpawnedStdio: (options) => ({ kind: 'spawned-stdio', ...options }),
+      forSpawnedTcp: (options) => ({ kind: 'spawned-tcp', ...options }),
+    },
+  },
+};
+const sessionPolicy = loadSource('sessionPolicy.ts', mocks);
+mocks['../../sessionPolicy'] = sessionPolicy;
+const { SdkCopilotRuntime, SdkCopilotRuntimeFactory } = loadSource('adapters/sdk/copilot-runtime.ts', mocks);
+
+const launch = { cliPath: '/bin/copilot', env: { PATH: '/bin' }, workingDirectory: '/state/copilot-agents/workspace', logLevel: 'debug' };
+
+function runtimeOn(platform) {
+  const { logger, entries } = recordingLogger();
+  return { runtime: new SdkCopilotRuntime(logger.forSource('runtime-connection'), platform), entries };
+}
+
+test('macOS and Linux: stdio, with the explicit path, environment, working directory and log level', async () => {
+  for (const platform of ['darwin', 'linux']) {
+    clients.length = 0;
+    const { runtime } = runtimeOn(platform);
+    await runtime.start(launch);
+    const { options } = clients[0];
+    assert.equal(options.mode, 'coding-agent');
+    assert.deepEqual(options.observability, { logLevel: 'debug' });
+    assert.deepEqual(options.runtime, { kind: 'spawned-stdio', path: '/bin/copilot', env: { PATH: '/bin' }, workingDirectory: '/state/copilot-agents/workspace' });
+    assert.equal(runtime.status, 'ready');
+  }
+});
+
+test('Windows: TCP', async () => {
+  clients.length = 0;
+  const { runtime } = runtimeOn('win32');
+  await runtime.start(launch);
+  assert.equal(clients[0].options.runtime.kind, 'spawned-tcp');
+  assert.equal(clients[0].options.runtime.path, '/bin/copilot');
+});
+
+test('a failed start rejects with the error and the status is failed', async () => {
+  clients.length = 0;
+  CopilotClient.startError = new Error('spawn EACCES');
+  try {
+    const { runtime } = runtimeOn('darwin');
+    await assert.rejects(runtime.start(launch), /spawn EACCES/);
+    assert.equal(runtime.status, 'failed');
+    await runtime.forceStop();
+    assert.deepEqual(clients[0].calls, ['start', 'forceStop']);
+  } finally {
+    CopilotClient.startError = null;
+  }
+});
+
+test('sessions deny tools, stream, and run in the plugin-owned working directory (create and resume)', async () => {
+  clients.length = 0;
+  const { runtime } = runtimeOn('darwin');
+  await runtime.start(launch);
+  const created = await runtime.createSession({ model: 'auto', systemMessage: 'sys' });
+  const resumed = await runtime.resumeSession('s-1', { model: 'gpt', systemMessage: 'sys2' });
+  for (const [config, model, content] of [[created.config, 'auto', 'sys'], [resumed.config, 'gpt', 'sys2']]) {
+    assert.equal(config.model, model);
+    assert.equal(config.permissions.onRequest, sessionPolicy.denyAllTools);
+    assert.equal(config.workingDirectory, '/state/copilot-agents/workspace');
+    assert.deepEqual(config.events, { streaming: true, includeSubAgentStreamingEvents: false });
+    assert.deepEqual(config.systemMessage, { content });
+  }
+  assert.equal(resumed.id, 's-1');
+});
+
+test('models: policy-disabled ones are marked, the others are not', async () => {
+  const { runtime } = runtimeOn('darwin');
+  await runtime.start(launch);
+  assert.deepEqual(await runtime.listModels(), [
+    { id: 'auto', name: 'Auto', disabledByPolicy: false },
+    { id: 'gpt', name: 'GPT', disabledByPolicy: false },
+    { id: 'off', name: 'Off', disabledByPolicy: true },
+  ]);
+});
+
+test('stop and forceStop reach the client; sessions before a start are refused', async () => {
+  clients.length = 0;
+  const { runtime } = runtimeOn('darwin');
+  await assert.rejects(runtime.createSession({ model: 'auto', systemMessage: '' }), /not connected/);
+  await runtime.start(launch);
+  await runtime.stop();
+  assert.equal(runtime.status, 'stopped');
+  assert.deepEqual(clients[0].calls, ['start', 'stop']);
+});
+
+test('the factory creates a new runtime each time', () => {
+  const { logger } = recordingLogger();
+  const factory = new SdkCopilotRuntimeFactory(logger.forSource('runtime-connection'));
+  assert.notEqual(factory.create(), factory.create());
+});
+
+test('log: transport and start progress at debug, the started client at info', async () => {
+  const has = (entries, level, text) => entries.some((e) => e.level === level && e.source === 'runtime-connection' && e.text === text);
+  const mac = runtimeOn('darwin');
+  await mac.runtime.start(launch);
+  assert.ok(has(mac.entries, 'debug', 'Unix/macOS detected - using stdio mode'));
+  assert.ok(has(mac.entries, 'debug', 'Starting Copilot client...'));
+  assert.ok(has(mac.entries, 'info', 'Copilot client started successfully'));
+  const win = runtimeOn('win32');
+  await win.runtime.start(launch);
+  assert.ok(has(win.entries, 'debug', 'Windows detected - using TCP mode'));
+});
+
+// ── The CLI process lifecycle in the log (task 7.8) ───────────────────────────
+
+function processRuntime({ platform = 'darwin', clock = { now: 1000 }, exitWaitMs } = {}) {
+  const { logger, entries } = recordingLogger();
+  const log = logger.forSource('runtime-connection');
+  const options = { now: () => clock.now, ...(exitWaitMs !== undefined ? { exitWaitMs } : {}) };
+  const runtimeFactory = new SdkCopilotRuntimeFactory(log, platform, options);
+  const info = () => entries.filter((e) => e.level === 'info' && e.source === 'runtime-connection').map((e) => e.text);
+  return { runtimeFactory, entries, info, clock };
+}
+
+test('log: the spawned CLI at info with pid, transport and path, and the live count', async () => {
+  const { runtimeFactory, info } = processRuntime();
+  CopilotClient.nextChild = fakeChild(101);
+  const runtime = runtimeFactory.create();
+  await runtime.start(launch);
+  assert.equal(runtime.processId, 101);
+  assert.ok(info().includes('Copilot CLI started (pid 101, transport stdio, path /bin/copilot)'), info().join(' | '));
+  assert.ok(info().includes('Live Copilot CLI processes: 1 (pids 101)'));
+});
+
+test('log: Windows uses TCP, and a cmd.exe shim says that copilot.exe is not covered by the pid', async () => {
+  const { runtimeFactory, info } = processRuntime({ platform: 'win32' });
+  CopilotClient.nextChild = fakeChild(202, 'C:\\Windows\\System32\\cmd.exe');
+  const runtime = runtimeFactory.create();
+  await runtime.start({ ...launch, cliPath: 'C:\\npm\\copilot.cmd' });
+  const line = info().find((t) => t.startsWith('Copilot CLI started'));
+  assert.equal(line, 'Copilot CLI started (pid 202, transport tcp, path C:\\npm\\copilot.cmd, via cmd.exe: the real copilot.exe is a child of this pid and is not covered by it)');
+});
+
+test('log: the exit event at info with code, signal and lifetime; the live count drops', async () => {
+  const { runtimeFactory, info, clock } = processRuntime();
+  CopilotClient.nextChild = fakeChild(101);
+  const runtime = runtimeFactory.create();
+  await runtime.start(launch);
+  clock.now += 2500;
+  await runtime.stop();
+  assert.ok(info().includes('Copilot CLI pid 101 exited (code 0, signal null) after 2.5 s'), info().join(' | '));
+  assert.equal(info().at(-1), 'Live Copilot CLI processes: 0');
+});
+
+test('the live count covers every runtime of one factory: two started, one exited → 1', async () => {
+  const { runtimeFactory, info } = processRuntime();
+  CopilotClient.nextChild = fakeChild(101);
+  const first = runtimeFactory.create();
+  await first.start(launch);
+  CopilotClient.nextChild = fakeChild(102);
+  const second = runtimeFactory.create();
+  await second.start(launch);
+  assert.ok(info().includes('Live Copilot CLI processes: 2 (pids 101, 102)'));
+  await first.stop();
+  assert.equal(info().at(-1), 'Live Copilot CLI processes: 1 (pids 102)');
+});
+
+test('stop resolves only after the child has exited', async () => {
+  const { runtimeFactory } = processRuntime();
+  const child = fakeChild(101);
+  child.holdExit = true;
+  CopilotClient.nextChild = child;
+  const runtime = runtimeFactory.create();
+  await runtime.start(launch);
+  let stopped = false;
+  const stopping = runtime.stop().then(() => { stopped = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(stopped, false, 'client.stop() returned, but the exit event has not come');
+  child.exitWith(null, 'SIGTERM');
+  await stopping;
+  assert.equal(stopped, true);
+});
+
+test('stop rejects naming the pid when the child does not exit in time', async () => {
+  const { runtimeFactory } = processRuntime({ exitWaitMs: 10 });
+  const child = fakeChild(101);
+  child.holdExit = true;
+  CopilotClient.nextChild = child;
+  const runtime = runtimeFactory.create();
+  await runtime.start(launch);
+  await assert.rejects(runtime.stop(), /Copilot CLI pid 101 did not exit within/);
+});
+
+test('a child that exits during a failed start is logged as started and exited', async () => {
+  const { runtimeFactory, info } = processRuntime();
+  const child = fakeChild(303);
+  child.exitWith(1, null);
+  CopilotClient.nextChild = child;
+  CopilotClient.startError = new Error('CLI server exited with code 1');
+  try {
+    const runtime = runtimeFactory.create();
+    await assert.rejects(runtime.start(launch));
+    assert.ok(info().includes('Copilot CLI started (pid 303, transport stdio, path /bin/copilot)'));
+    assert.ok(info().some((t) => t.startsWith('Copilot CLI pid 303 exited (code 1, signal null)')));
+    assert.equal(info().at(-1), 'Live Copilot CLI processes: 0');
+  } finally {
+    CopilotClient.startError = null;
+  }
+});
+
+test('log: without the SDK field cliProcess the pid is unknown, said at warn', async () => {
+  const { runtimeFactory, entries } = processRuntime();
+  const runtime = runtimeFactory.create();
+  await runtime.start(launch);
+  assert.equal(runtime.processId, null);
+  assert.ok(entries.some((e) => e.level === 'warn' && e.text.startsWith('Copilot CLI process id unknown')));
+  await runtime.stop();
+});

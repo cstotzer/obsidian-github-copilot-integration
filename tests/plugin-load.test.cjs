@@ -1,0 +1,101 @@
+// runtime-connection "Plugin load does not wait for the CLI": onload() registers
+// the settings tab, the chat view, the ribbon icon and every command before the
+// CLI has started, and starts the CLI in the background.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+const { useRecordingLogger } = require('./helpers/recording-log.cjs');
+const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
+const { storeWith } = require('./helpers/settings-store.cjs');
+const { fakeRuntimeWorld, deferred } = require('./helpers/fake-runtime.cjs');
+
+const notices = [];
+class Notice {
+  constructor(message) { notices.push(message); }
+}
+
+const diag = diagnosticsStubs();
+const mocks = {
+  ...diag.mocks,
+  obsidian: {
+    Plugin: class {}, Modal: class {}, Setting: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice, FileSystemAdapter: class {},
+    PluginSettingTab: class { constructor(app, plugin) { this.app = app; this.plugin = plugin; } },
+  },
+  '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
+  './chatTypes': { VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
+  './spinnerPlugin': { spinnerPlugin: {} },
+  './requestPositionTracker': { requestPositionTracker: {} },
+  './inlineEditPopup': {},
+  './inlineDiffView': { inlineDiffField: {} },
+  './turnRunner': {},
+  './chatSession': {},
+  './chatView': { CopilotChatView: class {}, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
+  fs: { existsSync: () => false, mkdirSync: () => {} },
+};
+mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
+const Plugin = loadSource('main.ts', mocks).default;
+
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)); };
+
+/** A plugin whose Obsidian registration calls are recorded, and whose CLI start waits for `gate`. */
+function createPlugin() {
+  globalThis.activeDocument = {};
+  const plugin = Object.create(Plugin.prototype);
+  useRecordingLogger(plugin);
+  const registered = { commands: [], tabs: 0, views: [], ribbon: 0, order: [] };
+  plugin.manifest = { id: 'copilot-agents' };
+  plugin.app = {
+    vault: { getName: () => 'Vault', adapter: {} },
+    workspace: { getLeavesOfType: () => [], on: () => ({}) },
+  };
+  plugin.loadSettings = async function () { this.settingsStore = storeWith({}); };
+  plugin.addSettingTab = () => { registered.tabs++; registered.order.push('settings tab'); };
+  plugin.registerEditorExtension = () => {};
+  plugin.registerView = (type) => { registered.views.push(type); registered.order.push('view'); };
+  plugin.addRibbonIcon = () => { registered.ribbon++; };
+  plugin.registerDomEvent = () => {};
+  plugin.registerEvent = () => {};
+  plugin.addCommand = (command) => { registered.commands.push(command.id); };
+
+  const world = fakeRuntimeWorld();
+  const gate = deferred();
+  const launcher = {
+    async prepare() {
+      registered.order.push(`prepare after ${registered.commands.length} commands`);
+      await gate.promise;
+      return world.defaultPlan;
+    },
+  };
+  plugin.createRuntime = () => Plugin.prototype.createRuntime.call(plugin, { launcher, factory: world.factory });
+  return { plugin, registered, gate, world };
+}
+
+test('commands, the chat view and the settings tab exist while the CLI is still starting', async () => {
+  const { plugin, registered, gate } = createPlugin();
+  await plugin.onload();
+  assert.equal(registered.tabs, 1);
+  assert.deepEqual(registered.views, ['copilot-chat']);
+  assert.equal(registered.ribbon, 1);
+  for (const id of ['open-copilot-chat', 'toggle-copilot-chat', 'copilot-action-palette', 'copilot-inline-edit']) {
+    assert.ok(registered.commands.includes(id), id);
+  }
+  assert.ok(registered.commands.some((id) => id.startsWith('copilot-') && id !== 'copilot-action-palette' && id !== 'copilot-inline-edit'), 'the action commands');
+  await settle();
+  assert.equal(plugin.runtime.state.status, 'starting', 'onload returned before the CLI started');
+
+  gate.resolve();
+  await settle();
+  assert.equal(plugin.runtime.state.status, 'ready');
+  await plugin.runtime.shutdown();
+});
+
+test('the CLI is looked for only after everything is registered', async () => {
+  const { plugin, registered, gate } = createPlugin();
+  await plugin.onload();
+  await settle();
+  const prepare = registered.order.find((entry) => entry.startsWith('prepare'));
+  assert.equal(prepare, `prepare after ${registered.commands.length} commands`);
+  gate.resolve();
+  await settle();
+  await plugin.runtime.shutdown();
+});

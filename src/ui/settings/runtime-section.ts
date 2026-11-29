@@ -1,8 +1,9 @@
-// Settings tab section of runtime-connection: the Copilot CLI path override,
-// Reconnect and the model catalog.
+// Settings tab section of runtime-connection: the runtime status, Reconnect,
+// the Copilot CLI path override and the model catalog.
 
 import { Setting, type ButtonComponent, type TextComponent } from 'obsidian';
 import { runtimeTabSection } from '../../core/runtime/settings';
+import { describeRuntimeState, type PendingRestart, type RuntimeState } from '../../core/runtime/state';
 import type { CatalogState, SettingsTabSection } from './context';
 
 type ElectronWithWebUtils = { webUtils?: { getPathForFile(file: File): string } };
@@ -50,6 +51,19 @@ export function catalogDescription(catalog: CatalogState, available: number): st
   }
 }
 
+export const PENDING_RESTART_TEXT =
+  'A restart is pending: it runs when the running reply or action ends. Reconnect applies it now and stops running replies.';
+
+/** The description of "Status": the state, its reason or the CLI in use, and a pending restart. */
+export function statusDescription(state: RuntimeState, pending: PendingRestart | null): string {
+  const text = describeRuntimeState(state);
+  const line = `${text.label} — ${text.detail}`;
+  return pending ? `${line} ${PENDING_RESTART_TEXT}` : line;
+}
+
+export const RECONNECT_DESCRIPTION =
+  'Restart the Copilot CLI with the current settings. Replies that are still running are stopped.';
+
 export const runtimeSettingsSection: SettingsTabSection = {
   info: runtimeTabSection,
   render(containerEl, context, tab) {
@@ -57,6 +71,36 @@ export const runtimeSettingsSection: SettingsTabSection = {
     const showWhenOverride = (setting: Setting) => {
       setting.settingEl.style.display = runtime.cliPathOverride ? '' : 'none';
     };
+
+    const statusSetting = new Setting(containerEl)
+      .setName('Status')
+      .setDesc(statusDescription(context.runtimeState(), context.pendingRestart()));
+    // Updated in place, so a half-typed path keeps its focus.
+    tab.onCleanup(context.subscribeRuntime((event) => {
+      statusSetting.setDesc(statusDescription(event.current, event.pendingRestart));
+    }));
+
+    // Always shown, in every state (F9): it also applies a pending restart at once.
+    let reconnecting = false;
+    new Setting(containerEl)
+      .setName('Reconnect')
+      .setDesc(RECONNECT_DESCRIPTION)
+      .addButton((button) =>
+        button
+          .setButtonText('Reconnect')
+          .setCta()
+          .onClick(async () => {
+            if (reconnecting) return;
+            reconnecting = true;
+            button.setButtonText('Reconnecting…').setDisabled(true);
+            try {
+              await context.reconnect();
+            } finally {
+              reconnecting = false;
+            }
+            tab.redraw();
+          }),
+      );
 
     new Setting(containerEl)
       .setName('Use custom CLI path')
@@ -66,7 +110,6 @@ export const runtimeSettingsSection: SettingsTabSection = {
           runtime.cliPathOverride = value;
           await context.store.save('runtime');
           showWhenOverride(pathSetting);
-          showWhenOverride(reconnectSetting);
         }),
       );
 
@@ -109,20 +152,6 @@ export const runtimeSettingsSection: SettingsTabSection = {
         }),
       );
     showWhenOverride(pathSetting);
-
-    const reconnectSetting = new Setting(containerEl)
-      .setName('Reconnect')
-      .setDesc('Restart the Copilot connection with the path above. Replies that are still running are stopped.')
-      .addButton((button) =>
-        button
-          .setButtonText('Reconnect')
-          .setCta()
-          .onClick(async () => {
-            await context.reconnect();
-            tab.redraw();
-          }),
-      );
-    showWhenOverride(reconnectSetting);
 
     let retry: ButtonComponent | null = null;
     const catalogSetting = new Setting(containerEl)

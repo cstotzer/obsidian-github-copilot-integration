@@ -7,6 +7,7 @@ const { loadSource } = require('./helpers/load-source.cjs');
 const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
 const { createSettingStub } = require('./helpers/setting-stub.cjs');
 const { useRecordingLogger } = require('./helpers/recording-log.cjs');
+const { stubRuntime } = require('./helpers/plugin-runtime.cjs');
 
 const notices = [];
 class Notice {
@@ -49,7 +50,7 @@ async function loadPlugin(initial, { listModels = async () => models } = {}) {
   plugin.saveData = async (data) => { await tick(); file.data = structuredClone(data); file.writes++; };
   plugin.app = { workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
   plugin.availableModels = [];
-  plugin.copilotClient = { listModels: (...args) => listModels(...args) };
+  plugin.runtime = stubRuntime({ listModels: (...args) => listModels(...args) });
   await plugin.loadSettings();
   return { plugin, file };
 }
@@ -88,7 +89,8 @@ test('the tab shows the sections Copilot CLI, Chat, Editor actions and Diagnosti
   const top = headings().filter((h) => ['Copilot CLI', 'Chat', 'Editor actions', 'Diagnostics'].includes(h));
   assert.deepEqual(top, ['Copilot CLI', 'Chat', 'Editor actions', 'Diagnostics']);
   assert.equal(headings().at(-1), 'Diagnostics');
-  assert.deepEqual(under('Copilot CLI'), ['Use custom CLI path', 'Path to Copilot executable', 'Reconnect', 'Model catalog']);
+  // MODIFIED by runtime-manager: the runtime status, and Reconnect always shown right below it.
+  assert.deepEqual(under('Copilot CLI'), ['Status', 'Reconnect', 'Use custom CLI path', 'Path to Copilot executable', 'Model catalog']);
   assert.deepEqual(under('Chat'), ['Default chat model']);
   const actions = under('Editor actions');
   assert.equal(actions[0], 'Default action model');
@@ -122,7 +124,7 @@ test('a section that does not apply is not rendered', async () => {
   const section = (id, order, applies) => ({
     info: { id, heading: id, order }, applies: () => applies, render: () => rendered.push(id),
   });
-  const tab = new CopilotSettingTab({}, plugin, { ...plugin.createSettingTab().context, hasConnection: () => false },
+  const tab = new CopilotSettingTab({}, plugin, { ...plugin.createSettingTab().context, runtimeState: () => ({ status: 'stopped' }) },
     [section('shown', 2, true), section('hidden', 1, false), section('first', 1, true)]);
   tab.containerEl = ui.container();
   tab.display();
@@ -236,7 +238,7 @@ test('an action without its own model uses Default action model, not the chat mo
   const created = [];
   plugin.workspaceDirectory = '/ws';
   plugin.abortControllers = [];
-  plugin.copilotClient = { createSession: async (config) => { created.push(config.model); throw new Error('stop here'); } };
+  plugin.runtime = stubRuntime({ createSession: async (options) => { created.push(options.model); throw new Error('stop here'); } });
   const editor = {
     getSelection: () => 'text', getCursor: () => ({ line: 0, ch: 0 }), posToOffset: () => 0,
     offsetToPos: () => ({ line: 0, ch: 0 }), lastLine: () => 0, replaceRange: () => {}, cm: { plugin: () => undefined },
@@ -373,4 +375,110 @@ test('Open log folder uses the default style and calls openLogFolder', async () 
   assert.equal(button.cta || button.destructive || button.warning, false);
   button.handler();
   assert.equal(opened, 1);
+});
+
+// ── runtime-manager: Status, Reconnect always shown, pending restart ─────────
+
+const { RuntimeManager } = loadSource('core/runtime/manager.ts');
+const { fakeRuntimeWorld } = require('./helpers/fake-runtime.cjs');
+const { fakeTimers } = require('./helpers/fake-timers.cjs');
+const { PENDING_RESTART_TEXT, RECONNECT_DESCRIPTION } = loadSource('ui/settings/runtime-section.ts', mocks);
+
+/** Gives the plugin a real runtime manager on fake ports, with manual timers. */
+function realRuntime(plugin, { holdStart = false } = {}) {
+  const world = fakeRuntimeWorld();
+  world.holdStart = holdStart;
+  const timers = fakeTimers();
+  plugin.runtime = new RuntimeManager({
+    launcher: world.launcher, factory: world.factory, store: plugin.settingsStore,
+    log: plugin.logger.forSource('runtime-connection'), timers,
+  });
+  return { world, timers };
+}
+
+test('Status shows the runtime state and updates in place, without a redraw', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world } = realRuntime(plugin, { holdStart: true });
+  void plugin.runtime.start();
+  await settle();
+  openTab(plugin);
+  const status = ui.setting('Status');
+  assert.match(status.desc, /^Starting… — Copilot is starting\.$/);
+  world.created[0].startGate.resolve();
+  await settle();
+  assert.equal(ui.setting('Status'), status, 'the same setting, not a redrawn one');
+  assert.equal(status.desc, 'Ready — Running /bin/copilot (known location).');
+});
+
+test('Status shows a failed start with its error and a missing CLI with its reason', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world } = realRuntime(plugin);
+  world.startError = new Error('spawn EACCES');
+  await plugin.runtime.start();
+  openTab(plugin);
+  assert.equal(ui.setting('Status').desc, 'Failed — Copilot could not be started: spawn EACCES.');
+  world.startError = null;
+  world.plans.push({ kind: 'missing', reason: 'GitHub Copilot CLI not found.' });
+  await plugin.runtime.reconnect('test');
+  assert.equal(ui.setting('Status').desc, 'Not found — GitHub Copilot CLI not found.');
+});
+
+test('Reconnect is shown with "Use custom CLI path" off, in the call-to-action style, right below Status', async () => {
+  const { plugin } = await loadPlugin({ cliPathOverride: false });
+  openTab(plugin);
+  const reconnect = ui.setting('Reconnect');
+  assert.notEqual(reconnect.settingEl.style.display, 'none');
+  assert.equal(reconnect.desc, RECONNECT_DESCRIPTION);
+  assert.deepEqual(buttons().filter((b) => b.cta).map((b) => b.text), ['Reconnect']);
+  const names = under('Copilot CLI');
+  assert.equal(names.indexOf('Reconnect'), names.indexOf('Status') + 1);
+});
+
+test('Reconnect shows that it runs, ignores a second click, and redraws when done', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world } = realRuntime(plugin);
+  await plugin.runtime.start();
+  openTab(plugin);
+  world.holdStart = true;
+  const button = ui.button('Reconnect');
+  const first = button.handler();
+  await settle();
+  assert.equal(button.text, 'Reconnecting…');
+  assert.equal(button.disabled, true);
+  await button.handler();
+  world.created[1].startGate.resolve();
+  await first;
+  await settle();
+  assert.equal(world.created.length, 2, 'one restart');
+  assert.equal(ui.button('Reconnect').text, 'Reconnect');
+});
+
+test('a restart that waits for a running reply is shown in Status', async () => {
+  const { plugin } = await loadPlugin({ cliPathOverride: true, cliPath: '/a' });
+  const { timers } = realRuntime(plugin);
+  await plugin.runtime.start();
+  const end = plugin.runtime.beginActivity();
+  openTab(plugin);
+  await settle(); // the empty catalog loads and the tab redraws once
+  const status = ui.setting('Status');
+  plugin.settingsStore.get('runtime').cliPath = '/b';
+  await plugin.settingsStore.save('runtime');
+  timers.advance(1000);
+  assert.ok(status.desc.endsWith(PENDING_RESTART_TEXT), status.desc);
+  end();
+  await settle();
+  assert.ok(!ui.setting('Status').desc.includes('restart is pending'));
+});
+
+test('closing the tab stops the Status updates', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world } = realRuntime(plugin, { holdStart: true });
+  void plugin.runtime.start();
+  await settle();
+  const tab = openTab(plugin);
+  const status = ui.setting('Status');
+  tab.hide();
+  world.created[0].startGate.resolve();
+  await settle();
+  assert.match(status.desc, /^Starting…/, 'no update after hide()');
 });

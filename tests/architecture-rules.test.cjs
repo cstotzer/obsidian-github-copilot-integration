@@ -60,6 +60,12 @@ const FORBIDDEN = {
     "const lazy = import('../b/thing');",
     "type B = import('../b/thing').Other;",
   ],
+  // The first real adapter folder (runtime-manager): the SDK is its own system.
+  'src/adapters/sdk/forbidden.ts': [
+    "import { view } from '../../ui/allowed';",
+    "import { thing } from '../a/own';",
+    "import type { Other } from '../b/thing';",
+  ],
   'src/ui/forbidden.ts': [
     "import { CopilotClient } from '@microsoft/copilot-sdk';",
     "import type { SessionEvent } from '@microsoft/copilot-sdk';",
@@ -79,6 +85,9 @@ const ALLOWED = [
   'src/adapters/a/allowed.ts',
   'src/adapters/a/own.ts',
   'src/adapters/b/thing.ts',
+  // May import the SDK, core, and a flat module in src/ (sessionPolicy.ts until chat-session moves it).
+  'src/adapters/sdk/allowed.ts',
+  'src/session-policy.ts',
   'src/ui/allowed.ts',
   'src/main.ts',
 ];

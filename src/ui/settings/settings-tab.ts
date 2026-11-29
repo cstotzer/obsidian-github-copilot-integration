@@ -4,11 +4,13 @@
 
 import { Notice, PluginSettingTab, Setting, type App, type Plugin } from 'obsidian';
 import { orderTabSections } from '../../core/settings/tab-sections';
+import { isReady } from '../../core/runtime/state';
 import type { CatalogState, SettingsTabContext, SettingsTabSection, SettingsTabShell } from './context';
 
 export class CopilotSettingTab extends PluginSettingTab implements SettingsTabShell {
   catalog: CatalogState = { state: 'idle' };
   showCatalogLoading?: () => void;
+  private cleanups: (() => void)[] = [];
 
   constructor(
     app: App,
@@ -21,6 +23,7 @@ export class CopilotSettingTab extends PluginSettingTab implements SettingsTabSh
 
   display(): void {
     const { containerEl } = this;
+    this.runCleanups();
     containerEl.empty();
     this.showCatalogLoading = undefined;
 
@@ -32,18 +35,29 @@ export class CopilotSettingTab extends PluginSettingTab implements SettingsTabSh
 
     // An empty catalog with a connection loads in the background (only from idle,
     // so a failed load is not retried in a loop).
-    if (this.catalog.state === 'idle' && this.context.models().length === 0 && this.context.hasConnection()) {
+    if (this.catalog.state === 'idle' && this.context.models().length === 0 && isReady(this.context.runtimeState())) {
       void this.reloadCatalog();
     }
   }
 
   hide(): void {
+    this.runCleanups();
     // The last Retry result is only reported while the tab stays open.
     if (this.catalog.state !== 'loading') this.catalog = { state: 'idle' };
   }
 
   redraw(): void {
     this.display();
+  }
+
+  onCleanup(cleanup: () => void): void {
+    this.cleanups.push(cleanup);
+  }
+
+  private runCleanups(): void {
+    const cleanups = this.cleanups;
+    this.cleanups = [];
+    for (const cleanup of cleanups) cleanup();
   }
 
   async reloadCatalog(): Promise<void> {
