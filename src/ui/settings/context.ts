@@ -1,0 +1,61 @@
+// What a settings tab section gets to work with (ADR 0014). Sections reach
+// plugin services only through this context; they never import main.ts.
+
+import type { SettingsAccess } from '../../core/settings/store';
+import type { TabSectionInfo } from '../../core/settings/tab-sections';
+import type { RuntimeSettings } from '../../core/runtime/settings';
+import type { ChatSessionSettings } from '../../core/chat-session/settings';
+import type { ActionSettings } from '../../core/actions/settings';
+
+/** The settings sections the tab reads and writes. */
+export type TabSettings = {
+  runtime: RuntimeSettings;
+  chatSession: ChatSessionSettings;
+  actions: ActionSettings;
+};
+
+export interface ConfirmOptions {
+  title: string;
+  message: string;
+  /** Text of the confirm button (warning style). */
+  confirmText: string;
+}
+
+export interface SettingsTabContext {
+  store: SettingsAccess<TabSettings>;
+  /** `process.platform`, injectable for tests: picks the path texts. */
+  platform: string;
+  /** The current model catalog. */
+  models(): readonly { id: string; name: string }[];
+  hasConnection(): boolean;
+  /** Loads the model catalog again; resolves to the number of models, rejects on failure. */
+  loadCatalog(): Promise<number>;
+  /** Restarts the Copilot connection with the current settings. */
+  reconnect(): Promise<void>;
+  /** Asks the user to confirm; resolves true only when the user confirms. */
+  confirm(options: ConfirmOptions): Promise<boolean>;
+}
+
+export type CatalogState =
+  | { state: 'idle' }
+  | { state: 'loading' }
+  | { state: 'loaded'; count: number }
+  | { state: 'failed'; error: string };
+
+/** What the tab shell offers its sections. */
+export interface SettingsTabShell {
+  /** Renders the whole tab again (after structural changes). */
+  redraw(): void;
+  readonly catalog: CatalogState;
+  /** Loads the catalog again, unless it is already loading; then redraws. */
+  reloadCatalog(): Promise<void>;
+  /** Lets the runtime section show the loading state in place, without a redraw. */
+  showCatalogLoading?: () => void;
+}
+
+export interface SettingsTabSection {
+  info: TabSectionInfo;
+  /** False hides the section (default: it applies). */
+  applies?(context: SettingsTabContext): boolean;
+  render(containerEl: HTMLElement, context: SettingsTabContext, tab: SettingsTabShell): void;
+}

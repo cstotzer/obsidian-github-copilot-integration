@@ -3,7 +3,7 @@
 // own; unknown fields are kept at every level.
 
 import { defaultChatData, type ChatData, type ChatMessage, type ChatThread } from './types';
-import { isRecord, readBoolean, readList, readNonEmptyString, type SettingsSection } from '../settings/section';
+import { isRecord, readBoolean, readList, type SettingsSection } from '../settings/section';
 
 const ROLES = new Set(['user', 'assistant', 'system']);
 
@@ -44,7 +44,6 @@ export const chatSection: SettingsSection<ChatData> = {
       ...stored,
       threads,
       currentThreadId: typeof stored.currentThreadId === 'string' ? stored.currentThreadId : defaults.currentThreadId,
-      defaultChatModel: readNonEmptyString(stored.defaultChatModel, defaults.defaultChatModel),
       autoIncludeContext: readBoolean(stored.autoIncludeContext, defaults.autoIncludeContext),
     };
   },

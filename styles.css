@@ -295,10 +295,6 @@
   margin-bottom: 12px;
 }
 
-.copilot-action-delete {
-  color: var(--text-error);
-}
-
 .copilot-textarea-full-width {
   width: 100%;
 }

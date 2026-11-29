@@ -2,6 +2,7 @@
 // Stored at the top level as `cliPathOverride` and `cliPath`.
 
 import { readBoolean, readString, type SettingsSection } from '../settings/section';
+import type { TabSectionInfo } from '../settings/tab-sections';
 
 export interface RuntimeSettings {
   /** "Use custom CLI path"; default off. */
@@ -18,3 +19,5 @@ export const runtimeSection: SettingsSection<RuntimeSettings> = {
   }),
   write: (value) => ({ cliPathOverride: value.cliPathOverride, cliPath: value.cliPath }),
 };
+
+export const runtimeTabSection: TabSectionInfo = { id: 'runtime-connection', heading: 'Copilot CLI', order: 100 };

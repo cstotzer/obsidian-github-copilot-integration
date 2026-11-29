@@ -25,7 +25,7 @@ class Setting {
       inputEl: { style: {}, rows: 0, addClass() {} },
       setValue(v) { c.value = v; return c; }, setPlaceholder() { return c; },
       onChange(fn) { c.handler = fn; return c; }, addOption() { return c; },
-      setButtonText() { return c; }, setCta() { return c; }, setClass() { return c; }, onClick(fn) { c.handler = fn; return c; },
+      setButtonText() { return c; }, setCta() { return c; }, setClass() { return c; }, setWarning() { return c; }, setDisabled() { return c; }, onClick(fn) { c.handler = fn; return c; },
     };
     controls.push(c);
     return c;
@@ -47,7 +47,7 @@ const execCalls = [];
 
 const mocks = {
   obsidian: {
-    Plugin: class {}, PluginSettingTab: class { constructor(app, plugin) { this.app = app; this.plugin = plugin; } },
+    Plugin: class {}, Modal: class {}, PluginSettingTab: class { constructor(app, plugin) { this.app = app; this.plugin = plugin; } },
     FuzzySuggestModal: class {}, ItemView: class {}, Notice, Setting,
   },
   '@microsoft/copilot-sdk': {
@@ -71,7 +71,6 @@ const { CopilotChatView } = loadSource('chatView.ts', mocks);
 mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
 const main = loadSource('main.ts', mocks);
 const Plugin = main.default;
-const { CopilotSettingTab } = main;
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 /** Lets fire-and-forget saves (read, then write) finish. */
@@ -135,8 +134,8 @@ async function openChat(plugin) {
 
 async function settingsTab(plugin) {
   controls.length = 0;
-  const tab = new CopilotSettingTab({}, plugin);
-  tab.containerEl = { empty() {}, createDiv: () => ({}) };
+  const tab = plugin.createSettingTab();
+  tab.containerEl = { empty() {}, createDiv: () => ({ createDiv() {} }) };
   tab.display();
   return (kind, name, index = 0) => controls.filter((c) => c.kind === kind && c.name === name)[index];
 }

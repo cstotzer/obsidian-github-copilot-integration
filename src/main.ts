@@ -1,4 +1,4 @@
-import { App, Editor, MarkdownView, Menu, Plugin, PluginManifest, PluginSettingTab, Setting, Notice, FuzzySuggestModal, TextComponent, type EventRef } from 'obsidian';
+import { App, Editor, MarkdownView, Menu, Plugin, PluginManifest, Notice, FuzzySuggestModal, type EventRef } from 'obsidian';
 import { CopilotClient, CopilotSession, RuntimeConnection, type CopilotClientOptions } from '@microsoft/copilot-sdk';
 import type { EditorView } from '@codemirror/view';
 import { exec } from 'child_process';
@@ -19,10 +19,17 @@ import { InlineEditPopup, InlineEditMode } from './inlineEditPopup';
 import type { CopilotAction } from './core/actions/actions';
 import { actionsSection, type ActionSettings } from './core/actions/settings';
 import { chatSection } from './core/chat/settings';
+import { chatSessionSection, type ChatSessionSettings } from './core/chat-session/settings';
 import type { ChatData } from './core/chat/types';
 import { runtimeSection, type RuntimeSettings } from './core/runtime/settings';
 import { SettingsStore, type SettingsIssue } from './core/settings/store';
 import { ObsidianSettingsStorage } from './adapters/obsidian/settings-storage';
+import { CopilotSettingTab } from './ui/settings/settings-tab';
+import { confirmDialog } from './ui/settings/confirm-modal';
+import type { SettingsTabContext } from './ui/settings/context';
+import { runtimeSettingsSection } from './ui/settings/runtime-section';
+import { chatSettingsSection } from './ui/settings/chat-section';
+import { actionsSettingsSection } from './ui/settings/actions-section';
 import { inlineDiffField, showInlineDiff } from './inlineDiffView';
 
 const execAsync = promisify(exec);
@@ -133,38 +140,22 @@ function getCopilotCliEnvironment(): Record<string, string> {
   };
 }
 
-// ── File picker ────────────────────────────────────────────────────────────────
-
-type ElectronWithWebUtils = { webUtils?: { getPathForFile(file: File): string } };
-type WindowWithRequire = { require?: (id: string) => unknown };
-
-/**
- * The file system path of a file picked in an <input type="file">. Electron 32
- * removed File.path; webUtils.getPathForFile replaces it (Obsidian runs Electron
- * 39). File.path stays as a fallback for older Obsidian versions.
- */
-export function getPickedFilePath(file: File, win: WindowWithRequire = window as unknown as WindowWithRequire): string | null {
-  try {
-    const electron = win.require?.('electron') as ElectronWithWebUtils | undefined;
-    const path = electron?.webUtils?.getPathForFile(file);
-    if (path) return path;
-  } catch {
-    // fall back below
-  }
-  return (file as File & { path?: string }).path || null;
-}
-
 // ── Settings ───────────────────────────────────────────────────────────────────
 
 /** The settings sections and their owners (ADR 0012); a capability adds its section here. */
 const SETTINGS_SECTIONS = {
   runtime: runtimeSection,
+  chatSession: chatSessionSection,
   actions: actionsSection,
   chat: chatSection,
 };
 
+/** The settings tab sections (ADR 0014); a capability with settings in the tab adds its section here. */
+const SETTINGS_TAB_SECTIONS = [runtimeSettingsSection, chatSettingsSection, actionsSettingsSection];
+
 export type PluginSettings = {
   runtime: RuntimeSettings;
+  chatSession: ChatSessionSettings;
   actions: ActionSettings;
   chat: ChatData;
 };
@@ -222,7 +213,7 @@ export default class CopilotPlugin extends Plugin {
 
   async onload() {
     await this.loadSettings();
-    this.addSettingTab(new CopilotSettingTab(this.app, this));
+    this.addSettingTab(this.createSettingTab());
 
     // Register CM6 editor extensions for decoration-based streaming
     this.registerEditorExtension(spinnerPlugin);
@@ -731,293 +722,28 @@ export default class CopilotPlugin extends Plugin {
     this.settingsStore.onIssue((issue) => this.reportSettingsIssue(issue));
   }
 
+  /** The settings tab with one section per capability (ADR 0014). */
+  createSettingTab(): CopilotSettingTab {
+    const context: SettingsTabContext = {
+      store: this.settingsStore,
+      platform: process.platform,
+      models: () => this.availableModels,
+      hasConnection: () => this.copilotClient !== null,
+      loadCatalog: async () => {
+        await this.fetchModels();
+        return this.availableModels.length;
+      },
+      reconnect: () => this.initializeCopilotClient(),
+      confirm: (options) => confirmDialog(this.app, options),
+    };
+    return new CopilotSettingTab(this.app, this, context, SETTINGS_TAB_SECTIONS);
+  }
+
   private reportSettingsIssue(issue: SettingsIssue): void {
     const message = issue.kind === 'newer-version'
       ? 'Copilot Agents: settings were saved by a newer version of the plugin. Changes in this session will not be saved.'
       : 'Copilot Agents: settings could not be read. Changes in this session will not be saved.';
     console.warn(message, issue);
     new Notice(message, 10000);
-  }
-}
-
-// ── Settings Tab ───────────────────────────────────────────────────────────────
-
-export class CopilotSettingTab extends PluginSettingTab {
-  plugin: CopilotPlugin;
-
-  constructor(app: App, plugin: CopilotPlugin) {
-    super(app, plugin);
-    this.plugin = plugin;
-  }
-
-  private get runtime(): RuntimeSettings {
-    return this.plugin.settingsStore.get('runtime');
-  }
-
-  private get actionSettings(): ActionSettings {
-    return this.plugin.settingsStore.get('actions');
-  }
-
-  private save(section: 'runtime' | 'actions'): Promise<void> {
-    return this.plugin.settingsStore.save(section);
-  }
-
-  private async fetchModels(): Promise<boolean> {
-    try {
-      await this.plugin.fetchModels();
-      return true;
-    } catch (e) {
-      console.error('Failed to fetch available models:', e);
-      const message = e instanceof Error ? e.message : 'Unknown error';
-      new Notice(`Copilot could not load models: ${message}`, 8000);
-      return false;
-    }
-  }
-
-  private addModelDropdown(
-    setting: Setting,
-    currentValue: string,
-    includeDefault: boolean,
-    onChange: (value: string) => Promise<void>,
-  ): void {
-    setting.addDropdown((dropdown) => {
-      if (includeDefault) {
-        dropdown.addOption('', 'Use default model');
-      }
-      for (const model of this.plugin.availableModels) {
-        dropdown.addOption(model.id, model.name);
-      }
-      // Preserve current value even if not in the fetched list
-      if (currentValue && !this.plugin.availableModels.some((m) => m.id === currentValue)) {
-        dropdown.addOption(currentValue, currentValue);
-      }
-      dropdown.setValue(currentValue);
-      dropdown.onChange(onChange);
-    });
-  }
-
-  display(): void {
-    const { containerEl } = this;
-    containerEl.empty();
-
-    // Fetch models asynchronously, then re-render to populate dropdowns
-    if (this.plugin.availableModels.length === 0 && this.plugin.copilotClient) {
-      void this.fetchModels().then((success) => {
-        if (success && this.plugin.availableModels.length > 0) this.display();
-      });
-    }
-
-    // ── CLI path override ───────────────────────────────────────────────────────
-
-    new Setting(containerEl)
-      .setName('Copilot CLI path')
-      .setHeading();
-
-    new Setting(containerEl)
-      .setName('Use custom CLI path')
-      .setDesc(
-        'Enable this if the plugin cannot locate Copilot automatically. ' +
-        'This is common on Windows when Copilot is installed via a Node.js version manager (Nodist, nvm-windows) ' +
-        'or in a non-standard location. When enabled, the path below is used instead of automatic detection.'
-      )
-      .addToggle((toggle) =>
-        toggle.setValue(this.runtime.cliPathOverride).onChange(async (value) => {
-          this.runtime.cliPathOverride = value;
-          await this.save('runtime');
-          pathSetting.settingEl.style.display = value ? '' : 'none';
-          reconnectSetting.settingEl.style.display = value ? '' : 'none';
-        })
-      );
-
-    let pathInput: TextComponent;
-    const pathSetting = new Setting(containerEl)
-      .setName('Path to Copilot executable')
-      .setDesc(
-        'Full path to the Copilot CLI file — for example: ' +
-        'C:\\Users\\you\\AppData\\Roaming\\npm\\copilot.cmd  or  ' +
-        'C:\\Program Files (x86)\\Nodist\\bin\\copilot.cmd\n' +
-        'Tip: copy the path shown in the error message and paste it here, then try .cmd or .exe variants in the same folder.'
-      )
-      .addText((text) => {
-        pathInput = text;
-        text
-          .setPlaceholder('e.g. C:\\Users\\you\\AppData\\Roaming\\npm\\copilot.cmd')
-          .setValue(this.runtime.cliPath)
-          .onChange(async (value) => {
-            this.runtime.cliPath = value;
-            await this.save('runtime');
-          });
-        text.inputEl.addClass('copilot-cli-path-input');
-      })
-      .addButton((btn) =>
-        btn.setButtonText('Browse').onClick(() => {
-          // Settings can open in their own window: the file input must live in the
-          // window that got the click, or Electron blocks the file dialog.
-          const doc = btn.buttonEl.ownerDocument;
-          const input = doc.createElement('input');
-          input.type = 'file';
-          if (process.platform === 'win32') {
-            input.accept = '.exe,.cmd,.bat,.js';
-          }
-          input.style.display = 'none';
-          doc.body.appendChild(input);
-          input.addEventListener('change', async () => {
-            const file = input.files?.[0];
-            if (file) {
-              const filePath = getPickedFilePath(file, (doc.defaultView ?? window) as unknown as WindowWithRequire);
-              if (filePath) {
-                pathInput.setValue(filePath);
-                this.runtime.cliPath = filePath;
-                await this.save('runtime');
-              }
-            }
-            doc.body.removeChild(input);
-          });
-          input.click();
-        })
-      );
-    pathSetting.settingEl.style.display = this.runtime.cliPathOverride ? '' : 'none';
-
-    const reconnectSetting = new Setting(containerEl)
-      .setName('Apply & reconnect')
-      .setDesc('Save the path above and restart the Copilot connection immediately.')
-      .addButton((btn) =>
-        btn
-          .setButtonText('Reconnect')
-          .setCta()
-          .onClick(async () => {
-            await this.plugin.initializeCopilotClient();
-            this.display();
-          })
-      );
-    reconnectSetting.settingEl.style.display = this.runtime.cliPathOverride ? '' : 'none';
-
-    // ── Default model ───────────────────────────────────────────────────────────
-
-    new Setting(containerEl)
-      .setName('Model catalog')
-      .setDesc('Retry loading available models after a connection or network failure.')
-      .addButton((btn) =>
-        btn.setButtonText('Retry').onClick(async () => {
-          if (await this.fetchModels()) this.display();
-        })
-      );
-
-    // Default model setting
-    const defaultModelSetting = new Setting(containerEl)
-      .setName('Default model')
-      .setDesc('Model to use for requests when no per-action override is set');
-    this.addModelDropdown(
-      defaultModelSetting,
-      this.actionSettings.defaultModel,
-      false,
-      async (value) => {
-        this.actionSettings.defaultModel = value || 'auto';
-        await this.save('actions');
-      },
-    );
-
-    new Setting(containerEl)
-      .setName('Actions')
-      .setDesc('Configure the actions available in the action palette. Each action has a system prompt and a user prompt.')
-      .setHeading();
-
-    this.actionSettings.actions.forEach((action, index) => {
-      const wrapper = containerEl.createDiv({ cls: 'copilot-action-block' });
-
-      new Setting(wrapper)
-        .setName(action.icon + ' ' + action.name)
-        .setHeading()
-        .addButton((btn) =>
-          btn
-            .setButtonText('Delete')
-            .setClass('copilot-action-delete')
-            .onClick(() => {
-              this.actionSettings.actions.splice(index, 1);
-              void this.save('actions').then(() => this.display());
-            })
-        );
-
-      new Setting(wrapper)
-        .setName('Name')
-        .addText((text) =>
-          text.setValue(action.name).onChange(async (value) => {
-            this.actionSettings.actions[index].name = value;
-            await this.save('actions');
-          })
-        );
-
-      new Setting(wrapper)
-        .setName('Icon')
-        .setDesc('Emoji or short label')
-        .addText((text) =>
-          text.setValue(action.icon).onChange(async (value) => {
-            this.actionSettings.actions[index].icon = value;
-            await this.save('actions');
-          })
-        );
-
-      new Setting(wrapper)
-        .setName('Replace selection')
-        .setDesc('If enabled, replaces selected text. If disabled, adds result after selection.')
-        .addToggle((toggle) =>
-          toggle.setValue(action.replaceSelection ?? false).onChange(async (value) => {
-            this.actionSettings.actions[index].replaceSelection = value;
-            await this.save('actions');
-          })
-        );
-
-      const actionModelSetting = new Setting(wrapper)
-        .setName('Model')
-        .setDesc('Override the default model for this action');
-      this.addModelDropdown(
-        actionModelSetting,
-        action.model || '',
-        true,
-        async (value) => {
-          this.actionSettings.actions[index].model = value || undefined;
-          await this.save('actions');
-        },
-      );
-
-      new Setting(wrapper)
-        .setName('System prompt')
-        .addTextArea((ta) => {
-          ta.setValue(action.system).onChange(async (value) => {
-            this.actionSettings.actions[index].system = value;
-            await this.save('actions');
-          });
-          ta.inputEl.rows = 3;
-          ta.inputEl.addClass('copilot-textarea-full-width');
-        });
-
-      new Setting(wrapper)
-        .setName('Prompt')
-        .addTextArea((ta) => {
-          ta.setValue(action.prompt).onChange(async (value) => {
-            this.actionSettings.actions[index].prompt = value;
-            await this.save('actions');
-          });
-          ta.inputEl.rows = 3;
-          ta.inputEl.addClass('copilot-textarea-full-width');
-        });
-    });
-
-    new Setting(containerEl).addButton((btn) =>
-      btn
-        .setButtonText('+ Add action')
-        .setCta()
-        .onClick(async () => {
-          this.actionSettings.actions.push({
-            name: 'New Action',
-            icon: '🧠',
-            system: 'You are an AI assistant that follows instruction extremely well. Help as much as you can.',
-            prompt: '',
-            replaceSelection: false,
-          });
-          await this.save('actions');
-          this.display();
-        })
-    );
   }
 }

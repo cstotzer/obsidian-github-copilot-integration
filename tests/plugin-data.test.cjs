@@ -6,7 +6,7 @@ const { loadSource } = require('./helpers/load-source.cjs');
 
 const mocks = {
   obsidian: {
-    Plugin: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice: class {},
+    Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice: class {},
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
   './chatSession': { ChatSessionManager: class {} },
@@ -70,7 +70,8 @@ function saveChat(plugin, chatData) {
   return plugin.settingsStore.save('chat');
 }
 
-const savedChat = { threads: [{ id: 't1', messages: [{ id: 'm1', role: 'user', content: 'hi', timestamp: 1 }], model: 'auto', created: 1, updated: 1 }], currentThreadId: 't1', defaultChatModel: 'auto', autoIncludeContext: true };
+// Chat data in the shape of settings version 2 (the chat default model is a plugin option).
+const savedChat = { threads: [{ id: 't1', messages: [{ id: 'm1', role: 'user', content: 'hi', timestamp: 1 }], model: 'auto', created: 1, updated: 1 }], currentThreadId: 't1', autoIncludeContext: true };
 
 test('saving plugin options keeps the saved conversations', async () => {
   const { plugin, file } = await createPlugin({ defaultModel: 'auto', chatSettings: savedChat });
@@ -82,7 +83,7 @@ test('saving plugin options keeps the saved conversations', async () => {
 test('saving plugin options on an empty file writes just the options', async () => {
   const { plugin, file } = await createPlugin();
   await setOption(plugin, 'cliPath', '');
-  assert.deepEqual(file.data, { ...runtimeOptions(plugin), settingsVersion: 1 });
+  assert.deepEqual(file.data, { ...runtimeOptions(plugin), settingsVersion: 2 });
 });
 
 test('saving conversations keeps the plugin options', async () => {

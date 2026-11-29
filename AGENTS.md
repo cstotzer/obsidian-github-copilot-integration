@@ -40,6 +40,7 @@ Local setup: copy `copy-to-obsidian.sh.sample` to `copy-to-obsidian.sh` and set 
 - **Externals:** `obsidian`, `electron`, `@codemirror/state`, `@codemirror/view` (provided by Obsidian) and `koffi` (unused in-process transport) are not bundled.
 - **Architecture lint:** `eslint.config.mjs` has one rule block per folder (`src/core/`, `src/adapters/`, `src/ui/`). A new top-level folder under `src/` gets no rules until you add a block for it, and a case in `tests/architecture-rules.test.cjs`.
 - **Tests:** tests transpile `src/**/*.ts` with TypeScript (`tests/helpers/load-source.cjs`). A relative import that is not stubbed loads the real module. Stub only modules that touch Obsidian, the SDK, CodeMirror or Node, and list such a new import in the `mocks` of the tests that load `main.ts` or `chatView.ts`.
+- **Settings in the tab:** a capability with settings adds a data section (core) and a tab section (`TabSectionInfo` in core plus a renderer in `src/ui/settings/`), both registered in `main.ts`, and follows the button-style rule. One call-to-action button per section at most; deleting or discarding uses the warning style and a confirmation dialog ([ADR 0014](docs/adr/0014-settings-tab-sections-and-button-styles.md)).
 - **Settings versions:** renaming, moving or removing a stored setting needs a migration step in `src/core/settings/migrations.ts`, a raised `SETTINGS_VERSION` and a test (ADR 0013). A new setting with a default needs neither.
 
 ## Manual checks in Obsidian

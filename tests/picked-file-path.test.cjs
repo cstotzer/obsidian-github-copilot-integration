@@ -1,14 +1,11 @@
-// getPickedFilePath (src/main.ts): the path of a file chosen with Browse
+// getPickedFilePath (src/ui/settings/runtime-section.ts): the path of a file chosen with Browse
 // (runtime-connection, "Choose the file with Browse").
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 
-const { getPickedFilePath } = loadSource('main.ts', {
-  obsidian: { Plugin: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice: class {} },
-  '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
-  './chatView': {}, './spinnerPlugin': {}, './requestPositionTracker': {}, './inlineEditPopup': {}, './inlineDiffView': {},
-  './sessionPolicy': {}, './turnRunner': {},
+const { getPickedFilePath } = loadSource('ui/settings/runtime-section.ts', {
+  obsidian: { Setting: class {} },
 });
 
 const file = { name: 'copilot' };

@@ -1,5 +1,6 @@
-// The stored chat data: conversations (conversation-history), the chat default
-// model (chat-session) and automatic note context (vault-context).
+// The stored chat data: conversations (conversation-history) and automatic note
+// context (vault-context). The chat default model moved to chat-session's own
+// section in settings version 2.
 
 export type MessageRole = 'user' | 'assistant' | 'system';
 
@@ -24,12 +25,10 @@ export interface ChatData {
   threads: ChatThread[];
   /** The conversation most recently started; each chat view also keeps its own. */
   currentThreadId: string | null;
-  /** Model id a new conversation starts with; default `auto`. */
-  defaultChatModel: string;
   /** Send the active note with each message; default on. */
   autoIncludeContext: boolean;
 }
 
 export function defaultChatData(): ChatData {
-  return { threads: [], currentThreadId: null, defaultChatModel: 'auto', autoIncludeContext: true };
+  return { threads: [], currentThreadId: null, autoIncludeContext: true };
 }

@@ -1,0 +1,337 @@
+// The rebuilt settings tab (plugin-settings-tab): sections in order, button
+// styles, Retry states, path texts per platform, both default models,
+// confirmations for Delete and Restore, and hidden sections.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+const { createSettingStub } = require('./helpers/setting-stub.cjs');
+
+const notices = [];
+class Notice {
+  constructor(message) { notices.push(message); }
+}
+const ui = createSettingStub();
+
+const mocks = {
+  obsidian: {
+    Plugin: class {}, PluginSettingTab: class { constructor(app, plugin) { this.app = app; this.plugin = plugin; } },
+    FuzzySuggestModal: class {}, ItemView: class {}, Notice, Setting: ui.Setting, Modal: class {},
+  },
+  '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
+  './spinnerPlugin': {},
+  './requestPositionTracker': { trackSelectionRange: () => null, getTrackedRange: () => null, releaseTrackedRange: () => {} },
+  './inlineEditPopup': {},
+  './inlineDiffView': {},
+  fs: { existsSync: () => false, mkdirSync: () => {} },
+};
+mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
+mocks['./turnRunner'] = loadSource('turnRunner.ts', mocks);
+mocks['./chatSession'] = loadSource('chatSession.ts', mocks);
+const { CopilotChatView } = loadSource('chatView.ts', mocks);
+mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+const Plugin = loadSource('main.ts', mocks).default;
+const { BUILT_IN_ACTIONS } = loadSource('core/actions/actions.ts');
+const { CopilotSettingTab } = loadSource('ui/settings/settings-tab.ts', mocks);
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
+const models = [{ id: 'auto', name: 'Auto' }, { id: 'gpt-x', name: 'GPT X' }];
+
+async function loadPlugin(initial, { listModels = async () => models } = {}) {
+  const plugin = Object.create(Plugin.prototype);
+  const file = { data: initial === undefined ? null : structuredClone(initial), writes: 0 };
+  plugin.loadData = async () => { await tick(); return file.data === null ? null : structuredClone(file.data); };
+  plugin.saveData = async (data) => { await tick(); file.data = structuredClone(data); file.writes++; };
+  plugin.app = { workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
+  plugin.availableModels = [];
+  plugin.copilotClient = { listModels: (...args) => listModels(...args) };
+  await plugin.loadSettings();
+  return { plugin, file };
+}
+
+/** Opens the tab; `context` overrides parts of its context (platform, confirm, loadCatalog). */
+function openTab(plugin, context = {}) {
+  const tab = plugin.createSettingTab();
+  tab.context = { ...tab.context, confirm: async () => true, ...context };
+  tab.containerEl = ui.container();
+  tab.display();
+  return tab;
+}
+
+const headings = () => ui.settings.filter((s) => s.heading).map((s) => s.name);
+/** The setting names between a heading and the next top-level heading (action blocks have their own headings). */
+function under(heading) {
+  const tops = ['Copilot CLI', 'Chat', 'Editor actions'];
+  const start = ui.settings.findIndex((s) => s.heading && s.name === heading);
+  const names = [];
+  for (const s of ui.settings.slice(start + 1)) {
+    if (s.heading && tops.includes(s.name)) break;
+    if (!s.heading && s.name) names.push(s.name);
+  }
+  return names;
+}
+const buttons = () => ui.settings.flatMap((s) => s.controls).filter((c) => c.kind === 'button');
+const dropdown = (name) => ui.setting(name).controls.find((c) => c.kind === 'dropdown');
+
+// ── plugin-settings: sections and buttons ─────────────────────────────────────
+
+test('the tab shows the sections Copilot CLI, Chat and Editor actions, each setting under its owner', async () => {
+  const { plugin } = await loadPlugin({ cliPathOverride: true });
+  plugin.availableModels = models;
+  openTab(plugin);
+  // The three section headings come first, in this order; the action blocks' own headings follow.
+  assert.deepEqual(headings().slice(0, 3), ['Copilot CLI', 'Chat', 'Editor actions']);
+  assert.deepEqual(under('Copilot CLI'), ['Use custom CLI path', 'Path to Copilot executable', 'Reconnect', 'Model catalog']);
+  assert.deepEqual(under('Chat'), ['Default chat model']);
+  const actions = under('Editor actions');
+  assert.equal(actions[0], 'Default action model');
+  assert.equal(actions[1], 'Actions');
+  assert.ok(actions.includes('Prompt'), 'the action blocks are in this section');
+});
+
+test('button styles: only Reconnect is call to action; Delete and Restore are destructive; the rest default', async () => {
+  const { plugin } = await loadPlugin({ cliPathOverride: true });
+  plugin.availableModels = models;
+  openTab(plugin);
+  const all = buttons();
+  assert.deepEqual(all.filter((b) => b.cta).map((b) => b.text), ['Reconnect']);
+  const destructive = all.filter((b) => b.destructive).map((b) => b.text);
+  assert.equal(destructive.filter((t) => t === 'Delete').length, BUILT_IN_ACTIONS.length);
+  assert.ok(destructive.includes('Restore default actions'));
+  assert.deepEqual(all.filter((b) => b.warning), [], 'the deprecated setWarning() is not used when setDestructive() exists');
+  for (const text of ['Browse', 'Retry', 'Add action']) {
+    const button = all.find((b) => b.text === text);
+    assert.ok(button, text);
+    assert.equal(button.cta || button.destructive || button.warning, false, `${text} uses the default style`);
+  }
+  assert.deepEqual(all.flatMap((b) => b.classes), [], 'no plugin classes for button styles');
+});
+
+test('a section that does not apply is not rendered', async () => {
+  const { plugin } = await loadPlugin({});
+  const rendered = [];
+  const section = (id, order, applies) => ({
+    info: { id, heading: id, order }, applies: () => applies, render: () => rendered.push(id),
+  });
+  const tab = new CopilotSettingTab({}, plugin, { ...plugin.createSettingTab().context, hasConnection: () => false },
+    [section('shown', 2, true), section('hidden', 1, false), section('first', 1, true)]);
+  tab.containerEl = ui.container();
+  tab.display();
+  assert.deepEqual(rendered, ['first', 'shown']);
+  assert.deepEqual(headings(), ['first', 'shown']);
+});
+
+// ── runtime-connection: Retry ─────────────────────────────────────────────────
+
+test('Retry shows the loading state, ignores a second click, and reports the number of models', async () => {
+  const { plugin } = await loadPlugin({});
+  plugin.availableModels = [models[0]];
+  let finish;
+  let loads = 0;
+  openTab(plugin, { loadCatalog: () => { loads++; return new Promise((resolve) => { finish = resolve; }); } });
+  assert.equal(ui.setting('Model catalog').desc, '1 model available.');
+  ui.button('Retry').handler();
+  const retry = ui.setting('Model catalog').controls[0];
+  assert.equal(retry.text, 'Loading…');
+  assert.equal(retry.disabled, true);
+  assert.equal(ui.setting('Model catalog').desc, 'Loading models…');
+  retry.handler(); // a second click while loading
+  assert.equal(loads, 1);
+  plugin.availableModels = models;
+  finish(2);
+  await settle();
+  const after = ui.setting('Model catalog');
+  assert.equal(after.desc, 'Loaded 2 models.');
+  assert.equal(after.controls[0].text, 'Retry');
+  assert.equal(after.controls[0].disabled, false);
+  assert.deepEqual(dropdown('Default chat model').options.map((o) => o.value), ['auto', 'gpt-x']);
+});
+
+test('a failed Retry shows the notice, reports the failure, and Retry can be clicked again', async () => {
+  const { plugin } = await loadPlugin({});
+  plugin.availableModels = models;
+  notices.length = 0;
+  openTab(plugin, { loadCatalog: async () => { throw new Error('network down'); } });
+  const error = console.error;
+  console.error = () => {};
+  try {
+    ui.button('Retry').handler();
+    await settle();
+  } finally {
+    console.error = error;
+  }
+  assert.ok(notices.some((n) => n.includes('could not load models') && n.includes('network down')));
+  const catalog = ui.setting('Model catalog');
+  assert.equal(catalog.desc, 'Could not load models: network down');
+  assert.equal(catalog.controls[0].text, 'Retry');
+  assert.equal(catalog.controls[0].disabled, false);
+});
+
+test('opening the tab with an empty catalog loads it in the background, once', async () => {
+  let loads = 0;
+  const { plugin } = await loadPlugin({}, { listModels: async () => { loads++; throw new Error('offline'); } });
+  const error = console.error;
+  console.error = () => {};
+  try {
+    openTab(plugin);
+    await settle();
+  } finally {
+    console.error = error;
+  }
+  assert.equal(loads, 1, 'a failed background load is not retried in a loop');
+  assert.match(ui.setting('Model catalog').desc, /Could not load models: offline/);
+});
+
+// ── runtime-connection: path texts ────────────────────────────────────────────
+
+for (const [platform, must, mustNot] of [
+  ['darwin', ['/opt/homebrew/bin/copilot', 'which copilot', '⌘⇧G'], []],
+  ['win32', ['copilot.cmd', 'where copilot'], ['⌘⇧G']],
+  ['linux', ['/home/you/.local/bin/copilot', 'which copilot'], ['⌘⇧G', 'copilot.cmd']],
+]) {
+  test(`the path field explains where to find the CLI on ${platform}`, async () => {
+    const { plugin } = await loadPlugin({ cliPathOverride: true });
+    plugin.availableModels = models;
+    openTab(plugin, { platform });
+    const desc = ui.setting('Path to Copilot executable').desc;
+    for (const text of must) assert.ok(desc.includes(text), `${platform}: ${text}`);
+    for (const text of mustNot) assert.ok(!desc.includes(text), `${platform}: not ${text}`);
+  });
+}
+
+// ── chat-session and editor-actions: two default models ──────────────────────
+
+test('Default chat model lists the catalog and keeps a saved model that is not in it', async () => {
+  const { plugin } = await loadPlugin({ defaultChatModel: 'old-chat-model' });
+  plugin.availableModels = models;
+  openTab(plugin);
+  const field = dropdown('Default chat model');
+  assert.deepEqual(field.options.map((o) => o.value), ['auto', 'gpt-x', 'old-chat-model']);
+  assert.equal(field.value, 'old-chat-model');
+});
+
+test('changing Default chat model applies to the next new conversation; the action model stays separate', async () => {
+  const { plugin, file } = await loadPlugin({ chatSettings: { threads: [{ id: 'a', model: 'auto', messages: [], created: 1, updated: 1 }], currentThreadId: 'a' } });
+  plugin.availableModels = models;
+  openTab(plugin);
+  await dropdown('Default chat model').handler('gpt-x');
+  assert.equal(file.data.defaultChatModel, 'gpt-x');
+  assert.equal(plugin.settingsStore.get('actions').defaultModel, 'auto', 'the action model is unchanged');
+
+  const chat = new CopilotChatView({}, plugin);
+  Object.assign(chat, {
+    messagesContainer: { empty() {}, appendChild() {} }, messageElements: new Map(), modelSelect: null,
+  });
+  await chat.loadSettings();
+  chat.createNewThread();
+  await settle();
+  const threads = file.data.chatSettings.threads;
+  assert.equal(threads[1].model, 'gpt-x');
+  assert.equal(threads[0].model, 'auto', 'the earlier conversation keeps its model');
+
+  await dropdown('Default action model').handler('gpt-y');
+  assert.equal(plugin.settingsStore.get('chatSession').defaultChatModel, 'gpt-x', 'the chat model is unchanged');
+});
+
+test('an action without its own model uses Default action model, not the chat model', async () => {
+  const { plugin } = await loadPlugin({ defaultModel: 'gpt-action', defaultChatModel: 'gpt-chat' });
+  const created = [];
+  plugin.workspaceDirectory = '/ws';
+  plugin.abortControllers = [];
+  plugin.copilotClient = { createSession: async (config) => { created.push(config.model); throw new Error('stop here'); } };
+  const editor = {
+    getSelection: () => 'text', getCursor: () => ({ line: 0, ch: 0 }), posToOffset: () => 0,
+    offsetToPos: () => ({ line: 0, ch: 0 }), lastLine: () => 0, replaceRange: () => {}, cm: { plugin: () => undefined },
+  };
+  const error = console.error;
+  console.error = () => {};
+  try {
+    await plugin.executeAction(editor, { name: 'A', icon: '', system: 's', prompt: 'p' });
+  } finally {
+    console.error = error;
+  }
+  assert.deepEqual(created, ['gpt-action']);
+});
+
+// ── editor-actions: Delete and Restore with confirmation ──────────────────────
+
+test('Delete asks for confirmation naming the action; cancel changes nothing, confirm deletes and saves', async () => {
+  const { plugin, file } = await loadPlugin({});
+  plugin.availableModels = models;
+  const asked = [];
+  let answer = false;
+  openTab(plugin, { confirm: async (options) => { asked.push(options); return answer; } });
+  const first = plugin.settingsStore.get('actions').actions[0].name;
+
+  await ui.button('Delete').handler();
+  await settle();
+  assert.equal(asked.length, 1);
+  assert.match(asked[0].message, new RegExp(first));
+  assert.equal(asked[0].confirmText, 'Delete');
+  assert.equal(file.writes, 0, 'cancel writes nothing');
+  assert.equal(plugin.settingsStore.get('actions').actions[0].name, first);
+
+  answer = true;
+  await ui.button('Delete').handler();
+  await settle();
+  assert.ok(!plugin.settingsStore.get('actions').actions.some((a) => a.name === first));
+  assert.ok(!file.data.actions.some((a) => a.name === first));
+});
+
+test('Restore default actions: cancel changes nothing; confirm resets built-ins and keeps custom actions', async () => {
+  const builtIn = (name) => ({ ...BUILT_IN_ACTIONS.find((a) => a.name === name) });
+  const saved = [
+    { ...builtIn('Summarize'), prompt: 'my summary' },
+    { name: 'Translate to German', icon: 'DE', system: 's', prompt: 'Translate' },
+    { ...builtIn('Find action items'), name: 'Tasks' },
+    { name: 'General help', icon: '!', system: 'mine', prompt: 'my own help' },
+    ...BUILT_IN_ACTIONS.filter((a) => !['Summarize', 'Find action items', 'General help', 'Plan'].includes(a.name)),
+  ];
+  const { plugin, file } = await loadPlugin({ actions: saved });
+  plugin.availableModels = models;
+  // The load appends missing built-ins ("Find action items", "Plan"); delete "Plan" again as a user would.
+  const actions = plugin.settingsStore.get('actions');
+  actions.actions = actions.actions.filter((a) => a.name !== 'Plan');
+  const asked = [];
+  let answer = false;
+  openTab(plugin, { confirm: async (options) => { asked.push(options); return answer; } });
+
+  await ui.button('Restore default actions').handler();
+  await settle();
+  assert.equal(file.writes, 0, 'cancel writes nothing');
+  assert.match(asked[0].message, /built-in action's name is reset too/);
+  assert.equal(asked[0].confirmText, 'Restore');
+
+  answer = true;
+  await ui.button('Restore default actions').handler();
+  await settle();
+  const names = file.data.actions.map((a) => a.name);
+  assert.deepEqual(names, [...BUILT_IN_ACTIONS.map((a) => a.name), 'Translate to German', 'Tasks']);
+  assert.equal(file.data.actions.find((a) => a.name === 'Summarize').prompt, builtIn('Summarize').prompt);
+  assert.equal(file.data.actions.find((a) => a.name === 'General help').prompt, builtIn('General help').prompt, 'own action with a built-in name is reset');
+  assert.equal(file.data.actions.find((a) => a.name === 'Translate to German').prompt, 'Translate');
+  assert.deepEqual(plugin.settingsStore.get('actions').actions.map((a) => a.name), names, 'the live list the palette reads');
+});
+
+test('Add action adds an action in append mode with an empty prompt; naming it and entering a prompt saves it for the palette', async () => {
+  const { plugin, file } = await loadPlugin({});
+  plugin.availableModels = models;
+  openTab(plugin);
+  const before = plugin.settingsStore.get('actions').actions.length;
+  await ui.button('Add action').handler();
+  await settle();
+  const actions = plugin.settingsStore.get('actions').actions;
+  assert.equal(actions.length, before + 1);
+  const added = actions[actions.length - 1];
+  assert.equal(added.replaceSelection, false);
+  assert.equal(added.prompt, '');
+  assert.ok(added.system.length > 0, 'a generic system prompt');
+  // The redrawn tab shows the new block last; name it and enter a prompt.
+  const last = (name) => ui.settings.filter((s) => s.name === name).at(-1).controls[0];
+  await last('Name').handler('Translate to German');
+  await last('Prompt').handler('Translate the text to German.');
+  const saved = file.data.actions.at(-1);
+  assert.deepEqual([saved.name, saved.prompt], ['Translate to German', 'Translate the text to German.']);
+  // The action palette reads this list when it opens.
+  assert.equal(plugin.settingsStore.get('actions').actions.at(-1).name, 'Translate to German');
+});

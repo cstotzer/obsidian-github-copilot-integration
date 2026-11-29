@@ -8,6 +8,8 @@ const { runtimeSection } = loadSource('core/runtime/settings.ts');
 const { actionsSection } = loadSource('core/actions/settings.ts');
 const { BUILT_IN_ACTIONS } = loadSource('core/actions/actions.ts');
 const { chatSection } = loadSource('core/chat/settings.ts');
+const { chatSessionSection } = loadSource('core/chat-session/settings.ts');
+const { migrate } = loadSource('core/settings/migrations.ts');
 
 // ── runtime ───────────────────────────────────────────────────────────────────
 
@@ -59,10 +61,10 @@ test('actions: unknown fields of a saved action are kept', () => {
 
 const message = (id, extra = {}) => ({ id, role: 'user', content: `text ${id}`, timestamp: 1, ...extra });
 const thread = (id, messages = [], extra = {}) => ({ id, model: 'auto', messages, created: 1, updated: 2, ...extra });
-const chat = (extra = {}) => ({ chatSettings: { threads: [], currentThreadId: null, defaultChatModel: 'auto', autoIncludeContext: true, ...extra } });
+const chat = (extra = {}) => ({ chatSettings: { threads: [], currentThreadId: null, autoIncludeContext: true, ...extra } });
 
 test('chat: no chat data, or chat data that is not an object, gives the defaults', () => {
-  const defaults = { threads: [], currentThreadId: null, defaultChatModel: 'auto', autoIncludeContext: true };
+  const defaults = { threads: [], currentThreadId: null, autoIncludeContext: true };
   assert.deepEqual(chatSection.read({}), defaults);
   assert.deepEqual(chatSection.read({ chatSettings: 'broken' }), defaults);
   assert.deepEqual(chatSection.read({ chatSettings: [] }), defaults);
@@ -82,14 +84,12 @@ test('chat: a malformed message is dropped and the others kept in order', () => 
 });
 
 test('chat: each chat option falls back on its own', () => {
-  const value = chatSection.read(chat({ threads: [thread('a'), thread('b')], currentThreadId: 5, defaultChatModel: '', autoIncludeContext: 'yes' }));
+  const value = chatSection.read(chat({ threads: [thread('a'), thread('b')], currentThreadId: 5, autoIncludeContext: 'yes' }));
   assert.equal(value.currentThreadId, null);
-  assert.equal(value.defaultChatModel, 'auto');
   assert.equal(value.autoIncludeContext, true);
   assert.equal(value.threads.length, 2);
-  const kept = chatSection.read(chat({ currentThreadId: 'b', defaultChatModel: 'gpt-x', autoIncludeContext: false }));
+  const kept = chatSection.read(chat({ currentThreadId: 'b', autoIncludeContext: false }));
   assert.equal(kept.currentThreadId, 'b');
-  assert.equal(kept.defaultChatModel, 'gpt-x');
   assert.equal(kept.autoIncludeContext, false);
 });
 
@@ -106,4 +106,20 @@ test('chat: reading copies the stored objects', () => {
   const value = chatSection.read(data);
   value.threads[0].messages.push(message('2'));
   assert.equal(data.chatSettings.threads[0].messages.length, 1);
+});
+
+// ── chat-session ──────────────────────────────────────────────────────────────
+
+test('chat-session: the default chat model is a non-empty model id, default auto', () => {
+  assert.deepEqual(chatSessionSection.read({}), { defaultChatModel: 'auto' });
+  assert.deepEqual(chatSessionSection.read({ defaultChatModel: 'gpt-x' }), { defaultChatModel: 'gpt-x' });
+  assert.deepEqual(chatSessionSection.read({ defaultChatModel: '' }), { defaultChatModel: 'auto' });
+  assert.deepEqual(chatSessionSection.read({ defaultChatModel: 7 }), { defaultChatModel: 'auto' });
+  assert.deepEqual(chatSessionSection.write({ defaultChatModel: 'gpt-x' }), { defaultChatModel: 'gpt-x' });
+});
+
+test('chat-session: an invalid value moved by the 1 → 2 migration falls back to auto', () => {
+  const migrated = migrate({ settingsVersion: 1, chatSettings: { threads: [], defaultChatModel: 42 } }, 1);
+  assert.equal(chatSessionSection.read(migrated).defaultChatModel, 'auto');
+  assert.equal('defaultChatModel' in chatSection.read(migrated), false, 'the chat data no longer has it');
 });

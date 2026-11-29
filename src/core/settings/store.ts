@@ -29,6 +29,12 @@ export interface SettingsStoreOptions {
   onListenerError?: (error: unknown) => void;
 }
 
+/** Reading and saving some of the store's sections; what a UI section needs (ADR 0014). */
+export interface SettingsAccess<V> {
+  get<K extends keyof V>(id: K): V[K];
+  save<K extends keyof V>(id: K): Promise<void>;
+}
+
 type Snapshot = Record<string, string | undefined>;
 type ChangeEvents<V> = { [K in keyof V]: SettingsChanged<V, K> };
 type IssueEvents = { issue: SettingsIssue };

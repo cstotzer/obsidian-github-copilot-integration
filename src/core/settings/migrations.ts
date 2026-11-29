@@ -5,7 +5,7 @@
 import { isRecord } from './section';
 
 /** The version this plugin writes. */
-export const SETTINGS_VERSION = 1;
+export const SETTINGS_VERSION = 2;
 
 type Migration = (data: Record<string, unknown>) => Record<string, unknown>;
 
@@ -13,6 +13,19 @@ type Migration = (data: Record<string, unknown>) => Record<string, unknown>;
 export const MIGRATIONS: readonly Migration[] = [
   // 0 → 1: settings versions are introduced; the shape stays the same.
   (data) => ({ ...data, settingsVersion: 1 }),
+  // 1 → 2: the chat default model moves from the chat data to the plugin
+  // options (chat-session's own section), keeping its value. A top-level value
+  // that is already there wins. The section validates the value afterwards.
+  (data) => {
+    const result: Record<string, unknown> = { ...data, settingsVersion: 2 };
+    const chat = data.chatSettings;
+    if (isRecord(chat) && 'defaultChatModel' in chat) {
+      const { defaultChatModel, ...rest } = chat;
+      result.chatSettings = rest;
+      if (!('defaultChatModel' in data)) result.defaultChatModel = defaultChatModel;
+    }
+    return result;
+  },
 ];
 
 /** The stored version: a whole number of 0 or more, otherwise 0. */

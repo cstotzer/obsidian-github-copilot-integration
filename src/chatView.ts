@@ -199,7 +199,7 @@ export class CopilotChatView extends ItemView {
   private updateModelSelectValue(): void {
     if (!this.modelSelect) return;
     const currentThread = this.getCurrentThread();
-    const preferred = currentThread?.model || this.settings.defaultChatModel;
+    const preferred = currentThread?.model || this.defaultChatModel();
     // Use preferred model if available, otherwise fall back to first available
     const isAvailable = Array.from(this.modelSelect.options).some((o) => o.value === preferred);
     if (isAvailable) {
@@ -277,6 +277,11 @@ export class CopilotChatView extends ItemView {
     }
   }
 
+  /** "Default chat model" (chat-session), read when needed so a change applies to the next conversation. */
+  private defaultChatModel(): string {
+    return this.plugin.settingsStore.get('chatSession').defaultChatModel;
+  }
+
   private getCurrentThread(): ChatThread | null {
     if (!this.currentThreadId) return null;
     return this.settings.threads.find((t) => t.id === this.currentThreadId) || null;
@@ -286,7 +291,7 @@ export class CopilotChatView extends ItemView {
     const thread: ChatThread = {
       id: Date.now().toString(),
       messages: [],
-      model: this.settings.defaultChatModel,
+      model: this.defaultChatModel(),
       created: Date.now(),
       updated: Date.now(),
     };

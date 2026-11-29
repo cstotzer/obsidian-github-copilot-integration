@@ -3,6 +3,7 @@
 
 import { BUILT_IN_ACTIONS, type CopilotAction } from './actions';
 import { isRecord, readList, readNonEmptyString, type SettingsSection } from '../settings/section';
+import type { TabSectionInfo } from '../settings/tab-sections';
 
 export interface ActionSettings {
   /** The actions in the palette; see openspec/specs/editor-actions. */
@@ -39,3 +40,5 @@ export const actionsSection: SettingsSection<ActionSettings> = {
   },
   write: (value) => ({ actions: value.actions, defaultModel: value.defaultModel }),
 };
+
+export const actionsTabSection: TabSectionInfo = { id: 'editor-actions', heading: 'Editor actions', order: 300 };

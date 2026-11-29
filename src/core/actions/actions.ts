@@ -68,3 +68,18 @@ export const BUILT_IN_ACTIONS: readonly Readonly<CopilotAction>[] = [
     replaceSelection: false,
   },
 ];
+
+/**
+ * "Restore default actions": the built-in actions with their original fields,
+ * in default order (deleted ones come back), followed by every other action in
+ * its order, unchanged. An action whose name is a built-in action's name counts
+ * as built-in and is reset; a renamed built-in stays as the user's own action.
+ * Matching is by name until F17 gives built-in actions a stable id.
+ */
+export function restoreBuiltInActions(actions: readonly CopilotAction[]): CopilotAction[] {
+  const builtInNames = new Set(BUILT_IN_ACTIONS.map((action) => action.name));
+  return [
+    ...BUILT_IN_ACTIONS.map((action) => ({ ...action })),
+    ...actions.filter((action) => !builtInNames.has(action.name)),
+  ];
+}

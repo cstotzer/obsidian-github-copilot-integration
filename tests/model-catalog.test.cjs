@@ -31,7 +31,7 @@ const fsStub = {
 
 const mocks = {
   obsidian: {
-    Plugin: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice,
+    Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice,
   },
   '@microsoft/copilot-sdk': {
     CopilotClient,

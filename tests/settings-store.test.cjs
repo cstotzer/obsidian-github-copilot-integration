@@ -6,6 +6,7 @@ const { loadSource } = require('./helpers/load-source.cjs');
 
 const { SettingsStore } = loadSource('core/settings/store.ts');
 const { readBoolean, readString } = loadSource('core/settings/section.ts');
+const { SETTINGS_VERSION } = loadSource('core/settings/migrations.ts');
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -72,7 +73,7 @@ test('a save reads again and writes only its section keys, the version and every
   storage.data.list = [1, 2, 3]; // changed on disk by someone else since the load
   store.get('a').flag = true;
   await store.save('a');
-  assert.deepEqual(storage.data, { flag: true, name: '', list: [1, 2, 3], futureOption: 42, settingsVersion: 1 });
+  assert.deepEqual(storage.data, { flag: true, name: '', list: [1, 2, 3], futureOption: 42, settingsVersion: SETTINGS_VERSION });
 });
 
 test('writes run one after another, in the order they were started', async () => {
@@ -85,7 +86,7 @@ test('writes run one after another, in the order they were started', async () =>
   await Promise.all([first, second]);
   assert.equal(storage.writes.length, 2);
   assert.deepEqual(storage.writes[0].list, undefined);
-  assert.deepEqual(storage.data, { flag: false, name: 'one', list: ['x'], settingsVersion: 1 });
+  assert.deepEqual(storage.data, { flag: false, name: 'one', list: ['x'], settingsVersion: SETTINGS_VERSION });
 });
 
 test('update changes a section and saves it', async () => {
@@ -114,14 +115,14 @@ test('data of an older version is migrated: the next save writes the current ver
   const store = await open(storage);
   assert.equal(store.get('a').flag, true);
   await store.save('b');
-  assert.equal(storage.data.settingsVersion, 1);
+  assert.equal(storage.data.settingsVersion, SETTINGS_VERSION);
   assert.equal(storage.data.flag, true);
 });
 
 test('data of a newer version: values read, issue reported, nothing written', async () => {
-  const storage = memoryStorage({ flag: true, settingsVersion: 2, newShape: { x: 1 } });
+  const storage = memoryStorage({ flag: true, settingsVersion: SETTINGS_VERSION + 1, newShape: { x: 1 } });
   const store = await open(storage);
-  assert.deepEqual(store.issue, { kind: 'newer-version', found: 2, supported: 1 });
+  assert.deepEqual(store.issue, { kind: 'newer-version', found: SETTINGS_VERSION + 1, supported: SETTINGS_VERSION });
   assert.equal(store.get('a').flag, true);
   store.get('a').name = 'in memory only';
   await store.save('a');
@@ -135,11 +136,11 @@ test('a newer version found by a later write makes the session read-only and is 
   const store = await open(storage);
   const issues = [];
   store.onIssue((issue) => issues.push(issue));
-  storage.data = { flag: true, settingsVersion: 3 }; // written by a newer version meanwhile
+  storage.data = { flag: true, settingsVersion: SETTINGS_VERSION + 1 }; // written by a newer version meanwhile
   store.get('a').name = 'x';
   await store.save('a');
   assert.deepEqual(storage.writes, []);
-  assert.deepEqual(issues, [{ kind: 'newer-version', found: 3, supported: 1 }]);
+  assert.deepEqual(issues, [{ kind: 'newer-version', found: SETTINGS_VERSION + 1, supported: SETTINGS_VERSION }]);
   assert.deepEqual(store.issue, issues[0]);
   await store.save('b');
   assert.deepEqual(storage.writes, [], 'later saves write nothing either');
@@ -178,7 +179,7 @@ test('stored data that is not an object gives defaults and is replaced on save',
   assert.equal(store.issue, null);
   assert.deepEqual(store.get('a'), { flag: false, name: '' });
   await store.save('a');
-  assert.deepEqual(storage.data, { flag: false, name: '', settingsVersion: 1 });
+  assert.deepEqual(storage.data, { flag: false, name: '', settingsVersion: SETTINGS_VERSION });
 });
 
 test('change events list the changed fields and are sent before the write', async () => {
