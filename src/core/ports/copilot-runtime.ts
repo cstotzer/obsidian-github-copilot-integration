@@ -4,6 +4,7 @@
 // SDK's session type (chat-session replaces it with a session port later).
 
 import type { CliLogLevel } from '../diagnostics/levels';
+import type { EnvironmentSourceKind } from './environment';
 
 /** Everything needed to start one CLI process. */
 export interface CliLaunch {
@@ -14,12 +15,24 @@ export interface CliLaunch {
   logLevel: CliLogLevel;
 }
 
-/** What the launcher found for the current settings. */
+/** Where the CLI's environment came from for one start (cli-environment-and-discovery, Decision 1). */
+export interface LaunchEnvironment {
+  source: EnvironmentSourceKind;
+  /** The login shell's name (zsh, bash, …), when one was used or tried. */
+  shell?: string;
+  durationMs: number;
+  /** Set when the lookup failed and Obsidian's environment was used instead. */
+  fallbackReason?: string;
+  /** "Use login shell environment" is off. */
+  loginShellOff?: boolean;
+}
+
+/** What the launcher found for the current settings. `environment` is absent only from launchers without one (tests). */
 export type LaunchPlan =
-  | { kind: 'launch'; launch: CliLaunch; foundBy: string }
-  | { kind: 'missing'; reason: string }
+  | { kind: 'launch'; launch: CliLaunch; foundBy: string; environment?: LaunchEnvironment }
+  | { kind: 'missing'; reason: string; sandbox?: 'flatpak' | 'snap'; environment?: LaunchEnvironment }
   /** A CLI path is known, but it cannot be started (e.g. the working directory could not be created). */
-  | { kind: 'unusable'; reason: string; cliPath: string | null };
+  | { kind: 'unusable'; reason: string; cliPath: string | null; environment?: LaunchEnvironment };
 
 export interface CliLauncher {
   /** Finds the CLI and prepares its launch from the current settings. Never throws. */

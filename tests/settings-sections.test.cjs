@@ -14,10 +14,21 @@ const { migrate } = loadSource('core/settings/migrations.ts');
 // ── runtime ───────────────────────────────────────────────────────────────────
 
 test('runtime: defaults, and each field falls back on its own', () => {
-  assert.deepEqual(runtimeSection.read({}), { cliPathOverride: false, cliPath: '' });
-  assert.deepEqual(runtimeSection.read({ cliPathOverride: 'yes', cliPath: '/x' }), { cliPathOverride: false, cliPath: '/x' });
-  assert.deepEqual(runtimeSection.read({ cliPathOverride: true, cliPath: 5 }), { cliPathOverride: true, cliPath: '' });
-  assert.deepEqual(runtimeSection.write({ cliPathOverride: true, cliPath: '/x' }), { cliPathOverride: true, cliPath: '/x' });
+  const defaults = { cliPathOverride: false, cliPath: '', useLoginShellEnvironment: true, extraPathEntries: '' };
+  assert.deepEqual(runtimeSection.read({}), defaults);
+  assert.deepEqual(runtimeSection.read({ cliPathOverride: 'yes', cliPath: '/x' }), { ...defaults, cliPath: '/x' });
+  assert.deepEqual(runtimeSection.read({ cliPathOverride: true, cliPath: 5 }), { ...defaults, cliPathOverride: true });
+  assert.deepEqual(runtimeSection.read({ useLoginShellEnvironment: 'no', extraPathEntries: 7 }), defaults);
+  assert.deepEqual(runtimeSection.read({ useLoginShellEnvironment: false, extraPathEntries: '/opt/a\n~/bin' }),
+    { ...defaults, useLoginShellEnvironment: false, extraPathEntries: '/opt/a\n~/bin' });
+  assert.deepEqual(runtimeSection.write({ ...defaults, cliPathOverride: true, cliPath: '/x' }), { ...defaults, cliPathOverride: true, cliPath: '/x' });
+});
+
+test('runtime: version-2 data without the environment keys reads with the defaults; the version stays 2', () => {
+  const value = runtimeSection.read({ settingsVersion: 2, cliPathOverride: true, cliPath: '/x' });
+  assert.equal(value.useLoginShellEnvironment, true);
+  assert.equal(value.extraPathEntries, '');
+  assert.equal(loadSource('core/settings/migrations.ts').SETTINGS_VERSION, 2);
 });
 
 // ── actions ───────────────────────────────────────────────────────────────────

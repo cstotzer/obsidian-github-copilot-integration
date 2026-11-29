@@ -114,7 +114,8 @@ test('the next save adds settingsVersion 2 and keeps everything else', async () 
   const saved = { cliPath: '/x', defaultModel: 'gpt-x', actions: [], chatSettings: chatData({ threads: [conversation('a')] }) };
   const { plugin, file } = await loadPlugin(saved);
   await changeOption(plugin, 'runtime', 'cliPathOverride', true);
-  assert.deepEqual(file.data, { ...saved, cliPathOverride: true, settingsVersion: 2 });
+  // The runtime section saves all its keys, including the new ones with their defaults (no migration, ADR 0013).
+  assert.deepEqual(file.data, { ...saved, cliPathOverride: true, useLoginShellEnvironment: true, extraPathEntries: '', settingsVersion: 2 });
 });
 
 test('version 1: the chat default model is carried over into the plugin options', async () => {
@@ -140,7 +141,7 @@ test('version 1 without a chat default model: auto, and everything else as saved
   assert.equal(plugin.settingsStore.get('chatSession').defaultChatModel, 'auto');
   assert.equal(plugin.settingsStore.get('runtime').cliPathOverride, true);
   await changeOption(plugin, 'runtime', 'cliPath', '/y');
-  assert.deepEqual(file.data, { ...saved, cliPath: '/y', settingsVersion: 2 });
+  assert.deepEqual(file.data, { ...saved, cliPath: '/y', useLoginShellEnvironment: true, extraPathEntries: '', settingsVersion: 2 });
 });
 
 // ── Unknown data ──────────────────────────────────────────────────────────────

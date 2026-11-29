@@ -39,7 +39,7 @@ import { openFolder } from './adapters/electron/shell';
 import { diagnosticsSettingsSection } from './ui/settings/diagnostics-section';
 import { RuntimeManager, type RuntimeManagerOptions } from './core/runtime/manager';
 import { describeRuntimeState, isRuntimeNotRunning, type RuntimeStateChanged } from './core/runtime/state';
-import { NodeCliLauncher } from './adapters/node/cli-launch';
+import { NodeCliLauncher, type NodeCliLauncherOptions } from './adapters/node/cli-launch';
 import { SdkCopilotRuntimeFactory } from './adapters/sdk/copilot-runtime';
 
 // ── Utilities ──────────────────────────────────────────────────────────────────
@@ -237,13 +237,19 @@ export default class CopilotPlugin extends Plugin {
    * The runtime manager on the Node launcher and the SDK adapter (runtime-connection).
    * `ports` replaces them; only tests pass it.
    */
-  createRuntime(ports: Partial<Pick<RuntimeManagerOptions<CopilotSession>, 'launcher' | 'factory'>> = {}): RuntimeManager<CopilotSession> {
+  createRuntime(
+    ports: Partial<Pick<RuntimeManagerOptions<CopilotSession>, 'launcher' | 'factory'>> & {
+      /** Replaces the launcher's Node dependencies (file probe, environment source, …); tests only. */
+      launcherOptions?: Partial<NodeCliLauncherOptions>;
+    } = {},
+  ): RuntimeManager<CopilotSession> {
     const log = this.logger.forSource('runtime-connection');
     const manager = new RuntimeManager<CopilotSession>({
       launcher: ports.launcher ?? new NodeCliLauncher({
         runtimeSettings: () => this.settingsStore.get('runtime'),
         logLevel: () => this.settingsStore.get('diagnostics').logLevel,
         log,
+        ...ports.launcherOptions,
       }),
       factory: ports.factory ?? new SdkCopilotRuntimeFactory(log),
       store: this.settingsStore,

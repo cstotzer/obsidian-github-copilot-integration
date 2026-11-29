@@ -10,6 +10,7 @@ const { useRecordingLogger } = require('./helpers/recording-log.cjs');
 const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
 const { storeWith } = require('./helpers/settings-store.cjs');
 const { attachRuntime, readyRuntime, settle } = require('./helpers/plugin-runtime.cjs');
+const { fakeLauncherDeps } = require('./helpers/fake-launcher.cjs');
 
 const notices = [];
 class Notice {
@@ -113,7 +114,8 @@ const sdkClient = (overrides = {}) => ({
 
 /** Starts the plugin's runtime on the real launcher and SDK adapter, then waits for the catalog. */
 async function startReal(plugin) {
-  plugin.runtime = plugin.createRuntime();
+  // The real launcher and SDK adapter; the login shell and the file checks are faked.
+  plugin.runtime = plugin.createRuntime({ launcherOptions: fakeLauncherDeps().options });
   await plugin.runtime.start();
   await settle();
 }

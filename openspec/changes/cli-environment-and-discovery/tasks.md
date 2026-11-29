@@ -4,18 +4,27 @@ Start only after `runtime-manager` is applied (its `NodeCliLauncher`, `RuntimeMa
 
 ## 1. Baseline tests against the current code
 
-- [ ] 1.1 Confirm that runtime-manager's baseline tests are green against `src/adapters/node/cli-launch.ts`: override trimmed, override empty, Windows `%APPDATA%\npm\copilot.cmd`, Linux `which`, Reconnect with a new path, shim patch. Add a Windows test for today's `where copilot` fallback (PowerShell stubbed to fail). Verify: `npm test`.
-- [ ] 1.2 Record here the baseline expectations that change on purpose, and update those tests in the group that changes the behaviour:
+- [x] 1.1 Confirm that runtime-manager's baseline tests are green against `src/adapters/node/cli-launch.ts`: override trimmed, override empty, Windows `%APPDATA%\npm\copilot.cmd`, Linux `which`, Reconnect with a new path, shim patch. Add a Windows test for today's `where copilot` fallback (PowerShell stubbed to fail). Verify: `npm test`.
+  - 2026-11-29: green in `tests/cli-discovery.test.cjs` (override trimmed and empty, Windows `%APPDATA%\npm\copilot.cmd`, Linux `which`, Reconnect with a new path) and `tests/build-patches.test.cjs` (shim patch). Added "Windows: without a known location, PowerShell failing, the CLI from `where copilot` is used". 382 tests pass.
+- [x] 1.2 Record here the baseline expectations that change on purpose, and update those tests in the group that changes the behaviour:
   - "macOS: a CLI in /opt/homebrew/bin is used without asking the PATH" → `PATH` first (group 4);
   - "log: a missing CLI is logged at error" stays;
   - the PowerShell and `which` error lines go (group 4).
 
   Verify: list written here, `npm test` green.
-- [ ] 1.3 Group check: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
+  - Changing on purpose, all in `tests/cli-discovery.test.cjs`, updated in group 4:
+    - "macOS: a CLI in /opt/homebrew/bin is used without asking the PATH": becomes "used when it is first on the resolved `PATH`, or `PATH` has none" (`PATH` comes before the known folders).
+    - "macOS: without a well-known CLI, the one from `which copilot` is used", "Linux: … `which copilot`", "Windows: … `where copilot`": no `which`/`where` runs any more; the CLI is found on the resolved `PATH` (`foundBy` stays `PATH`).
+    - "log: the PATH fallback logs its result at info": the text "Found Copilot CLI via PATH: <path>" becomes "Found Copilot CLI at: <path> (PATH)".
+    - "log: startup on macOS logs the located path…": "Found Copilot CLI at: <path>" gains " (<foundBy>)".
+    - "log: a missing CLI is logged at error…": the not-found error stays; the "Copilot CLI not found in PATH" error goes.
+    - "the launch carries the CLI environment…": the fixed `PATH`-only environment becomes the resolved one.
+    - Windows `%APPDATA%\npm\copilot.cmd`: the shim stays found; with a native binary beside it, that binary is started (group 4).
+- [x] 1.3 Group check: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
 
 ## 2. Core: environment, shell parsing, discovery
 
-- [ ] 2.1 `src/core/runtime/environment.ts`: `DENYLIST`, `applyDenylist`, `stripGuards`, `mergeEnvironment`, `parseEnvironmentLines`, `parsePathEntries`, `logNames`, `envGet` (design.md Decision 2, Decision 6). Verify: `tests/cli-environment.test.cjs`:
+- [x] 2.1 `src/core/runtime/environment.ts`: `DENYLIST`, `applyDenylist`, `stripGuards`, `mergeEnvironment`, `parseEnvironmentLines`, `parsePathEntries`, `logNames`, `envGet` (design.md Decision 2, Decision 6). Verify: `tests/cli-environment.test.cjs`:
   - each denylist rule, case-insensitive on win32;
   - `GH_TOKEN` passes;
   - guards stripped unless already in `process.env`;
@@ -23,14 +32,14 @@ Start only after `runtime-manager` is applied (its `NodeCliLauncher`, `RuntimeMa
   - user variables last, including a user `PATH`;
   - parse errors by line number;
   - the win32 name characters.
-- [ ] 2.2 `src/core/runtime/shell-env.ts` (Decision 3). Verify: `tests/shell-env.test.cjs`:
+- [x] 2.2 `src/core/runtime/shell-env.ts` (Decision 3). Verify: `tests/shell-env.test.cjs`:
   - flags for zsh, bash, fish, tcsh, csh, pwsh (unsupported);
   - the command text;
   - NUL parse with a multi-line value;
   - newline parse with continuation;
   - no markers → error;
   - noise before and after the markers ignored.
-- [ ] 2.3 `src/core/runtime/discovery.ts` (Decisions 5, 7, 8, 10). Verify: `tests/discovery-candidates.test.cjs`:
+- [x] 2.3 `src/core/runtime/discovery.ts` (Decisions 5, 7, 8, 10). Verify: `tests/discovery-candidates.test.cjs`:
   - order per OS;
   - `PATHEXT` order per directory;
   - no `.ps1` and no extensionless candidate on win32;
@@ -45,12 +54,12 @@ Start only after `runtime-manager` is applied (its `NodeCliLauncher`, `RuntimeMa
   - `linuxmusl` before `linux`;
   - the macOS layout measured in design.md Context;
   - the probe's Windows layout.
-- [ ] 2.4 `src/core/ports/environment.ts` (`EnvironmentSource`, `FileProbe`, `SecretStore`). Verify: `npm run lint`, `npm run typecheck`.
-- [ ] 2.5 Group check: `npm test`, `npm run build:release` pass.
+- [x] 2.4 `src/core/ports/environment.ts` (`EnvironmentSource`, `FileProbe`, `SecretStore`). Verify: `npm run lint`, `npm run typecheck`.
+- [x] 2.5 Group check: `npm test`, `npm run build:release` pass.
 
 ## 3. Adapters: environment sources, files, secrets
 
-- [ ] 3.1 `src/adapters/node/login-shell-env.ts` (Decision 3). Verify: `tests/login-shell-env.test.cjs` with a stubbed `spawn` and fake timers:
+- [x] 3.1 `src/adapters/node/login-shell-env.ts` (Decision 3). Verify: `tests/login-shell-env.test.cjs` with a stubbed `spawn` and fake timers:
   - `$SHELL` and its fallbacks;
   - `detached`, `cwd: home`, stdin ignored;
   - the guard variables in the child's env;
@@ -58,20 +67,20 @@ Start only after `runtime-manager` is applied (its `NodeCliLauncher`, `RuntimeMa
   - a 10 s timeout → `process.kill(-pid, 'SIGKILL')` → fallback reason;
   - spawn error → fallback;
   - the warn and debug log points.
-- [ ] 3.2 `src/adapters/node/windows-registry-path.ts` (Decision 4). Verify: `tests/windows-registry-path.test.cjs` with a stubbed `execFile` and the probe's `reg query` output shape:
+- [x] 3.2 `src/adapters/node/windows-registry-path.ts` (Decision 4). Verify: `tests/windows-registry-path.test.cjs` with a stubbed `execFile` and the probe's `reg query` output shape:
   - `REG_EXPAND_SZ` expanded;
   - machine before user, then process-only entries;
   - a missing user value;
   - one hive failing → warn;
   - both failing → fallback;
   - U+FFFD handling.
-- [ ] 3.3 `src/adapters/node/file-probe.ts` (`isExecutableFile`, `realpath`, `readText`, `isMusl`). Verify: `tests/file-probe.test.cjs` on temp files, with the execute bit on POSIX.
-- [ ] 3.4 `src/adapters/obsidian/secret-store.ts` on `app.secretStorage`, with `available` false when it's missing. Verify: `tests/obsidian-secret-store.test.cjs` with a stubbed `App`.
-- [ ] 3.5 Group check: `npm test`, `npm run build:release` pass.
+- [x] 3.3 `src/adapters/node/file-probe.ts` (`isExecutableFile`, `realpath`, `readText`, `isMusl`). Verify: `tests/file-probe.test.cjs` on temp files, with the execute bit on POSIX.
+- [x] 3.4 `src/adapters/obsidian/secret-store.ts` on `app.secretStorage`, with `available` false when it's missing. Verify: `tests/obsidian-secret-store.test.cjs` with a stubbed `App`.
+- [x] 3.5 Group check: `npm test`, `npm run build:release` pass.
 
 ## 4. Launcher: discovery, native binary, fallback
 
-- [ ] 4.1 Rewrite `NodeCliLauncher.prepare()`:
+- [x] 4.1 Rewrite `NodeCliLauncher.prepare()`:
   - the environment source by OS and setting;
   - the merge;
   - the override or the candidates;
@@ -81,14 +90,14 @@ Start only after `runtime-manager` is applied (its `NodeCliLauncher`, `RuntimeMa
   - `LaunchPlan.environment`.
 
   Delete the PowerShell and `where`/`which` code. Verify: `tests/cli-launch.test.cjs`, `tests/cli-discovery.test.cjs` (retargeted per 1.2).
-- [ ] 4.2 Log points of design.md Decision 11. Verify: recording-log tests:
+- [x] 4.2 Log points of design.md Decision 11. Verify: recording-log tests:
   - no error line when the CLI is found after a fallback;
   - the info line with `foundBy`;
   - the debug candidates, variable names and `PATH` entries;
   - a variable's value is absent at debug;
   - warn for a shim without a native binary, a failed shell and a sandbox.
-- [ ] 4.3 Integration test `tests-integration/cli-environment.test.cjs` (design.md Test plan). Verify: `npm run test:integration` passes on this Mac (or skips with the reason when signed out), and `npm test` does not run it.
-- [ ] 4.4 Group check: `npm test`, `npm run build:release` pass.
+- [x] 4.3 Integration test `tests-integration/cli-environment.test.cjs` (design.md Test plan). Verify: `npm run test:integration` passes on this Mac (or skips with the reason when signed out), and `npm test` does not run it.
+- [x] 4.4 Group check: `npm test`, `npm run build:release` pass.
 
 ## 5. Spawning `.cmd` shims (F12)
 

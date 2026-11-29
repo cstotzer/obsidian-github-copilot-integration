@@ -1,0 +1,83 @@
+// Fakes for NodeCliLauncher's dependencies (cli-environment-and-discovery): a
+// FileProbe over a set of files and symlinks, and an EnvironmentSource that
+// returns a fixed resolution. Pass `options` to new NodeCliLauncher({...}) or
+// as `launcherOptions` to plugin.createRuntime().
+//   const deps = fakeLauncherDeps({ files: ['/opt/homebrew/bin/copilot'], env: { PATH: '/opt/homebrew/bin' } });
+
+function fakeProbe({ files = [], notExecutable = [], links = {}, texts = {}, dirs = [], musl = false } = {}) {
+  const probe = {
+    files: new Set(files),
+    checked: [],
+    async checkExecutable(path) {
+      probe.checked.push(path);
+      if (notExecutable.includes(path)) return 'not-executable';
+      return probe.files.has(path) ? 'found' : 'missing';
+    },
+    async realpath(path) {
+      if (links[path]) return links[path];
+      return probe.files.has(path) ? path : null;
+    },
+    async readText(path) {
+      return texts[path] ?? null;
+    },
+    async exists(path) {
+      return probe.files.has(path) || dirs.includes(path);
+    },
+    isMusl: () => musl,
+  };
+  return probe;
+}
+
+/** An EnvironmentSource that resolves to `resolution` (default: a login shell with `env`). */
+function fixedEnvironment(resolution) {
+  const source = {
+    calls: 0,
+    async resolve() {
+      source.calls++;
+      return typeof resolution === 'function' ? resolution() : resolution;
+    },
+  };
+  return source;
+}
+
+function fakeLauncherDeps({
+  platform = 'darwin',
+  files = [],
+  links,
+  texts,
+  dirs,
+  musl,
+  notExecutable,
+  env = { PATH: '/usr/bin:/bin', HOME: '/Users/me' },
+  resolution,
+  processEnv = { PATH: '/usr/bin:/bin', HOME: '/Users/me' },
+  home = '/Users/me',
+  arch = 'arm64',
+  environmentVariables = () => '',
+  ensureDirectory,
+} = {}) {
+  const probe = fakeProbe({ files, links, texts, dirs, musl, notExecutable });
+  const source = fixedEnvironment(resolution ?? { ok: true, source: platform === 'win32' ? 'windows-registry' : 'login-shell', shell: platform === 'win32' ? undefined : 'zsh', env, durationMs: 42 });
+  const sources = [];
+  return {
+    probe,
+    source,
+    sources,
+    options: {
+      platform,
+      arch,
+      home,
+      processEnv,
+      probe,
+      environmentVariables,
+      environmentSource: (kind) => {
+        sources.push(kind);
+        return source;
+      },
+      // Default: the launcher's own mkdirSync (tests may stub 'fs').
+      ...(ensureDirectory ? { ensureDirectory } : {}),
+    },
+  };
+}
+
+module.exports = { fakeProbe, fixedEnvironment, fakeLauncherDeps };
