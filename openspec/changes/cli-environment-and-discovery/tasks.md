@@ -152,11 +152,11 @@ macOS checks run through the Obsidian CLI against the dev vault: `npm run build`
 - [ ] 8.2 **Windows argv through a `.cmd` (human, Windows, or a later run of the probe workflow):** with a CLI path set to a `.cmd` shim in a folder with spaces and `(x86)`, and no native binary beside it, the CLI starts and the probe's `argv-echo.cmd` receives `--log-dir "C:\probe\log dir"` intact. Until this has run, F12 stays "partly fixed".
   - Build: `1.5.0-dev.5` pre-release (https://github.com/cstotzer/obsidian-github-copilot-integration/releases/tag/1.5.0-dev.5, run https://github.com/cstotzer/obsidian-github-copilot-integration/actions/runs/46314498853), with the `PATHEXT` fix of 4.5. (`1.5.0-dev.4` was used for the first run of 8.3.) Before 8.2–8.5: install it through BRAT, set "Log level" to debug, reload Obsidian.
   - Steps (BRAT part: a `.cmd` in a folder with spaces and `(x86)`, no native binary beside it):
-    1. Create the folder `%USERPROFILE%\copilot check (x86)\` and in it `copilot.cmd` with these three lines. Replace the path in the last line with the path of your `copilot.exe` (`where copilot` prints it):
+    1. Create the folder `%USERPROFILE%\copilot check (x86)\` and in it `copilot.cmd` with these three lines. The last line is the WinGet path from the 8.3 run; if `where copilot` prints another path, use that one:
        ```bat
        @echo off
        >>"%~dp0argv.log" echo(%*
-       "C:\Users\U126633\AppData\Local\Microsoft\WinGet\Packages\GitHub.Copilot_Microsoft.Winget.Source_8wekyb3d8bbwe\copilot.exe" %*
+       "%LOCALAPPDATA%\Microsoft\WinGet\Packages\GitHub.Copilot_Microsoft.Winget.Source_8wekyb3d8bbwe\copilot.exe" %*
        ```
     2. In Settings → Copilot Agents → Copilot CLI: turn on "Use custom CLI path" and set the path to that `copilot.cmd`.
     3. Wait for Status "Ready" (the restart runs by itself about 1 s after the change), then send one chat message.
