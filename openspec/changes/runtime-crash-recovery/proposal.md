@@ -16,7 +16,7 @@ This is runtime-connection 4b, second half. With `runtime-health-checks` it clos
   - sets the new state `crashed` with the exit code, signal, the last stderr lines and the restart count.
 - **Restart after a crash.** Up to 3 automatic restarts within 10 minutes, after 2 s, 10 s and 30 s, through the normal serialized start. After the third crash in the window, the state stays `crashed` and Status points to Reconnect. Reconnect, or 10 minutes without a crash, resets the count. A message sent while a restart waits for it waits too. A crash during the start step is a failed start, not a crash.
 - **CLI stderr in the plugin log.** Each line at debug, through the logger (redacted, capped at 2 KB). The last 50 lines are kept per process; on a crash they go into the error entry, and Status shows the last 5. The SDK's own `[copilot-sdk]` and `[CLI subprocess]` lines still go to Obsidian's console.
-- **CLIs left behind by an earlier instance** ([ADR 0018](../../../docs/adr/0018-end-only-processes-the-plugin-can-prove-it-started.md), Proposed).
+- **CLIs left behind by an earlier instance** ([ADR 0018](../../../docs/adr/0018-end-only-processes-the-plugin-can-prove-it-started.md), Accepted).
   - The plugin records each CLI it starts in a PID file next to its log file, outside the vault, and removes the entry on a clean exit.
   - Before the first start after load, it ends each recorded process that still runs, but only when the process's image name and start time match the record. On Windows it ends the whole tree, so a `.cmd` shim's `copilot.exe` goes with it.
   - A process that fails either check is never touched, only logged.
@@ -75,4 +75,4 @@ None.
   - UI: `src/ui/settings/runtime-section.ts` (the crashed text and the last stderr lines).
   - wiring: `src/main.ts` (`onRuntimeLost`: end chat turns and actions; the leftover sweep before the first start).
 - **Dependencies:** none added (design.md, Libraries considered).
-- **Docs:** ADR 0018 (Proposed) and its row in `docs/adr/README.md`; `docs/architecture.md` (the `crashed` state, the crash flow, the PID file); `docs/known-gaps.md`.
+- **Docs:** ADR 0018 (Accepted) and its row in `docs/adr/README.md`; `docs/architecture.md` (the `crashed` state, the crash flow, the PID file); `docs/known-gaps.md`.

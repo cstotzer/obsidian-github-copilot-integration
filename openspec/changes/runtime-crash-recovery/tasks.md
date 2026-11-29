@@ -75,7 +75,8 @@ Start only after `runtime-health-checks` is applied and archived; this change bu
   - the two new rows of proposal.md.
 
   Verify: each row named in proposal.md has its new status.
-- [ ] 5.3 ADR 0018: the human accepts it (Status Accepted) or asks for changes before archiving. Verify: the status in the file and in `docs/adr/README.md`.
+- [x] 5.3 ADR 0018: the human accepts it (Status Accepted) or asks for changes before archiving. Verify: the status in the file and in `docs/adr/README.md`.
+  - Accepted by the human on 2026-11-29, before `runtime-health-checks` was applied.
 - [ ] 5.4 Group check: `npm test`, `npm run build:release` pass.
 
 ## 6. Manual checks
@@ -111,4 +112,4 @@ macOS checks run through the Obsidian CLI against the dev vault, as in 4a. Endin
 ## Workflow follow-up
 
 - Archive `runtime-health-checks` first: this change modifies one requirement in the text that change gives it.
-- Run `openspec-verify-change` before archiving and after every fix; archive only with no critical issues and every warning fixed or accepted by the human, and with ADR 0018 accepted or revised. Check `docs/known-gaps.md` and the capability table in `docs/product-spec.md` before archiving.
+- Run `openspec-verify-change` before archiving and after every fix; archive only with no critical issues and every warning fixed or accepted by the human, and with ADR 0018 accepted (done 2026-11-29). Check `docs/known-gaps.md` and the capability table in `docs/product-spec.md` before archiving.

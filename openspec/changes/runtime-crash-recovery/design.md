@@ -1,6 +1,6 @@
 # Design
 
-Depends on `runtime-health-checks`: its start step (with the version and sign-in checks and the 30 s timeout), its states `incompatible` and `signed-out`, and the `ready` fields. Policy for ending processes: [ADR 0018](../../../docs/adr/0018-end-only-processes-the-plugin-can-prove-it-started.md) (Proposed).
+Depends on `runtime-health-checks`: its start step (with the version and sign-in checks and the 30 s timeout), its states `incompatible` and `signed-out`, and the `ready` fields. Policy for ending processes: [ADR 0018](../../../docs/adr/0018-end-only-processes-the-plugin-can-prove-it-started.md) (Accepted).
 
 ## Context
 

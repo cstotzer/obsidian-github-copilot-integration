@@ -1,6 +1,6 @@
 # 0018. The plugin ends only processes it can prove it started
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-29
 - Capabilities: runtime-connection; mcp-servers (the CLI's MCP servers are its child processes)
 
