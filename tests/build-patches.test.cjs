@@ -30,3 +30,25 @@ test('the shim patch starts .cmd and .bat files through cmd.exe and leaves other
   assert.match(patched, /_spawnArgs = _isWinCmd \? \["\/c", this\.resolvedCliPath, \.\.\.args\] : args/);
   assert.equal(matches(patched, 'this.cliProcess = spawn(_spawnCmd, _spawnArgs, {'), 1);
 });
+
+// The SDK adapter reads the spawned child from the SDK's private field
+// cliProcess for its pid and exit log lines (runtime-manager task 7.8). Like a
+// build patch, this fails when an SDK update renames or drops the field.
+test('the SDK keeps the spawned CLI child in CopilotClient.cliProcess', () => {
+  const { CLI_PROCESS_FIELD } = require('./helpers/load-source.cjs').loadSource('adapters/sdk/copilot-runtime.ts', {
+    '../../sessionPolicy': {},
+  });
+  assert.equal(CLI_PROCESS_FIELD, 'cliProcess');
+  for (const file of ['dist/client.js', 'dist/cjs/client.js']) {
+    const text = fs.readFileSync(path.join(ROOT, 'node_modules/@microsoft/copilot-sdk', file), 'utf8');
+    assert.match(text, /^\s*cliProcess = null;$/m, `${file}: the field is declared`);
+    assert.equal(matches(text, /this\.cliProcess = (?:spawn|\(0, [\w.]+\.spawn\))\(/g), 2, `${file}: both spawn paths assign it`);
+  }
+  const sdk = require('@microsoft/copilot-sdk');
+  const client = new sdk.CopilotClient({
+    mode: 'coding-agent',
+    runtime: sdk.RuntimeConnection.forSpawnedStdio({ path: '/nonexistent/copilot', env: {}, workingDirectory: ROOT }),
+  });
+  assert.ok(CLI_PROCESS_FIELD in client, 'a client instance has the field');
+  assert.equal(client[CLI_PROCESS_FIELD], null, 'null before start');
+});

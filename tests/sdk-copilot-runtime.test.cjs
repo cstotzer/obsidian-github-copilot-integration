@@ -14,8 +14,18 @@ class CopilotClient {
     this.startError = null;
     clients.push(this);
   }
-  async start() { this.calls.push('start'); if (CopilotClient.startError) throw CopilotClient.startError; }
-  async stop() { this.calls.push('stop'); }
+  async start() {
+    this.calls.push('start');
+    // Like the SDK: the spawned child is kept in the private field cliProcess.
+    if (CopilotClient.nextChild) { this.cliProcess = CopilotClient.nextChild; CopilotClient.nextChild = null; }
+    if (CopilotClient.startError) throw CopilotClient.startError;
+  }
+  async stop() {
+    this.calls.push('stop');
+    // Like the SDK, stop() ends the child unless a test holds the exit back.
+    const child = this.cliProcess;
+    if (child && !child.holdExit) child.exitWith(0, null);
+  }
   async forceStop() { this.calls.push('forceStop'); }
   async createSession(config) { this.calls.push('createSession'); return { config }; }
   async resumeSession(id, config) { this.calls.push('resumeSession'); return { id, config }; }
@@ -28,6 +38,20 @@ class CopilotClient {
   }
 }
 CopilotClient.startError = null;
+CopilotClient.nextChild = null;
+
+const { EventEmitter } = require('node:events');
+/** A spawned child as Node's ChildProcess shows it: pid, spawnfile, exitCode, signalCode and the exit event. */
+function fakeChild(pid, spawnfile = '/bin/copilot') {
+  const child = new EventEmitter();
+  Object.assign(child, { pid, spawnfile, exitCode: null, signalCode: null, holdExit: false });
+  child.exitWith = (code, signal) => {
+    child.exitCode = code;
+    child.signalCode = signal;
+    child.emit('exit', code, signal);
+  };
+  return child;
+}
 
 const mocks = {
   '@microsoft/copilot-sdk': {
@@ -136,4 +160,110 @@ test('log: transport and start progress at debug, the started client at info', a
   const win = runtimeOn('win32');
   await win.runtime.start(launch);
   assert.ok(has(win.entries, 'debug', 'Windows detected - using TCP mode'));
+});
+
+// ── The CLI process lifecycle in the log (task 7.8) ───────────────────────────
+
+function processRuntime({ platform = 'darwin', clock = { now: 1000 }, exitWaitMs } = {}) {
+  const { logger, entries } = recordingLogger();
+  const log = logger.forSource('runtime-connection');
+  const options = { now: () => clock.now, ...(exitWaitMs !== undefined ? { exitWaitMs } : {}) };
+  const runtimeFactory = new SdkCopilotRuntimeFactory(log, platform, options);
+  const info = () => entries.filter((e) => e.level === 'info' && e.source === 'runtime-connection').map((e) => e.text);
+  return { runtimeFactory, entries, info, clock };
+}
+
+test('log: the spawned CLI at info with pid, transport and path, and the live count', async () => {
+  const { runtimeFactory, info } = processRuntime();
+  CopilotClient.nextChild = fakeChild(101);
+  const runtime = runtimeFactory.create();
+  await runtime.start(launch);
+  assert.equal(runtime.processId, 101);
+  assert.ok(info().includes('Copilot CLI started (pid 101, transport stdio, path /bin/copilot)'), info().join(' | '));
+  assert.ok(info().includes('Live Copilot CLI processes: 1 (pids 101)'));
+});
+
+test('log: Windows uses TCP, and a cmd.exe shim says that copilot.exe is not covered by the pid', async () => {
+  const { runtimeFactory, info } = processRuntime({ platform: 'win32' });
+  CopilotClient.nextChild = fakeChild(202, 'C:\\Windows\\System32\\cmd.exe');
+  const runtime = runtimeFactory.create();
+  await runtime.start({ ...launch, cliPath: 'C:\\npm\\copilot.cmd' });
+  const line = info().find((t) => t.startsWith('Copilot CLI started'));
+  assert.equal(line, 'Copilot CLI started (pid 202, transport tcp, path C:\\npm\\copilot.cmd, via cmd.exe: the real copilot.exe is a child of this pid and is not covered by it)');
+});
+
+test('log: the exit event at info with code, signal and lifetime; the live count drops', async () => {
+  const { runtimeFactory, info, clock } = processRuntime();
+  CopilotClient.nextChild = fakeChild(101);
+  const runtime = runtimeFactory.create();
+  await runtime.start(launch);
+  clock.now += 2500;
+  await runtime.stop();
+  assert.ok(info().includes('Copilot CLI pid 101 exited (code 0, signal null) after 2.5 s'), info().join(' | '));
+  assert.equal(info().at(-1), 'Live Copilot CLI processes: 0');
+});
+
+test('the live count covers every runtime of one factory: two started, one exited → 1', async () => {
+  const { runtimeFactory, info } = processRuntime();
+  CopilotClient.nextChild = fakeChild(101);
+  const first = runtimeFactory.create();
+  await first.start(launch);
+  CopilotClient.nextChild = fakeChild(102);
+  const second = runtimeFactory.create();
+  await second.start(launch);
+  assert.ok(info().includes('Live Copilot CLI processes: 2 (pids 101, 102)'));
+  await first.stop();
+  assert.equal(info().at(-1), 'Live Copilot CLI processes: 1 (pids 102)');
+});
+
+test('stop resolves only after the child has exited', async () => {
+  const { runtimeFactory } = processRuntime();
+  const child = fakeChild(101);
+  child.holdExit = true;
+  CopilotClient.nextChild = child;
+  const runtime = runtimeFactory.create();
+  await runtime.start(launch);
+  let stopped = false;
+  const stopping = runtime.stop().then(() => { stopped = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(stopped, false, 'client.stop() returned, but the exit event has not come');
+  child.exitWith(null, 'SIGTERM');
+  await stopping;
+  assert.equal(stopped, true);
+});
+
+test('stop rejects naming the pid when the child does not exit in time', async () => {
+  const { runtimeFactory } = processRuntime({ exitWaitMs: 10 });
+  const child = fakeChild(101);
+  child.holdExit = true;
+  CopilotClient.nextChild = child;
+  const runtime = runtimeFactory.create();
+  await runtime.start(launch);
+  await assert.rejects(runtime.stop(), /Copilot CLI pid 101 did not exit within/);
+});
+
+test('a child that exits during a failed start is logged as started and exited', async () => {
+  const { runtimeFactory, info } = processRuntime();
+  const child = fakeChild(303);
+  child.exitWith(1, null);
+  CopilotClient.nextChild = child;
+  CopilotClient.startError = new Error('CLI server exited with code 1');
+  try {
+    const runtime = runtimeFactory.create();
+    await assert.rejects(runtime.start(launch));
+    assert.ok(info().includes('Copilot CLI started (pid 303, transport stdio, path /bin/copilot)'));
+    assert.ok(info().some((t) => t.startsWith('Copilot CLI pid 303 exited (code 1, signal null)')));
+    assert.equal(info().at(-1), 'Live Copilot CLI processes: 0');
+  } finally {
+    CopilotClient.startError = null;
+  }
+});
+
+test('log: without the SDK field cliProcess the pid is unknown, said at warn', async () => {
+  const { runtimeFactory, entries } = processRuntime();
+  const runtime = runtimeFactory.create();
+  await runtime.start(launch);
+  assert.equal(runtime.processId, null);
+  assert.ok(entries.some((e) => e.level === 'warn' && e.text.startsWith('Copilot CLI process id unknown')));
+  await runtime.stop();
 });
