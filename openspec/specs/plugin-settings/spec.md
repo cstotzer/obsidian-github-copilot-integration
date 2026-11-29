@@ -191,7 +191,7 @@ The settings tab SHALL group the settings into one section per capability. Each 
 #### Scenario: Open the settings tab
 - **WHEN** the user opens the plugin's settings tab
 - **THEN** it shows the headings "Copilot CLI", "Chat", "Editor actions" and "Diagnostics" in this order
-- **AND** "Use custom CLI path", the path field, Reconnect and "Model catalog" are under "Copilot CLI"
+- **AND** the runtime status, "Use custom CLI path", the path field, Reconnect and "Model catalog" are under "Copilot CLI"
 - **AND** "Default chat model" is under "Chat"
 - **AND** "Default action model" and the action list are under "Editor actions"
 - **AND** "Log level", "Log-file path" and "Open log folder" are under "Diagnostics"
@@ -205,3 +205,8 @@ In the settings tab, at most one button per section SHALL use the call-to-action
 - **THEN** Reconnect is the only button in the call-to-action style
 - **AND** each action's Delete button and "Restore default actions" use the warning style
 - **AND** Browse, Retry, "Add action" and "Open log folder" use the default style
+
+#### Scenario: Button styles with the path override off
+- **GIVEN** "Use custom CLI path" is off
+- **WHEN** the user opens the settings tab
+- **THEN** Reconnect is shown and is the only button in the call-to-action style
