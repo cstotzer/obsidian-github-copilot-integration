@@ -1,0 +1,307 @@
+// The ADDED plugin-settings requirements of plugin-settings-store, through the
+// plugin (main.ts) and the chat view with an in-memory data.json.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+
+const notices = [];
+class Notice {
+  constructor(message) { notices.push(message); }
+}
+
+const mocks = {
+  obsidian: {
+    Plugin: class {}, Modal: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice, Setting: class {},
+  },
+  '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
+  './spinnerPlugin': {},
+  './requestPositionTracker': {},
+  './inlineEditPopup': {},
+  './inlineDiffView': {},
+  fs: { existsSync: () => false, mkdirSync: () => {} },
+};
+mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
+mocks['./turnRunner'] = loadSource('turnRunner.ts', mocks);
+mocks['./chatSession'] = loadSource('chatSession.ts', mocks);
+const { CopilotChatView } = loadSource('chatView.ts', mocks);
+mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+const Plugin = loadSource('main.ts', mocks).default;
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
+
+/** The plugin on an in-memory data.json; `loadError` makes loadData reject. */
+async function loadPlugin(initial, { loadError } = {}) {
+  const plugin = Object.create(Plugin.prototype);
+  const file = { data: initial === undefined ? null : structuredClone(initial), writes: 0, loadError };
+  plugin.loadData = async () => {
+    await tick();
+    if (file.loadError) throw file.loadError;
+    return file.data === null ? null : structuredClone(file.data);
+  };
+  plugin.saveData = async (data) => { await tick(); file.data = structuredClone(data); file.writes++; };
+  plugin.availableModels = [];
+  plugin.copilotClient = {};
+  notices.length = 0;
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    await plugin.loadSettings();
+  } finally {
+    console.warn = warn;
+  }
+  return { plugin, file };
+}
+
+/** A chat view of `plugin` with plain objects for its DOM and a controllable session manager. */
+async function openChat(plugin) {
+  const chat = new CopilotChatView({}, plugin);
+  chat.rendered = [];
+  chat.messagesContainer = { empty() { chat.rendered = []; }, appendChild(el) { chat.rendered.push(el); } };
+  chat.messageElements = new Map();
+  chat.modelSelect = null;
+  chat.inputElement = { value: '', setCssProps() {} };
+  chat.sendButton = { setText() {}, setAttribute() {}, addClass() {}, removeClass() {} };
+  chat.renderMessage = (message) => ({ message, removeClass() {} });
+  chat.scrollToBottom = () => {};
+  chat.updateMessageContent = () => {};
+  chat.turns = [];
+  chat.sessionManager = {
+    sendMessage(thread, prompt, onDelta) {
+      return new Promise((resolve) => chat.turns.push({ thread, prompt, onDelta, finish: resolve }));
+    },
+  };
+  await chat.loadSettings();
+  return chat;
+}
+
+async function sendAndComplete(chat, text, reply) {
+  chat.inputElement.value = text;
+  const pending = chat.handleSendMessage();
+  await tick();
+  const turn = chat.turns[chat.turns.length - 1];
+  turn.finish({ status: 'completed', text: reply });
+  await pending;
+  return turn;
+}
+
+async function changeOption(plugin, section, key, value) {
+  plugin.settingsStore.get(section)[key] = value;
+  await plugin.settingsStore.save(section);
+}
+
+const conversation = (id, messages = [], extra = {}) => ({ id, model: 'auto', messages, created: 1, updated: 1, ...extra });
+const message = (id, role, content, extra = {}) => ({ id, role, content, timestamp: 1, ...extra });
+const chatData = (extra) => ({ threads: [], currentThreadId: null, autoIncludeContext: false, ...extra });
+
+// ── Settings version and migration ────────────────────────────────────────────
+
+test('data without a version loads as it was and is not written on load', async () => {
+  const custom = { name: 'Mine', icon: 'M', system: 's', prompt: 'p' };
+  const saved = { cliPathOverride: true, actions: [custom], chatSettings: chatData({ threads: [conversation('a'), conversation('b')], currentThreadId: 'a' }) };
+  const { plugin, file } = await loadPlugin(saved);
+  assert.equal(plugin.settingsStore.get('runtime').cliPathOverride, true);
+  assert.equal(plugin.settingsStore.get('actions').actions[0].name, 'Mine');
+  assert.deepEqual(plugin.settingsStore.get('chat').threads.map((t) => t.id), ['a', 'b']);
+  assert.equal(file.writes, 0);
+});
+
+test('the next save adds settingsVersion 2 and keeps everything else', async () => {
+  const saved = { cliPath: '/x', defaultModel: 'gpt-x', actions: [], chatSettings: chatData({ threads: [conversation('a')] }) };
+  const { plugin, file } = await loadPlugin(saved);
+  await changeOption(plugin, 'runtime', 'cliPathOverride', true);
+  assert.deepEqual(file.data, { ...saved, cliPathOverride: true, settingsVersion: 2 });
+});
+
+test('version 1: the chat default model is carried over into the plugin options', async () => {
+  const saved = { settingsVersion: 1, cliPath: '/x', chatSettings: { ...chatData({ threads: [conversation('a')], currentThreadId: 'a' }), defaultChatModel: 'gpt-x' } };
+  const { plugin, file } = await loadPlugin(saved);
+  assert.equal(plugin.settingsStore.get('chatSession').defaultChatModel, 'gpt-x');
+  assert.equal(file.writes, 0, 'loading writes nothing');
+  const chat = await openChat(plugin);
+  chat.createNewThread();
+  await settle();
+  const data = file.data;
+  assert.equal(data.chatSettings.threads[1].model, 'gpt-x', 'the new conversation uses it');
+  assert.equal(data.defaultChatModel, 'gpt-x');
+  assert.equal('defaultChatModel' in data.chatSettings, false);
+  assert.equal(data.settingsVersion, 2);
+  assert.equal(data.cliPath, '/x');
+  assert.equal(data.chatSettings.threads[0].id, 'a');
+});
+
+test('version 1 without a chat default model: auto, and everything else as saved', async () => {
+  const saved = { settingsVersion: 1, cliPathOverride: true, chatSettings: chatData({ threads: [conversation('a')], currentThreadId: 'a' }) };
+  const { plugin, file } = await loadPlugin(saved);
+  assert.equal(plugin.settingsStore.get('chatSession').defaultChatModel, 'auto');
+  assert.equal(plugin.settingsStore.get('runtime').cliPathOverride, true);
+  await changeOption(plugin, 'runtime', 'cliPath', '/y');
+  assert.deepEqual(file.data, { ...saved, cliPath: '/y', settingsVersion: 2 });
+});
+
+// ── Unknown data ──────────────────────────────────────────────────────────────
+
+test('an unknown top-level key and an unknown key in a conversation survive saves', async () => {
+  const saved = { futureOption: { x: 1 }, chatSettings: chatData({ threads: [conversation('a', [], { title: 'Hello' })], currentThreadId: 'a' }) };
+  const { plugin, file } = await loadPlugin(saved);
+  await changeOption(plugin, 'runtime', 'cliPath', '/x');
+  const chat = await openChat(plugin);
+  await sendAndComplete(chat, 'hi', 'Hello back.');
+  assert.deepEqual(file.data.futureOption, { x: 1 });
+  assert.equal(file.data.chatSettings.threads[0].title, 'Hello');
+  assert.equal(file.data.chatSettings.threads[0].messages.length, 2);
+});
+
+// ── Data the plugin cannot handle ─────────────────────────────────────────────
+
+test('data from a newer version loads, is reported once, and no save writes it', async () => {
+  const saved = { settingsVersion: 3, cliPathOverride: true, chatSettings: chatData({ threads: [conversation('a', [message('1', 'user', 'old')])], currentThreadId: 'a' }) };
+  const { plugin, file } = await loadPlugin(saved);
+  assert.equal(plugin.settingsStore.get('runtime').cliPathOverride, true);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /newer version of the plugin/);
+  assert.match(notices[0], /will not be saved/);
+
+  await changeOption(plugin, 'runtime', 'cliPath', '/changed');
+  assert.equal(plugin.settingsStore.get('runtime').cliPath, '/changed', 'the change applies in this session');
+  const chat = await openChat(plugin);
+  chat.renderMessages();
+  assert.deepEqual(chat.rendered.map((el) => el.message.content), ['old']);
+  await sendAndComplete(chat, 'hi', 'reply');
+  await settle();
+  assert.equal(file.writes, 0);
+  assert.deepEqual(file.data, saved);
+});
+
+test('a newer version written meanwhile is found by the next save and reported', async () => {
+  const { plugin, file } = await loadPlugin({ cliPath: '/x' });
+  file.data = { settingsVersion: 5, cliPath: '/from-newer' };
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    await changeOption(plugin, 'runtime', 'cliPath', '/y');
+  } finally {
+    console.warn = warn;
+  }
+  assert.equal(file.writes, 0);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /newer version/);
+});
+
+test('data that cannot be read: defaults, a notice, and no write', async () => {
+  const { plugin, file } = await loadPlugin({ cliPathOverride: true }, { loadError: new SyntaxError('Unexpected token b in JSON') });
+  assert.equal(plugin.settingsStore.get('runtime').cliPathOverride, false);
+  assert.deepEqual(plugin.settingsStore.get('chat').threads, []);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /could not be read/);
+  file.loadError = null;
+  await changeOption(plugin, 'runtime', 'cliPath', '/x');
+  assert.equal(file.writes, 0);
+  assert.deepEqual(file.data, { cliPathOverride: true });
+});
+
+test('a data.json that is not valid JSON in the plugin folder: defaults, a notice, and no write', async () => {
+  // Obsidian's loadData() would return undefined here (check 6.5); the adapter reads the file itself.
+  const plugin = Object.create(Plugin.prototype);
+  const files = { '.obsidian/plugins/copilot-agents/data.json': '{ broken\n{"cliPathOverride": true}' };
+  let saves = 0;
+  plugin.manifest = { dir: '.obsidian/plugins/copilot-agents' };
+  plugin.app = { vault: { adapter: { exists: async (p) => p in files, read: async (p) => files[p] } } };
+  plugin.loadData = async () => undefined;
+  plugin.saveData = async () => { saves++; };
+  notices.length = 0;
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    await plugin.loadSettings();
+  } finally {
+    console.warn = warn;
+  }
+  assert.equal(plugin.settingsStore.get('runtime').cliPathOverride, false);
+  assert.deepEqual(notices.filter((n) => /could not be read/.test(n)).length, 1);
+  plugin.availableModels = [];
+  plugin.copilotClient = {};
+  const chat = await openChat(plugin);
+  chat.createNewThread(); // what the chat view does when it opens without conversations
+  await settle();
+  await changeOption(plugin, 'runtime', 'cliPath', '/x');
+  assert.equal(saves, 0);
+});
+
+// ── Chat data validation ──────────────────────────────────────────────────────
+
+test('a malformed conversation is dropped: the chat shows the current one and the save keeps the valid ones', async () => {
+  const broken = { id: 'b', model: 'auto', created: 1, updated: 1 }; // no messages list
+  const saved = { chatSettings: chatData({ threads: [conversation('a', [message('1', 'user', 'hi')]), broken, conversation('c')], currentThreadId: 'a' }) };
+  const { plugin, file } = await loadPlugin(saved);
+  const chat = await openChat(plugin);
+  chat.renderMessages();
+  assert.deepEqual(chat.rendered.map((el) => el.message.content), ['hi']);
+  await sendAndComplete(chat, 'more', 'ok');
+  assert.deepEqual(file.data.chatSettings.threads.map((t) => t.id), ['a', 'c']);
+});
+
+test('a malformed message is dropped and the others are shown in order', async () => {
+  const messages = [message('1', 'user', 'a'), message('2', 'robot', 'x'), message('3', 'assistant', 'b'), message('4', 'user', 'c')];
+  const { plugin } = await loadPlugin({ chatSettings: chatData({ threads: [conversation('t', messages)], currentThreadId: 't' }) });
+  const chat = await openChat(plugin);
+  chat.renderMessages();
+  assert.deepEqual(chat.rendered.map((el) => el.message.content), ['a', 'b', 'c']);
+});
+
+test('a chat option with the wrong type falls back and the conversations stay', async () => {
+  const { plugin } = await loadPlugin({ chatSettings: chatData({ autoIncludeContext: 'yes', threads: [conversation('a'), conversation('b')] }) });
+  const chat = await openChat(plugin);
+  assert.equal(chat.settings.autoIncludeContext, true);
+  assert.equal(chat.settings.threads.length, 2);
+});
+
+test('chat data that is not an object: the chat starts a conversation with auto and the options stay', async () => {
+  const { plugin, file } = await loadPlugin({ cliPath: '/x', chatSettings: 'broken' });
+  const chat = await openChat(plugin);
+  assert.deepEqual(chat.settings.threads, []);
+  chat.createNewThread();
+  await settle();
+  assert.equal(file.data.chatSettings.threads[0].model, 'auto');
+  assert.equal(file.data.cliPath, '/x');
+});
+
+// ── One shared copy across chat views ─────────────────────────────────────────
+
+test('two chat views: a new conversation in one and a reply in the other are both saved', async () => {
+  const { plugin, file } = await loadPlugin({ chatSettings: chatData({ threads: [conversation('a')], currentThreadId: 'a' }) });
+  const first = await openChat(plugin);
+  const second = await openChat(plugin);
+
+  first.createNewThread();
+  await settle();
+  const turn = await sendAndComplete(second, 'hello', 'reply in the second view');
+  assert.equal(turn.thread.id, 'a', 'the second view sends to its own conversation');
+
+  const saved = file.data.chatSettings;
+  assert.equal(saved.threads.length, 2);
+  const newId = saved.threads[1].id;
+  assert.notEqual(newId, 'a');
+  assert.deepEqual(saved.threads[0].messages.map((m) => m.content), ['hello', 'reply in the second view']);
+  assert.equal(saved.currentThreadId, newId, 'the conversation started last is current after a restart');
+
+  const next = await sendAndComplete(second, 'again', 'ok');
+  assert.equal(next.thread.id, 'a', 'the next message in the second view still goes to its conversation');
+});
+
+test('after a restart the chat shows the conversation started last', async () => {
+  const { plugin, file } = await loadPlugin({ chatSettings: chatData({ threads: [conversation('a', [message('1', 'user', 'old')])], currentThreadId: 'a' }) });
+  const first = await openChat(plugin);
+  const second = await openChat(plugin);
+  first.createNewThread();
+  await settle();
+  await second.saveSettings(); // e.g. the second view closes
+  const newId = file.data.chatSettings.currentThreadId;
+
+  const { plugin: restarted } = await loadPlugin(file.data);
+  const chat = await openChat(restarted);
+  chat.renderMessages();
+  assert.deepEqual(chat.rendered, [], 'the new, empty conversation is shown');
+  assert.equal(restarted.settingsStore.get('chat').threads.length, 2);
+  assert.equal(restarted.settingsStore.get('chat').currentThreadId, newId);
+});

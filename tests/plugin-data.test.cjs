@@ -6,7 +6,7 @@ const { loadSource } = require('./helpers/load-source.cjs');
 
 const mocks = {
   obsidian: {
-    Plugin: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice: class {},
+    Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice: class {},
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
   './chatSession': { ChatSessionManager: class {} },
@@ -27,7 +27,7 @@ const Plugin = loadSource('main.ts', mocks).default;
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 /** A plugin whose loadData/saveData work on an in-memory "file"; loads take a tick, like real I/O. */
-function createPlugin(initial) {
+async function createPlugin(initial) {
   const plugin = Object.create(Plugin.prototype);
   const file = { data: initial === undefined ? null : structuredClone(initial), writes: 0, failNext: null };
   plugin.loadData = async () => {
@@ -44,70 +44,91 @@ function createPlugin(initial) {
     file.data = structuredClone(data);
     file.writes++;
   };
-  plugin.settings = { actions: [], defaultModel: 'auto', cliPathOverride: false, cliPath: '' };
+  await plugin.loadSettings();
   return { plugin, file };
 }
 
-const savedChat = { threads: [{ id: 't1', messages: [{ id: 'm1', role: 'user', content: 'hi', timestamp: 1 }], model: 'auto', created: 1, updated: 1 }], currentThreadId: 't1', defaultChatModel: 'auto', autoIncludeContext: true };
+// ── Harness: how a plugin option and the conversations are changed and saved ──
+
+const SECTION_OF = { cliPathOverride: 'runtime', cliPath: 'runtime', defaultModel: 'actions', actions: 'actions' };
+
+/** Changes one plugin option as the settings tab does, and saves it. */
+function setOption(plugin, key, value) {
+  const section = SECTION_OF[key];
+  plugin.settingsStore.get(section)[key] = value;
+  return plugin.settingsStore.save(section);
+}
+
+/** The options a save of `cliPathOverride`'s section writes. */
+function runtimeOptions(plugin) {
+  return { ...plugin.settingsStore.get('runtime') };
+}
+
+/** Replaces the chat data as the chat view does when it saves conversations. */
+function saveChat(plugin, chatData) {
+  Object.assign(plugin.settingsStore.get('chat'), structuredClone(chatData));
+  return plugin.settingsStore.save('chat');
+}
+
+// Chat data in the shape of settings version 2 (the chat default model is a plugin option).
+const savedChat = { threads: [{ id: 't1', messages: [{ id: 'm1', role: 'user', content: 'hi', timestamp: 1 }], model: 'auto', created: 1, updated: 1 }], currentThreadId: 't1', autoIncludeContext: true };
 
 test('saving plugin options keeps the saved conversations', async () => {
-  const { plugin, file } = createPlugin({ defaultModel: 'auto', chatSettings: savedChat });
-  plugin.settings.cliPathOverride = true;
-  await plugin.saveSettings();
+  const { plugin, file } = await createPlugin({ defaultModel: 'auto', chatSettings: savedChat });
+  await setOption(plugin, 'cliPathOverride', true);
   assert.equal(file.data.cliPathOverride, true);
   assert.deepEqual(file.data.chatSettings, savedChat);
 });
 
 test('saving plugin options on an empty file writes just the options', async () => {
-  const { plugin, file } = createPlugin();
-  await plugin.saveSettings();
-  assert.deepEqual(file.data, plugin.settings);
+  const { plugin, file } = await createPlugin();
+  await setOption(plugin, 'cliPath', '');
+  assert.deepEqual(file.data, { ...runtimeOptions(plugin), settingsVersion: 2 });
 });
 
 test('saving conversations keeps the plugin options', async () => {
-  const { plugin, file } = createPlugin({ defaultModel: 'gpt-x', cliPathOverride: true, cliPath: '/bin/copilot', actions: [] });
-  await plugin.saveChatSettings(savedChat);
+  const { plugin, file } = await createPlugin({ defaultModel: 'gpt-x', cliPathOverride: true, cliPath: '/bin/copilot', actions: [] });
+  await saveChat(plugin, savedChat);
   assert.equal(file.data.defaultModel, 'gpt-x');
   assert.equal(file.data.cliPath, '/bin/copilot');
   assert.deepEqual(file.data.chatSettings, savedChat);
 });
 
 test('the chat view saves through the plugin and keeps the plugin options', async () => {
-  const { plugin, file } = createPlugin({ defaultModel: 'gpt-x', actions: [] });
+  const { plugin, file } = await createPlugin({ defaultModel: 'gpt-x', actions: [] });
   const chat = Object.create(CopilotChatView.prototype);
   chat.plugin = plugin;
-  chat.settings = savedChat;
+  await chat.loadSettings();
+  Object.assign(chat.settings, structuredClone(savedChat));
   await chat.saveSettings();
   assert.equal(file.data.defaultModel, 'gpt-x');
   assert.deepEqual(file.data.chatSettings, savedChat);
 });
 
 test('a conversation save and an options save started together are both kept', async () => {
-  const { plugin, file } = createPlugin({ defaultModel: 'auto', actions: [] });
-  plugin.settings.defaultModel = 'gpt-new';
-  const both = Promise.all([plugin.saveChatSettings(savedChat), plugin.saveSettings()]);
+  const { plugin, file } = await createPlugin({ defaultModel: 'auto', actions: [] });
+  const both = Promise.all([saveChat(plugin, savedChat), setOption(plugin, 'defaultModel', 'gpt-new')]);
   await both;
   assert.equal(file.data.defaultModel, 'gpt-new');
   assert.deepEqual(file.data.chatSettings, savedChat);
   assert.equal(file.writes, 2);
 
   // The other order as well.
-  plugin.settings.defaultModel = 'gpt-newer';
   const newerChat = { ...savedChat, currentThreadId: null };
-  await Promise.all([plugin.saveSettings(), plugin.saveChatSettings(newerChat)]);
+  await Promise.all([setOption(plugin, 'defaultModel', 'gpt-newer'), saveChat(plugin, newerChat)]);
   assert.equal(file.data.defaultModel, 'gpt-newer');
   assert.deepEqual(file.data.chatSettings, newerChat);
 });
 
 test('a failed write rejects its caller and the next write still runs', async () => {
-  const { plugin, file } = createPlugin({ defaultModel: 'auto', actions: [] });
+  const { plugin, file } = await createPlugin({ defaultModel: 'auto', actions: [] });
   file.failNext = new Error('disk full');
-  const failing = plugin.saveChatSettings(savedChat);
-  const next = plugin.saveSettings();
+  const failing = saveChat(plugin, savedChat);
+  const next = setOption(plugin, 'cliPath', '/x');
   await assert.rejects(failing, /disk full/);
   await next;
   assert.equal(file.data.defaultModel, 'auto');
   assert.equal(file.data.chatSettings, undefined, 'the failed chat save wrote nothing');
-  await plugin.saveChatSettings(savedChat);
+  await saveChat(plugin, savedChat);
   assert.deepEqual(file.data.chatSettings, savedChat);
 });

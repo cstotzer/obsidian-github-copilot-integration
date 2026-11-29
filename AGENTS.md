@@ -13,6 +13,7 @@ Obsidian desktop plugin that runs GitHub Copilot inside the vault. It talks to a
 | `docs/product-spec.md` | Where the product is going: goals, capabilities, build order |
 | `docs/architecture.md` | How the code is built today |
 | `docs/adr/` | Why: decisions that span capabilities or constrain future changes |
+| `docs/known-gaps.md` | Known gaps: current behaviour that is wrong or missing, which change fixes it, status. Update it when a change fixes or finds a gap |
 | `openspec/specs/` | What the plugin does, one spec per capability |
 | `openspec/config.yaml` | Rules for OpenSpec artifacts |
 
@@ -38,7 +39,9 @@ Local setup: copy `copy-to-obsidian.sh.sample` to `copy-to-obsidian.sh` and set 
 - **Transport per OS:** Windows uses TCP (`RuntimeConnection.forSpawnedTcp`), macOS/Linux use stdio (`RuntimeConnection.forSpawnedStdio`).
 - **Externals:** `obsidian`, `electron`, `@codemirror/state`, `@codemirror/view` (provided by Obsidian) and `koffi` (unused in-process transport) are not bundled.
 - **Architecture lint:** `eslint.config.mjs` has one rule block per folder (`src/core/`, `src/adapters/`, `src/ui/`). A new top-level folder under `src/` gets no rules until you add a block for it, and a case in `tests/architecture-rules.test.cjs`.
-- **Tests:** tests transpile `src/*.ts` with TypeScript and replace imports with stubs. A new local import in `main.ts` or `chatView.ts` needs a stub in the test file.
+- **Tests:** tests transpile `src/**/*.ts` with TypeScript (`tests/helpers/load-source.cjs`). A relative import that is not stubbed loads the real module. Stub only modules that touch Obsidian, the SDK, CodeMirror or Node, and list such a new import in the `mocks` of the tests that load `main.ts` or `chatView.ts`.
+- **Settings in the tab:** a capability with settings adds a data section (core) and a tab section (`TabSectionInfo` in core plus a renderer in `src/ui/settings/`), both registered in `main.ts`, and follows the button-style rule. One call-to-action button per section at most; deleting or discarding uses the warning style and a confirmation dialog ([ADR 0014](docs/adr/0014-settings-tab-sections-and-button-styles.md)).
+- **Settings versions:** renaming, moving or removing a stored setting needs a migration step in `src/core/settings/migrations.ts`, a raised `SETTINGS_VERSION` and a test (ADR 0013). A new setting with a default needs neither.
 
 ## Manual checks in Obsidian
 

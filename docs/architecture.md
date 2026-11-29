@@ -19,12 +19,28 @@ Session policy (ADR 0009, interim until `tool-permissions`):
 
 ## Source files
 
-- **`src/main.ts`** — Plugin entry point. `CopilotPlugin` (extends Obsidian `Plugin`), settings tab (including the model catalog), action modal and the core `executeAction()` streaming logic. Manages CLI detection, SDK client lifecycle, session creation and text insertion. Registers the inline edit command and the "Send to Copilot Chat" context menu.
-- **`src/chatView.ts`** — Sidebar chat panel (`ItemView`). Chat threads, message rendering via `MarkdownRenderer`, streaming responses, selection context chips. `setContextAndFocus()` takes text from the context menu and shows a dismissible chip above the input.
+- **`src/main.ts`** — Plugin entry point and composition root. `CopilotPlugin` (extends Obsidian `Plugin`) opens the settings store (`loadSettings()`) with the list of settings sections. It registers the settings tab sections and builds the tab's context (store, model catalog, Retry, Reconnect, confirmation dialog). It also holds action modal and the core `executeAction()` streaming logic. Manages CLI detection, SDK client lifecycle, session creation and text insertion. Registers the inline edit command and the "Send to Copilot Chat" context menu.
+- **`src/chatView.ts`** — Sidebar chat panel (`ItemView`). It shares the store's chat data with every other chat view and keeps its own current conversation. Chat threads, message rendering via `MarkdownRenderer`, streaming responses, selection context chips. `setContextAndFocus()` takes text from the context menu and shows a dismissible chip above the input.
 - **`src/chatSession.ts`** — Manages `CopilotSession` instances per chat thread and runs each message as a turn through `runTurn()`; drops a session whose cancel the CLI did not confirm.
 - **`src/turnRunner.ts`** — `runTurn()`: sends one prompt and waits for the turn to end (completed, cancelled, failed or inactive), with a per-turn event subscription. Takes a narrow session interface and injectable timers, so it runs in unit tests without the SDK.
 - **`src/sessionPolicy.ts`** — Interim session policy from [ADR 0009](adr/0009-deny-tools-and-own-working-directory.md): `denyAllTools` permission handler and `getWorkspaceDirectory()` for the per-OS working directory. Pure functions, no Obsidian or SDK runtime dependency.
-- **`src/chatTypes.ts`** — Types and constants for chat (`ChatMessage`, `ChatThread`, `CopilotChatSettings`).
+- **`src/chatTypes.ts`** — `VIEW_TYPE_COPILOT_CHAT`, and the chat data types re-exported from `src/core/chat/types.ts` under their old names (`CopilotChatSettings` = `ChatData`).
+- **`src/core/events/emitter.ts`** — Small typed emitter (`subscribe` returns unsubscribe; a listener that throws is reported and does not stop the others).
+- **`src/core/ports/settings-storage.ts`** — `SettingsStorage` port: `load()` (null when nothing is stored, rejects when unreadable) and `save(data)`.
+- **`src/core/settings/`** — The settings machinery (plugin-settings):
+  - `section.ts`: the `SettingsSection<T>` interface and field readers with fallback.
+  - `migrations.ts`: `SETTINGS_VERSION`, `readVersion`, the migration steps (ADR 0013).
+  - `store.ts`: `SettingsStore`, with one live value per section, typed change events per section (ADR 0012), serialised writes and the read-only rule for newer or unreadable data.
+- **`src/core/settings/tab-sections.ts`** — `TabSectionInfo` (id, heading, order) and `orderTabSections()`: settings tab sections sorted by order then id, without those that don't apply (ADR 0014).
+- **`src/core/chat-session/settings.ts`** — Data section `chatSession` (`defaultChatModel`, "Default chat model") and its tab section info ("Chat", 200).
+- **`src/ui/settings/`** — The settings tab (ADR 0014):
+  - `settings-tab.ts`: the shell, which renders the sections in order with their headings and holds the model catalog's loading state.
+  - `runtime-section.ts`, `chat-section.ts`, `actions-section.ts`: one module per capability.
+  - `confirm-modal.ts`: the confirmation dialog for deleting or discarding.
+  - `model-dropdown.ts`: the model dropdowns.
+  - `context.ts`: `SettingsTabContext`, the only way sections reach plugin services.
+- **`src/core/runtime/settings.ts`**, **`src/core/actions/settings.ts`**, **`src/core/chat/settings.ts`** — Settings sections of runtime-connection (`cliPathOverride`, `cliPath`), editor-actions (`actions`, `defaultModel`) and the stored chat data (`chatSettings`). Each has its defaults and validation. `src/core/actions/actions.ts` holds `CopilotAction` and the built-in actions; `src/core/chat/types.ts` holds the chat data types.
+- **`src/adapters/obsidian/settings-storage.ts`** — `ObsidianSettingsStorage`: the `SettingsStorage` port. It reads `<plugin folder>/data.json` itself through `app.vault.adapter`, because `Plugin.loadData()` returns `undefined` instead of failing for invalid JSON. Invalid JSON rejects. It saves with `Plugin.saveData()`.
 - **`src/inlineEditPopup.ts`** — Floating inline edit popup above the selection (`EditorView.coordsAtPos()`): input, submit, append/replace toggle. Enter submits, Escape dismisses.
 - **`src/inlineDiffView.ts`** — CM6 state field and widgets that show a proposed edit as an inline diff with keep/undo before it is committed (`showInlineDiff()`).
 - **`src/spinnerPlugin.ts`** — CM6 ViewPlugin rendering the braille spinner (`LoaderWidget`) and streamed text preview (`ContentWidget`) as decorations.
@@ -48,7 +64,13 @@ Session policy (ADR 0009, interim until `tool-permissions`):
 - **Action system:** actions are `{name, icon, system, prompt, replaceSelection}`. Eight defaults; users add custom actions in settings. Each action is both a palette item and a standalone command.
 - **Chat context injection:** "Send to Copilot Chat" stores the selection as `pendingSelectionContext`, shown as a chip and injected by `buildPromptWithContext()` on send.
 - **Per-turn subscriptions:** each turn subscribes to its session's events for exactly as long as it runs, so output of one turn never reaches another.
-- **Plugin data file:** plugin options sit at the top level of `data.json` and chat history under `chatSettings`. Every write goes through `CopilotPlugin.updateData()`, which runs writes one after another and applies each on top of the current file, so saving one part never drops the other (`saveSettings()`, `saveChatSettings()`).
+- **Settings and the plugin data file:** `SettingsStore` (`src/core/settings/store.ts`) is the only path to `data.json`, and holds one copy of the data for the plugin, the settings tab and every chat view.
+  - **Layout:** the data is split into sections, each owning top-level keys. Plugin options sit at the top level, chat history under `chatSettings`, and the file holds `settingsVersion`.
+  - **Saving:** readers change `store.get(section)` in place and call `store.save(section)`. Listeners get a `SettingsChanged` event at once. The write runs after earlier writes: it reads the file again, migrates it, sets that section's keys and the version, and keeps every other key.
+  - **Read-only:** with data from a newer version, or data that cannot be read, nothing is written in that session and the plugin shows a notice (ADRs 0012, 0013).
+  - **Settings version 2:** `defaultChatModel` moved from the chat data to the plugin options; the `1 → 2` step keeps its value.
+  - **Adding settings:** a capability adds a section in its `src/core/` module and lists it in `SETTINGS_SECTIONS` in `main.ts`.
+- **Settings tab:** one section per capability, in a fixed order (Copilot CLI 100, Chat 200, Editor actions 300; later ones fill the gaps). A capability adds `TabSectionInfo` in its core module, a renderer in `src/ui/settings/`, and one entry in `SETTINGS_TAB_SECTIONS` in `main.ts`. A section with `applies()` returning false is hidden. Buttons follow one rule: at most one call-to-action button per section, for applying changes (Reconnect). Deleting or discarding uses the warning style and a confirmation dialog (Delete, Restore default actions). Everything else uses the default style. A running operation shows its state on its button and its result in the setting's description (Retry). See [ADR 0014](adr/0014-settings-tab-sections-and-button-styles.md).
 
 ## Build
 
@@ -56,7 +78,7 @@ esbuild (`build.js`): entry `src/main.ts` → `dist/main.js` (CommonJS, ES2018).
 
 ## Tests
 
-`node --test tests/`. Tests transpile `src/*.ts` with TypeScript and stub `obsidian`, the SDK and local modules. Shared helpers live in `tests/helpers/`: `loadSource(file, mocks)` transpiles a module and resolves its imports from `mocks` first, and `fakeTimers()` is a manual clock for `runTurn`'s injectable timers.
+`node --test tests/`. Tests transpile `src/**/*.ts` with TypeScript and stub `obsidian`, the SDK and modules that touch them. Shared helpers live in `tests/helpers/`: `loadSource(file, mocks)` transpiles a module and resolves its imports from `mocks` first, then loads relative imports from `src/` the same way (so core modules run for real). `fakeTimers()` is a manual clock for `runTurn`'s injectable timers. `storeWith(data)` builds a real `SettingsStore` with the plugin's sections on in-memory data.
 
 CI (`.github/workflows/ci.yml`) runs on every push and pull request, on Node 20: `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build:release`. The release workflow (`main.yml`) runs `npm ci`, `npm test` and the build again before it publishes.
 
@@ -96,7 +118,7 @@ Enforced by `npm run lint` (`eslint.config.mjs`, also in CI), one block per fold
 | `CopilotRuntime` | start/stop the CLI, state (`starting`, `ready`, `missing`, `incompatible`, `signed-out`, `crashed`), create and resume sessions, list models | `adapters/sdk` |
 | `CopilotSession` | send a prompt, receive core `TurnEvent`s, abort, close | `adapters/sdk` (maps SDK `SessionEvent` to `TurnEvent`) |
 | `PermissionPrompt` | ask the user to approve a tool call | `ui/` (approval dialog, M2); interim deny-all policy in `core/` |
-| `SettingsStorage` | read and write the plugin data file | `adapters/obsidian` (`loadData`/`saveData`) |
+| `SettingsStorage` | read and write the plugin data file | `adapters/obsidian` (reads `data.json` through the vault adapter, saves with `saveData`). **Built** (`src/core/ports/settings-storage.ts`, `src/adapters/obsidian/settings-storage.ts`) |
 | `LogSink` | write log lines | `adapters/node` (rotating file, ADR 0008) |
 | `VaultAccess` | read, search and write notes in scoped folders | `adapters/obsidian` |
 | `SemanticIndex` | semantic search, related notes, blocks | `adapters/smart-connections` (ADR 0005) |
@@ -106,7 +128,7 @@ Enforced by `npm run lint` (`eslint.config.mjs`, also in CI), one block per fold
 
 | Capability | `core/` | Adapters | `ui/` |
 |---|---|---|---|
-| `plugin-settings` | settings model, defaults, validation, migration, `SettingsStore` with change events | `SettingsStorage` (obsidian) | settings tab shell, one section per capability |
+| `plugin-settings` | settings model, defaults, validation, migration, `SettingsStore` with change events. **Built:** `core/settings/`, `core/events/`, sections in `core/runtime/`, `core/actions/`, `core/chat/` ([ADR 0012](adr/0012-settings-sections-and-change-events.md), [ADR 0013](adr/0013-settings-versions-and-newer-data.md)) | `SettingsStorage` (obsidian) | settings tab shell, one section per capability. **Built:** `ui/settings/` ([ADR 0014](adr/0014-settings-tab-sections-and-button-styles.md)) |
 | `diagnostics-logging` | `Logger` (levels, redaction) | `LogSink` (node), CLI log level via `CopilotRuntime` | logging section |
 | `runtime-connection` | runtime state machine, version and sign-in rules | `CopilotRuntime` (sdk: discovery, env, start/stop, `getAuthStatus`) | runtime status display |
 | `chat-session` | `runTurn`, turn and conversation-session lifecycle | `CopilotSession` (sdk) | chat view |
@@ -132,3 +154,4 @@ Enforced by `npm run lint` (`eslint.config.mjs`, also in CI), one block per fold
 - `src/chatSession.ts`, CLI discovery and client lifecycle from `src/main.ts` → `adapters/sdk/` and `core/` in the `chat-session` and `runtime-connection` changes.
 - `src/spinnerPlugin.ts`, `src/requestPositionTracker.ts`, `src/inlineDiffView.ts`, `src/inlineEditPopup.ts` → `ui/editor/` when `editor-actions` is touched.
 - `src/chatView.ts` → `ui/chat/`, shrinking as its logic moves to core.
+- Done in `plugin-settings-store`: the settings model, validation and write path from `src/main.ts` and `src/chatView.ts` → `core/settings/`, the section modules, and `adapters/obsidian/`. Done in `plugin-settings-tab`: the settings tab from `src/main.ts` → `ui/settings/`, one section per capability.

@@ -29,7 +29,10 @@ function finalMessageText(result: TurnResult): string {
 export class CopilotChatView extends ItemView {
   plugin: CopilotPlugin;
   sessionManager: ChatSessionManager;
+  /** The shared chat data (one copy for every chat view, from the settings store). */
   settings: CopilotChatSettings;
+  /** This view's own current conversation. The saved one is the one most recently started in any view. */
+  private currentThreadId: string | null = null;
 
   private messagesContainer: HTMLElement | null = null;
   private inputElement: HTMLTextAreaElement | null = null;
@@ -69,7 +72,7 @@ export class CopilotChatView extends ItemView {
     // Create initial thread if none exists
     if (this.settings.threads.length === 0) {
       this.createNewThread();
-    } else if (this.settings.currentThreadId) {
+    } else if (this.currentThreadId) {
       // Restore current thread
       this.renderMessages();
     }
@@ -196,7 +199,7 @@ export class CopilotChatView extends ItemView {
   private updateModelSelectValue(): void {
     if (!this.modelSelect) return;
     const currentThread = this.getCurrentThread();
-    const preferred = currentThread?.model || this.settings.defaultChatModel;
+    const preferred = currentThread?.model || this.defaultChatModel();
     // Use preferred model if available, otherwise fall back to first available
     const isAvailable = Array.from(this.modelSelect.options).some((o) => o.value === preferred);
     if (isAvailable) {
@@ -274,21 +277,27 @@ export class CopilotChatView extends ItemView {
     }
   }
 
+  /** "Default chat model" (chat-session), read when needed so a change applies to the next conversation. */
+  private defaultChatModel(): string {
+    return this.plugin.settingsStore.get('chatSession').defaultChatModel;
+  }
+
   private getCurrentThread(): ChatThread | null {
-    if (!this.settings.currentThreadId) return null;
-    return this.settings.threads.find((t) => t.id === this.settings.currentThreadId) || null;
+    if (!this.currentThreadId) return null;
+    return this.settings.threads.find((t) => t.id === this.currentThreadId) || null;
   }
 
   private createNewThread(): void {
     const thread: ChatThread = {
       id: Date.now().toString(),
       messages: [],
-      model: this.settings.defaultChatModel,
+      model: this.defaultChatModel(),
       created: Date.now(),
       updated: Date.now(),
     };
 
     this.settings.threads.push(thread);
+    this.currentThreadId = thread.id;
     this.settings.currentThreadId = thread.id;
 
     this.messageElements.clear();
@@ -670,15 +679,14 @@ export class CopilotChatView extends ItemView {
     }
   }
 
+  /** Takes the shared chat data from the settings store; this view starts on the saved current conversation. */
   async loadSettings(): Promise<void> {
-    const data = (await this.plugin.loadData()) as { chatSettings?: Partial<CopilotChatSettings> } | null;
-    if (data?.chatSettings) {
-      this.settings = { ...DEFAULT_CHAT_SETTINGS, ...data.chatSettings };
-    }
+    this.settings = this.plugin.settingsStore.get('chat');
+    this.currentThreadId = this.settings.currentThreadId;
   }
 
   async saveSettings(): Promise<void> {
-    await this.plugin.saveChatSettings(this.settings);
+    await this.plugin.settingsStore.save('chat');
   }
 }
 

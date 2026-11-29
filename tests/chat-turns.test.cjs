@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { fakeTimers } = require('./helpers/fake-timers.cjs');
+const { storeWith } = require('./helpers/settings-store.cjs');
 
 const notices = [];
 class Notice {
@@ -14,7 +15,7 @@ class Notice {
 
 const mocks = {
   obsidian: {
-    Plugin: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice,
+    Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice,
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
   './chatTypes': { VIEW_TYPE_COPILOT_CHAT: 'copilot-chat', DEFAULT_CHAT_SETTINGS: {} },
@@ -125,6 +126,7 @@ function createChat() {
   const t = thread();
   chat.plugin = { copilotClient: {} };
   chat.settings = { threads: [t], currentThreadId: t.id, defaultChatModel: 'auto', autoIncludeContext: false };
+  chat.currentThreadId = t.id;
   chat.messagesContainer = { appendChild() {} };
   chat.inputElement = { value: '', setCssProps() {} };
   chat.sendButton = {
@@ -278,7 +280,7 @@ function createActionPlugin() {
   const client = fakeClient();
   plugin.copilotClient = client;
   plugin.workspaceDirectory = '/ws';
-  plugin.settings = { defaultModel: 'auto', actions: [] };
+  plugin.settingsStore = storeWith({ defaultModel: 'auto', actions: [] });
   plugin.abortControllers = [];
   plugin.pendingDiffReview = false;
   plugin.escapeHandler = (event) => {
@@ -341,4 +343,49 @@ test('action: Escape stops the turn on the CLI and inserts nothing', async () =>
   session.emit('session.idle');
   await run;
   assert.deepEqual(inserted, []);
+});
+
+// The action path through executeAction, with node:test's mock timers
+// (executeAction uses runTurn's default timers).
+
+test('action: a reply that streams for more than 60 seconds is inserted when it completes', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { plugin, client, editor, inserted } = createActionPlugin();
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  const session = client.sessions[0];
+  session.emit('assistant.message_delta', { deltaContent: 'Part one. ' });
+  t.mock.timers.tick(90_000);
+  session.emit('assistant.message_delta', { deltaContent: 'Part two. ' });
+  t.mock.timers.tick(90_000);
+  session.emit('assistant.message_delta', { deltaContent: 'Part three.' });
+  session.emit('session.idle');
+  await run;
+  assert.equal(inserted.length, 1);
+  assert.match(inserted[0], /Part one\. Part two\. Part three\./);
+  assert.equal(session.aborts, 0);
+});
+
+test('action: 5 minutes without an event stops the turn on the CLI, inserts nothing and says Copilot did not respond', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  notices.length = 0;
+  const { plugin, client, editor, inserted } = createActionPlugin();
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  const session = client.sessions[0];
+  session.emit('assistant.message_delta', { deltaContent: 'partial' });
+  t.mock.timers.tick(turnRunner.INACTIVITY_LIMIT_MS - 1);
+  assert.equal(session.aborts, 0, 'not before the limit');
+  t.mock.timers.tick(1);
+  assert.equal(session.aborts, 1, 'stopped on the CLI');
+  session.emit('session.idle');
+  const error = console.error;
+  console.error = () => {};
+  try {
+    await run;
+  } finally {
+    console.error = error;
+  }
+  assert.deepEqual(inserted, []);
+  assert.ok(notices.some((n) => n.includes(turnRunner.INACTIVITY_MESSAGE)), notices.join(' | '));
 });
