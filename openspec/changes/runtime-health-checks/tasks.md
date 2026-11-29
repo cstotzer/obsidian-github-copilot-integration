@@ -1,0 +1,113 @@
+# Tasks
+
+Start only on a branch with runtime-connection 4a applied (`runtime-manager` and `cli-environment-and-discovery` archived). `runtime-crash-recovery` comes after this change.
+
+## 1. Baseline tests and a measurement
+
+- [ ] 1.1 Confirm the baseline tests for the requirements this change touches, against today's code, and list them here:
+  - "A missing CLI is reported and nothing starts";
+  - "A failed CLI start is reported and the plugin still loads";
+  - "The CLI path override replaces discovery";
+  - "The plugin finds the Copilot CLI" (Windows known locations);
+  - "Reconnect restarts the connection with the current settings";
+  - "The CLI is stopped when the plugin unloads";
+  - "Chat and actions report a runtime that isn't running".
+
+  Verify: `npm test`.
+- [ ] 1.2 Add a baseline test for "The plugin uses the Copilot CLI's own login and configuration": after a start and a chat turn, the saved data has no token and the launch passes no token option. Verify: new test passes against today's code.
+- [ ] 1.3 **(human) Does a running CLI see a `copilot login` done after it started?** On this Mac:
+  1. Run `copilot logout` in a terminal.
+  2. Start the CLI from a scratch Node script with the SDK. The script prints `getAuthStatus()`, waits for Enter, then prints it again.
+  3. While it waits, run `copilot login` in another terminal, then press Enter.
+  4. Record both results here.
+  5. Sign in again if needed.
+
+  The design of "Check again" (design.md Decision 7) works either way; the result is recorded for the record.
+- [ ] 1.4 Group check: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
+
+## 2. Core: versions, auth texts, states, WinGet candidate
+
+- [ ] 2.1 `src/core/runtime/versions.ts`: `compareVersions`, `installKind`, `updateHint` (Decisions 5, 6). Verify: `tests/versions.test.cjs`:
+  - equal, older and newer versions, `1.0.117` vs `1.0.9` (numeric parts);
+  - npm's pre-releases as published: `1.0.117-5` < `1.0.117` < `1.0.118-0`;
+  - a pre-release below its release; `1.0.117-1` vs `1.0.117-beta`;
+  - unparsable → `null`;
+  - install kind and hint for this Mac's npm path, a Homebrew Cellar path, both WinGet layouts, a Windows npm shim, and an unknown path.
+- [ ] 2.2 `src/core/runtime/auth.ts`: `AuthStatus`, `AuthKind`, `describeAuthKind` (Decision 1). Verify: `tests/auth-status.test.cjs`, a text per kind, including an unknown kind and `null`.
+- [ ] 2.3 `state.ts`: the `incompatible` and `signed-out` members and the `ready` fields; `describeRuntimeState` texts (Decision 2). Verify: `tests/runtime-state.test.cjs`:
+  - each new state's label, detail and "not running" text;
+  - both directions of `incompatible`, and an unknown version;
+  - `ready` with an environment token, and with `checkError`;
+  - the switch stays exhaustive (`npm run typecheck`).
+- [ ] 2.4 `discovery.ts`: `WINGET_PACKAGE_PREFIX`, `pickWingetPackage`, the candidate after `GitHubCopilotCLI` (Decision 9). Verify: `tests/discovery-candidates.test.cjs`: no folder, one folder, three folders → the newest, non-matching names and files ignored, and the order.
+- [ ] 2.5 Ports: `CopilotRuntime.getStatus`/`getAuthStatus`, `CliStatus`; `FileProbe.listDir`. Verify: `npm run lint`, `npm run typecheck`.
+- [ ] 2.6 Group check: `npm test`, `npm run build:release` pass.
+
+## 3. Adapters
+
+- [ ] 3.1 SDK adapter: `getStatus`, `getAuthStatus` with the `authType` mapping; `classifyStartError`; `MIN_CLI_VERSION` from the build-time constant (Decisions 1, 4, 5). Verify: `tests/sdk-copilot-runtime.test.cjs` (mapping of every `authType`, both calls only after `start()`), and `tests/sdk-protocol-guard.test.cjs`, which runs the SDK's own `verifyProtocolVersion()` with protocol 3, 99 and none, plus the text check in both SDK builds.
+- [ ] 3.2 `build.js`: read `COPILOT_CLI_VERSION` from the SDK and `define` it; fail the build when it is not found. Verify: `tests/build-patches.test.cjs` checks that the regex finds `1.0.117` in SDK 2.0.4. `npm run build:release` passes. A deliberately broken regex fails the build (checked once, then reverted).
+- [ ] 3.3 `src/adapters/node/cli-version.ts`: the `--version` probe, with the `.cmd` path through `cmd.exe` (Decision 5). Verify: `tests/cli-version.test.cjs` with a stubbed `execFile`: the measured output, a timeout, no match, and a `.cmd` path built with `quoteCmdLine`.
+- [ ] 3.4 `file-probe.ts`: `listDir`. Verify: `tests/file-probe.test.cjs` on a temp folder (names, `mtimeMs`, directories; a missing folder gives an empty list).
+- [ ] 3.5 Group check: `npm test`, `npm run build:release` pass.
+
+## 4. Manager and launcher
+
+- [ ] 4.1 The start step with the version and auth checks (Decision 3, steps 3–5). Verify: `tests/runtime-manager.test.cjs`:
+  - protocol mismatch → `incompatible`, with the probed version;
+  - version below the minimum → `incompatible`, the CLI stopped;
+  - newer version → `ready`;
+  - signed out → `signed-out` with the runtime kept;
+  - `getStatus` or `getAuthStatus` failing → `ready` with `checkError` and a warn line.
+- [ ] 4.2 The 30 s start timeout (Decision 3, step 6). Verify: with fake timers, a held-open start → `forceStop` on that runtime, `failed` with "Copilot did not start within 30 s", the warn line with the pid, a late result ignored, and the queue free for the next start.
+- [ ] 4.3 "Check again" (`checkSignIn`) and the lost sign-in (Decision 7). Verify:
+  - "Check again" signed in → `ready`;
+  - still signed out → exactly one Reconnect;
+  - a failing `createSession` while `ready` with a signed-out CLI → `signed-out` and `RuntimeNotRunning`;
+  - a failing `createSession` with a signed-in CLI → the original error;
+  - two concurrent failures → one `getAuthStatus` call.
+- [ ] 4.4 Launcher: the override check (`missing`, `not-executable`) and the WinGet listing (Decisions 8, 9). Verify: `tests/cli-launch.test.cjs` and `tests/cli-discovery.test.cjs`:
+  - an override that doesn't exist → `missing` with the plugin's text, and no "COPILOT_CLI_PATH" anywhere;
+  - a WinGet package folder found as a known location;
+  - the debug line.
+- [ ] 4.5 Group check: `npm test`, `npm run build:release` pass.
+
+## 5. UI, notices, catalog
+
+- [ ] 5.1 `runtime-section.ts`: Status texts for the new states, "Check again" only in `signed-out` as the call-to-action, with Reconnect in the default style there (Decision 7, ADR 0014). Verify: `tests/settings-tab.test.cjs`, `tests/button-styles.test.cjs`, or the button checks in `settings-tab.test.cjs`.
+- [ ] 5.2 `main.ts`: the notices for `incompatible` and `signed-out`; no catalog load in `signed-out`; the catalog loads after "Check again" reaches `ready`. Verify: `tests/model-catalog.test.cjs`.
+- [ ] 5.3 Chat and actions in `incompatible` and `signed-out`: no session, the "not running" text. Verify: `tests/chat-turns.test.cjs`.
+- [ ] 5.4 Log points of design.md Decision 10. Verify: recording-log tests, no error line for `incompatible` or `signed-out`, the login at info, and the CLI's message redacted.
+- [ ] 5.5 Integration test `tests-integration/runtime-health.test.cjs` (design.md Test plan). Verify: `npm run test:integration` passes on this Mac, or skips with the reason; `npm test` does not run it.
+- [ ] 5.6 Group check: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
+
+## 6. Documentation
+
+- [ ] 6.1 `docs/architecture.md`: the states (`incompatible`, `signed-out`, the `ready` fields), the port methods, the start step with its checks and timeout, `versions.ts`, `auth.ts` and `cli-version.ts`. Verify: the named paths exist (`git grep`).
+- [ ] 6.2 `docs/known-gaps.md`: F7 fixed; F8 partly fixed (chat-session part open); the override-path and WinGet rows fixed; add rows for anything found and left open. Verify: each row named in proposal.md has its new status.
+- [ ] 6.3 AGENTS.md: the SDK patches pitfall names the `COPILOT_CLI_VERSION` define, which also must be re-checked after an SDK update. Verify: the text matches `build.js`.
+- [ ] 6.4 Group check: `npm test`, `npm run build:release` pass.
+
+## 7. Manual checks
+
+macOS checks run through the Obsidian CLI against the dev vault, as in 4a: `npm run build` → `obsidian plugin:reload id=copilot-agents` → act → verify with `obsidian dev:errors`, the plugin log and `ps`. Settings change only through the tab's controls; when the agent's permissions block a settings change, the step is handed to the human. Record each result here.
+
+- [ ] 7.1 Confirm the dev vault (`obsidian eval code="app.vault.getName()"`).
+- [ ] 7.2 **Ready with version and sign-in:** Status reads "Ready — Running … CLI 1.0.117. Signed in as <login> through the GitHub CLI." (this Mac uses `gh`). The log has the version and sign-in lines at info.
+- [ ] 7.3 **Override path that doesn't exist:** "Use custom CLI path" on, path `/nonexistent/copilot-check`. Status "Not found — The CLI path set in 'Path to Copilot executable' does not exist: /nonexistent/copilot-check." The notice is the same, nothing mentions `COPILOT_CLI_PATH`, and no CLI process runs. Restore.
+- [ ] 7.4 **Start that hangs:** override path to a scratch script `#!/bin/sh` / `sleep 120`. After about 30 s, Status "Failed — Copilot could not be started: Copilot did not start within 30 s." The warn line names the pid, and `pgrep -f sleep\ 120` finds nothing right after. Restore.
+- [ ] 7.5 **(human) Signed-out flow:**
+  1. `copilot logout` (and `gh auth logout` if the CLI uses `gh`), then Reconnect: Status "Signed out", the notice says to run `copilot login`, "Check again" is the call-to-action, and no models are loaded.
+  2. `copilot login` in a terminal, then "Check again": Status Ready with the login, and the models load.
+  3. Record whether "Check again" needed its one Reconnect (log: "still signed out; restarting the CLI once").
+- [ ] 7.6 **(human) Old CLI:**
+  1. `npm install -g --prefix "$TMPDIR/old-copilot" @github/copilot@1.0.100`, then run its `bin/copilot --version` and check that it reports a version below `1.0.117`. The npm package version and the native binary's version can differ: this Mac's npm package says `0.0.410`, while its native binary reports `1.0.117`. Then set the override to that `bin/copilot`.
+  2. Status "Update needed" names the version, `1.0.117` and the npm command, and the CLI process is gone. Chat says the same.
+  3. Restore, and remove the temp prefix.
+- [ ] 7.7 **(human, Windows, through a BRAT pre-release)** WinGet package folder: with the CLI's folder taken off the user `Path` (or on a machine where it is not on `Path`), the log has "WinGet package folders: … (chosen)" and "Found Copilot CLI at: …\WinGet\Packages\GitHub.Copilot_…\copilot.exe (known location)". Restore `Path`.
+- [ ] 7.8 Checks left for Windows: 7.7. For a human on macOS: 7.5, 7.6 (and 7.3, 7.4 if the agent can't change the setting).
+
+## Workflow follow-up
+
+- Apply `runtime-crash-recovery` after this change; it depends on it.
+- Run `openspec-verify-change` before archiving and after every fix; archive only with no critical issues and every warning fixed or accepted by the human. Check `docs/known-gaps.md` and the capability table in `docs/product-spec.md` before archiving.

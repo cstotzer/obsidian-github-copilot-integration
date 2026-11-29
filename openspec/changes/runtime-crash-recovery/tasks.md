@@ -1,0 +1,114 @@
+# Tasks
+
+Start only after `runtime-health-checks` is applied and archived; this change builds on its start step and states.
+
+## 1. Baseline tests
+
+- [ ] 1.1 Confirm the baseline tests for "The CLI is stopped when the plugin unloads" and "Reconnect restarts the connection with the current settings" are green against the code after `runtime-health-checks`, and list them here. Verify: `npm test`.
+- [ ] 1.2 Group check: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
+
+## 2. Core
+
+- [ ] 2.1 `src/core/runtime/crash-policy.ts` (Decision 5). Verify: `tests/crash-policy.test.cjs`:
+  - delays of 2 s, 10 s and 30 s;
+  - `null` on the fourth crash in the window;
+  - old crashes dropped after 10 minutes.
+- [ ] 2.2 `src/core/runtime/leftovers.ts` (Decision 6). Verify: `tests/leftovers.test.cjs`:
+  - match → `end`, gone → `gone`;
+  - image mismatch, start time off by more than 2 s, and an unreadable start time → `keep`, with the reason;
+  - case-insensitive image on Windows.
+- [ ] 2.3 `state.ts`: the `crashed` member and texts (Decision 2). Verify: `tests/runtime-state.test.cjs`, both texts and the last 5 stderr lines.
+- [ ] 2.4 Ports: `CliExit`, `onExit` info; `src/core/ports/processes.ts`. Verify: `npm run lint`, `npm run typecheck`.
+- [ ] 2.5 Group check: `npm test`, `npm run build:release` pass.
+
+## 3. Adapters
+
+- [ ] 3.1 SDK adapter: `onExit` fires only for an exit not caused by `stop()`/`forceStop()`; the stderr listener with lines, the 2 KB cap and the 50-line ring; the PID record on spawn and exit (Decisions 2, 4, 6). Verify: `tests/sdk-copilot-runtime.test.cjs` with the fake child:
+  - an exit after `stop` does not fire;
+  - an exit without it fires once, with the ring;
+  - lines split across chunks;
+  - redaction of a line holding a registered secret;
+  - add and remove on the fake `PidFile`.
+- [ ] 3.2 `src/adapters/node/pid-file.ts`. Verify: `tests/pid-file.test.cjs` on a temp folder:
+  - add, remove, read;
+  - an atomic write (temp file plus rename);
+  - an unreadable file → `null` and a warn line.
+- [ ] 3.3 `src/adapters/node/process-table.ts`. Verify: `tests/process-table.test.cjs` with a stubbed `execFile`:
+  - the measured macOS `ps` line (`Sun Nov 29 22:28:59 2026     /opt/homebrew/…/copilot`) and a Linux line;
+  - a `tasklist` CSV line and the PowerShell ISO time;
+  - "no tasks" output → `gone`;
+  - a PowerShell failure → `startedAt: null`;
+  - `endTree` calls `taskkill /PID N /T /F` on win32, and SIGTERM then SIGKILL on POSIX (fake timers);
+  - `LC_ALL=C` in the `ps` environment.
+- [ ] 3.4 Group check: `npm test`, `npm run build:release` pass.
+
+## 4. Manager, launcher, wiring
+
+- [ ] 4.1 Crash handling in the manager (Decision 2). Verify: `tests/runtime-manager.test.cjs`:
+  - `ready` + crash → `crashed`, `forceStop` but no `stop`, `onRuntimeLost` called, the error line with the stderr detail;
+  - a crash during the start step → `failed`, no restart;
+  - a crash of a runtime that is no longer current → ignored.
+- [ ] 4.2 Restarts (Decision 5). Verify, with fake timers:
+  - restarts after 2 s, 10 s and 30 s, and the fourth crash stays `crashed` with `nextRestartAt: null`;
+  - Reconnect resets the count and cancels a pending restart;
+  - 10 minutes `ready` resets the count;
+  - shutdown cancels a pending restart;
+  - `waiting` is true while a restart is pending, and a `createSession` sent then waits and runs on the new CLI.
+- [ ] 4.3 The leftover sweep before the first start after load (Decision 6). Verify: `tests/cli-launch.test.cjs` with the fake `PidFile` and `ProcessTable`:
+  - a match is ended and removed;
+  - a mismatch is kept, logged at warn and removed from the file;
+  - a gone entry is removed;
+  - the sweep runs once per load, not on Reconnect.
+- [ ] 4.4 `main.ts` and `chatView.ts`: `onRuntimeLost` ends running chat turns ("Copilot stopped unexpectedly", text kept, session dropped without `disconnect`) and editor actions (notice, nothing inserted) (Decision 3). Verify: `tests/chat-turns.test.cjs`.
+- [ ] 4.5 Status: the crashed texts with the last 5 stderr lines, Reconnect after the limit. Verify: `tests/settings-tab.test.cjs`.
+- [ ] 4.6 Log points of design.md Decision 8. Verify: recording-log tests for each row, including redaction of a stderr line.
+- [ ] 4.7 Integration test `tests-integration/runtime-crash.test.cjs` (design.md Test plan). Verify: `npm run test:integration` passes on this Mac; `npm test` does not run it.
+- [ ] 4.8 Group check: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
+
+## 5. Documentation
+
+- [ ] 5.1 `docs/architecture.md`: the `crashed` state, the crash flow and restart policy, the stderr ring, the PID file and the sweep, the new ports and files. Verify: the named paths exist (`git grep`).
+- [ ] 5.2 `docs/known-gaps.md`:
+  - F9 fixed;
+  - "Obsidian does not await `onunload()`" partly fixed;
+  - the stderr row partly fixed (the SDK's own lines stay open);
+  - the two new rows of proposal.md.
+
+  Verify: each row named in proposal.md has its new status.
+- [ ] 5.3 ADR 0018: the human accepts it (Status Accepted) or asks for changes before archiving. Verify: the status in the file and in `docs/adr/README.md`.
+- [ ] 5.4 Group check: `npm test`, `npm run build:release` pass.
+
+## 6. Manual checks
+
+macOS checks run through the Obsidian CLI against the dev vault, as in 4a. Ending the CLI from outside needs no settings change. Record each result here.
+
+- [ ] 6.1 Confirm the dev vault.
+- [ ] 6.2 **Crash and restart:**
+  1. Note the CLI pid (log "Copilot CLI started (pid N").
+  2. `kill -9 N`.
+  3. Status shows "Stopped unexpectedly … Restarting in 2 s (restart 1 of 3)", then Ready with a new pid.
+  4. The log has the error line with code or signal, and "Restarting Copilot CLI in 2 s".
+- [ ] 6.3 **Restart limit:** kill the CLI four times within 10 minutes, each time after it is Ready again. After the fourth, Status says "… 3 times within 10 minutes. Use Reconnect…" and no new CLI starts. Reconnect starts one, and the count is reset.
+- [ ] 6.4 **Reply during a crash:** start a chat reply, then kill the CLI while it streams. The reply ends with "Copilot stopped unexpectedly", keeps its text, and is not sent again.
+- [ ] 6.5 **A recorded pid that isn't ours:**
+  1. Start `sleep 600` in a terminal.
+  2. With Obsidian closed, add an entry `{ pid: <sleep pid>, startedAt: <now − 1 h>, image: "copilot", … }` to the PID file.
+  3. Start Obsidian. `sleep` still runs, and the log has "Not ending pid N: …".
+  4. End `sleep`.
+
+  The agent may edit the PID file in the OS log folder; it is the plugin's own file, outside the vault.
+- [ ] 6.6 **(human, Windows, through a BRAT pre-release) Left behind by a reload:**
+  1. Note the CLI pid.
+  2. Reload Obsidian (Ctrl+R).
+  3. `Get-Process copilot` shows the old pid until the plugin starts.
+  4. Then the log has "Ended a Copilot CLI left behind by an earlier instance (pid N …)", and `Get-Process copilot` shows only the new CLI.
+- [ ] 6.7 **(human, Windows) Tree kill of a shim:** with 4a's `copilot check (x86)\copilot.cmd` as the override:
+  1. Reload Obsidian.
+  2. The sweep ends `cmd.exe` and its `copilot.exe` (`Get-Process copilot,cmd` before and after).
+- [ ] 6.8 **(human, Windows) Crash on TCP:** `Stop-Process -Id <cli pid> -Force`. Status goes "Stopped unexpectedly", then Ready with a new pid.
+- [ ] 6.9 Checks left for Windows: 6.6, 6.7, 6.8.
+
+## Workflow follow-up
+
+- Archive `runtime-health-checks` first: this change modifies one requirement in the text that change gives it.
+- Run `openspec-verify-change` before archiving and after every fix; archive only with no critical issues and every warning fixed or accepted by the human, and with ADR 0018 accepted or revised. Check `docs/known-gaps.md` and the capability table in `docs/product-spec.md` before archiving.
