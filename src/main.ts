@@ -263,6 +263,7 @@ export default class CopilotPlugin extends Plugin {
       factory: ports.factory ?? new SdkCopilotRuntimeFactory(log),
       store: this.settingsStore,
       log,
+      platform: process.platform,
       // The parsed variables, so a comment line or blank line does not restart the CLI.
       launchInputs: () => JSON.stringify(parseEnvironmentLines(this.environmentVariablesText(), process.platform).vars),
       // Chat sessions are bound to the old CLI; close them while it still runs.
@@ -310,10 +311,13 @@ export default class CopilotPlugin extends Plugin {
     switch (current.status) {
       case 'starting':
       case 'stopped':
-        if (this.availableModels.length > 0) {
-          this.availableModels = [];
-          this.updateChatModelSelectors();
-        }
+        this.clearModels();
+        return;
+      case 'incompatible':
+      case 'signed-out':
+        // Expected states with a fix the user can do: the notice says which (runtime-health-checks).
+        this.clearModels();
+        new Notice(describeRuntimeState(current).notRunning, 10000);
         return;
       case 'missing':
         new Notice(current.reason, 8000);
@@ -328,11 +332,19 @@ export default class CopilotPlugin extends Plugin {
     }
   }
 
+  private clearModels(): void {
+    if (this.availableModels.length === 0) return;
+    this.availableModels = [];
+    this.updateChatModelSelectors();
+  }
+
   private async loadCatalogAfterStart(): Promise<void> {
     try {
       await this.fetchModels();
       new Notice('GitHub Copilot initialized successfully');
     } catch (error) {
+      // The manager found the sign-in lost: the signed-out notice says what to do.
+      if (isRuntimeNotRunning(error)) return;
       this.logger.forSource('runtime-connection').error('Failed to fetch available models:', error);
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       new Notice(`Copilot could not load models: ${errorMessage}. Retry in plugin settings.`, 8000);
@@ -741,6 +753,7 @@ export default class CopilotPlugin extends Plugin {
         return this.availableModels.length;
       },
       reconnect: async () => (this.runtime ? this.runtime.reconnect('Reconnect') : { status: 'stopped' }),
+      checkSignIn: async () => (this.runtime ? this.runtime.checkSignIn() : { status: 'stopped' }),
       confirm: (options) => confirmDialog(this.app, options),
       defaultLogFilePath: this.defaultLogFilePath,
       openLogFolder: () => this.openLogFolder(),

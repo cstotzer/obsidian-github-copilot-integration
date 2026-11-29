@@ -83,12 +83,14 @@ Start only on a branch with runtime-connection 4a applied (`runtime-manager` and
 
 ## 5. UI, notices, catalog
 
-- [ ] 5.1 `runtime-section.ts`: Status texts for the new states, "Check again" only in `signed-out` as the call-to-action, with Reconnect in the default style there (Decision 7, ADR 0014). Verify: `tests/settings-tab.test.cjs`, `tests/button-styles.test.cjs`, or the button checks in `settings-tab.test.cjs`.
-- [ ] 5.2 `main.ts`: the notices for `incompatible` and `signed-out`; no catalog load in `signed-out`; the catalog loads after "Check again" reaches `ready`. Verify: `tests/model-catalog.test.cjs`.
-- [ ] 5.3 Chat and actions in `incompatible` and `signed-out`: no session, the "not running" text. Verify: `tests/chat-turns.test.cjs`.
-- [ ] 5.4 Log points of design.md Decision 10. Verify: recording-log tests, no error line for `incompatible` or `signed-out`, the login at info, and the CLI's message redacted.
-- [ ] 5.5 Integration test `tests-integration/runtime-health.test.cjs` (design.md Test plan). Verify: `npm run test:integration` passes on this Mac, or skips with the reason; `npm test` does not run it.
-- [ ] 5.6 Group check: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
+- [x] 5.1 `runtime-section.ts`: Status texts for the new states, "Check again" only in `signed-out` as the call-to-action, with Reconnect in the default style there (Decision 7, ADR 0014). Verify: `tests/settings-tab.test.cjs`, `tests/button-styles.test.cjs`, or the button checks in `settings-tab.test.cjs`.
+  - As built: "Check again" is a button on the Status setting (shown only in `signed-out`), so the section's list of settings stays as plugin-settings specifies it; its style and Reconnect's change in place on each state change.
+- [x] 5.2 `main.ts`: the notices for `incompatible` and `signed-out`; no catalog load in `signed-out`; the catalog loads after "Check again" reaches `ready`. Verify: `tests/model-catalog.test.cjs`.
+- [x] 5.3 Chat and actions in `incompatible` and `signed-out`: no session, the "not running" text. Verify: `tests/chat-turns.test.cjs`.
+- [x] 5.4 Log points of design.md Decision 10. Verify: recording-log tests, no error line for `incompatible` or `signed-out`, the login at info, and the CLI's message redacted.
+- [x] 5.5 Integration test `tests-integration/runtime-health.test.cjs` (design.md Test plan). Verify: `npm run test:integration` passes on this Mac, or skips with the reason; `npm test` does not run it.
+  - 2026-11-30, macOS: pass. CLI 1.0.117, protocol 4, minimum 1.0.117 (read like build.js does); signed in, kind `github-cli`.
+- [x] 5.6 Group check: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
 
 ## 6. Documentation
 

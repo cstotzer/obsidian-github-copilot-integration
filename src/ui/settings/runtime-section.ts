@@ -94,12 +94,42 @@ export const runtimeSettingsSection: SettingsTabSection = {
       setting.settingEl.style.display = runtime.cliPathOverride ? '' : 'none';
     };
 
+    // "Check again" sits on Status and shows only while signed out; it is then the
+    // section's call-to-action, and Reconnect switches to the default style (ADR 0014).
+    let checkAgain: ButtonComponent | null = null;
+    let reconnectButton: ButtonComponent | null = null;
+    let checking = false;
+    const showState = (state: RuntimeState) => {
+      const signedOut = state.status === 'signed-out';
+      if (checkAgain) {
+        checkAgain.buttonEl.style.display = signedOut ? '' : 'none';
+        if (signedOut) checkAgain.setCta(); else checkAgain.removeCta();
+      }
+      if (reconnectButton) {
+        if (signedOut) reconnectButton.removeCta(); else reconnectButton.setCta();
+      }
+    };
     const statusSetting = new Setting(containerEl)
       .setName('Status')
-      .setDesc(statusDescription(context.runtimeState(), context.pendingRestart()));
+      .setDesc(statusDescription(context.runtimeState(), context.pendingRestart()))
+      .addButton((button) => {
+        checkAgain = button;
+        button.setButtonText('Check again').onClick(async () => {
+          if (checking) return;
+          checking = true;
+          button.setButtonText('Checking…').setDisabled(true);
+          try {
+            await context.checkSignIn();
+          } finally {
+            checking = false;
+            button.setButtonText('Check again').setDisabled(false);
+          }
+        });
+      });
     // Updated in place, so a half-typed path keeps its focus.
     tab.onCleanup(context.subscribeRuntime((event) => {
       statusSetting.setDesc(statusDescription(event.current, event.pendingRestart));
+      showState(event.current);
     }));
 
     // Always shown, in every state (F9): it also applies a pending restart at once.
@@ -108,7 +138,7 @@ export const runtimeSettingsSection: SettingsTabSection = {
       .setName('Reconnect')
       .setDesc(RECONNECT_DESCRIPTION)
       .addButton((button) =>
-        button
+        (reconnectButton = button)
           .setButtonText('Reconnect')
           .setCta()
           .onClick(async () => {
@@ -123,6 +153,8 @@ export const runtimeSettingsSection: SettingsTabSection = {
             tab.redraw();
           }),
       );
+
+    showState(context.runtimeState());
 
     new Setting(containerEl)
       .setName('Use custom CLI path')

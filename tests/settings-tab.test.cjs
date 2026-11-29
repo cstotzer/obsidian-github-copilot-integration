@@ -571,3 +571,57 @@ test('Browse on Windows offers .exe, .cmd and .bat, not .js', async () => {
   assert.equal(inputs[0].accept, '.exe,.cmd,.bat');
   ui.Setting.document = null;
 });
+
+// ── runtime-health-checks: signed out, Check again, update needed (task 5.1) ──
+
+const checkAgain = () => ui.setting('Status').controls.find((c) => c.kind === 'button' && c.text === 'Check again');
+const reconnectButton = () => ui.setting('Reconnect').controls.find((c) => c.kind === 'button');
+
+test('signed out: Status says to run copilot login; Check again is the call-to-action, Reconnect the default style', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world } = realRuntime(plugin);
+  world.auth = { signedIn: false, kind: null };
+  await plugin.runtime.start();
+  openTab(plugin);
+  assert.equal(ui.setting('Status').desc, 'Signed out — The Copilot CLI is not signed in. Run copilot login in a terminal, then click Check again.');
+  assert.notEqual(checkAgain().buttonEl.style.display, 'none');
+  assert.equal(checkAgain().cta, true);
+  assert.equal(reconnectButton().cta, false);
+  assert.deepEqual(buttons().filter((b) => b.cta).map((b) => b.text), ['Check again'], 'one call-to-action');
+});
+
+test('Check again runs the sign-in check; once ready, Check again hides and Reconnect is the call-to-action again, in place', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world } = realRuntime(plugin);
+  world.auth = { signedIn: false, kind: null };
+  await plugin.runtime.start();
+  openTab(plugin);
+  const status = ui.setting('Status');
+  world.auth = { signedIn: true, kind: 'copilot-login', login: 'octo' };
+  await checkAgain().handler();
+  await settle();
+  assert.equal(ui.setting('Status'), status, 'updated in place');
+  assert.match(status.desc, /^Ready — .*Signed in as octo through copilot login\./);
+  assert.equal(checkAgain().buttonEl.style.display, 'none');
+  assert.equal(checkAgain().cta, false);
+  assert.equal(reconnectButton().cta, true);
+});
+
+test('ready and other states: Check again is hidden and Reconnect stays the call-to-action', async () => {
+  const { plugin } = await loadPlugin({});
+  realRuntime(plugin);
+  await plugin.runtime.start();
+  openTab(plugin);
+  assert.equal(checkAgain().buttonEl.style.display, 'none');
+  assert.equal(reconnectButton().cta, true);
+});
+
+test('update needed: Status names the version found, the version needed and the update command', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world } = realRuntime(plugin);
+  world.factory.minCliVersion = '1.0.117';
+  world.status = { version: '1.0.100', protocolVersion: 4 };
+  await plugin.runtime.start();
+  openTab(plugin);
+  assert.match(ui.setting('Status').desc, /^Update needed — Copilot CLI 1\.0\.100 is too old: 1\.0\.117 or newer is needed\. Update it /);
+});

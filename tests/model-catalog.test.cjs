@@ -443,3 +443,47 @@ test('the plugin uses the CLI\'s own login: no token option reaches the SDK, and
   assert.ok(saved.length > 100, 'the settings were read');
   assert.ok(!/gh[opsu]_|github_pat_|token/i.test(saved), 'no token in the settings data');
 });
+
+// ── runtime-health-checks: notices and the catalog in the new states (task 5.2) ──
+
+test('signed out at start: the copilot login notice, no catalog; Check again → ready loads it', async () => {
+  notices.length = 0;
+  const { plugin } = createPlugin();
+  let listed = 0;
+  const world = attachRuntime(plugin, { listModels: async () => { listed++; return [{ id: 'auto', name: 'Auto' }]; } });
+  world.auth = { signedIn: false, kind: null };
+  await plugin.runtime.start();
+  await settle();
+  assert.ok(notices.some((n) => n.startsWith("Copilot isn't signed in. Run copilot login in a terminal")), notices.join(' | '));
+  assert.equal(listed, 0, 'no catalog while signed out');
+  assert.deepEqual(plugin.availableModels, []);
+  world.auth = { signedIn: true, kind: 'copilot-login', login: 'octo' };
+  await plugin.runtime.checkSignIn();
+  await settle();
+  assert.equal(listed, 1, 'the catalog loads once ready');
+  assert.equal(plugin.availableModels.length, 1);
+});
+
+test('update needed: a notice with the versions and the update hint, no catalog', async () => {
+  notices.length = 0;
+  const { plugin } = createPlugin();
+  const world = attachRuntime(plugin);
+  world.factory.minCliVersion = '1.0.117';
+  world.status = { version: '1.0.100', protocolVersion: 4 };
+  await plugin.runtime.start();
+  await settle();
+  assert.ok(notices.some((n) => n.startsWith("Copilot isn't running: the Copilot CLI 1.0.100 is too old (1.0.117 or newer is needed).")), notices.join(' | '));
+});
+
+test('a catalog load that finds the sign-in lost shows the signed-out notice, not "could not load models"', async () => {
+  notices.length = 0;
+  const { plugin } = createPlugin();
+  const world = attachRuntime(plugin, { listModels: async () => { throw new Error('401 Unauthorized'); } });
+  // Signed in at the start; signed out when the failing catalog load asks again.
+  world.auth = (call) => (call === 1 ? { signedIn: true, kind: 'copilot-login', login: 'octo' } : { signedIn: false, kind: null });
+  await plugin.runtime.start();
+  await settle();
+  assert.equal(plugin.runtime.state.status, 'signed-out');
+  assert.ok(!notices.some((n) => n.includes('could not load models')), notices.join(' | '));
+  assert.ok(notices.some((n) => n.startsWith("Copilot isn't signed in.")));
+});

@@ -27,7 +27,7 @@ class Setting {
       inputEl: { style: {}, rows: 0, addClass() {} },
       setValue(v) { c.value = v; return c; }, setPlaceholder() { return c; },
       onChange(fn) { c.handler = fn; return c; }, addOption() { return c; },
-      setButtonText() { return c; }, setCta() { return c; }, setClass() { return c; }, setWarning() { return c; }, setDisabled() { return c; }, onClick(fn) { c.handler = fn; return c; },
+      setButtonText() { return c; }, setCta() { return c; }, removeCta() { return c; }, buttonEl: { style: {} }, setClass() { return c; }, setWarning() { return c; }, setDisabled() { return c; }, onClick(fn) { c.handler = fn; return c; },
     };
     controls.push(c);
     return c;

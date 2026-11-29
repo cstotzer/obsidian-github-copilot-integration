@@ -752,3 +752,30 @@ test('a failing listModels while ready with a signed-out CLI → signed-out', as
   await assert.rejects(manager.listModels(), (e) => e.name === 'RuntimeNotRunning');
   assert.equal(manager.state.status, 'signed-out');
 });
+
+// ── runtime-health-checks: log points (task 5.4) ──
+
+test('log: the state change to incompatible carries reason, version and required; signed-out its version', async () => {
+  const { manager, world, lines } = setup();
+  world.factory.minCliVersion = '1.0.117';
+  world.status = { version: '1.0.100', protocolVersion: 4 };
+  await manager.start();
+  const line = lines('info').find((t) => t.startsWith('Copilot runtime: starting → incompatible'));
+  assert.ok(line, lines('info').join(' | '));
+  assert.match(line, /"version":"1\.0\.100"/);
+  assert.match(line, /"required":"1\.0\.117"/);
+  assert.match(line, /"reason":"Copilot CLI 1\.0\.100 is older than 1\.0\.117"/);
+  const signedOut = setup();
+  signedOut.world.auth = { signedIn: false, kind: null };
+  await signedOut.manager.start();
+  assert.ok(signedOut.lines('info').some((t) => t.startsWith('Copilot runtime: starting → signed-out') && t.includes('"version":"1.0.117"')));
+});
+
+test('log: the CLI\'s sign-in message goes through redaction', async () => {
+  const { manager, world, entries } = setup();
+  world.auth = { signedIn: false, kind: null, message: 'token ghp_abcdefghijklmnopqrstuvwxyz0123456789 expired' };
+  await manager.start();
+  const all = entries.map((e) => e.text).join('\n');
+  assert.ok(all.includes('Copilot CLI is not signed in'));
+  assert.ok(!all.includes('ghp_abcdefghijklmnopqrstuvwxyz0123456789'), 'the token in the CLI message is masked');
+});

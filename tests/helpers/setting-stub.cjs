@@ -30,6 +30,7 @@ function createSettingStub() {
       addOption(value, label) { c.options.push({ value, label }); return c; },
       setButtonText(text) { c.text = text; return c; },
       setCta() { c.cta = true; return c; },
+      removeCta() { c.cta = false; return c; },
       setWarning() { c.warning = true; return c; },
       setDestructive() { c.destructive = true; return c; },
       setClass(cls) { c.classes.push(cls); return c; },
@@ -59,7 +60,7 @@ function createSettingStub() {
     addDropdown(cb) { cb(control(this, 'dropdown')); return this; }
     addButton(cb) {
       const c = control(this, 'button');
-      c.buttonEl = { ownerDocument: Setting.document };
+      c.buttonEl = { ownerDocument: Setting.document, style: {} };
       cb(c);
       return this;
     }

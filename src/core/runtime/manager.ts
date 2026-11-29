@@ -651,6 +651,12 @@ function stateDetails(state: RuntimeState, timing: { durationMs?: number }): Rec
     details.foundBy = state.foundBy;
   }
   if (state.status === 'missing' || state.status === 'failed') details.reason = state.reason;
+  if (state.status === 'incompatible') {
+    details.reason = state.reason;
+    details.version = state.version;
+    details.required = state.required;
+  }
+  if (state.status === 'signed-out') details.version = state.version;
   if (timing.durationMs !== undefined) details.durationMs = timing.durationMs;
   return details;
 }

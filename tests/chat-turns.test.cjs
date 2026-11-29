@@ -479,6 +479,7 @@ function managerWorld({ holdStart = false, plan } = {}) {
   if (plan) world.plans.push(plan);
   const sessions = [];
   const factory = {
+    get minCliVersion() { return world.factory.minCliVersion; },
     create() {
       const runtime = world.factory.create();
       runtime.createSession = async () => { const s = fakeSession(); sessions.push(s); return s; };
@@ -669,4 +670,30 @@ test('chat view: a message sent while stopped with a start queued shows that Cop
   for (let i = 0; i < 10; i++) await flush();
   sessions[0].emit('session.idle');
   await pending;
+});
+
+// ── runtime-health-checks: chat and actions while signed out or with a CLI that needs an update (task 5.3) ──
+
+test('chat while signed out: no session; the reply says to run copilot login and use Check again', async () => {
+  notices.length = 0;
+  const { world, manager, sessions } = managerWorld();
+  world.auth = { signedIn: false, kind: null };
+  await manager.start();
+  const { chat, thread: t } = chatOn(manager);
+  await chat.send('hello');
+  assert.equal(sessions.length, 0);
+  assert.equal(t.messages[1].content, "_Error: Copilot isn't signed in. Run copilot login in a terminal, then use Check again in Settings → Copilot Agents → Copilot CLI._");
+});
+
+test('action with a CLI that needs an update: a notice with the versions; the note is unchanged', async () => {
+  notices.length = 0;
+  const { world, manager } = managerWorld();
+  world.factory.minCliVersion = '1.0.117';
+  world.status = { version: '1.0.100', protocolVersion: 4 };
+  await manager.start();
+  const { plugin, editor, inserted } = createActionPlugin();
+  plugin.runtime = manager;
+  await plugin.executeAction(editor, appendAction);
+  assert.deepEqual(inserted, []);
+  assert.ok(notices.some((n) => n.startsWith("Copilot isn't running: the Copilot CLI 1.0.100 is too old (1.0.117 or newer is needed).")), notices.join(' | '));
 });

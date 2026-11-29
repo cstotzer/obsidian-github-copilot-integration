@@ -91,8 +91,9 @@ function fakeRuntimeWorld() {
       },
       async getAuthStatus() {
         world.authCalls++;
-        if (world.auth instanceof Error) throw world.auth;
-        return world.auth;
+        const auth = typeof world.auth === 'function' ? world.auth(world.authCalls) : world.auth;
+        if (auth instanceof Error) throw auth;
+        return auth;
       },
       onExit() { return () => {}; },
     };
