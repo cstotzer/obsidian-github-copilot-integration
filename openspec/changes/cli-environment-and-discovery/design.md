@@ -177,7 +177,7 @@ Modelled on VS Code's `src/vs/platform/shell/node/shellEnv.ts`.
 1. **Override:** handled before discovery (runtime-connection spec). The candidate list is not used, but the native lookup is (Decision 8).
 2. **PATH:** each entry of the *resolved* environment's `PATH`, in order.
    - POSIX: `<dir>/copilot`.
-   - win32: `<dir>\copilot<ext>` for each `ext` of `PATHEXT` (from the resolved env; default `.COM;.EXE;.BAT;.CMD`), directory by directory, as `cmd.exe` searches. The extensionless `copilot` sh script and `copilot.ps1` are never candidates on win32.
+   - win32: `<dir>\copilot<ext>` for each `ext` of `PATHEXT` (from the resolved env; default `.COM;.EXE;.BAT;.CMD`) that the plugin can start, `.com`, `.exe`, `.bat` and `.cmd`, in `PATHEXT`'s order, directory by directory, as `cmd.exe` searches. Other `PATHEXT` entries (`.vbs`, `.vbe`, `.js`, `.jse`, `.wsf`, `.wsh`, `.msc`, `.ps1`) are never candidates: the SDK would start such a file directly and fail. The extensionless `copilot` sh script is never a candidate either. (Revised 2026-11-29 after the Windows run with `1.5.0-dev.4`, whose `PATHEXT` listed 11 extensions; approved by the human.)
    - `foundBy: 'PATH'`.
 3. **Known locations:** POSIX: `<folder>/copilot` for each folder of Decision 5. Windows: `%LOCALAPPDATA%\GitHubCopilotCLI\copilot.exe`, `%LOCALAPPDATA%\Microsoft\WinGet\Links\copilot.exe`, `<npm prefix>\copilot.cmd`, `%USERPROFILE%\scoop\shims\copilot.exe`. `foundBy: 'known location'`.
 4. **Not found:** `missing`, with a reason per OS. With a sandbox (Decision 10) the reason adds "Copilot Agents does not support sandboxed Obsidian installs (Flatpak, Snap) in this version."

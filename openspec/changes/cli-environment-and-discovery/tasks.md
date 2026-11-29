@@ -98,6 +98,8 @@ Start only after `runtime-manager` is applied (its `NodeCliLauncher`, `RuntimeMa
   - warn for a shim without a native binary, a failed shell and a sandbox.
 - [x] 4.3 Integration test `tests-integration/cli-environment.test.cjs` (design.md Test plan). Verify: `npm run test:integration` passes on this Mac (or skips with the reason when signed out), and `npm test` does not run it.
 - [x] 4.4 Group check: `npm test`, `npm run build:release` pass.
+- [x] 4.5 Windows `PATH` candidates use only the `PATHEXT` extensions the plugin can start (`.com`, `.exe`, `.bat`, `.cmd`), in `PATHEXT`'s order (design.md Decision 7, revised after the Windows run of 8.3). Verify: `tests/discovery-candidates.test.cjs` with the run's `PATHEXT` (`.COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC`) gives 4 candidates per directory; `npm test`, `npm run build:release` pass.
+  - 2026-11-29: `STARTABLE_EXTENSIONS` in `src/core/runtime/discovery.ts`; test "Windows: only the PATHEXT extensions the plugin can start, in PATHEXT order" failed before the filter and passes after. 484 tests pass; build passes.
 
 ## 5. Spawning `.cmd` shims (F12)
 
@@ -167,14 +169,14 @@ macOS checks run through the Obsidian CLI against the dev vault: `npm run build`
     - The variable names include `Path`, `PATHEXT`, `TEMP` and `USERPROFILE`; values are not logged.
     - Finding: this machine's `PATHEXT` also lists `.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC`, so discovery checks 11 files per `PATH` entry (about 250 debug lines per start). Only `.com`, `.exe`, `.bat` and `.cmd` can be started; a `copilot.vbs` or `.msc` would be started directly and fail.
     - Not exercised: installing while Obsidian runs (optional step), and an npm install (native binary behind the shim).
-    - At 22:40:32 a new plugin instance started without unload lines from the previous one (pid 27964), as after an Obsidian reload, which does not await `onunload()` (known gap "Obsidian does not await onunload()"). Whether pid 27964 outlived the reload is not in the log.
+    - At 22:40:32 a new plugin instance started without unload lines from the previous one (pid 27964), as after an Obsidian reload, which does not await `onunload()` (known gap "Obsidian does not await onunload()"). The human confirmed that pid 27964 was still running after the reload: the CLI outlives an Obsidian reload on Windows (known-gaps row "Obsidian does not await onunload()" updated; 4b).
 - [ ] 8.4 **Windows non-ASCII user folder (human, Windows):** the registry `Path` entries under a user folder with a non-ASCII name are passed intact (log, debug `PATH` entries).
   - Steps (only if you want to test it; your user folder name is ASCII): create `%USERPROFILE%\Jürg Test\`, add it to the user `Path` in Windows Settings → System → About → Advanced system settings → Environment Variables, Reconnect in Obsidian, send the debug line "CLI PATH entries: …", then remove the entry and the folder again.
   - Pass: the entry appears as `…\Jürg Test`, not garbled, and there is no warn "Dropped a registry Path entry that could not be decoded". If the warn appears, the entry was dropped instead (the fallback works, but record it).
-- [ ] 8.5 **Windows Defender Firewall (human, Windows):** the first CLI start on TCP shows a firewall prompt or not; record which (new known-gaps row).
+- [x] 8.5 **Windows Defender Firewall (human, Windows):** the first CLI start on TCP shows a firewall prompt or not; record which (new known-gaps row).
   - Steps: think back to the first CLI start of the plugin on this machine (it always uses TCP on Windows), or watch for a prompt after installing 1.5.0-dev.4: did Windows Defender Firewall ask to allow `copilot.exe`?
   - Record "prompt" or "no prompt". Either way the known-gaps row gets the answer; a prompt is a gap for 4b.
-  - 2026-11-29: no firewall answer yet from the Windows run with `1.5.0-dev.4`.
+  - 2026-11-29 (human, Windows): no prompt, ever, for `copilot.exe`. The machine is company-managed, so the firewall may be preconfigured; a prompt on an unmanaged machine stays unverified (known-gaps row updated, still open).
 - [x] 8.6 **macOS login shell:** at log level debug, the log has "CLI environment: login shell zsh in X ms". The variable names include `HOME`, `LANG` and `TMPDIR` and no `ELECTRON_` name. The `PATH` entries include `/opt/homebrew/bin`. `ps eww -p <cli pid>` shows the same `PATH`.
   - 2026-11-29: at level info the log has "CLI environment: login shell zsh in 895 ms". `ps eww -p 47846` (names only) shows `HOME`, `LANG`, `TMPDIR`, `SHELL` and no `ELECTRON_`, `CHROME_`, `NODE_OPTIONS`, `NODE_DEBUG` or marker name; its `PATH` contains `/opt/homebrew/bin`.
   - 2026-11-29, debug lines (the human set "Log level" to debug and sent the lines, 22:23:39): "CLI environment variables:" lists 36 names, including `HOME`, `LANG` and `TMPDIR`, with no `ELECTRON_`, `CHROME_`, `NODE_OPTIONS`, `NODE_DEBUG` or marker name and no values; "CLI PATH entries:" lists 21 entries, including `/opt/homebrew/bin`, in the same order as the `PATH` from `ps eww`.

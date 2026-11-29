@@ -84,6 +84,9 @@ function knownFiles(input: DiscoveryInput): string[] {
 
 const DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD';
 
+/** The PATHEXT extensions a CLI candidate may have on Windows (design.md, Decision 7). */
+export const STARTABLE_EXTENSIONS: readonly string[] = ['.com', '.exe', '.bat', '.cmd'];
+
 /** Ordered, deduplicated candidates: the resolved PATH, then the known locations (design.md, Decision 7). */
 export function discoveryCandidates(input: DiscoveryInput): Candidate[] {
   const { platform, env } = input;
@@ -95,8 +98,9 @@ export function discoveryCandidates(input: DiscoveryInput): Candidate[] {
     ? (envGet(env, 'PATHEXT', platform) || DEFAULT_PATHEXT)
       .split(';')
       .map((ext) => ext.trim().toLowerCase())
-      // PowerShell scripts can't be started, and extensionless files are sh scripts on Windows.
-      .filter((ext) => ext.startsWith('.') && ext !== '.ps1')
+      // Only what the plugin can start: .com/.exe directly, .bat/.cmd through cmd.exe.
+      // .vbs, .js, .msc, .ps1 and the like would be started directly and fail.
+      .filter((ext) => STARTABLE_EXTENSIONS.includes(ext))
     : [''];
   for (const dir of pathEntries(env, platform)) {
     for (const ext of exts) add(joinPath(platform, dir, `copilot${ext}`), 'PATH');

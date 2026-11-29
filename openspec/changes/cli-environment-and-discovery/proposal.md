@@ -22,7 +22,7 @@ The CLI starts with a fixed, minimal environment (F10), so npm-installed CLIs, `
   All three apply without Reconnect, through runtime-manager's deferred restart.
 - **Discovery order:**
   1. the path override;
-  2. `copilot` on the resolved `PATH` (on Windows with `PATHEXT`);
+  2. `copilot` on the resolved `PATH` (on Windows with the `PATHEXT` extensions it can start: `.com`, `.exe`, `.bat`, `.cmd`);
   3. the known install folders per OS, now including `~/.local/bin`, Linuxbrew and WinGet's `GitHubCopilotCLI` folder;
   4. not found.
 

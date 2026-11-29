@@ -100,3 +100,11 @@ test('not-found reason: the install hint, plus the sandbox sentence in Flatpak o
   assert.equal(notFoundReason('flatpak'), `${CLI_NOT_FOUND_MESSAGE} ${SANDBOX_UNSUPPORTED}`);
   assert.equal(SANDBOX_UNSUPPORTED, 'Copilot Agents does not support sandboxed Obsidian installs (Flatpak, Snap) in this version.');
 });
+
+test('Windows: only the PATHEXT extensions the plugin can start, in PATHEXT order (the Windows run\'s PATHEXT)', () => {
+  const env = { Path: 'C:\\bin', PATHEXT: '.COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC' };
+  const list = discoveryCandidates({ platform: 'win32', env, home: 'C:\\Users\\me', npmPrefix: null });
+  assert.deepEqual(paths(list).filter((p) => p.startsWith('C:\\bin\\')), ['C:\\bin\\copilot.com', 'C:\\bin\\copilot.exe', 'C:\\bin\\copilot.bat', 'C:\\bin\\copilot.cmd']);
+  const reordered = discoveryCandidates({ platform: 'win32', env: { Path: 'C:\\bin', PATHEXT: '.CMD;.JS;.EXE' }, home: 'C:\\Users\\me', npmPrefix: null });
+  assert.deepEqual(paths(reordered).filter((p) => p.startsWith('C:\\bin\\')), ['C:\\bin\\copilot.cmd', 'C:\\bin\\copilot.exe']);
+});
