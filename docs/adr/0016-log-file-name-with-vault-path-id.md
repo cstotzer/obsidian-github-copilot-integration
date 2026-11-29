@@ -1,6 +1,6 @@
 # 0016. The default log file name carries a short id of the vault's path
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-29
 - Capabilities: diagnostics-logging
 - Supersedes: the file-name part of ADR 0008 (`<vault-name>.log`). The rest of ADR 0008 (folder per OS, rotation, CLI level) stays.
@@ -40,4 +40,4 @@ Generic vault names ("Notes", "Obsidian", "Vault") make this common enough to fi
 - Moving or renaming the vault folder changes the id, so the log continues in a new file. The old file and its `.1` to `.3` stay until the user deletes them. Rotation still bounds each one, at about 20 MB per vault location.
 - A synced vault gets a different id on each device when its path differs. That's harmless: logs are per device.
 - 6 hex characters (24 bits) make an accidental clash between one user's vaults vanishingly unlikely. The id is not a security measure.
-- ADR 0008's status becomes "Accepted; file name superseded by 0016" when this ADR is accepted.
+- ADR 0008's status is "Accepted; file name superseded by 0016".

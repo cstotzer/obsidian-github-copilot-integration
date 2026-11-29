@@ -78,6 +78,7 @@ export class SettingsStore<V extends { [K in keyof V]: object }> {
     loaded: LoadResult,
     options: SettingsStoreOptions = {},
   ) {
+    // eslint-disable-next-line no-console -- fallback when no logger is passed (tests); main.ts passes the logger
     const onListenerError = options.onListenerError ?? ((error: unknown) => console.error('Settings listener failed:', error));
     this.changes = new Emitter(onListenerError);
     this.issues = new Emitter(onListenerError);

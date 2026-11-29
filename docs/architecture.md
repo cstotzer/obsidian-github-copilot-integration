@@ -19,7 +19,7 @@ Session policy (ADR 0009, interim until `tool-permissions`):
 
 ## Source files
 
-- **`src/main.ts`** — Plugin entry point and composition root. `CopilotPlugin` (extends Obsidian `Plugin`) opens the settings store (`loadSettings()`) with the list of settings sections. It registers the settings tab sections and builds the tab's context (store, model catalog, Retry, Reconnect, confirmation dialog). It also holds action modal and the core `executeAction()` streaming logic. Manages CLI detection, SDK client lifecycle, session creation and text insertion. Registers the inline edit command and the "Send to Copilot Chat" context menu.
+- **`src/main.ts`** — Plugin entry point and composition root. `CopilotPlugin` (extends Obsidian `Plugin`) creates the logger first (`logger`, `consoleSink`; lazy getters), opens the settings store (`loadSettings()`) with the list of settings sections and the logger for listener errors, then starts the `DiagnosticsService` (`startDiagnostics()`) with the file sink and the default log path for this vault. It passes the log level to the CLI (`observability.logLevel`) at every client start. It registers the settings tab sections and builds the tab's context (store, model catalog, Retry, Reconnect, confirmation dialog). It also holds action modal and the core `executeAction()` streaming logic. Manages CLI detection, SDK client lifecycle, session creation and text insertion. Registers the inline edit command and the "Send to Copilot Chat" context menu.
 - **`src/chatView.ts`** — Sidebar chat panel (`ItemView`). It shares the store's chat data with every other chat view and keeps its own current conversation. Chat threads, message rendering via `MarkdownRenderer`, streaming responses, selection context chips. `setContextAndFocus()` takes text from the context menu and shows a dismissible chip above the input.
 - **`src/chatSession.ts`** — Manages `CopilotSession` instances per chat thread and runs each message as a turn through `runTurn()`; drops a session whose cancel the CLI did not confirm.
 - **`src/turnRunner.ts`** — `runTurn()`: sends one prompt and waits for the turn to end (completed, cancelled, failed or inactive), with a per-turn event subscription. Takes a narrow session interface and injectable timers, so it runs in unit tests without the SDK.
@@ -32,10 +32,21 @@ Session policy (ADR 0009, interim until `tool-permissions`):
   - `migrations.ts`: `SETTINGS_VERSION`, `readVersion`, the migration steps (ADR 0013).
   - `store.ts`: `SettingsStore`, with one live value per section, typed change events per section (ADR 0012), serialised writes and the read-only rule for newer or unreadable data.
 - **`src/core/settings/tab-sections.ts`** — `TabSectionInfo` (id, heading, order) and `orderTabSections()`: settings tab sections sorted by order then id, without those that don't apply (ADR 0014).
+- **`src/core/diagnostics/`** — The logger (diagnostics-logging, [ADR 0015](adr/0015-one-logger-with-named-sources.md)):
+  - `levels.ts`: `LogLevel`, `isEnabled`, `cliLogLevel` (warn → `warning` for the CLI).
+  - `redact.ts`: structural and text-pattern redaction of tokens and credentials.
+  - `format.ts`: the line format (local time with offset, level, `[source]`, message and details).
+  - `logger.ts`: `Logger` and `Log` (`forSource('<capability>')`); filters by level, redacts before any sink, keeps a startup buffer until the first file sink, never throws.
+  - `console-sink.ts`: the developer console sink (warn and error, or everything while the file fails); the only module that calls `console.*`.
+  - `settings.ts`: data section `diagnostics` (`logLevel`, `logFilePath`) and its tab section info ("Diagnostics", 900).
+  - `service.ts`: `DiagnosticsService` applies the settings live (level at once, path 1 s after the last change), swaps file sinks, falls back to the console and reports a failed file once per path.
+- **`src/core/ports/log-sink.ts`** — `LogSink` port: `write(record)`, `flush()`, `close()`; records hold the redacted line.
+- **`src/adapters/node/`** — `file-log-sink.ts`: `FileLogSink`, the `LogSink` on `rotating-file-stream` 3.2.10 in classical mode (`size: '5M'`, `rotate: 3`: `<file>.1` to `<file>.3`). `log-paths.ts`: the default log path per OS (ADR 0008) with the vault id in the file name (`<vault>-<id>.log`, [ADR 0016](adr/0016-log-file-name-with-vault-path-id.md)), and the "Log-file path" setting.
+- **`src/adapters/electron/shell.ts`** — `openFolder()` through Electron's `shell.openPath` ("Open log folder").
 - **`src/core/chat-session/settings.ts`** — Data section `chatSession` (`defaultChatModel`, "Default chat model") and its tab section info ("Chat", 200).
 - **`src/ui/settings/`** — The settings tab (ADR 0014):
   - `settings-tab.ts`: the shell, which renders the sections in order with their headings and holds the model catalog's loading state.
-  - `runtime-section.ts`, `chat-section.ts`, `actions-section.ts`: one module per capability.
+  - `runtime-section.ts`, `chat-section.ts`, `actions-section.ts`, `diagnostics-section.ts`: one module per capability.
   - `confirm-modal.ts`: the confirmation dialog for deleting or discarding.
   - `model-dropdown.ts`: the model dropdowns.
   - `context.ts`: `SettingsTabContext`, the only way sections reach plugin services.
@@ -70,19 +81,26 @@ Session policy (ADR 0009, interim until `tool-permissions`):
   - **Read-only:** with data from a newer version, or data that cannot be read, nothing is written in that session and the plugin shows a notice (ADRs 0012, 0013).
   - **Settings version 2:** `defaultChatModel` moved from the chat data to the plugin options; the `1 → 2` step keeps its value.
   - **Adding settings:** a capability adds a section in its `src/core/` module and lists it in `SETTINGS_SECTIONS` in `main.ts`.
-- **Settings tab:** one section per capability, in a fixed order (Copilot CLI 100, Chat 200, Editor actions 300; later ones fill the gaps). A capability adds `TabSectionInfo` in its core module, a renderer in `src/ui/settings/`, and one entry in `SETTINGS_TAB_SECTIONS` in `main.ts`. A section with `applies()` returning false is hidden. Buttons follow one rule: at most one call-to-action button per section, for applying changes (Reconnect). Deleting or discarding uses the warning style and a confirmation dialog (Delete, Restore default actions). Everything else uses the default style. A running operation shows its state on its button and its result in the setting's description (Retry). See [ADR 0014](adr/0014-settings-tab-sections-and-button-styles.md).
+- **Settings tab:** one section per capability, in a fixed order (Copilot CLI 100, Chat 200, Editor actions 300, Diagnostics 900; later ones fill the gaps). A capability adds `TabSectionInfo` in its core module, a renderer in `src/ui/settings/`, and one entry in `SETTINGS_TAB_SECTIONS` in `main.ts`. A section with `applies()` returning false is hidden. Buttons follow one rule: at most one call-to-action button per section, for applying changes (Reconnect). Deleting or discarding uses the warning style and a confirmation dialog (Delete, Restore default actions). Everything else uses the default style. A running operation shows its state on its button and its result in the setting's description (Retry). See [ADR 0014](adr/0014-settings-tab-sections-and-button-styles.md).
+
+- **Logging:** code logs through `logger.forSource('<capability>')`, never `console.*` (ESLint `no-console`; ADR 0015).
+  - The logger filters by "Log level", formats one line per entry and redacts it before any sink sees it.
+  - Sinks: the log file (`FileLogSink`, default `<OS log folder>/copilot-agents/<vault>-<id>.log`, rotated at 5 MB with `.1` to `.3` kept) and the developer console (warn and error; everything while the file can't be written).
+  - `DiagnosticsService` applies a new level at once and a new path 1 s after the last change. A file that can't be written gives one notice per path, and logging continues in the console.
+  - The Copilot CLI gets the level only when it starts (`--log-level`), so a change reaches it at the next start.
+  - Logging happens where errors are translated (Events and errors, below).
 
 ## Build
 
-esbuild (`build.js`): entry `src/main.ts` → `dist/main.js` (CommonJS, ES2018). `build.js` also patches the bundled SDK; see AGENTS.md for the patch list and externals.
+esbuild (`build.js`): entry `src/main.ts` → `dist/main.js` (CommonJS, ES2018). `build.js` also patches the bundled SDK; see AGENTS.md for the patch list and externals. A `banner` carries the licence notice of `rotating-file-stream`, whose code has no `/*!` comment for esbuild to keep.
 
 ## Tests
 
-`node --test tests/`. Tests transpile `src/**/*.ts` with TypeScript and stub `obsidian`, the SDK and modules that touch them. Shared helpers live in `tests/helpers/`: `loadSource(file, mocks)` transpiles a module and resolves its imports from `mocks` first, then loads relative imports from `src/` the same way (so core modules run for real). `fakeTimers()` is a manual clock for `runTurn`'s injectable timers. `storeWith(data)` builds a real `SettingsStore` with the plugin's sections on in-memory data.
+`node --test tests/`. Tests transpile `src/**/*.ts` with TypeScript and stub `obsidian`, the SDK and modules that touch them. Shared helpers live in `tests/helpers/`: `loadSource(file, mocks)` transpiles a module and resolves its imports from `mocks` first, then loads relative imports from `src/` the same way (so core modules run for real). `fakeTimers()` is a manual clock for `runTurn`'s injectable timers. `storeWith(data)` builds a real `SettingsStore` with the plugin's sections on in-memory data. `diagnosticsStubs()` stubs the three diagnostics adapters for tests that load `main.ts` or `chatView.ts`, and records what `main.ts` passes them. `recordingLogger()` / `useRecordingLogger(plugin)` give a real `Logger` whose lines a test can check (source, level, text).
 
 CI (`.github/workflows/ci.yml`) runs on every push and pull request, on Node 20: `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build:release`. The release workflow (`main.yml`) runs `npm ci`, `npm test` and the build again before it publishes.
 
-`npm run test:integration` (`node --test tests-integration/`) runs opt-in tests against the installed Copilot CLI with the real SDK: `tool-permissions.test.cjs` creates sessions with the plugin's session policy and checks that shell, write, read and URL tool requests are rejected and have no effect, and reports tools that ran without a permission request; `turn-lifecycle.test.cjs` runs `runTurn()` against the CLI and checks that a turn ends with `session.idle` and that `session.abort()` is confirmed by `session.idle` within 10 s, with the session usable afterwards. They need `copilot login` and network access, use premium requests, take a few minutes, and skip when the CLI is missing or signed out. They are not part of `npm test` or CI.
+`npm run test:integration` (`node --test tests-integration/`) runs opt-in tests against the installed Copilot CLI with the real SDK: `tool-permissions.test.cjs` creates sessions with the plugin's session policy and checks that shell, write, read and URL tool requests are rejected and have no effect, and reports tools that ran without a permission request; `turn-lifecycle.test.cjs` runs `runTurn()` against the CLI and checks that a turn ends with `session.idle` and that `session.abort()` is confirmed by `session.idle` within 10 s, with the session usable afterwards. `cli-log-level.test.cjs` starts the CLI with each mapped log level and checks that it connects and lists models; it sends no model requests. The other two need `copilot login` and network access, use premium requests, take a few minutes, and skip when the CLI is missing or signed out. They are not part of `npm test` or CI.
 
 ## Target architecture
 
@@ -119,7 +137,7 @@ Enforced by `npm run lint` (`eslint.config.mjs`, also in CI), one block per fold
 | `CopilotSession` | send a prompt, receive core `TurnEvent`s, abort, close | `adapters/sdk` (maps SDK `SessionEvent` to `TurnEvent`) |
 | `PermissionPrompt` | ask the user to approve a tool call | `ui/` (approval dialog, M2); interim deny-all policy in `core/` |
 | `SettingsStorage` | read and write the plugin data file | `adapters/obsidian` (reads `data.json` through the vault adapter, saves with `saveData`). **Built** (`src/core/ports/settings-storage.ts`, `src/adapters/obsidian/settings-storage.ts`) |
-| `LogSink` | write log lines | `adapters/node` (rotating file, ADR 0008) |
+| `LogSink` | write log lines | `adapters/node` (rotating file on `rotating-file-stream` 3.2.10, ADR 0008); the developer console sink is in `core/diagnostics`. **Built** (`src/core/ports/log-sink.ts`, `src/adapters/node/file-log-sink.ts`) |
 | `VaultAccess` | read, search and write notes in scoped folders | `adapters/obsidian` |
 | `SemanticIndex` | semantic search, related notes, blocks | `adapters/smart-connections` (ADR 0005) |
 | `Clock` / timers | time and timeouts, faked in tests | `adapters/node` |
@@ -129,7 +147,7 @@ Enforced by `npm run lint` (`eslint.config.mjs`, also in CI), one block per fold
 | Capability | `core/` | Adapters | `ui/` |
 |---|---|---|---|
 | `plugin-settings` | settings model, defaults, validation, migration, `SettingsStore` with change events. **Built:** `core/settings/`, `core/events/`, sections in `core/runtime/`, `core/actions/`, `core/chat/` ([ADR 0012](adr/0012-settings-sections-and-change-events.md), [ADR 0013](adr/0013-settings-versions-and-newer-data.md)) | `SettingsStorage` (obsidian) | settings tab shell, one section per capability. **Built:** `ui/settings/` ([ADR 0014](adr/0014-settings-tab-sections-and-button-styles.md)) |
-| `diagnostics-logging` | `Logger` (levels, redaction) | `LogSink` (node), CLI log level via `CopilotRuntime` | logging section |
+| `diagnostics-logging` | `Logger` (levels, redaction), `DiagnosticsService`. **Built:** `core/diagnostics/` ([ADR 0015](adr/0015-one-logger-with-named-sources.md), [ADR 0016](adr/0016-log-file-name-with-vault-path-id.md)) | `LogSink` (node), "Open log folder" (electron); CLI log level set in `main.ts` until `CopilotRuntime` exists | Diagnostics section. **Built:** `ui/settings/diagnostics-section.ts` |
 | `runtime-connection` | runtime state machine, version and sign-in rules | `CopilotRuntime` (sdk: discovery, env, start/stop, `getAuthStatus`) | runtime status display |
 | `chat-session` | `runTurn`, turn and conversation-session lifecycle | `CopilotSession` (sdk) | chat view |
 | `chat-controls` | edit/resend and regenerate rules | — | message actions |

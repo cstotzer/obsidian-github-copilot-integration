@@ -1,6 +1,6 @@
 # 0015. One logger with named sources, redaction in core, no direct console use
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-29
 - Capabilities: diagnostics-logging; every capability that logs (runtime-connection, chat-session, conversation-history, vault-context, custom-agents, mcp-servers, tool-permissions, semantic-context, vault-tools, editor-actions, plugin-settings)
 

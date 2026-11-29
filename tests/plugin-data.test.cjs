@@ -3,8 +3,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
+const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
 
+const diag = diagnosticsStubs();
 const mocks = {
+  ...diag.mocks,
   obsidian: {
     Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice: class {},
   },

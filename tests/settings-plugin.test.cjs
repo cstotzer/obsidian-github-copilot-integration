@@ -3,22 +3,31 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
+const { useRecordingLogger } = require('./helpers/recording-log.cjs');
+const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
 
 const notices = [];
 class Notice {
   constructor(message) { notices.push(message); }
 }
+class FileSystemAdapter {
+  constructor(base) { this.base = base; }
+  getBasePath() { return this.base; }
+}
+const existing = new Set();
 
+const diag = diagnosticsStubs();
 const mocks = {
+  ...diag.mocks,
   obsidian: {
-    Plugin: class {}, Modal: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice, Setting: class {},
+    Plugin: class {}, Modal: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice, Setting: class {}, FileSystemAdapter,
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
   './spinnerPlugin': {},
   './requestPositionTracker': {},
   './inlineEditPopup': {},
   './inlineDiffView': {},
-  fs: { existsSync: () => false, mkdirSync: () => {} },
+  fs: { existsSync: (p) => existing.has(p), mkdirSync: () => {} },
 };
 mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
 mocks['./turnRunner'] = loadSource('turnRunner.ts', mocks);
@@ -33,6 +42,7 @@ const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
 /** The plugin on an in-memory data.json; `loadError` makes loadData reject. */
 async function loadPlugin(initial, { loadError } = {}) {
   const plugin = Object.create(Plugin.prototype);
+  plugin.logged = useRecordingLogger(plugin);
   const file = { data: initial === undefined ? null : structuredClone(initial), writes: 0, loadError };
   plugin.loadData = async () => {
     await tick();
@@ -43,13 +53,7 @@ async function loadPlugin(initial, { loadError } = {}) {
   plugin.availableModels = [];
   plugin.copilotClient = {};
   notices.length = 0;
-  const warn = console.warn;
-  console.warn = () => {};
-  try {
-    await plugin.loadSettings();
-  } finally {
-    console.warn = warn;
-  }
+  await plugin.loadSettings();
   return { plugin, file };
 }
 
@@ -176,13 +180,7 @@ test('data from a newer version loads, is reported once, and no save writes it',
 test('a newer version written meanwhile is found by the next save and reported', async () => {
   const { plugin, file } = await loadPlugin({ cliPath: '/x' });
   file.data = { settingsVersion: 5, cliPath: '/from-newer' };
-  const warn = console.warn;
-  console.warn = () => {};
-  try {
-    await changeOption(plugin, 'runtime', 'cliPath', '/y');
-  } finally {
-    console.warn = warn;
-  }
+  await changeOption(plugin, 'runtime', 'cliPath', '/y');
   assert.equal(file.writes, 0);
   assert.equal(notices.length, 1);
   assert.match(notices[0], /newer version/);
@@ -203,6 +201,7 @@ test('data that cannot be read: defaults, a notice, and no write', async () => {
 test('a data.json that is not valid JSON in the plugin folder: defaults, a notice, and no write', async () => {
   // Obsidian's loadData() would return undefined here (check 6.5); the adapter reads the file itself.
   const plugin = Object.create(Plugin.prototype);
+  plugin.logged = useRecordingLogger(plugin);
   const files = { '.obsidian/plugins/copilot-agents/data.json': '{ broken\n{"cliPathOverride": true}' };
   let saves = 0;
   plugin.manifest = { dir: '.obsidian/plugins/copilot-agents' };
@@ -210,13 +209,7 @@ test('a data.json that is not valid JSON in the plugin folder: defaults, a notic
   plugin.loadData = async () => undefined;
   plugin.saveData = async () => { saves++; };
   notices.length = 0;
-  const warn = console.warn;
-  console.warn = () => {};
-  try {
-    await plugin.loadSettings();
-  } finally {
-    console.warn = warn;
-  }
+  await plugin.loadSettings();
   assert.equal(plugin.settingsStore.get('runtime').cliPathOverride, false);
   assert.deepEqual(notices.filter((n) => /could not be read/.test(n)).length, 1);
   plugin.availableModels = [];
@@ -304,4 +297,72 @@ test('after a restart the chat shows the conversation started last', async () =>
   assert.deepEqual(chat.rendered, [], 'the new, empty conversation is shown');
   assert.equal(restarted.settingsStore.get('chat').threads.length, 2);
   assert.equal(restarted.settingsStore.get('chat').currentThreadId, newId);
+});
+
+// ── diagnostics-logging wiring (task 5.1) ────────────────────────────────────
+
+async function withDiagnostics(initial, { adapter } = {}) {
+  const { plugin, file } = await loadPlugin(initial);
+  plugin.manifest = { id: 'copilot-agents', dir: '.obsidian/plugins/copilot-agents' };
+  plugin.app = { workspace: { getLeavesOfType: () => [] }, vault: { getName: () => 'Vault', adapter: adapter ?? new FileSystemAdapter('/vaults/Vault') } };
+  plugin.abortControllers = [];
+  plugin.copilotClient = null;
+  notices.length = 0;
+  plugin.startDiagnostics();
+  return { plugin, file };
+}
+
+test('diagnostics: the vault name, plugin id and base path reach the log path, and the default file is opened', async () => {
+  diag.failWith = null;
+  diag.sinks.length = 0;
+  await withDiagnostics({});
+  const facts = diag.facts.at(-1);
+  assert.equal(facts.vaultName, 'Vault');
+  assert.equal(facts.pluginId, 'copilot-agents');
+  assert.equal(facts.vaultBasePath, '/vaults/Vault');
+  assert.equal(facts.platform, process.platform);
+  assert.equal(diag.sinks.length, 1);
+  assert.equal(diag.sinks[0].options.path, diag.defaultPath);
+  assert.equal(diag.sinks[0].options.createFolder, true);
+});
+
+test('diagnostics: a vault that is not on a FileSystemAdapter gives no base path', async () => {
+  await withDiagnostics({}, { adapter: {} });
+  assert.equal(diag.facts.at(-1).vaultBasePath, null);
+});
+
+test('diagnostics: an unwritable log file shows one notice naming the path and the reason', async () => {
+  diag.failWith = 'EACCES: permission denied';
+  try {
+    await withDiagnostics({});
+  } finally {
+    diag.failWith = null;
+  }
+  const matching = notices.filter((n) => n.includes(`can't write its log file ${diag.defaultPath}: EACCES: permission denied`));
+  assert.equal(matching.length, 1);
+});
+
+test('diagnostics: unloading the plugin closes the log file', async () => {
+  diag.sinks.length = 0;
+  const { plugin } = await withDiagnostics({});
+  plugin.onunload();
+  await settle();
+  assert.equal(diag.sinks[0].closed, 1);
+  assert.equal(plugin.diagnostics, null);
+});
+
+test('diagnostics: Open log folder opens the folder, or says that it does not exist', async () => {
+  const { plugin } = await withDiagnostics({});
+  const folder = diag.defaultPath.slice(0, diag.defaultPath.lastIndexOf('/'));
+  diag.opened.length = 0;
+  await plugin.openLogFolder();
+  assert.deepEqual(diag.opened, []);
+  assert.ok(notices.includes(`Log folder does not exist: ${folder}`));
+  existing.add(folder);
+  try {
+    await plugin.openLogFolder();
+  } finally {
+    existing.delete(folder);
+  }
+  assert.deepEqual(diag.opened, [folder]);
 });

@@ -17,6 +17,7 @@ const ARCHITECTURE_RULES = new Set([
   'architecture/folder-boundaries',
   '@typescript-eslint/no-restricted-imports',
   'no-restricted-syntax',
+  'no-console',
 ]);
 
 // Every forbidden import, by fixture file, exactly as it appears on its line.
@@ -45,6 +46,8 @@ const FORBIDDEN = {
     "type App = import('obsidian').App;",
     "const lazy = import('./other');",
     "const required = require('./other');",
+    "import { createStream } from 'rotating-file-stream';",
+    "console.log('not through the logger');",
   ],
   'src/adapters/a/forbidden.ts': [
     "import { view } from '../../ui/allowed';",
@@ -66,6 +69,7 @@ const FORBIDDEN = {
     "import { all } from '../adapters';",
     "export * from '../adapters/b/thing';",
     "type T = import('../adapters/a/own').Thing2;",
+    "import { createStream } from 'rotating-file-stream';",
   ],
 };
 
@@ -149,4 +153,10 @@ test('adapters: an import from another adapter names both folders', () => {
   const [error] = r.errors.filter((e) => e.line === line);
   assert.equal(error.ruleId, 'architecture/folder-boundaries');
   assert.match(error.message, /src\/adapters\/a\/ must not import from src\/adapters\/b\//);
+});
+
+test('src: console.* is reported by no-console', () => {
+  const r = results['src/core/forbidden.ts'];
+  const line = r.lines.indexOf("console.log('not through the logger');") + 1;
+  assert.ok(r.errors.some((e) => e.line === line && e.ruleId === 'no-console'));
 });

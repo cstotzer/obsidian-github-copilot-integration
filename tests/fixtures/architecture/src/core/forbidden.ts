@@ -21,3 +21,5 @@ import fsEquals = require('fs');
 type App = import('obsidian').App;
 const lazy = import('./other');
 const required = require('./other');
+import { createStream } from 'rotating-file-stream';
+console.log('not through the logger');

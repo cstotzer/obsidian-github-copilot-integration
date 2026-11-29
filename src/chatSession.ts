@@ -3,6 +3,7 @@ import type CopilotPlugin from './main';
 import { denyAllTools } from './sessionPolicy';
 import { ChatThread } from './chatTypes';
 import { runTurn, type RunTurnOptions, type TurnResult } from './turnRunner';
+import type { Log } from './core/diagnostics/logger';
 
 // ── Chat Session Manager ───────────────────────────────────────────────────────
 
@@ -13,9 +14,12 @@ export class ChatSessionManager {
   private plugin: CopilotPlugin;
   private activeSessions: Map<string, CopilotSession>;
   private turnTiming: TurnTimingOptions;
+  private log: Log;
 
-  constructor(plugin: CopilotPlugin, turnTiming: TurnTimingOptions = {}) {
+  /** @param log the chat-session Log (diagnostics-logging). */
+  constructor(plugin: CopilotPlugin, log: Log, turnTiming: TurnTimingOptions = {}) {
     this.plugin = plugin;
+    this.log = log;
     this.activeSessions = new Map();
     this.turnTiming = turnTiming;
   }
@@ -25,7 +29,7 @@ export class ChatSessionManager {
    */
   async getOrCreateSession(thread: ChatThread): Promise<CopilotSession | null> {
     if (!this.plugin.copilotClient) {
-      console.error('Copilot client not initialized');
+      this.log.error('Copilot client not initialized');
       return null;
     }
 
@@ -55,7 +59,7 @@ export class ChatSessionManager {
       this.activeSessions.set(thread.id, session);
       return session;
     } catch (error) {
-      console.error('Failed to create Copilot session:', error);
+      this.log.error('Failed to create Copilot session:', error);
       return null;
     }
   }
@@ -91,7 +95,7 @@ export class ChatSessionManager {
     if (!session) return;
     this.activeSessions.delete(threadId);
     session.disconnect().catch((error: unknown) => {
-      console.error('Error disconnecting session:', error);
+      this.log.error('Error disconnecting session:', error);
     });
   }
 
@@ -104,7 +108,7 @@ export class ChatSessionManager {
       try {
         await session.disconnect();
       } catch (error) {
-        console.error('Error destroying session:', error);
+        this.log.error('Error destroying session:', error);
       }
       this.activeSessions.delete(threadId);
     }

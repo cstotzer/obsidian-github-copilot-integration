@@ -8,6 +8,7 @@ const sections = {
   chatSession: loadSource('core/chat-session/settings.ts').chatSessionSection,
   actions: loadSource('core/actions/settings.ts').actionsSection,
   chat: loadSource('core/chat/settings.ts').chatSection,
+  diagnostics: loadSource('core/diagnostics/settings.ts').diagnosticsSection,
 };
 
 /** Storage that keeps the data in memory; `writes` counts saves. */

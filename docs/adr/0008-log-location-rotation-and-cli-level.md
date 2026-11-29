@@ -1,6 +1,6 @@
 # 0008. Log outside the vault, rotate by size, CLI follows the plugin level
 
-- Status: Accepted
+- Status: Accepted; file name superseded by [0016](0016-log-file-name-with-vault-path-id.md)
 - Date: 2026-11-28
 - Capabilities: diagnostics-logging, plugin-settings, runtime-connection
 

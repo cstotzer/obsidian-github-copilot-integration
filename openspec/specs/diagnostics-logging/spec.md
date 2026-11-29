@@ -1,10 +1,10 @@
-# Spec Delta
+# diagnostics-logging Specification
 
 ## Purpose
 
 Gives the whole plugin one diagnostic log: lines with time, level and source, filtered by a level the user sets, with tokens and credentials removed, written to a rotating file outside the vault and mirrored to the developer console for errors and warnings.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Every log line has a time, a level and a source
 Every line the plugin logs SHALL show the local time with its UTC offset, the level (error, warn, info or debug), and the source that logged it. The source is the capability or module that logged it, for example `runtime-connection`. A message that spans several lines SHALL stay within one log entry.
@@ -184,7 +184,7 @@ While the log file can be written, the plugin SHALL also write each error and wa
 - **THEN** the line is in the log file and not in the developer console
 
 ### Requirement: Logging never breaks or blocks the plugin
-Logging SHALL NOT throw an error into the code that logs, and SHALL NOT make the user wait for the disk. When a detail of a message cannot be turned into text, the plugin SHALL log the message with a replacement for that detail. When a line cannot be redacted, the plugin SHALL log a short replacement line and SHALL NOT write the unredacted text.
+Logging SHALL NOT throw an error into the code that logs, and SHALL NOT make the user wait for the disk. When more than 1 MB of lines waits for the disk, the plugin SHALL drop new lines and record how many it dropped. When a detail of a message cannot be turned into text, the plugin SHALL log the message with a replacement for that detail. When a line cannot be redacted, the plugin SHALL log a short replacement line and SHALL NOT write the unredacted text.
 
 #### Scenario: Value that cannot be formatted
 - **WHEN** the plugin logs details that refer to themselves or cannot be turned into text
@@ -192,7 +192,12 @@ Logging SHALL NOT throw an error into the code that logs, and SHALL NOT make the
 
 #### Scenario: Slow disk
 - **WHEN** the disk is slow while the plugin logs many lines during a streaming reply
-- **THEN** the reply keeps streaming at its normal pace and every line reaches the file later, in order
+- **THEN** the reply keeps streaming at its normal pace and the lines reach the file later, in order
+
+#### Scenario: Disk far behind
+- **GIVEN** more than 1 MB of log lines is still waiting to be written
+- **WHEN** the plugin logs more lines
+- **THEN** those lines are dropped, and once the waiting lines are written the file gets one line that says how many were dropped
 
 ### Requirement: Pending lines are written when the plugin unloads
 When the plugin is disabled or Obsidian closes, the plugin SHALL write the lines logged so far to the log file.

@@ -6,12 +6,15 @@ import type { TabSectionInfo } from '../../core/settings/tab-sections';
 import type { RuntimeSettings } from '../../core/runtime/settings';
 import type { ChatSessionSettings } from '../../core/chat-session/settings';
 import type { ActionSettings } from '../../core/actions/settings';
+import type { DiagnosticsSettings } from '../../core/diagnostics/settings';
+import type { Log } from '../../core/diagnostics/logger';
 
 /** The settings sections the tab reads and writes. */
 export type TabSettings = {
   runtime: RuntimeSettings;
   chatSession: ChatSessionSettings;
   actions: ActionSettings;
+  diagnostics: DiagnosticsSettings;
 };
 
 export interface ConfirmOptions {
@@ -34,6 +37,12 @@ export interface SettingsTabContext {
   reconnect(): Promise<void>;
   /** Asks the user to confirm; resolves true only when the user confirms. */
   confirm(options: ConfirmOptions): Promise<boolean>;
+  /** The default log file for this vault, shown as the placeholder of "Log-file path". */
+  defaultLogFilePath: string;
+  /** Opens the folder of the current log file, or shows a notice that it does not exist. */
+  openLogFolder(): Promise<void>;
+  /** Log for the tab's own diagnostics (diagnostics-logging). */
+  log: Log;
 }
 
 export type CatalogState =

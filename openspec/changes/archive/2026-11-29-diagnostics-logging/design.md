@@ -62,15 +62,15 @@ Because Reconnect is shown only while "Use custom CLI path" is on (F9), the desc
 | | `service.ts` | `DiagnosticsService`: applies the section live (level at once, path debounced), swaps file sinks, switches to the console fallback and emits `LogFileFailed` |
 | `src/core/ports/` | `log-sink.ts` | `LogSink`, `LogRecord`, `LogSinkFailure` |
 | `src/adapters/node/` (new) | `file-log-sink.ts` | `FileLogSink`: the `LogSink` on `rotating-file-stream`; tracks unwritten records and reports the first failure |
-| | `log-paths.ts` | `defaultLogFilePath({ platform, env, homedir, pluginId, vaultName, vaultBasePath })`, `sanitizeFileName()`, `vaultPathId()`, `resolveLogFilePath(setting, defaultPath)` |
+| | `log-paths.ts` | `defaultLogFilePath({ platform, env, homedir, pluginId, vaultName, vaultBasePath })`, `sanitizeFileName()`, `vaultPathId()`, `resolveLogFilePath(setting, defaultPath, platform)` |
 | `src/adapters/electron/` (new) | `shell.ts` | `openFolder(path)`: Electron `shell.openPath` |
 | `src/ui/settings/` | `diagnostics-section.ts` | The Diagnostics tab section |
 
-The console sink is in core because it uses only the global `console`, which is not an import ADR 0011 bans. It gets the console injected, so tests check it without patching globals. `rotating-file-stream` is imported only in `src/adapters/node/file-log-sink.ts`: core sees `LogSink`, and the library is never named outside the adapter. The two new adapter folders are covered by the existing `src/adapters/**` lint block and by `architecture/folder-boundaries`, so `eslint.config.mjs` needs no new block for them. `tests/architecture-rules.test.cjs` gets two cases:
-- an import from `adapters/node` into `adapters/electron` is reported
-- `rotating-file-stream` in `src/core/` is reported
+The console sink is in core because it uses only the global `console`, which is not an import ADR 0011 bans. It gets the console injected, so tests check it without patching globals. `rotating-file-stream` is imported only in `src/adapters/node/file-log-sink.ts`: core sees `LogSink`, and the library is never named outside the adapter. The two new adapter folders are covered by the existing `src/adapters/**` lint block and by `architecture/folder-boundaries`, so `eslint.config.mjs` needs no new block for them. `eslint.config.mjs` bans `rotating-file-stream` in `src/core/` and `src/ui/` (`no-restricted-imports`), and `tests/architecture-rules.test.cjs` gets two cases:
+- `rotating-file-stream` in core and in UI is reported
+- `console.*` in `src/` is reported by `no-console`
 
-The second needs a new entry in core's `no-restricted-imports`.
+An import from one adapter into another, such as `adapters/node` into `adapters/electron`, is already covered by the generic fixture (`adapters/a` → `adapters/b`), so no node/electron fixture folders were added.
 
 **Port:**
 
@@ -99,9 +99,9 @@ export interface LogSink {
 }
 ```
 
-The file sink gets `onFailure(failure: LogSinkFailure, unwritten: readonly LogRecord[])` in its constructor (from the service's sink factory). It calls it once, on its first failure, with the records it could not write. The service prints those to the console, so nothing is lost silently.
+The file sink gets `onFailure(failure: LogSinkFailure, unwritten: readonly LogRecord[])` and `onWarning(reason: string)` (`SinkHandlers` in `core/diagnostics/service.ts`) from the service's sink factory. It calls it once, on its first failure, with the records it could not write. The service prints those to the console, so nothing is lost silently.
 
-**Logger API** ([ADR 0015](../../../docs/adr/0015-one-logger-with-named-sources.md)): `logger.forSource('runtime-connection').info('Found Copilot CLI at:', path)`. The signature mirrors `console`, so each replacement is one-to-one. The source is a capability name from the product spec, or for code without one, the module name. Every method catches everything it calls, so it never throws.
+**Logger API** ([ADR 0015](../../../../docs/adr/0015-one-logger-with-named-sources.md)): `logger.forSource('runtime-connection').info('Found Copilot CLI at:', path)`. The signature mirrors `console`, so each replacement is one-to-one. The source is a capability name from the product spec, or for code without one, the module name. Every method catches everything it calls, so it never throws.
 
 **Startup buffer.** The logger exists before the settings load, so the settings store's own notices and listener errors are logged too.
 - Until the service attaches the first file sink, records go to the console sink (warn and error) and into a buffer of up to 500 records.
@@ -147,7 +147,7 @@ The placeholder is `[REDACTED]`. If redaction throws (it shouldn't), the line be
 
 ### Log paths
 
-`defaultLogFilePath()` in `adapters/node/log-paths.ts`: the folder from ADR 0008 and the file name from [ADR 0016](../../../docs/adr/0016-log-file-name-with-vault-path-id.md). The plugin id comes from `manifest.json` (`copilot-agents`), and `<file>` is `<vault>-<id>.log`:
+`defaultLogFilePath()` in `adapters/node/log-paths.ts`: the folder from ADR 0008 and the file name from [ADR 0016](../../../../docs/adr/0016-log-file-name-with-vault-path-id.md). The plugin id comes from `manifest.json` (`copilot-agents`), and `<file>` is `<vault>-<id>.log`:
 
 | OS | Path |
 | --- | --- |
@@ -170,7 +170,7 @@ The placeholder is `[REDACTED]`. If redaction throws (it shouldn't), the line be
   - Without a `FileSystemAdapter`, there is no id and the name is `<vault>.log`. That isn't expected, since the plugin is desktop-only.
   - The file is `${sanitizeFileName(vaultName)}-${id}.log`, for example `Notes-3f2a1c.log`.
   - Moving or renaming the vault folder changes the id: the log continues in a new file, and the old one stays (ADR 0016, Consequences).
-- **Custom path:** `resolveLogFilePath(setting, defaultPath)`:
+- **Custom path:** `resolveLogFilePath(setting, defaultPath, platform)`:
   - after trimming, empty gives the default, with `createFolder: true`
   - an absolute path (`path.isAbsolute` for the platform) gives itself, with `createFolder: false`; the id doesn't apply
   - anything else gives a failure with the reason "the log-file path must be absolute", reported like an unwritable path
@@ -235,7 +235,7 @@ createStream((index) => (index ? `${path}.${index}` : path), { size: '5M', rotat
 - the logger and the console sink
 - the store
 - `resolvePath(setting): { path, createFolder } | { path, error }` (from `log-paths.ts`, bound to the platform, env, home, plugin id and vault name)
-- `openSink(path, createFolder, onFailure): LogSink` (creates a `FileLogSink`)
+- `openSink(path, createFolder, { onFailure, onWarning }): LogSink` (creates a `FileLogSink`). The service ignores both callbacks from a sink of an earlier attempt.
 - timers (injectable, as in `runTurn`)
 
 Its behaviour:
@@ -350,27 +350,27 @@ Today's `main.js` carries no notice for the other bundled MIT packages either (`
 
 ### Evidence table
 
-The final `path:line` values are filled in when the change is applied. Until then each row names the file and the symbol.
+`path:line` values as built (2026-11-29).
 
-| Requirement (spec) | Code to be | Test |
+| Requirement (spec) | Code | Test |
 | --- | --- | --- |
-| DL: Every log line has a time, a level and a source | `src/core/diagnostics/format.ts` `formatEntry`; `logger.ts` `forSource` | `tests/diagnostics-format.test.cjs`, `tests/diagnostics-logger.test.cjs` |
-| DL: The log level filters what is logged | `levels.ts` `isEnabled`; `settings.ts` `diagnosticsSection.read` | `tests/diagnostics-logger.test.cjs`, `tests/settings-sections.test.cjs` |
-| DL: A level change applies at once | `service.ts` subscription → `logger.setLevel` | `tests/diagnostics-service.test.cjs` |
-| DL: A level change reaches the Copilot CLI at its next start | `src/main.ts` `initializeCopilotClient` (`observability`); `diagnostics-section.ts` description | `tests/model-catalog.test.cjs` (client options per start, no restart on change), `tests/settings-tab.test.cjs` (description) |
-| DL: Tokens and credentials never reach the log | `redact.ts`; `logger.ts` (redact before record) | `tests/diagnostics-redact.test.cjs`, `tests/diagnostics-logger.test.cjs` (sinks get only redacted lines) |
-| DL: The log file is outside the vault by default, one per vault | `src/adapters/node/log-paths.ts` `defaultLogFilePath`, `sanitizeFileName`, `vaultPathId`; `main.ts` (`getBasePath()`) | `tests/log-paths.test.cjs` (per OS, same name in two folders, stable id, case on win32/darwin, no `FileSystemAdapter`), `tests/settings-plugin.test.cjs` (the base path reaches the resolver) |
-| DL: The user can set the log-file path | `log-paths.ts` `resolveLogFilePath`; `service.ts` debounce and swap; `diagnostics-section.ts` placeholder | `tests/log-paths.test.cjs`, `tests/diagnostics-service.test.cjs`, `tests/settings-tab.test.cjs` |
-| DL: The log file rotates by size | `src/adapters/node/file-log-sink.ts` (`createStream` with `rotate: 3`, the name generator) | `tests/file-log-sink.test.cjs` (real library, temp dir, `size: '1K'`) |
-| DL: An unwritable log file is reported once … | `file-log-sink.ts` (folder check, `error` event → `onFailure`); `service.ts` fallback, `LogFileFailed`; `main.ts` notice | `tests/file-log-sink.test.cjs`, `tests/diagnostics-service.test.cjs`, `tests/settings-plugin.test.cjs` (notice) |
-| DL: Errors and warnings also show in the developer console | `console-sink.ts` modes | `tests/diagnostics-console-sink.test.cjs` |
-| DL: Logging never breaks or blocks the plugin | `logger.ts` try/catch; `format.ts` safe detail; `file-log-sink.ts` (stream buffering, 1 MB cap) | `tests/diagnostics-logger.test.cjs` (throwing sink, unformattable detail, failed redaction), `tests/file-log-sink.test.cjs` (write returns before I/O, slow fake stream) |
-| DL: Pending lines are written when the plugin unloads | `file-log-sink.ts` `close`; `service.ts` `close`; `main.ts` `onunload` | `tests/file-log-sink.test.cjs`, `tests/settings-plugin.test.cjs` (unload closes the service) |
-| DL: Messages the plugin already reports are logged | the call sites in the table above | `tests/model-catalog.test.cjs`, `tests/cli-discovery.test.cjs`, `tests/chat-turns.test.cjs` (recording `Log` fake: source, level, text) |
-| DL: The Diagnostics section offers the log settings … | `src/ui/settings/diagnostics-section.ts`; `src/adapters/electron/shell.ts` | `tests/settings-tab.test.cjs`, `tests/electron-shell.test.cjs` |
-| PS: The settings tab has one section per capability (MODIFIED) | `main.ts` `SETTINGS_TAB_SECTIONS` | `tests/settings-tab.test.cjs` (four headings in order) |
-| PS: Buttons follow one style rule (MODIFIED) | `diagnostics-section.ts` | `tests/settings-tab.test.cjs` (button styles) |
-| RC: The CLI starts with the plugin's log level | `main.ts` `initializeCopilotClient`; `levels.ts` `cliLogLevel` | `tests/model-catalog.test.cjs` (`lastClientOptions.observability`), `tests/diagnostics-levels.test.cjs`, `tests-integration/cli-log-level.test.cjs` |
+| DL: Every log line has a time, a level and a source | `src/core/diagnostics/format.ts:52` (`formatEntry`), `src/core/diagnostics/logger.ts:58` (`forSource`) | `tests/diagnostics-format.test.cjs`, `tests/diagnostics-logger.test.cjs` |
+| DL: The log level filters what is logged | `src/core/diagnostics/levels.ts:18` (`isEnabled`), `src/core/diagnostics/settings.ts:19` | `tests/diagnostics-logger.test.cjs`, `tests/settings-sections.test.cjs` |
+| DL: A level change applies at once | `src/core/diagnostics/service.ts:108` | `tests/diagnostics-service.test.cjs`, manual check 8.3 |
+| DL: A level change reaches the Copilot CLI at its next start | `src/main.ts:393` (`observability`), `src/ui/settings/diagnostics-section.ts:17` (description) | `tests/model-catalog.test.cjs`, `tests/settings-tab.test.cjs`, manual check 8.4 |
+| DL: Tokens and credentials never reach the log | `src/core/diagnostics/redact.ts:32`, `:51`; `src/core/diagnostics/logger.ts:140` | `tests/diagnostics-redact.test.cjs`, `tests/diagnostics-logger.test.cjs`, `tests/model-catalog.test.cjs` (token in a start error) |
+| DL: The log file is outside the vault by default, one per vault | `src/adapters/node/log-paths.ts:30` (`sanitizeFileName`), `:39` (`vaultPathId`), `:66` (`defaultLogFilePath`); `src/main.ts:775` (base path) | `tests/log-paths.test.cjs`, `tests/settings-plugin.test.cjs`, manual check 8.2 |
+| DL: The user can set the log-file path | `src/adapters/node/log-paths.ts:73`; `src/core/diagnostics/service.ts:109` (debounce), `:118` (`applyPath`); `src/ui/settings/diagnostics-section.ts:47` (placeholder) | `tests/log-paths.test.cjs`, `tests/diagnostics-service.test.cjs`, `tests/settings-tab.test.cjs`, manual check 8.6 |
+| DL: The log file rotates by size | `src/adapters/node/file-log-sink.ts:115` (`rotate: 3`, `size: '5M'`) | `tests/file-log-sink.test.cjs` (real library), manual check 8.7 |
+| DL: An unwritable log file is reported once … | `src/adapters/node/file-log-sink.ts:107` (folder check), `:116` (`error` event), `:168`; `src/core/diagnostics/service.ts:149`; `src/main.ts:784` (notice) | `tests/file-log-sink.test.cjs`, `tests/diagnostics-service.test.cjs`, `tests/settings-plugin.test.cjs`, manual check 8.5 |
+| DL: Errors and warnings also show in the developer console | `src/core/diagnostics/console-sink.ts:33` | `tests/diagnostics-console-sink.test.cjs`, manual check 8.5 |
+| DL: Logging never breaks or blocks the plugin | `src/core/diagnostics/logger.ts:132`, `src/core/diagnostics/format.ts:25`, `src/adapters/node/file-log-sink.ts:139` (1 MB cap) | `tests/diagnostics-logger.test.cjs`, `tests/diagnostics-format.test.cjs`, `tests/file-log-sink.test.cjs` |
+| DL: Pending lines are written when the plugin unloads | `src/adapters/node/file-log-sink.ts:77`, `src/core/diagnostics/service.ts:96`, `src/main.ts:463` | `tests/file-log-sink.test.cjs`, `tests/settings-plugin.test.cjs` |
+| DL: Messages the plugin already reports are logged | the call sites in *Replacing the console calls*, e.g. `src/main.ts:88` | `tests/cli-discovery.test.cjs`, `tests/model-catalog.test.cjs`, `tests/chat-turns.test.cjs`, `tests/settings-tab.test.cjs` |
+| DL: The Diagnostics section offers the log settings … | `src/ui/settings/diagnostics-section.ts:25`, `:60`; `src/main.ts:795` (`openLogFolder`); `src/adapters/electron/shell.ts:22` | `tests/settings-tab.test.cjs`, `tests/settings-plugin.test.cjs`, `tests/electron-shell.test.cjs`, manual checks 8.8 and 8.9 |
+| PS: The settings tab has one section per capability (MODIFIED) | `src/main.ts:165` | `tests/settings-tab.test.cjs`, manual check 8.9 |
+| PS: Buttons follow one style rule (MODIFIED) | `src/ui/settings/diagnostics-section.ts:60` | `tests/settings-tab.test.cjs`, manual check 8.9 |
+| RC: The CLI starts with the plugin's log level | `src/main.ts:393`, `src/core/diagnostics/levels.ts:25` | `tests/model-catalog.test.cjs`, `tests/diagnostics-levels.test.cjs`, `tests-integration/cli-log-level.test.cjs` |
 
 ### Test plan
 

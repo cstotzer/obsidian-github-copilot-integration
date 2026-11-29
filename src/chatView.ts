@@ -46,7 +46,7 @@ export class CopilotChatView extends ItemView {
   constructor(leaf: WorkspaceLeaf, plugin: CopilotPlugin) {
     super(leaf);
     this.plugin = plugin;
-    this.sessionManager = new ChatSessionManager(plugin);
+    this.sessionManager = new ChatSessionManager(plugin, plugin.logger.forSource('chat-session'));
     this.settings = { ...DEFAULT_CHAT_SETTINGS };
   }
 
@@ -546,7 +546,7 @@ export class CopilotChatView extends ItemView {
     }
 
     if (result.status === 'failed' || result.status === 'inactive') {
-      console.error('Error sending message:', result.error);
+      this.plugin.logger.forSource('chat-session').error('Error sending message:', result.error);
       new Notice(`Error: ${result.error ?? 'Unknown error'}`);
     }
 
@@ -614,7 +614,7 @@ export class CopilotChatView extends ItemView {
           const content = await this.app.vault.read(activeFile);
           parts.push(`Full document:\nFile: ${activeFile.basename}\nContent:\n"""\n${content}\n"""`);
         } catch (error) {
-          console.error('Error reading file for context:', error);
+          this.plugin.logger.forSource('vault-context').error('Error reading file for context:', error);
         }
       }
     }

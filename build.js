@@ -93,6 +93,11 @@ async function build() {
       ],
       format: 'cjs',
       target: 'es2018',
+      // Licence notices of bundled code that carries no /*! comment for esbuild
+      // to keep (diagnostics-logging, design.md "Licence notice").
+      banner: {
+        js: '/*! rotating-file-stream — MIT License — Copyright (c) 2015 Daniele Ricci — https://github.com/iccicci/rotating-file-stream/blob/master/LICENSE */',
+      },
       platform: 'node',
       outfile: 'dist/main.js',
       sourcemap: production ? false : 'inline',
