@@ -131,6 +131,7 @@ macOS checks run through the Obsidian CLI against the dev vault, as in 4a. Endin
   - 2026-11-30, agent: `sleep 600` (pid 40241); an entry `{ pid: 40241, startedAt: <now − 1 h>, image: "copilot", … }` added to `data-engineering-wiki-main-bef1e6.cli-pids.json`; a plugin reload instead of closing Obsidian (a reload starts a new launcher, so a new sweep). `sleep` still ran; log: debug "Checking pid 40241: sleep, started … → keep (image sleep ≠ copilot)", warn "Not ending pid 40241: image sleep ≠ copilot"; the entry was removed. `sleep` ended afterwards.
   - The same reload also showed the end path for real: the old instance's CLI (pid 39355) still ran when the new instance swept (Obsidian does not await `onunload()`), matched image and start time, and was ended: "Ended a Copilot CLI left behind by an earlier instance (pid 39355, started 41 s ago)". It took 2 s, because `endTree()` always waited the full grace time; it now checks every 100 ms (`KILL_POLL_MS`) and returns once the process is gone (`tests/process-table.test.cjs`).
 - [ ] 6.6 **(human, Windows, through a BRAT pre-release) Left behind by a reload:**
+  - Runs on the pre-release [1.5.0-dev.7](https://github.com/cstotzer/obsidian-github-copilot-integration/releases/tag/1.5.0-dev.7) (2026-11-30), as do 6.7 and 6.8.
   1. Note the CLI pid.
   2. Reload Obsidian (Ctrl+R).
   3. `Get-Process copilot` shows the old pid until the plugin starts.
