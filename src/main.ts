@@ -5,7 +5,7 @@ import { existsSync } from 'fs';
 import { homedir } from 'os';
 import { dirname } from 'path';
 import { spinnerPlugin, SpinnerPlugin } from './spinnerPlugin';
-import { runTurn, type TurnResult } from './turnRunner';
+import { RuntimeLost, runTurn, type TurnResult } from './turnRunner';
 import {
   requestPositionTracker,
   trackSelectionRange,
@@ -268,6 +268,8 @@ export default class CopilotPlugin extends Plugin {
       launchInputs: () => JSON.stringify(parseEnvironmentLines(this.environmentVariablesText(), process.platform).vars),
       // Chat sessions are bound to the old CLI; close them while it still runs.
       beforeStop: () => this.closeChatSessions(),
+      // The CLI stopped unexpectedly: end what runs on it (runtime-crash-recovery).
+      onRuntimeLost: (reason) => this.onRuntimeLost(reason),
     });
     manager.subscribe((event) => this.onRuntimeStateChanged(event));
     return manager;
@@ -364,6 +366,16 @@ export default class CopilotPlugin extends Plugin {
     this.availableModels = availableModels;
     this.logger.forSource('runtime-connection').info('Successfully fetched models:', this.availableModels.length);
     this.updateChatModelSelectors();
+  }
+
+  /**
+   * The CLI stopped unexpectedly (runtime-crash-recovery, Decision 3): every
+   * chat view ends its running reply, and running editor actions end with a
+   * notice. Nothing is sent again.
+   */
+  onRuntimeLost(reason: string): void {
+    for (const view of this.getChatViews()) view.endRunningTurn(reason);
+    for (const controller of this.abortControllers) controller.abort(new RuntimeLost(reason));
   }
 
   private getChatViews(): CopilotChatView[] {
@@ -594,7 +606,11 @@ export default class CopilotPlugin extends Plugin {
         },
       });
 
-      if (result.status === 'failed' || result.status === 'inactive') {
+      if (result.runtimeLost) {
+        // The runtime manager logged the crash at error.
+        actionLog.warn('Action ended:', result.error);
+        new Notice(result.error ?? 'Copilot stopped unexpectedly');
+      } else if (result.status === 'failed' || result.status === 'inactive') {
         actionLog.error('Copilot SDK error:', result.error);
         new Notice('Copilot error: ' + (result.error ?? 'Unknown error'));
       }
@@ -615,8 +631,9 @@ export default class CopilotPlugin extends Plugin {
       this.app.workspace.updateOptions();
 
       // Clean up the session in the background: after a cancel the CLI did
-      // not confirm, disconnecting may not return.
-      if (session) {
+      // not confirm, disconnecting may not return. After a crash there is
+      // nothing to disconnect from.
+      if (session && !result?.runtimeLost) {
         disconnectSession(session).catch((error: unknown) => {
           actionLog.error('Error disconnecting session:', error);
         });

@@ -83,15 +83,27 @@ export class ChatSessionManager {
 
       const result = await runTurn(session, content, { ...this.turnTiming, onDelta, signal });
 
-      // The CLI did not confirm the end of the turn: the session may still be
-      // busy, so the next message in this thread gets a new one.
-      if (result.cancelConfirmed === false) {
+      // The CLI stopped unexpectedly: its sessions are gone, so forget this one
+      // without disconnect(), which would wait on a dead connection.
+      if (result.runtimeLost) {
+        this.activeSessions.delete(thread.id);
+      } else if (result.cancelConfirmed === false) {
+        // The CLI did not confirm the end of the turn: the session may still be
+        // busy, so the next message in this thread gets a new one.
         this.dropSession(thread.id);
       }
       return result;
     } finally {
       endActivity();
     }
+  }
+
+  /**
+   * Forgets every session without disconnecting: the CLI they belonged to
+   * stopped unexpectedly (runtime-crash-recovery, Decision 3).
+   */
+  forgetAllSessions(): void {
+    this.activeSessions.clear();
   }
 
   /** Forget a session at once and disconnect it in the background. */

@@ -8,7 +8,7 @@ import {
   CopilotChatSettings,
   DEFAULT_CHAT_SETTINGS,
 } from './chatTypes';
-import type { TurnResult } from './turnRunner';
+import { RuntimeLost, type TurnResult } from './turnRunner';
 
 
 /** Shown in the reply while a message waits for Copilot to start. */
@@ -24,6 +24,7 @@ function finalMessageText(result: TurnResult): string {
     case 'cancelled':
       return withNote('_Cancelled_');
     default:
+      if (result.runtimeLost) return withNote(`_${result.error ?? 'Copilot stopped unexpectedly'}_`);
       return withNote(`_Error: ${result.error ?? 'Unknown error'}_`);
   }
 }
@@ -556,7 +557,10 @@ export class CopilotChatView extends ItemView {
       this.setTurnRunning(false);
     }
 
-    if (result.status === 'failed' || result.status === 'inactive') {
+    if (result.runtimeLost) {
+      // The runtime manager logged the crash at error; the reply says what happened.
+      this.plugin.logger.forSource('chat-session').warn('Reply ended:', result.error);
+    } else if (result.status === 'failed' || result.status === 'inactive') {
       this.plugin.logger.forSource('chat-session').error('Error sending message:', result.error);
       new Notice(`Error: ${result.error ?? 'Unknown error'}`);
     }
@@ -592,6 +596,18 @@ export class CopilotChatView extends ItemView {
       this.sendButton.disabled = false;
     }
     if (this.modelSelect) this.modelSelect.disabled = running;
+  }
+
+  /**
+   * The CLI stopped unexpectedly (runtime-crash-recovery, Decision 3): ends the
+   * running reply at once with `reason` (it keeps its text and is not sent
+   * again), and forgets the sessions, which belonged to the CLI that is gone.
+   */
+  endRunningTurn(reason: string): void {
+    if (this.abortController && !this.abortController.signal.aborted) {
+      this.abortController.abort(new RuntimeLost(reason));
+    }
+    this.sessionManager.forgetAllSessions();
   }
 
   private handleAbort(): void {

@@ -71,7 +71,8 @@ Start only after `runtime-health-checks` is applied and archived; this change bu
   - a mismatch is kept, logged at warn and removed from the file;
   - a gone entry is removed;
   - the sweep runs once per load, not on Reconnect.
-- [ ] 4.4 `main.ts` and `chatView.ts`: `onRuntimeLost` ends running chat turns ("Copilot stopped unexpectedly", text kept, session dropped without `disconnect`) and editor actions (notice, nothing inserted) (Decision 3). Verify: `tests/chat-turns.test.cjs`.
+- [x] 4.4 `main.ts` and `chatView.ts`: `onRuntimeLost` ends running chat turns ("Copilot stopped unexpectedly", text kept, session dropped without `disconnect`) and editor actions (notice, nothing inserted) (Decision 3). Verify: `tests/chat-turns.test.cjs`.
+  - 2026-11-30: the abort carries a `RuntimeLost` reason (`src/turnRunner.ts`). `runTurn` then ends the turn at once as `failed` with `runtimeLost`, keeps the text and sends no `abort()` to the dead CLI; without that it would wait `ABORT_CONFIRM_MS` (10 s) for a confirm. Every chat view forgets all its sessions (`forgetAllSessions`), not only the running thread's: they all belonged to the CLI that is gone. The crash is logged at error by the manager; chat and actions log their end at warn.
 - [ ] 4.5 Status: the crashed texts with the last 5 stderr lines, Reconnect after the limit. Verify: `tests/settings-tab.test.cjs`.
 - [ ] 4.6 Log points of design.md Decision 8. Verify: recording-log tests for each row, including redaction of a stderr line.
 - [ ] 4.7 Integration test `tests-integration/runtime-crash.test.cjs` (design.md Test plan). Verify: `npm run test:integration` passes on this Mac; `npm test` does not run it.

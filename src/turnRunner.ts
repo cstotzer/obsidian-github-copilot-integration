@@ -21,6 +21,24 @@ export interface TurnResult {
   error?: string;
   /** For turns that did not complete: whether the CLI confirmed the end with `session.idle`. */
   cancelConfirmed?: boolean;
+  /** The CLI stopped unexpectedly during the turn (runtime-crash-recovery); its session is gone. */
+  runtimeLost?: true;
+}
+
+/**
+ * The abort reason when the CLI stopped unexpectedly (runtime-crash-recovery,
+ * Decision 3): the turn ends at once, without asking the dead CLI to confirm.
+ */
+export class RuntimeLost extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RuntimeLost';
+  }
+}
+
+/** True for a RuntimeLost, also from another copy of this module (checked by name). */
+export function isRuntimeLost(value: unknown): value is RuntimeLost {
+  return value instanceof Error && value.name === 'RuntimeLost';
 }
 
 export interface TurnTimers {
@@ -115,6 +133,12 @@ export function runTurn(session: TurnSession, prompt: string, options: RunTurnOp
     };
 
     function onAbort() {
+      if (isRuntimeLost(signal?.reason)) {
+        // The CLI is gone: nothing can confirm the end, and abort() would go nowhere.
+        if (phase === 'done') return;
+        finish({ status: 'failed', text, error: (signal?.reason as RuntimeLost).message, cancelConfirmed: false, runtimeLost: true });
+        return;
+      }
       startEnding('cancelled', undefined, true);
     }
 
