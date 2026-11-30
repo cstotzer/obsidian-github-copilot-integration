@@ -30,11 +30,13 @@ import { chatSettingsSection } from './ui/settings/chat-section';
 import { actionsSettingsSection } from './ui/settings/actions-section';
 import { inlineDiffField, showInlineDiff } from './inlineDiffView';
 import { ConsoleSink } from './core/diagnostics/console-sink';
-import { Logger } from './core/diagnostics/logger';
+import { Logger, type Log } from './core/diagnostics/logger';
 import { DiagnosticsService } from './core/diagnostics/service';
 import { diagnosticsSection, type DiagnosticsSettings } from './core/diagnostics/settings';
 import { FileLogSink } from './adapters/node/file-log-sink';
 import { defaultLogFilePath, resolveLogFilePath } from './adapters/node/log-paths';
+import { JsonPidFile, pidFilePath } from './adapters/node/pid-file';
+import { NodeProcessTable } from './adapters/node/process-table';
 import { openFolder } from './adapters/electron/shell';
 import { diagnosticsSettingsSection } from './ui/settings/diagnostics-section';
 import { RuntimeManager, type RuntimeManagerOptions } from './core/runtime/manager';
@@ -252,15 +254,17 @@ export default class CopilotPlugin extends Plugin {
     } = {},
   ): RuntimeManager<CopilotSession> {
     const log = this.logger.forSource('runtime-connection');
+    const processes = this.processPorts(log);
     const manager = new RuntimeManager<CopilotSession>({
       launcher: ports.launcher ?? new NodeCliLauncher({
         runtimeSettings: () => this.settingsStore.get('runtime'),
         logLevel: () => this.settingsStore.get('diagnostics').logLevel,
         log,
         environmentVariables: () => this.environmentVariablesText(),
+        ...(processes ? { pidFile: processes.pidFile, processTable: processes.processTable } : {}),
         ...ports.launcherOptions,
       }),
-      factory: ports.factory ?? new SdkCopilotRuntimeFactory(log),
+      factory: ports.factory ?? new SdkCopilotRuntimeFactory(log, process.platform, processes ? { pidFile: processes.pidFile, vaultId: processes.vaultId } : {}),
       store: this.settingsStore,
       log,
       platform: process.platform,
@@ -273,6 +277,22 @@ export default class CopilotPlugin extends Plugin {
     });
     manager.subscribe((event) => this.onRuntimeStateChanged(event));
     return manager;
+  }
+
+  /**
+   * The PID file of the CLIs this vault's plugin starts, next to the default log
+   * file (outside the vault, per vault), and the process table for the leftover
+   * sweep (runtime-crash-recovery, Decision 6; ADR 0018). Null before the
+   * diagnostics have set the default log file path.
+   */
+  private processPorts(log: Log): { pidFile: JsonPidFile; processTable: NodeProcessTable; vaultId: string } | null {
+    if (!this.defaultLogFilePath) return null;
+    const vaultId = (this.defaultLogFilePath.split(/[\\/]/).pop() ?? '').replace(/\.log$/i, '');
+    return {
+      pidFile: new JsonPidFile(pidFilePath(this.defaultLogFilePath), log),
+      processTable: new NodeProcessTable({ platform: process.platform, log }),
+      vaultId,
+    };
   }
 
   /**

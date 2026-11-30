@@ -99,3 +99,32 @@ test('the CLI is looked for only after everything is registered', async () => {
   await settle();
   await plugin.runtime.shutdown();
 });
+
+// ── runtime-crash-recovery: the PID file and the leftover sweep are wired (task 4.3) ──
+
+test('the launcher and the SDK factory get the PID file next to the default log file; the launcher also the process table', () => {
+  const plugin = Object.create(Plugin.prototype);
+  useRecordingLogger(plugin);
+  plugin.manifest = { id: 'copilot-agents' };
+  plugin.app = { vault: { getName: () => 'Vault', adapter: {} }, workspace: { getLeavesOfType: () => [] } };
+  plugin.settingsStore = storeWith({});
+  plugin.startDiagnostics();
+  const runtime = plugin.createRuntime();
+  const launcher = runtime.options.launcher;
+  const factory = runtime.options.factory;
+  assert.equal(launcher.options.pidFile.path, '/logs/copilot-agents/Vault-abc123.cli-pids.json');
+  assert.equal(launcher.options.processTable, diag.processTables.at(-1));
+  assert.equal(factory.options.pidFile, launcher.options.pidFile, 'one PID file for records and the sweep');
+  assert.equal(factory.options.vaultId, 'Vault-abc123');
+  runtime.shutdown();
+});
+
+test('without a default log file (no diagnostics yet) no PID file is used', () => {
+  const plugin = Object.create(Plugin.prototype);
+  useRecordingLogger(plugin);
+  plugin.settingsStore = storeWith({});
+  const runtime = plugin.createRuntime();
+  assert.equal(runtime.options.launcher.options.pidFile, undefined);
+  assert.equal(runtime.options.factory.options.pidFile, undefined);
+  runtime.shutdown();
+});

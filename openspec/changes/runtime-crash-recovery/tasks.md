@@ -71,6 +71,7 @@ Start only after `runtime-health-checks` is applied and archived; this change bu
   - a mismatch is kept, logged at warn and removed from the file;
   - a gone entry is removed;
   - the sweep runs once per load, not on Reconnect.
+  - 2026-11-30: wired in `main.ts` (`processPorts`): one `JsonPidFile` next to the default log file for the launcher's sweep and the SDK factory's records, `vaultId` = the log file's base name (`<vault>-<id>`), and `NodeProcessTable`. Without a default log file path (before the diagnostics start) neither is used. Tests: `tests/plugin-load.test.cjs`; the tests that load `main.ts` stub both adapters (`tests/helpers/diagnostics-stubs.cjs`).
 - [x] 4.4 `main.ts` and `chatView.ts`: `onRuntimeLost` ends running chat turns ("Copilot stopped unexpectedly", text kept, session dropped without `disconnect`) and editor actions (notice, nothing inserted) (Decision 3). Verify: `tests/chat-turns.test.cjs`.
   - 2026-11-30: the abort carries a `RuntimeLost` reason (`src/turnRunner.ts`). `runTurn` then ends the turn at once as `failed` with `runtimeLost`, keeps the text and sends no `abort()` to the dead CLI; without that it would wait `ABORT_CONFIRM_MS` (10 s) for a confirm. Every chat view forgets all its sessions (`forgetAllSessions`), not only the running thread's: they all belonged to the CLI that is gone. The crash is logged at error by the manager; chat and actions log their end at warn.
 - [x] 4.5 Status: the crashed texts with the last 5 stderr lines, Reconnect after the limit. Verify: `tests/settings-tab.test.cjs`.
