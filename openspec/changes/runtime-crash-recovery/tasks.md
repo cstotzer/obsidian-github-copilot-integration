@@ -37,7 +37,7 @@ Start only after `runtime-health-checks` is applied and archived; this change bu
   - redaction of a line holding a registered secret;
   - add and remove on the fake `PidFile`.
   - 2026-11-30: also beyond design.md: `start()` looks for the spawned child every 25 ms while the SDK's start runs (`SPAWN_POLL_MS`), so stderr, the PID record and the pid are there from the spawn on, also for a start that hangs. The recorded `startedAt` is then within about 25 ms of the spawn, not the end of a start that may take 15 s on Windows, which the 2 s tolerance of Decision 6 needs. `onExit` fires for any exit without `stop()`/`forceStop()`; the manager decides whether it is a crash (Decision 2).
-- [ ] 3.2 `src/adapters/node/pid-file.ts`. Verify: `tests/pid-file.test.cjs` on a temp folder:
+- [x] 3.2 `src/adapters/node/pid-file.ts`. Verify: `tests/pid-file.test.cjs` on a temp folder:
   - add, remove, read;
   - an atomic write (temp file plus rename);
   - an unreadable file → `null` and a warn line.
