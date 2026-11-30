@@ -698,6 +698,28 @@ test('a start that hangs is ended after 30 s: forceStop, failed, the warn with t
   assert.equal((await manager.reconnect('user')).status, 'ready', 'the queue is free');
 });
 
+test('a chat message that waited for a start that hits the 30 s timeout gets RuntimeNotRunning with the timeout reason', async () => {
+  const { manager, world, timers } = setup();
+  world.holdStart = true;
+  void manager.start();
+  await flush();
+  let outcome = null;
+  const pending = manager.createSession({ model: 'auto', systemMessage: 'sys' }).then(
+    () => { outcome = 'created'; },
+    (error) => { outcome = error; },
+  );
+  await flush();
+  assert.equal(outcome, null, 'still waiting for the start');
+  timers.advance(30_000);
+  await pending;
+  assert.equal(outcome.name, 'RuntimeNotRunning');
+  assert.deepEqual([outcome.state.status, outcome.state.reason], ['failed', 'Copilot did not start within 30 s']);
+  assert.match(outcome.message, /Copilot did not start within 30 s/);
+  world.created[0].startGate.resolve();
+  await flush();
+  assert.equal(world.created[0].sessions.length, 0, 'no session on the CLI that was ended');
+});
+
 test('a prepare that hangs is ended too; no CLI is started afterwards', async () => {
   const { manager, world, timers, lines } = setup();
   world.holdPrepare = deferred();
