@@ -24,11 +24,12 @@ Start only on a branch with runtime-connection 4a applied (`runtime-manager` and
     - not running: `runtime-manager` "not running: …", `chat-turns` "chat view: after a failed start…", "action: without a CLI…".
 - [x] 1.2 Add a baseline test for "The plugin uses the Copilot CLI's own login and configuration": after a start and a chat turn, the saved data has no token and the launch passes no token option. Verify: new test passes against today's code.
   - 2026-11-29: `tests/model-catalog.test.cjs` "the plugin uses the CLI's own login: no token option reaches the SDK, and no token is saved".
-- [ ] 1.3 **(human) Does a running CLI see a `copilot login` done after it started?** On this Mac:
+- [x] 1.3 **(human) Does a running CLI see a `copilot login` done after it started?** On this Mac:
   1. Run `copilot logout` in a terminal.
   2. Start the CLI from a scratch Node script with the SDK. The script prints `getAuthStatus()`, waits for Enter, then prints it again.
   3. While it waits, run `copilot login` in another terminal, then press Enter.
   - Partly answered by 7.5 (2026-11-30): a running CLI saw a sign-in made after it started, through the GitHub CLI (no restart). Not yet seen for a `copilot login` token.
+  - Accepted by the human on 2026-11-30 on the 7.5 evidence: a running CLI sees a later sign-in, so "Check again" usually needs no restart; its one Reconnect stays for the case where it does not.
   4. Record both results here.
   5. Sign in again if needed.
 
@@ -127,10 +128,11 @@ macOS checks run through the Obsidian CLI against the dev vault, as in 4a: `npm 
    - First run (2026-11-30, 22:19): 1.0.100 speaks protocol 3, so the start failed the SDK's protocol check and the state became `incompatible` ("Update needed"). But the log shows "Copilot CLI --version: GitHub Copilot CLI 1.0.117.": the plugin had not been reloaded after the `--no-auto-update` fix was built (22:18), so the old probe ran. To repeat after a reload.
    - Repeated after the reload (2026-11-30, 22:29 and 22:30), confirmed by the human: log "Copilot CLI --version: GitHub Copilot CLI 1.0.100.", then `starting → incompatible` with `version` 1.0.100 and `required` 1.0.117; Status "Update needed" names 1.0.100. No plugin-started 1.0.100 process was left (`pgrep -fl old-copilot` found only one started from a terminal, without `--headless`). The minimum-version path (protocol 4, version below 1.0.117) has no CLI to run it on; it is covered by `tests/runtime-manager.test.cjs`.
   3. Restore, and remove the temp prefix.
-- [ ] 7.7 **(human, Windows, through a BRAT pre-release)** WinGet package folder: with the CLI's folder taken off the user `Path` (or on a machine where it is not on `Path`), the log has "WinGet package folders: … (chosen)" and "Found Copilot CLI at: …\WinGet\Packages\GitHub.Copilot_…\copilot.exe (known location)". Restore `Path`.
+- [x] 7.7 **(human, Windows, through a BRAT pre-release)** WinGet package folder: with the CLI's folder taken off the user `Path` (or on a machine where it is not on `Path`), the log has "WinGet package folders: … (chosen)" and "Found Copilot CLI at: …\WinGet\Packages\GitHub.Copilot_…\copilot.exe (known location)". Restore `Path`.
   - Runs on the pre-release [1.5.0-dev.6](https://github.com/cstotzer/obsidian-github-copilot-integration/releases/tag/1.5.0-dev.6) (2026-11-30).
   - First run on dev.6 (2026-11-30, Windows): each start logs "WinGet package folders: GitHub.Copilot_Microsoft.Winget.Source_8wekyb3d8bbwe (chosen)". The package folder was still on the registry `Path`, so the CLI was found by PATH and the known-location candidate was not reached. To repeat with the folder taken off the user `Path`.
   - Same run: Status "Ready — Running <WinGet path>\copilot.exe (PATH), CLI 1.0.117. Signed in as <login> through copilot login. Environment: …"; log "Copilot CLI 1.0.117, protocol 4" and "Signed in as … through copilot login" at info. Starts took 12–16 s on that machine (2 s on 2026-11-29).
+  - Accepted by the human as not verified end to end (2026-11-30): WinGet puts its package folder back on the user `Path`, so on that machine discovery always finds the CLI through `Path` and never reaches the known-location candidate. Seen on Windows: the package-folder listing ("… (chosen)"). The candidate after `Path` is covered by `tests/discovery-candidates.test.cjs` and `tests/cli-launch.test.cjs`.
 - [x] 7.8 Checks left for Windows: 7.7. For a human on macOS: 7.5, 7.6 (and 7.3, 7.4 if the agent can't change the setting).
   - 2026-11-30: left for the human: 1.3, 7.3, 7.4, 7.5, 7.6 (macOS) and 7.7 (Windows, BRAT).
 
