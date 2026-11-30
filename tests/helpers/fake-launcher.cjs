@@ -4,7 +4,7 @@
 // as `launcherOptions` to plugin.createRuntime().
 //   const deps = fakeLauncherDeps({ files: ['/opt/homebrew/bin/copilot'], env: { PATH: '/opt/homebrew/bin' } });
 
-function fakeProbe({ files = [], notExecutable = [], links = {}, texts = {}, dirs = [], musl = false } = {}) {
+function fakeProbe({ files = [], notExecutable = [], links = {}, texts = {}, dirs = [], musl = false, listings = {} } = {}) {
   const probe = {
     files: new Set(files),
     checked: [],
@@ -24,6 +24,10 @@ function fakeProbe({ files = [], notExecutable = [], links = {}, texts = {}, dir
       return probe.files.has(path) || dirs.includes(path);
     },
     isMusl: () => musl,
+    /** `listings`: folder → [{ name, mtimeMs, isDirectory }]. */
+    async listDir(path) {
+      return listings[path] ?? [];
+    },
   };
   return probe;
 }
@@ -48,6 +52,7 @@ function fakeLauncherDeps({
   dirs,
   musl,
   notExecutable,
+  listings,
   env = { PATH: '/usr/bin:/bin', HOME: '/Users/me' },
   resolution,
   processEnv = { PATH: '/usr/bin:/bin', HOME: '/Users/me' },
@@ -56,7 +61,7 @@ function fakeLauncherDeps({
   environmentVariables = () => '',
   ensureDirectory,
 } = {}) {
-  const probe = fakeProbe({ files, links, texts, dirs, musl, notExecutable });
+  const probe = fakeProbe({ files, links, texts, dirs, musl, notExecutable, listings });
   const source = fixedEnvironment(resolution ?? { ok: true, source: platform === 'win32' ? 'windows-registry' : 'login-shell', shell: platform === 'win32' ? undefined : 'zsh', env, durationMs: 42 });
   const sources = [];
   return {
@@ -80,4 +85,43 @@ function fakeLauncherDeps({
   };
 }
 
-module.exports = { fakeProbe, fixedEnvironment, fakeLauncherDeps };
+/** A PidFile over `entries` (null: unreadable); records add and remove (runtime-crash-recovery). */
+function fakePidFile(entries = []) {
+  const pidFile = {
+    entries: entries === null ? null : [...entries],
+    calls: [],
+    async read() {
+      pidFile.calls.push(['read']);
+      return pidFile.entries === null ? null : [...pidFile.entries];
+    },
+    async add(record) {
+      pidFile.calls.push(['add', record.pid]);
+      pidFile.entries = [...(pidFile.entries ?? []), record];
+    },
+    async remove(pid) {
+      pidFile.calls.push(['remove', pid]);
+      pidFile.entries = (pidFile.entries ?? []).filter((e) => e.pid !== pid);
+    },
+  };
+  return pidFile;
+}
+
+/** A ProcessTable over `processes` (pid → { image, startedAt }; missing → gone, an Error → lookup fails). */
+function fakeProcessTable(processes = {}) {
+  const table = {
+    ended: [],
+    looked: [],
+    async lookup(pid) {
+      table.looked.push(pid);
+      const info = processes[pid];
+      if (info instanceof Error) throw info;
+      return info ?? 'gone';
+    },
+    async endTree(pid) {
+      table.ended.push(pid);
+    },
+  };
+  return table;
+}
+
+module.exports = { fakeProbe, fixedEnvironment, fakeLauncherDeps, fakePidFile, fakeProcessTable };

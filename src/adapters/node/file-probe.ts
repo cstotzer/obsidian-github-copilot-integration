@@ -62,6 +62,25 @@ export class NodeFileProbe implements FileProbe {
     }
   }
 
+  async listDir(path: string): Promise<{ name: string; mtimeMs: number; isDirectory: boolean }[]> {
+    let names: string[];
+    try {
+      names = await fsp.readdir(path);
+    } catch {
+      return [];
+    }
+    const entries: { name: string; mtimeMs: number; isDirectory: boolean }[] = [];
+    for (const name of names) {
+      try {
+        const stat = await fsp.stat(`${path}${this.platform === 'win32' ? '\\' : '/'}${name}`);
+        entries.push({ name, mtimeMs: stat.mtimeMs, isDirectory: stat.isDirectory() });
+      } catch {
+        // gone between readdir and stat
+      }
+    }
+    return entries;
+  }
+
   isMusl(): boolean {
     if (this.platform !== 'linux') return false;
     let report: ProcessReport;

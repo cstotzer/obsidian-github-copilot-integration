@@ -417,7 +417,7 @@ test('Status shows the runtime state and updates in place, without a redraw', as
   world.created[0].startGate.resolve();
   await settle();
   assert.equal(ui.setting('Status'), status, 'the same setting, not a redrawn one');
-  assert.equal(status.desc, 'Ready — Running /bin/copilot (known location).');
+  assert.equal(status.desc, 'Ready — Running /bin/copilot (known location), CLI 1.0.117. Signed in as octo through copilot login.');
 });
 
 test('Status shows a failed start with its error and a missing CLI with its reason', async () => {
@@ -544,10 +544,10 @@ test('Status says where the CLI environment came from, including a fallback and 
   world.plans.push({ ...world.defaultPlan, environment: { source: 'login-shell', shell: 'zsh', durationMs: 412 } });
   await plugin.runtime.start();
   openTab(plugin);
-  assert.equal(ui.setting('Status').desc, 'Ready — Running /bin/copilot (known location). Environment: login shell (zsh, 0.4 s).');
+  assert.equal(ui.setting('Status').desc, 'Ready — Running /bin/copilot (known location), CLI 1.0.117. Signed in as octo through copilot login. Environment: login shell (zsh, 0.4 s).');
   world.plans.push({ ...world.defaultPlan, environment: { source: 'process', shell: 'zsh', durationMs: 10000, fallbackReason: 'the login shell took longer than 10 s' } });
   await plugin.runtime.reconnect('test');
-  assert.equal(ui.setting('Status').desc, "Ready — Running /bin/copilot (known location). Environment: Obsidian's environment (fallback: the login shell took longer than 10 s).");
+  assert.equal(ui.setting('Status').desc, "Ready — Running /bin/copilot (known location), CLI 1.0.117. Signed in as octo through copilot login. Environment: Obsidian's environment (fallback: the login shell took longer than 10 s).");
   world.plans.push({ ...world.defaultPlan, environment: { source: 'process', durationMs: 0, loginShellOff: true } });
   await plugin.runtime.reconnect('test');
   assert.match(ui.setting('Status').desc, /Environment: Obsidian's environment \(login shell off\)\.$/);
@@ -570,4 +570,96 @@ test('Browse on Windows offers .exe, .cmd and .bat, not .js', async () => {
   ui.button('Browse').handler();
   assert.equal(inputs[0].accept, '.exe,.cmd,.bat');
   ui.Setting.document = null;
+});
+
+// ── runtime-health-checks: signed out, Check again, update needed (task 5.1) ──
+
+const checkAgain = () => ui.setting('Status').controls.find((c) => c.kind === 'button' && c.text === 'Check again');
+const reconnectButton = () => ui.setting('Reconnect').controls.find((c) => c.kind === 'button');
+
+test('signed out: Status says to run copilot login; Check again is the call-to-action, Reconnect the default style', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world } = realRuntime(plugin);
+  world.auth = { signedIn: false, kind: null };
+  await plugin.runtime.start();
+  openTab(plugin);
+  assert.equal(ui.setting('Status').desc, 'Signed out — The Copilot CLI is not signed in. Run copilot login in a terminal, then click Check again.');
+  assert.notEqual(checkAgain().buttonEl.style.display, 'none');
+  assert.equal(checkAgain().cta, true);
+  assert.equal(reconnectButton().cta, false);
+  assert.deepEqual(buttons().filter((b) => b.cta).map((b) => b.text), ['Check again'], 'one call-to-action');
+});
+
+test('Check again runs the sign-in check; once ready, Check again hides and Reconnect is the call-to-action again, in place', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world } = realRuntime(plugin);
+  world.auth = { signedIn: false, kind: null };
+  await plugin.runtime.start();
+  openTab(plugin);
+  const status = ui.setting('Status');
+  world.auth = { signedIn: true, kind: 'copilot-login', login: 'octo' };
+  await checkAgain().handler();
+  await settle();
+  assert.equal(ui.setting('Status'), status, 'updated in place');
+  assert.match(status.desc, /^Ready — .*Signed in as octo through copilot login\./);
+  assert.equal(checkAgain().buttonEl.style.display, 'none');
+  assert.equal(checkAgain().cta, false);
+  assert.equal(reconnectButton().cta, true);
+});
+
+test('ready and other states: Check again is hidden and Reconnect stays the call-to-action', async () => {
+  const { plugin } = await loadPlugin({});
+  realRuntime(plugin);
+  await plugin.runtime.start();
+  openTab(plugin);
+  assert.equal(checkAgain().buttonEl.style.display, 'none');
+  assert.equal(reconnectButton().cta, true);
+});
+
+test('update needed: Status names the version found, the version needed and the update command', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world } = realRuntime(plugin);
+  world.factory.minCliVersion = '1.0.117';
+  world.status = { version: '1.0.100', protocolVersion: 4 };
+  await plugin.runtime.start();
+  openTab(plugin);
+  assert.match(ui.setting('Status').desc, /^Update needed — Copilot CLI 1\.0\.100 is too old: 1\.0\.117 or newer is needed\. Update it /);
+});
+
+// ── runtime-crash-recovery: Status after a crash (task 4.5) ──
+
+test('crashed: Status says how the CLI ended, when it restarts, and the last 5 stderr lines, updated in place', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world, timers } = realRuntime(plugin);
+  await plugin.runtime.start();
+  openTab(plugin);
+  await settle(); // the tab's own catalog load redraws it once
+  const status = ui.setting('Status');
+  world.created[0].crash({ code: null, signal: 'SIGKILL', lastStderr: ['a', 'b', 'c', 'd', 'e', 'f'] });
+  await settle();
+  assert.equal(ui.setting('Status'), status, 'updated in place');
+  assert.equal(status.desc,
+    'Stopped unexpectedly — The Copilot CLI exited (signal SIGKILL). Restarting in 2 s (restart 1 of 3).\nLast error output:\nb\nc\nd\ne\nf');
+  assert.equal(reconnectButton().cta, true);
+  timers.advance(2000);
+  await settle();
+  assert.match(status.desc, /^Ready — /);
+});
+
+test('crashed after the limit: Status points to Reconnect, which stays the call-to-action; Check again is hidden', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world, timers } = realRuntime(plugin);
+  await plugin.runtime.start();
+  for (const delay of [2000, 10_000, 30_000]) {
+    world.created.at(-1).crash({ code: 1, signal: null });
+    await settle();
+    timers.advance(delay);
+    await settle();
+  }
+  world.created.at(-1).crash({ code: 1, signal: null, lastStderr: [] });
+  await settle();
+  openTab(plugin);
+  assert.equal(ui.setting('Status').desc, 'Stopped unexpectedly — The Copilot CLI exited (code 1) again after 3 restarts within 10 minutes. Use Reconnect to start it again.');
+  assert.equal(reconnectButton().cta, true);
+  assert.equal(checkAgain().buttonEl.style.display, 'none');
 });

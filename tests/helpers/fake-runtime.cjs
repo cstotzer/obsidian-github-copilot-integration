@@ -1,6 +1,7 @@
 // Fakes for the CopilotRuntime and CliLauncher ports (runtime-manager tests):
 // runtimes record their calls, and start/stop can be held open (deferred) so a
 // test controls when they end. `live` counts runtimes started and not yet stopped.
+// `crash(exit)` makes a runtime's CLI exit on its own (runtime-crash-recovery).
 
 function deferred() {
   let resolve, reject;
@@ -28,6 +29,14 @@ function fakeRuntimeWorld() {
       launch: { cliPath: '/bin/copilot', env: {}, workingDirectory: '/ws', logLevel: 'info' },
     },
     prepares: 0,
+    /** getStatus() result, or an Error to throw (runtime-health-checks). */
+    status: { version: '1.0.117', protocolVersion: 4 },
+    /** getAuthStatus() result, or an Error to throw. */
+    auth: { signedIn: true, kind: 'copilot-login', login: 'octo' },
+    /** Calls of getAuthStatus(), for "Check again" and the lost sign-in. */
+    authCalls: 0,
+    /** What launcher.probeVersion() returns. */
+    probedVersion: null,
   };
 
   function createRuntime() {
@@ -65,6 +74,7 @@ function fakeRuntimeWorld() {
         runtime.status = 'stopped';
       },
       async createSession(options) {
+        if (world.createSessionError) throw world.createSessionError;
         const session = { runtime: id, options };
         runtime.sessions.push(session);
         return session;
@@ -73,19 +83,46 @@ function fakeRuntimeWorld() {
         return { runtime: id, sessionId, options };
       },
       async listModels() {
+        if (world.listModelsError) throw world.listModelsError;
         return world.models;
       },
-      onExit() { return () => {}; },
+      async getStatus() {
+        if (world.status instanceof Error) throw world.status;
+        return world.status;
+      },
+      async getAuthStatus() {
+        world.authCalls++;
+        const auth = typeof world.auth === 'function' ? world.auth(world.authCalls) : world.auth;
+        if (auth instanceof Error) throw auth;
+        return auth;
+      },
+      exitListeners: new Set(),
+      onExit(listener) {
+        runtime.exitListeners.add(listener);
+        return () => runtime.exitListeners.delete(listener);
+      },
+      /** The CLI exits on its own (runtime-crash-recovery): onExit fires once. */
+      crash(exit = {}) {
+        if (runtime.status === 'ready' || runtime.status === 'starting') world.live--;
+        runtime.status = 'stopped';
+        const info = { code: null, signal: 'SIGKILL', lastStderr: [], ...exit };
+        for (const listener of [...runtime.exitListeners]) listener(info);
+      },
     };
     world.created.push(runtime);
     return runtime;
   }
 
-  world.factory = { create: createRuntime };
+  /** minCliVersion: null (no minimum check) unless a test sets it. */
+  world.factory = { create: createRuntime, minCliVersion: null };
   world.launcher = {
     async prepare() {
       world.prepares++;
+      if (world.holdPrepare) await world.holdPrepare.promise;
       return world.plans.length > 0 ? world.plans.shift() : world.defaultPlan;
+    },
+    async probeVersion() {
+      return world.probedVersion;
     },
   };
   return world;

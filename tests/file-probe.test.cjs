@@ -54,3 +54,14 @@ test('musl: no glibc version in the process report means musl; without a report,
   assert.equal(isMuslFrom({ platform: 'linux', report: undefined, libEntries: ['ld-musl-aarch64.so.1'] }), true);
   assert.equal(isMuslFrom({ platform: 'linux', report: undefined, libEntries: ['ld-linux-x86-64.so.2'] }), false);
 });
+
+test('listDir: names, modification times and folders; a missing folder gives an empty list', async (t) => {
+  const dir = tempDir(t);
+  fs.mkdirSync(path.join(dir, 'GitHub.Copilot_a'));
+  fs.writeFileSync(path.join(dir, 'file.txt'), 'x');
+  const probe = new NodeFileProbe();
+  const entries = (await probe.listDir(dir)).sort((a, b) => a.name.localeCompare(b.name));
+  assert.deepEqual(entries.map((e) => [e.name, e.isDirectory]), [['file.txt', false], ['GitHub.Copilot_a', true]]);
+  assert.ok(entries.every((e) => typeof e.mtimeMs === 'number' && e.mtimeMs > 0));
+  assert.deepEqual(await probe.listDir(path.join(dir, 'nope')), []);
+});

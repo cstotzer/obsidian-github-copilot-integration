@@ -212,7 +212,7 @@ The diagnostic messages the plugin reports SHALL go to the log at these levels: 
 #### Scenario: Startup at level info
 - **GIVEN** "Log level" is info and the CLI is installed
 - **WHEN** the plugin starts and loads the model catalog
-- **THEN** the log has, from `runtime-connection`, where the CLI's environment came from and how long reading it took, the found CLI path and how it was found, the path the client starts with, that the client started, and the number of loaded models
+- **THEN** the log has, from `runtime-connection`, where the CLI's environment came from and how long reading it took, the found CLI path and how it was found, the path the client starts with, that the client started, the CLI version and protocol, who is signed in and how, and the number of loaded models
 
 #### Scenario: Startup at level debug
 - **GIVEN** "Log level" is debug
@@ -223,6 +223,12 @@ The diagnostic messages the plugin reports SHALL go to the log at these levels: 
 - **GIVEN** the CLI is not on the `PATH` but in a well-known install folder
 - **WHEN** the plugin starts
 - **THEN** the log has no error line from `runtime-connection`, and says at info that the CLI was found in a known location
+
+#### Scenario: Signed out at start
+- **GIVEN** "Log level" is info and nobody is signed in to the Copilot CLI
+- **WHEN** the plugin starts
+- **THEN** the log has, at info from `runtime-connection`, that nobody is signed in and the state change to "signed out"
+- **AND** it has no error line from `runtime-connection`, because a signed-out CLI and a CLI that needs an update are expected states
 
 ### Requirement: The Diagnostics section offers the log settings and opens the log folder
 The settings tab SHALL have a section "Diagnostics" with "Log level", "Log-file path" and an "Open log folder" button. The button SHALL open the folder of the current log file in the system file manager, and SHALL show a notice naming the folder when it does not exist.

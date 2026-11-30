@@ -1,7 +1,8 @@
 // Loads a module from src/ for tests: transpiles the TypeScript to CommonJS and
 // resolves imports from `mocks` first (stubs for obsidian, the SDK and modules
 // that touch them). A relative import that is not in `mocks` loads the real
-// module from src/ the same way (`<path>.ts`, then `<path>/index.ts`), with the
+// module from src/ the same way (`<path>.ts`, then `<path>/index.ts`; a relative
+// `.cjs` file is required as is), with the
 // same mocks; each module loads once per loadSource call. Anything else comes
 // from node_modules. The mocks object is read at require time, so entries
 // added after creating it still apply.
@@ -29,6 +30,8 @@ function loadFile(file, mocks, cache) {
   cache.set(file, moduleStub);
   const requireFor = (id) => {
     if (id in mocks) return mocks[id];
+    // A plain CommonJS file outside src/ (e.g. build-patches/windows-cmd-line.cjs) runs as itself.
+    if (id.startsWith('.') && id.endsWith('.cjs')) return require(path.resolve(path.dirname(file), id));
     if (id.startsWith('.')) return loadFile(resolveRelative(file, id), mocks, cache);
     return require(id);
   };

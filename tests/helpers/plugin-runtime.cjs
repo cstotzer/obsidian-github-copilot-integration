@@ -11,6 +11,7 @@ const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((res
 function attachRuntime(plugin, { listModels, createSession } = {}) {
   const world = fakeRuntimeWorld();
   const factory = {
+    get minCliVersion() { return world.factory.minCliVersion; },
     create() {
       const runtime = world.factory.create();
       if (listModels) {

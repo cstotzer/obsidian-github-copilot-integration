@@ -5,6 +5,13 @@
 
 import type { CliLogLevel } from '../diagnostics/levels';
 import type { EnvironmentSourceKind } from './environment';
+import type { AuthStatus } from '../runtime/auth';
+
+/** The CLI's version and protocol (status.get). */
+export interface CliStatus {
+  version: string;
+  protocolVersion: number;
+}
 
 /** Everything needed to start one CLI process. */
 export interface CliLaunch {
@@ -37,6 +44,8 @@ export type LaunchPlan =
 export interface CliLauncher {
   /** Finds the CLI and prepares its launch from the current settings. Never throws. */
   prepare(): Promise<LaunchPlan>;
+  /** The version the CLI file prints (`--version`), or null; used when a start failed with a protocol mismatch. */
+  probeVersion?(launch: CliLaunch): Promise<string | null>;
 }
 
 export interface SessionOptions {
@@ -66,10 +75,49 @@ export interface CopilotRuntime<S> {
   createSession(options: SessionOptions): Promise<S>;
   resumeSession(sessionId: string, options: SessionOptions): Promise<S>;
   listModels(): Promise<ModelInfo[]>;
-  /** Called when the process ends without stop(). Unused until runtime-connection 4b. */
-  onExit(listener: (info: { code: number | null; signal: string | null }) => void): () => void;
+  /** The CLI's version and protocol. Only on a started runtime (the SDK would otherwise start one). */
+  getStatus(): Promise<CliStatus>;
+  /** Who is signed in. Only on a started runtime. */
+  getAuthStatus(): Promise<AuthStatus>;
+  /**
+   * Fires once when the CLI process exits and neither stop() nor forceStop() was
+   * called (runtime-crash-recovery, Decision 2). Returns the unsubscribe function.
+   */
+  onExit(listener: (exit: CliExit) => void): () => void;
+}
+
+/** How the CLI process ended, for a crash (runtime-crash-recovery, Decision 1). */
+export interface CliExit {
+  code: number | null;
+  signal: string | null;
+  /** The last stderr lines of this process, oldest first (at most 50). */
+  lastStderr: string[];
 }
 
 export interface CopilotRuntimeFactory<S> {
   create(): CopilotRuntime<S>;
+  /** The minimum CLI version the runtime needs (the SDK's own); null when unknown (no check). */
+  readonly minCliVersion?: string | null;
+}
+
+/**
+ * The CLI and the plugin speak no common protocol (runtime-health-checks,
+ * Decision 4). Thrown by CopilotRuntime.start(); the manager turns it into
+ * the state `incompatible`.
+ */
+export class CliProtocolMismatch extends Error {
+  constructor(
+    readonly direction: 'cli-too-old' | 'plugin-too-old',
+    /** The protocol the CLI reported; null when it reported none. */
+    readonly serverProtocol: number | null,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'CliProtocolMismatch';
+  }
+}
+
+/** True for a CliProtocolMismatch, also from another copy of this module (checked by name). */
+export function isCliProtocolMismatch(error: unknown): error is CliProtocolMismatch {
+  return error instanceof Error && error.name === 'CliProtocolMismatch';
 }

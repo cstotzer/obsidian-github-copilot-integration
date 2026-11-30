@@ -473,12 +473,13 @@ const { fakeRuntimeWorld } = require('./helpers/fake-runtime.cjs');
 const { STARTING_TEXT } = loadSource('chatView.ts', mocks);
 
 /** A real runtime manager on fake ports whose sessions are fakeSession()s; `holdStart` keeps it starting. */
-function managerWorld({ holdStart = false, plan } = {}) {
+function managerWorld({ holdStart = false, plan, timers } = {}) {
   const world = fakeRuntimeWorld();
   world.holdStart = holdStart;
   if (plan) world.plans.push(plan);
   const sessions = [];
   const factory = {
+    get minCliVersion() { return world.factory.minCliVersion; },
     create() {
       const runtime = world.factory.create();
       runtime.createSession = async () => { const s = fakeSession(); sessions.push(s); return s; };
@@ -487,6 +488,7 @@ function managerWorld({ holdStart = false, plan } = {}) {
   };
   const manager = new RuntimeManager({
     launcher: world.launcher, factory, store: storeWith({}), log: testLogger.forSource('runtime-connection'),
+    ...(timers ? { timers } : {}),
   });
   return { world, manager, sessions };
 }
@@ -669,4 +671,172 @@ test('chat view: a message sent while stopped with a start queued shows that Cop
   for (let i = 0; i < 10; i++) await flush();
   sessions[0].emit('session.idle');
   await pending;
+});
+
+// ── runtime-health-checks: chat and actions while signed out or with a CLI that needs an update (task 5.3) ──
+
+test('chat while signed out: no session; the reply says to run copilot login and use Check again', async () => {
+  notices.length = 0;
+  const { world, manager, sessions } = managerWorld();
+  world.auth = { signedIn: false, kind: null };
+  await manager.start();
+  const { chat, thread: t } = chatOn(manager);
+  await chat.send('hello');
+  assert.equal(sessions.length, 0);
+  assert.equal(t.messages[1].content, "_Error: Copilot isn't signed in. Run copilot login in a terminal, then use Check again in Settings → Copilot Agents → Copilot CLI._");
+});
+
+test('action with a CLI that needs an update: a notice with the versions; the note is unchanged', async () => {
+  notices.length = 0;
+  const { world, manager } = managerWorld();
+  world.factory.minCliVersion = '1.0.117';
+  world.status = { version: '1.0.100', protocolVersion: 4 };
+  await manager.start();
+  const { plugin, editor, inserted } = createActionPlugin();
+  plugin.runtime = manager;
+  await plugin.executeAction(editor, appendAction);
+  assert.deepEqual(inserted, []);
+  assert.ok(notices.some((n) => n.startsWith("Copilot isn't running: the Copilot CLI 1.0.100 is too old (1.0.117 or newer is needed).")), notices.join(' | '));
+});
+
+// ── runtime-crash-recovery: running replies and actions end on a crash (task 4.4) ──
+
+const LOST = 'Copilot stopped unexpectedly';
+
+test('runTurn: an abort with RuntimeLost ends the turn at once as failed, keeps the text, and does not ask the dead CLI', async () => {
+  const timers = fakeTimers();
+  const session = fakeSession();
+  const controller = new AbortController();
+  const running = turnRunner.runTurn(session, 'hi', { signal: controller.signal, timers });
+  await flush();
+  session.emit('assistant.message_delta', { deltaContent: 'partial' });
+  controller.abort(new turnRunner.RuntimeLost(LOST));
+  const result = await running;
+  assert.deepEqual(result, { status: 'failed', text: 'partial', error: LOST, cancelConfirmed: false, runtimeLost: true });
+  assert.equal(session.aborts, 0, 'no abort sent to a CLI that is gone');
+  assert.equal(timers.pendingCount, 0, 'no confirm wait');
+});
+
+test('chat: after a crash the session is forgotten without disconnect, and the next message gets a new one', async () => {
+  const timers = fakeTimers();
+  const client = fakeClient();
+  const manager = new ChatSessionManager(() => readyRuntime(client), chatLog, { timers });
+  const t = thread();
+  const controller = new AbortController();
+  const first = manager.sendMessage(t, 'one', () => {}, controller.signal);
+  await flush();
+  controller.abort(new turnRunner.RuntimeLost(LOST));
+  const result = await first;
+  assert.equal(result.runtimeLost, true);
+  assert.equal(client.sessions[0].disconnected, false, 'the connection is dead: no disconnect');
+  const second = manager.sendMessage(t, 'two', () => {});
+  await flush();
+  assert.equal(client.sessions.length, 2, 'a new session');
+  client.sessions[1].emit('session.idle');
+  await second;
+});
+
+test('chat: forgetAllSessions drops every session without disconnect', async () => {
+  const client = fakeClient();
+  const manager = new ChatSessionManager(() => readyRuntime(client), chatLog);
+  const a = thread();
+  const b = { ...thread(), id: 't2' };
+  for (const t of [a, b]) {
+    const turn = manager.sendMessage(t, 'x', () => {});
+    await flush();
+    client.sessions.at(-1).emit('session.idle');
+    await turn;
+  }
+  manager.forgetAllSessions();
+  assert.ok(client.sessions.every((s) => !s.disconnected));
+  const again = manager.sendMessage(a, 'y', () => {});
+  await flush();
+  assert.equal(client.sessions.length, 3, 'a new session for the old thread');
+  client.sessions[2].emit('session.idle');
+  await again;
+});
+
+test('chat view: endRunningTurn ends the reply with "Copilot stopped unexpectedly", keeps its text, and sends nothing again', async () => {
+  notices.length = 0;
+  const { chat, thread: t } = createChat();
+  chat.sessionManager.forgetAllSessions = () => { chat.forgotten = true; };
+  const pending = chat.send('one');
+  await flush();
+  chat.turns[0].onDelta('partial');
+  chat.endRunningTurn(LOST);
+  const signal = chat.turns[0].signal;
+  assert.equal(signal.aborted, true);
+  assert.equal(turnRunner.isRuntimeLost(signal.reason), true);
+  chat.turns[0].finish({ status: 'failed', text: 'partial', error: LOST, cancelConfirmed: false, runtimeLost: true });
+  await pending;
+  assert.equal(t.messages[1].content, 'partial\n\n_Copilot stopped unexpectedly_');
+  assert.equal(chat.turns.length, 1, 'not sent again');
+  assert.ok(!notices.some((n) => n.startsWith('Error:')), notices.join(' | '));
+  assert.equal(chat.forgotten, true, 'every session of the dead CLI is forgotten');
+  assert.equal(chat.sendButton.text, 'Send');
+});
+
+test('chat view: endRunningTurn without a running turn only forgets the sessions', () => {
+  const { chat } = createChat();
+  chat.sessionManager.forgetAllSessions = () => { chat.forgotten = true; };
+  chat.endRunningTurn(LOST);
+  assert.equal(chat.forgotten, true);
+});
+
+test('action: a crash ends a running action with the notice "Copilot stopped unexpectedly"; nothing is inserted, the dead session is not disconnected', async () => {
+  notices.length = 0;
+  const { plugin, client, editor, inserted } = createActionPlugin();
+  plugin.app.workspace.getLeavesOfType = () => [];
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  const session = client.sessions[0];
+  session.emit('assistant.message_delta', { deltaContent: 'partial' });
+  plugin.onRuntimeLost(LOST);
+  await run;
+  assert.deepEqual(inserted, []);
+  assert.ok(notices.includes(LOST), notices.join(' | '));
+  assert.equal(session.aborts, 0);
+  assert.equal(session.disconnected, false);
+  assert.deepEqual(plugin.abortControllers, []);
+});
+
+test('main: onRuntimeLost ends the running turn of every chat view', () => {
+  const { plugin } = createActionPlugin();
+  const ended = [];
+  const view = Object.create(CopilotChatView.prototype);
+  view.endRunningTurn = (reason) => ended.push(reason);
+  plugin.app.workspace.getLeavesOfType = () => [{ view }, { view }];
+  plugin.onRuntimeLost(LOST);
+  assert.deepEqual(ended, [LOST, LOST]);
+});
+
+// ── runtime-crash-recovery: after the restart limit (verify suggestion 2) ──
+
+test('chat and action after the restart limit: no session; they say Copilot stopped unexpectedly and point to Reconnect', async () => {
+  notices.length = 0;
+  const timers = fakeTimers();
+  const { world, manager, sessions } = managerWorld({ timers });
+  await manager.start();
+  const settle = async () => { for (let i = 0; i < 20; i++) await flush(); };
+  for (const delay of [2000, 10_000, 30_000]) {
+    world.created.at(-1).crash();
+    await settle();
+    timers.advance(delay);
+    await settle();
+  }
+  world.created.at(-1).crash();
+  await settle();
+  assert.deepEqual([manager.state.status, manager.state.nextRestartAt], ['crashed', null]);
+  const expected = 'Copilot stopped unexpectedly and was not restarted. Use Reconnect in Settings → Copilot Agents → Copilot CLI.';
+
+  const { chat, thread: t } = chatOn(manager);
+  await chat.send('hello');
+  assert.equal(sessions.length, 0, 'no session on a CLI that is gone');
+  assert.equal(t.messages[1].content, `_Error: ${expected}_`);
+
+  const { plugin, editor, inserted } = createActionPlugin();
+  plugin.runtime = manager;
+  await plugin.executeAction(editor, appendAction);
+  assert.deepEqual(inserted, []);
+  assert.ok(notices.includes(expected), notices.join(' | '));
 });

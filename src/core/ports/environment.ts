@@ -27,6 +27,8 @@ export interface FileProbe {
   /** The file's text; null when it can't be read. */
   readText(path: string): Promise<string | null>;
   exists(path: string): Promise<boolean>;
+  /** The entries of a folder; an empty list when it can't be read. */
+  listDir(path: string): Promise<{ name: string; mtimeMs: number; isDirectory: boolean }[]>;
   /** True on a Linux with musl libc. */
   isMusl(): boolean;
 }

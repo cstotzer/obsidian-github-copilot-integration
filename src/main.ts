@@ -5,7 +5,7 @@ import { existsSync } from 'fs';
 import { homedir } from 'os';
 import { dirname } from 'path';
 import { spinnerPlugin, SpinnerPlugin } from './spinnerPlugin';
-import { runTurn, type TurnResult } from './turnRunner';
+import { RuntimeLost, runTurn, type TurnResult } from './turnRunner';
 import {
   requestPositionTracker,
   trackSelectionRange,
@@ -30,11 +30,13 @@ import { chatSettingsSection } from './ui/settings/chat-section';
 import { actionsSettingsSection } from './ui/settings/actions-section';
 import { inlineDiffField, showInlineDiff } from './inlineDiffView';
 import { ConsoleSink } from './core/diagnostics/console-sink';
-import { Logger } from './core/diagnostics/logger';
+import { Logger, type Log } from './core/diagnostics/logger';
 import { DiagnosticsService } from './core/diagnostics/service';
 import { diagnosticsSection, type DiagnosticsSettings } from './core/diagnostics/settings';
 import { FileLogSink } from './adapters/node/file-log-sink';
 import { defaultLogFilePath, resolveLogFilePath } from './adapters/node/log-paths';
+import { JsonPidFile, pidFilePath } from './adapters/node/pid-file';
+import { NodeProcessTable } from './adapters/node/process-table';
 import { openFolder } from './adapters/electron/shell';
 import { diagnosticsSettingsSection } from './ui/settings/diagnostics-section';
 import { RuntimeManager, type RuntimeManagerOptions } from './core/runtime/manager';
@@ -252,24 +254,45 @@ export default class CopilotPlugin extends Plugin {
     } = {},
   ): RuntimeManager<CopilotSession> {
     const log = this.logger.forSource('runtime-connection');
+    const processes = this.processPorts(log);
     const manager = new RuntimeManager<CopilotSession>({
       launcher: ports.launcher ?? new NodeCliLauncher({
         runtimeSettings: () => this.settingsStore.get('runtime'),
         logLevel: () => this.settingsStore.get('diagnostics').logLevel,
         log,
         environmentVariables: () => this.environmentVariablesText(),
+        ...(processes ? { pidFile: processes.pidFile, processTable: processes.processTable } : {}),
         ...ports.launcherOptions,
       }),
-      factory: ports.factory ?? new SdkCopilotRuntimeFactory(log),
+      factory: ports.factory ?? new SdkCopilotRuntimeFactory(log, process.platform, processes ? { pidFile: processes.pidFile, vaultId: processes.vaultId } : {}),
       store: this.settingsStore,
       log,
+      platform: process.platform,
       // The parsed variables, so a comment line or blank line does not restart the CLI.
       launchInputs: () => JSON.stringify(parseEnvironmentLines(this.environmentVariablesText(), process.platform).vars),
       // Chat sessions are bound to the old CLI; close them while it still runs.
       beforeStop: () => this.closeChatSessions(),
+      // The CLI stopped unexpectedly: end what runs on it (runtime-crash-recovery).
+      onRuntimeLost: (reason) => this.onRuntimeLost(reason),
     });
     manager.subscribe((event) => this.onRuntimeStateChanged(event));
     return manager;
+  }
+
+  /**
+   * The PID file of the CLIs this vault's plugin starts, next to the default log
+   * file (outside the vault, per vault), and the process table for the leftover
+   * sweep (runtime-crash-recovery, Decision 6; ADR 0018). Null before the
+   * diagnostics have set the default log file path.
+   */
+  private processPorts(log: Log): { pidFile: JsonPidFile; processTable: NodeProcessTable; vaultId: string } | null {
+    if (!this.defaultLogFilePath) return null;
+    const vaultId = (this.defaultLogFilePath.split(/[\\/]/).pop() ?? '').replace(/\.log$/i, '');
+    return {
+      pidFile: new JsonPidFile(pidFilePath(this.defaultLogFilePath), log),
+      processTable: new NodeProcessTable({ platform: process.platform, log }),
+      vaultId,
+    };
   }
 
   /**
@@ -310,10 +333,13 @@ export default class CopilotPlugin extends Plugin {
     switch (current.status) {
       case 'starting':
       case 'stopped':
-        if (this.availableModels.length > 0) {
-          this.availableModels = [];
-          this.updateChatModelSelectors();
-        }
+        this.clearModels();
+        return;
+      case 'incompatible':
+      case 'signed-out':
+        // Expected states with a fix the user can do: the notice says which (runtime-health-checks).
+        this.clearModels();
+        new Notice(describeRuntimeState(current).notRunning, 10000);
         return;
       case 'missing':
         new Notice(current.reason, 8000);
@@ -328,11 +354,19 @@ export default class CopilotPlugin extends Plugin {
     }
   }
 
+  private clearModels(): void {
+    if (this.availableModels.length === 0) return;
+    this.availableModels = [];
+    this.updateChatModelSelectors();
+  }
+
   private async loadCatalogAfterStart(): Promise<void> {
     try {
       await this.fetchModels();
       new Notice('GitHub Copilot initialized successfully');
     } catch (error) {
+      // The manager found the sign-in lost: the signed-out notice says what to do.
+      if (isRuntimeNotRunning(error)) return;
       this.logger.forSource('runtime-connection').error('Failed to fetch available models:', error);
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       new Notice(`Copilot could not load models: ${errorMessage}. Retry in plugin settings.`, 8000);
@@ -352,6 +386,16 @@ export default class CopilotPlugin extends Plugin {
     this.availableModels = availableModels;
     this.logger.forSource('runtime-connection').info('Successfully fetched models:', this.availableModels.length);
     this.updateChatModelSelectors();
+  }
+
+  /**
+   * The CLI stopped unexpectedly (runtime-crash-recovery, Decision 3): every
+   * chat view ends its running reply, and running editor actions end with a
+   * notice. Nothing is sent again.
+   */
+  onRuntimeLost(reason: string): void {
+    for (const view of this.getChatViews()) view.endRunningTurn(reason);
+    for (const controller of this.abortControllers) controller.abort(new RuntimeLost(reason));
   }
 
   private getChatViews(): CopilotChatView[] {
@@ -582,7 +626,11 @@ export default class CopilotPlugin extends Plugin {
         },
       });
 
-      if (result.status === 'failed' || result.status === 'inactive') {
+      if (result.runtimeLost) {
+        // The runtime manager logged the crash at error.
+        actionLog.warn('Action ended:', result.error);
+        new Notice(result.error ?? 'Copilot stopped unexpectedly');
+      } else if (result.status === 'failed' || result.status === 'inactive') {
         actionLog.error('Copilot SDK error:', result.error);
         new Notice('Copilot error: ' + (result.error ?? 'Unknown error'));
       }
@@ -603,8 +651,9 @@ export default class CopilotPlugin extends Plugin {
       this.app.workspace.updateOptions();
 
       // Clean up the session in the background: after a cancel the CLI did
-      // not confirm, disconnecting may not return.
-      if (session) {
+      // not confirm, disconnecting may not return. After a crash there is
+      // nothing to disconnect from.
+      if (session && !result?.runtimeLost) {
         disconnectSession(session).catch((error: unknown) => {
           actionLog.error('Error disconnecting session:', error);
         });
@@ -741,6 +790,7 @@ export default class CopilotPlugin extends Plugin {
         return this.availableModels.length;
       },
       reconnect: async () => (this.runtime ? this.runtime.reconnect('Reconnect') : { status: 'stopped' }),
+      checkSignIn: async () => (this.runtime ? this.runtime.checkSignIn() : { status: 'stopped' }),
       confirm: (options) => confirmDialog(this.app, options),
       defaultLogFilePath: this.defaultLogFilePath,
       openLogFolder: () => this.openLogFolder(),

@@ -41,6 +41,8 @@ export interface SettingsTabContext {
   loadCatalog(): Promise<number>;
   /** Restarts the Copilot connection with the current settings; resolves with the state afterwards. */
   reconnect(): Promise<RuntimeState>;
+  /** "Check again" in signed-out: asks the CLI again, restarting it once if needed. */
+  checkSignIn(): Promise<RuntimeState>;
   /** Asks the user to confirm; resolves true only when the user confirms. */
   confirm(options: ConfirmOptions): Promise<boolean>;
   /** The default log file for this vault, shown as the placeholder of "Log-file path". */

@@ -108,3 +108,34 @@ test('Windows: only the PATHEXT extensions the plugin can start, in PATHEXT orde
   const reordered = discoveryCandidates({ platform: 'win32', env: { Path: 'C:\\bin', PATHEXT: '.CMD;.JS;.EXE' }, home: 'C:\\Users\\me', npmPrefix: null });
   assert.deepEqual(paths(reordered).filter((p) => p.startsWith('C:\\bin\\')), ['C:\\bin\\copilot.cmd', 'C:\\bin\\copilot.exe']);
 });
+
+// ── runtime-health-checks: WinGet's portable package folder (Decision 9) ──
+
+const { pickWingetPackage, WINGET_PACKAGE_PREFIX } = loadSource('core/runtime/discovery.ts');
+
+test('pickWingetPackage: the newest GitHub.Copilot_ folder; files and other names ignored', () => {
+  assert.equal(WINGET_PACKAGE_PREFIX, 'GitHub.Copilot_');
+  assert.deepEqual(pickWingetPackage([]), { chosen: null, others: [] });
+  const one = [{ name: 'GitHub.Copilot_Microsoft.Winget.Source_8wekyb3d8bbwe', mtimeMs: 5, isDirectory: true }];
+  assert.deepEqual(pickWingetPackage(one), { chosen: 'GitHub.Copilot_Microsoft.Winget.Source_8wekyb3d8bbwe', others: [] });
+  const many = [
+    { name: 'GitHub.Copilot_a', mtimeMs: 10, isDirectory: true },
+    { name: 'GitHub.Copilot_b', mtimeMs: 30, isDirectory: true },
+    { name: 'GitHub.Copilot_c', mtimeMs: 20, isDirectory: true },
+    { name: 'GitHub.Copilot_file', mtimeMs: 99, isDirectory: false },
+    { name: 'Microsoft.PowerToys_x', mtimeMs: 50, isDirectory: true },
+  ];
+  assert.deepEqual(pickWingetPackage(many), { chosen: 'GitHub.Copilot_b', others: ['GitHub.Copilot_c', 'GitHub.Copilot_a'] });
+});
+
+test('Windows: the WinGet package copilot.exe comes right after GitHubCopilotCLI among the known locations', () => {
+  const list = discoveryCandidates({ platform: 'win32', env: { Path: 'C:\\bin', LOCALAPPDATA: 'C:\\L', USERPROFILE: 'C:\\U' }, home: 'C:\\U', npmPrefix: null, wingetPackage: 'GitHub.Copilot_x' });
+  const known = list.filter((c) => c.foundBy === 'known location').map((c) => c.path);
+  assert.deepEqual(known.slice(0, 3), [
+    'C:\\L\\GitHubCopilotCLI\\copilot.exe',
+    'C:\\L\\Microsoft\\WinGet\\Packages\\GitHub.Copilot_x\\copilot.exe',
+    'C:\\L\\Microsoft\\WinGet\\Links\\copilot.exe',
+  ]);
+  const without = discoveryCandidates({ platform: 'win32', env: { LOCALAPPDATA: 'C:\\L' }, home: 'C:\\U', npmPrefix: null });
+  assert.ok(!without.some((c) => c.path.includes('Packages')));
+});

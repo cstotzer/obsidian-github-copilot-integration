@@ -40,6 +40,16 @@ const SOURCE_PATCHES = [
   },
 ];
 
+// The CLI version the pinned SDK was built for: the minimum CLI version
+// (runtime-health-checks, design.md Decision 5). The SDK's exports map does not
+// expose dist/cliVersion.js, so it is read here and passed as a define.
+// The build fails when the constant is not found, like a source patch.
+function sdkCliVersion(text = fs.readFileSync(`${__dirname}/node_modules/@microsoft/copilot-sdk/dist/cliVersion.js`, 'utf8')) {
+  const match = /COPILOT_CLI_VERSION = "([^"]+)"/.exec(text);
+  if (!match) throw new Error('COPILOT_CLI_VERSION not found in the SDK (dist/cliVersion.js); re-check it after the SDK update');
+  return match[1];
+}
+
 const patchDependencies = {
   name: 'patch-dependencies',
   setup(build) {
@@ -105,6 +115,7 @@ async function build() {
           + '/*! Windows command-line quoting from cross-spawn 7.1.1 — MIT License — Copyright (c) 2018 Made With MOXY Lda — https://github.com/moxystudio/node-cross-spawn/blob/master/LICENSE */',
       },
       platform: 'node',
+      define: { __COPILOT_SDK_CLI_VERSION__: JSON.stringify(sdkCliVersion()) },
       outfile: 'dist/main.js',
       sourcemap: production ? false : 'inline',
       minify: production,
@@ -122,4 +133,4 @@ async function build() {
 // Run only as a script; tests require this file for SOURCE_PATCHES.
 if (require.main === module) build();
 
-module.exports = { SOURCE_PATCHES };
+module.exports = { SOURCE_PATCHES, sdkCliVersion };

@@ -12,6 +12,9 @@ function diagnosticsStubs() {
     failWith: null,
     defaultPath: '/logs/copilot-agents/Vault-abc123.log',
     openResult: null,
+    /** The PID files and process tables main.ts created (runtime-crash-recovery). */
+    pidFiles: [],
+    processTables: [],
   };
   class FileLogSink {
     constructor(options) {
@@ -35,6 +38,23 @@ function diagnosticsStubs() {
       },
     },
     './adapters/electron/shell': { openFolder: async (folder) => { diag.opened.push(folder); return diag.openResult; } },
+    // runtime-crash-recovery: the PID file and the process table touch the file system and run ps/tasklist.
+    './adapters/node/pid-file': {
+      pidFilePath: (logPath) => logPath.replace(/\.log$/i, '') + '.cli-pids.json',
+      JsonPidFile: class {
+        constructor(path) { this.path = path; this.entries = []; diag.pidFiles.push(this); }
+        async read() { return [...this.entries]; }
+        async add(record) { this.entries.push(record); }
+        async remove(pid) { this.entries = this.entries.filter((e) => e.pid !== pid); }
+      },
+    },
+    './adapters/node/process-table': {
+      NodeProcessTable: class {
+        constructor(options) { this.options = options; diag.processTables.push(this); }
+        async lookup() { return 'gone'; }
+        async endTree() {}
+      },
+    },
   };
   return diag;
 }
