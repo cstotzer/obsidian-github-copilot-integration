@@ -120,6 +120,7 @@ macOS checks run through the Obsidian CLI against the dev vault, as in 4a: `npm 
   2. Status "Update needed" names the version, `1.0.117` and the npm command, and the CLI process is gone. Chat says the same.
   3. Restore, and remove the temp prefix.
 - [ ] 7.7 **(human, Windows, through a BRAT pre-release)** WinGet package folder: with the CLI's folder taken off the user `Path` (or on a machine where it is not on `Path`), the log has "WinGet package folders: … (chosen)" and "Found Copilot CLI at: …\WinGet\Packages\GitHub.Copilot_…\copilot.exe (known location)". Restore `Path`.
+  - Runs on the pre-release [1.5.0-dev.6](https://github.com/cstotzer/obsidian-github-copilot-integration/releases/tag/1.5.0-dev.6) (2026-11-30).
 - [x] 7.8 Checks left for Windows: 7.7. For a human on macOS: 7.5, 7.6 (and 7.3, 7.4 if the agent can't change the setting).
   - 2026-11-30: left for the human: 1.3, 7.3, 7.4, 7.5, 7.6 (macOS) and 7.7 (Windows, BRAT).
 
