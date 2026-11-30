@@ -69,6 +69,10 @@ export function describeAuthKind(kind: AuthKind | null): string; // texts below
 - **Texts in core** (`describeAuthKind`): `environment-token` → "a token from the environment"; `copilot-login` → "`copilot login`"; `github-cli` → "the GitHub CLI"; other kinds → their name; `null` → "an unknown method".
 - **`FileProbe`** gains `listDir(path): Promise<{ name: string; mtimeMs: number; isDirectory: boolean }[]>` (an empty list when the folder can't be read).
 - `CliLaunch` is unchanged.
+- **Added while building** (`src/core/ports/copilot-runtime.ts`), because core can't import the SDK or Node and lint keeps the SDK adapter out of `src/adapters/node/`:
+  - `CopilotRuntimeFactory.minCliVersion?: string | null`: how the manager gets the minimum version (Decision 5). The SDK adapter's factory sets it from `MIN_CLI_VERSION`; `null` or absent skips the minimum check.
+  - `CliLauncher.probeVersion?(launch): Promise<string | null>`: the `--version` probe (Decision 5), on the launcher because it runs a process with the launch environment.
+  - `class CliProtocolMismatch(direction, serverProtocol, message)` and `isCliProtocolMismatch()` (checked by name, like `RuntimeNotRunning`): the SDK adapter turns a classified mismatch (Decision 4) into this error, so the manager never reads SDK texts.
 
 ### 2. New states
 
@@ -76,12 +80,13 @@ export function describeAuthKind(kind: AuthKind | null): string; // texts below
 export type RuntimeState =
   | …                                   // stopped, starting, missing, failed: unchanged
   | { status: 'ready'; cliPath; foundBy; since; environment?;
-      version: string | null;            // null only when getStatus() failed
-      auth: AuthStatus | null;           // null only when getAuthStatus() failed
-      checkError?: string }              // why version or auth could not be read
+      version?: string | null;           // null when getStatus() failed
+      auth?: AuthStatus | null;          // null when getAuthStatus() failed
+      versionError?: string;             // why getStatus() failed
+      authError?: string }               // why getAuthStatus() failed
   | { status: 'incompatible'; cliPath: string; foundBy: string; environment?;
       version: string | null;            // null: unknown
-      required: string;                  // the minimum version
+      required: string;                  // the minimum version; "a newer version" when the factory names none
       direction: 'cli-too-old' | 'plugin-too-old';
       updateHint: string;                // from core, Decision 6
       reason: string }
@@ -89,14 +94,15 @@ export type RuntimeState =
       version: string | null; message?: string };
 ```
 
-- The `ready` additions are new fields; existing readers of `ready` keep working.
+- The `ready` additions are optional fields, so existing readers and fixtures of `ready` keep working; a `ready` without them reads "Running <path> (<foundBy>)." as before.
+- The two check errors are separate fields (verify, 2026-11-30): one `checkError` showed a failed version check as "Sign-in could not be checked", and a second failure overwrote the first.
 - `isReady()` stays `status === 'ready'`. In `signed-out` the manager keeps the runtime: the CLI runs, but `createSession` and `listModels` throw `RuntimeNotRunning(signed-out)`.
 
 **Texts** (`describeRuntimeState`, exhaustive):
 
 | State | Label | Detail (Status) | Not running (chat and actions) |
 |---|---|---|---|
-| `ready` | Ready | "Running <path> (<foundBy>), CLI <version>. Signed in as <login> through <kind>." With `environment-token`, add: "GH_TOKEN or GITHUB_TOKEN from the environment is used instead of copilot login." With `checkError`: "Sign-in could not be checked: <error>." | — |
+| `ready` | Ready | "Running <path> (<foundBy>), CLI <version>. Signed in as <login> through <kind>." With `environment-token`, add: "GH_TOKEN or GITHUB_TOKEN from the environment is used instead of copilot login." With `versionError`: "The CLI version could not be read: <error>." With `authError`: "Sign-in could not be checked: <error>." | — |
 | `incompatible`, `cli-too-old` | Update needed | "Copilot CLI <version or 'of unknown version'> is too old: <required> or newer is needed. <updateHint>" | "Copilot isn't running: the Copilot CLI <version> is too old (<required> or newer is needed). <updateHint> Then use Reconnect in Settings → Copilot Agents → Copilot CLI." |
 | `incompatible`, `plugin-too-old` | Update needed | "Copilot CLI <version> is newer than this version of Copilot Agents supports. Update Copilot Agents, or install Copilot CLI <required>." | "Copilot isn't running: this Copilot CLI is newer than Copilot Agents supports. Update Copilot Agents." |
 | `signed-out` | Signed out | "The Copilot CLI is not signed in<: message>. Run copilot login in a terminal, then click Check again." | "Copilot isn't signed in. Run copilot login in a terminal, then use Check again in Settings → Copilot Agents → Copilot CLI." |
@@ -109,12 +115,12 @@ Inside the queue, as today. New steps are marked ●.
 2. `launcher.prepare()` → `missing` or `unusable`, as today. ● The override existence check (Decision 8) gives `missing`.
 3. `runtime = factory.create(); await runtime.start(launch)`.
    - It rejects → ● `classifyStartError(error)` (Decision 4). On `protocol-mismatch`: `forceStop()`, probe the version with `--version` (Decision 5), then `incompatible`. Otherwise → `failed`, as today.
-4. ● `status = await runtime.getStatus()`. Then `compareVersions(status.version, MIN_CLI_VERSION) < 0` → `stop()` (bounded, then `forceStop()`) and `incompatible / cli-too-old`. When `getStatus()` throws: warn, `version: null`, `checkError`, and go on.
-5. ● `auth = await runtime.getAuthStatus()`. Then `signedIn` → `ready` with `version` and `auth`; otherwise → `signed-out` with the runtime kept. When it throws: warn, `ready` with `auth: null` and `checkError`.
+4. ● `status = await runtime.getStatus()`. Then `compareVersions(status.version, MIN_CLI_VERSION) < 0` → `stop()` (bounded, then `forceStop()`) and `incompatible / cli-too-old`. When `getStatus()` throws: warn, `version: null`, `versionError`, and go on.
+5. ● `auth = await runtime.getAuthStatus()`. Then `signedIn` → `ready` with `version` and `auth`; otherwise → `signed-out` with the runtime kept. When it throws: warn, `ready` with `auth: null` and `authError`.
 6. ● **Timeout.** Steps 2–5 run under one timer of `START_TIMEOUT_MS = 30_000`, from the manager's injected timers. When it fires first, the manager:
    - marks the step as timed out, so later results of that start are ignored;
    - calls `forceStop()` on the runtime if one was created;
-   - logs warn "Copilot did not start within 30 s; ended the CLI (pid N)", with the pid from `processId`;
+   - logs warn "Copilot did not start within 30 s; ended the CLI (pid N)", with the pid from `processId`. The SDK adapter reads it from the SDK's `cliProcess` field as soon as the child is spawned, so a start that hangs after the spawn names its pid (verify, 2026-11-30: before, the pid was known only after `start()` returned). Without a runtime or a spawned child (a hung `prepare()`), the line has no pid;
    - sets `failed`, reason "Copilot did not start within 30 s".
 
    The step then returns, so the queue moves on. The 10 s login-shell limit (4a) and the SDK's own 30 s TCP limit sit inside this one.
@@ -138,10 +144,10 @@ A changed text fails the test at the SDK update, which already re-checks the bui
 
 - **`MIN_CLI_VERSION`** is the SDK's `COPILOT_CLI_VERSION`.
   - `build.js` reads it from `node_modules/@microsoft/copilot-sdk/dist/cliVersion.js` with `/COPILOT_CLI_VERSION = "([^"]+)"/` and passes it as `define: { __COPILOT_SDK_CLI_VERSION__ }`. The build fails when the constant is not found, like a source patch.
-  - The SDK adapter exports `MIN_CLI_VERSION` from it. Tests set the global from the same file.
+  - The SDK adapter exports `MIN_CLI_VERSION` from it, and its factory passes it to the manager as `minCliVersion` (Decision 1). Tests set the global from the same file.
   - Why not an import: the `exports` map blocks `dist/cliVersion.js` and `package.json` (Context). Why not a copy in core: the minimum would drift from the SDK on an update.
 - **`compareVersions(a, b)`** (`src/core/runtime/versions.ts`): `major.minor.patch[-pre]`, numeric per part. A pre-release sorts below its release, and pre-release identifiers compare per dot-separated part, numerically when both parts are digits. Unparsable input → `null`; the caller then treats the version as unknown and lets the protocol check decide.
-- **`--version` probe** (`src/adapters/node/cli-version.ts`): only after a protocol mismatch. It runs `execFile(cliPath, ['--no-auto-update', '--version'], { env, timeout: 5000, windowsHide: true })` with the launch environment. A `.cmd`/`.bat` path runs through `cmd.exe /d /e:on /v:off /s /c` with `quoteCmdLine` (4a's `build-patches/windows-cmd-line.cjs`, imported directly) and `windowsVerbatimArguments`. The output is parsed with `/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/`. A failure, timeout or no match → `null` ("unknown version"), logged at debug.
+- **`--version` probe** (`src/adapters/node/cli-version.ts`): only after a protocol mismatch. It is `CliLauncher.probeVersion` (Decision 1), run by the manager. It runs `execFile(cliPath, VERSION_PROBE_ARGS, { env, timeout: 5000, windowsHide: true })` with `VERSION_PROBE_ARGS = ['--no-auto-update', '--version']` and the launch environment. A `.cmd`/`.bat` path runs through `cmd.exe /d /e:on /v:off /s /c` with `quoteCmdLine(cliPath, VERSION_PROBE_ARGS)` and `windowsVerbatimArguments`. `quoteCmdLine` is imported from 4a's `build-patches/windows-cmd-line.cjs` (typed by `windows-cmd-line.d.cts`), the function `build.js` injects into the SDK, so there is one cmd.exe quoting; the test loader requires that `.cjs` file as it is. The output is parsed with `/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/`. A failure, timeout or no match → `null` ("unknown version"), logged at debug.
 
 ### 6. Install kind and the update hint (core)
 
@@ -164,8 +170,8 @@ This Mac's install (npm into Homebrew's prefix) is npm. Its path is the native b
   2. Still signed out → log info "Check again: still signed out; restarting the CLI once", and run `reconnect('Check again')`. The new CLI reads the credentials at its start. The result is whatever that start gives: `ready`, or `signed-out` again.
   3. It never loops: one Reconnect per click.
 
-  The open question is whether a running CLI sees a `copilot login` done after it started. A human measures that on this Mac (tasks 1.3). If it does, step 1 succeeds and step 2 is rarely reached. If it doesn't, step 2 is the path that works. The design is the same either way, and the result is recorded in tasks.md.
-- **UI** (ADR 0014, one call-to-action per section): in `signed-out`, "Check again" is the call-to-action, and Reconnect switches to the default style. In every other state Reconnect stays the call-to-action, and "Check again" is not shown.
+  Measured by the human on this Mac on 2026-11-30 (tasks 1.3, 7.5): a running CLI sees a sign-in made after it started (here through the GitHub CLI), so step 1 succeeds and the one Reconnect of step 2 is rarely needed. It stays for the case where a CLI does not pick up the new sign-in.
+- **UI** (ADR 0014, one call-to-action per section): "Check again" is a second button on the Status setting, not a setting of its own, so the section's list of settings stays as the plugin-settings spec has it. In `signed-out` it is shown and is the call-to-action, and Reconnect switches to the default style. In every other state Reconnect stays the call-to-action, and "Check again" is hidden. Status updates in place on each state event.
 - **Lost sign-in while `ready`:** when `createSession()` or `listModels()` throws something other than `RuntimeNotRunning` or an abort, the manager calls `getAuthStatus()` once, shared by concurrent callers. Not signed in → `signed-out`, and the call rethrows `RuntimeNotRunning(signed-out)`. Otherwise the original error passes on unchanged. Error texts are never parsed for this.
 
 ### 8. Override path that does not exist (launcher)
@@ -192,8 +198,8 @@ Source `runtime-connection` for all.
 | info | manager | "Check again: signed in as …" / "Check again: still signed out; restarting the CLI once" | none |
 | debug | `cli-version.ts` | "Copilot CLI --version: <first line>" or "… failed: <error>" | text redaction |
 | debug | `cli-launch.ts` | "WinGet package folders: …" | none |
-| warn | manager | "Copilot did not start within 30 s; ended the CLI (pid N)" | none |
-| warn | manager | "Could not read the Copilot CLI version" / "Could not check the sign-in", with the error as a detail | structural |
+| warn | manager | "Copilot did not start within 30 s; ended the CLI (pid N)"; without "(pid N)" when no child was spawned | none |
+| warn | manager | "Could not read the Copilot CLI version" / "Could not check the sign-in", with the error as a detail (also kept as `versionError` / `authError`) | structural |
 | error | launcher | the override-does-not-exist reason (as the not-found message today) | none |
 
 No new error lines for `incompatible` or `signed-out`: they are expected states (ADR 0015 levels).
@@ -218,24 +224,24 @@ No new error lines for `incompatible` or `signed-out`: they are expected states 
 
 ### Evidence table
 
-Planned locations; `:line` is filled in when built.
+Filled in after verify on 2026-11-30.
 
-| Requirement (spec) | Code (to be) | Test (to be) |
+| Requirement (spec) | Code | Test |
 | --- | --- | --- |
-| RC: The plugin finds the Copilot CLI (WinGet package) | `src/core/runtime/discovery.ts` (`pickWingetPackage`, `discoveryCandidates`), `src/adapters/node/cli-launch.ts` (listing) | `tests/discovery-candidates.test.cjs` (newest of several, order after `GitHubCopilotCLI`), `tests/cli-launch.test.cjs` |
-| RC: The plugin uses the Copilot CLI's own login and configuration | `src/core/runtime/manager.ts` (start step 5) | `tests/runtime-manager.test.cjs` "auth after start" |
-| RC: The Copilot CLI section shows the runtime state | `src/core/runtime/state.ts` (`describeRuntimeState`), `src/ui/settings/runtime-section.ts` | `tests/runtime-state.test.cjs`, `tests/settings-tab.test.cjs` |
-| RC: Chat and actions report a runtime that isn't running | `state.ts` (texts), `manager.ts` (`createSession`) | `tests/chat-turns.test.cjs` (incompatible, signed-out) |
-| RC: A CLI without a signed-in user is reported as signed out | `manager.ts`, `src/main.ts` (notice, no catalog) | `tests/runtime-manager.test.cjs`, `tests/model-catalog.test.cjs` |
-| RC: Check again re-checks the sign-in | `manager.ts` (`checkSignIn`), `runtime-section.ts` | `tests/runtime-manager.test.cjs`, `tests/settings-tab.test.cjs`; human check |
-| RC: The Copilot CLI section shows who is signed in | `src/core/runtime/auth.ts`, `state.ts`, adapter mapping | `tests/runtime-state.test.cjs`, `tests/sdk-copilot-runtime.test.cjs` (mapping) |
-| RC: A sign-in lost while running is detected | `manager.ts` (`createSession`, `listModels`) | `tests/runtime-manager.test.cjs` |
-| RC: The CLI version is checked after each start | `src/core/runtime/versions.ts` (`compareVersions`), `manager.ts`, adapter (`classifyStartError`, `MIN_CLI_VERSION`), `build.js` | `tests/versions.test.cjs`, `tests/runtime-manager.test.cjs`, `tests/sdk-protocol-guard.test.cjs`, `tests/build-patches.test.cjs` (constant found) |
-| RC: The update-needed message says what to update | `versions.ts` (`installKind`, `updateHint`), `src/adapters/node/cli-version.ts` | `tests/versions.test.cjs`, `tests/cli-version.test.cjs` |
-| RC: A failed check of a running CLI does not stop it | `manager.ts` (steps 4–5) | `tests/runtime-manager.test.cjs` |
-| RC: An override path that does not exist is reported | `cli-launch.ts` (override check) | `tests/cli-launch.test.cjs`, `tests/cli-discovery.test.cjs` |
-| RC: A start that hangs is ended | `manager.ts` (`START_TIMEOUT_MS`) | `tests/runtime-manager.test.cjs` (fake timers) |
-| DL: Messages the plugin already reports are logged | `manager.ts`, `cli-version.ts`, `cli-launch.ts` | recording-log tests in the files above |
+| RC: The plugin finds the Copilot CLI (WinGet package) | `src/core/runtime/discovery.ts:95` (`pickWingetPackage`), `:81` (candidate after `GitHubCopilotCLI`); `src/adapters/node/cli-launch.ts:235` (`wingetPackageFor`, listing and debug line), `:142` | `tests/discovery-candidates.test.cjs:116`, `:131`; `tests/cli-launch.test.cjs:255`; Windows dev.6 (tasks 7.7, not verified end to end) |
+| RC: The plugin uses the Copilot CLI's own login and configuration | `src/core/runtime/manager.ts:459` (`getAuthStatus()` after the start); `src/adapters/sdk/copilot-runtime.ts:61` (`AUTH_KINDS`) | `tests/runtime-manager.test.cjs:596`; `tests/sdk-copilot-runtime.test.cjs:280`; `tests/model-catalog.test.cjs` baseline 1.2; `tests-integration/runtime-health.test.cjs:20` |
+| RC: The Copilot CLI section shows the runtime state | `src/core/runtime/state.ts:89` (`describeRuntimeState`), `:144` (`readyDetail`); `src/ui/settings/runtime-section.ts:97` | `tests/runtime-state.test.cjs:56`, `:75`, `:84`, `:90`; `tests/settings-tab.test.cjs:409`, `:619` |
+| RC: Chat and actions report a runtime that isn't running | `src/core/runtime/state.ts:117`, `:133` (not-running texts); `src/core/runtime/manager.ts:233` (`createSession`) | `tests/chat-turns.test.cjs:677`, `:688`; `tests/runtime-state.test.cjs:44` |
+| RC: A CLI without a signed-in user is reported as signed out | `src/core/runtime/manager.ts:459`; `src/main.ts:317` (notice, no catalog) | `tests/runtime-manager.test.cjs:646`; `tests/model-catalog.test.cjs:449`; human, tasks 7.5 |
+| RC: Check again re-checks the sign-in | `src/core/runtime/manager.ts:263` (`checkSignIn`); `src/ui/settings/runtime-section.ts:117`; `src/main.ts:756` | `tests/runtime-manager.test.cjs:736`; `tests/settings-tab.test.cjs:580`, `:593`, `:610`; human, tasks 7.5 |
+| RC: The Copilot CLI section shows who is signed in | `src/core/runtime/auth.ts:20` (`describeAuthKind`); `src/core/runtime/state.ts:144`; `src/adapters/sdk/copilot-runtime.ts:61` | `tests/auth-status.test.cjs:9`, `:17`; `tests/runtime-state.test.cjs:56`; `tests/sdk-copilot-runtime.test.cjs:280` |
+| RC: A sign-in lost while running is detected | `src/core/runtime/manager.ts:288` (`afterRequestFailed`), called at `:233`, `:253` | `tests/runtime-manager.test.cjs:754`, `:775`; `tests/model-catalog.test.cjs:478` |
+| RC: The CLI version is checked after each start | `src/core/runtime/versions.ts:6` (`compareVersions`); `src/core/runtime/manager.ts:441`, `:481`; `src/adapters/sdk/copilot-runtime.ts:48` (`classifyStartError`), `:37` (`MIN_CLI_VERSION`), `:351`; `src/core/ports/copilot-runtime.ts:97` (`CliProtocolMismatch`); `build.js:47`, `:118` | `tests/versions.test.cjs:10`, `:18`, `:27`; `tests/runtime-manager.test.cjs:606`, `:622`, `:630`; `tests/sdk-protocol-guard.test.cjs:31`, `:38`; `tests/sdk-copilot-runtime.test.cjs:303`, `:314`, `:329`; `tests/build-patches.test.cjs:74`; human, tasks 7.6 |
+| RC: The update-needed message says what to update | `src/core/runtime/versions.ts:42` (`installKind`), `:63` (`updateHint`); `src/adapters/node/cli-version.ts:32` (`VERSION_PROBE_ARGS`), `:35`, `:46` (`quoteCmdLine`); `src/adapters/node/cli-launch.ts:89` | `tests/versions.test.cjs:33`, `:44`; `tests/cli-version.test.cjs:23`, `:29`, `:37`, `:43`, `:52`; `tests/runtime-state.test.cjs:75`, `:84`; `tests/settings-tab.test.cjs:619` |
+| RC: A failed check of a running CLI does not stop it | `src/core/runtime/manager.ts:441`, `:459` (`versionError`, `authError`); `src/core/runtime/state.ts:24`, `:144` | `tests/runtime-manager.test.cjs:659`; `tests/runtime-state.test.cjs:56` |
+| RC: An override path that does not exist is reported | `src/adapters/node/cli-launch.ts:52` (`OVERRIDE_MISSING_MESSAGE`), `:132` | `tests/cli-launch.test.cjs:240`, `:249`; human, tasks 7.3 |
+| RC: A start that hangs is ended | `src/core/runtime/manager.ts:69` (`START_TIMEOUT_MS`), `:359` (`startStep`), `:387` (warn); `src/adapters/sdk/copilot-runtime.ts:151` (`processId` from `cliProcess`) | `tests/runtime-manager.test.cjs:680`, `:701`, `:723`; `tests/sdk-copilot-runtime.test.cjs:344`, `:362`; human, tasks 7.4 |
+| DL: Messages the plugin already reports are logged | `src/core/runtime/manager.ts:441`, `:459`, `:387`; `src/adapters/node/cli-version.ts:35`; `src/adapters/node/cli-launch.ts:235` | `tests/runtime-manager.test.cjs:596`, `:786`, `:802`; `tests/cli-version.test.cjs:29`, `:37`; `tests/cli-launch.test.cjs:255` |
 
 ### Test plan
 
@@ -249,7 +255,7 @@ Planned locations; `:line` is filled in when built.
 - [`getStatus()`/`getAuthStatus()` start the client lazily] → called only after `start()` resolved, and never on a runtime the manager dropped.
 - [The install kind is guessed from the path] → a wrong guess gives a wrong update command, but the version numbers are still right; the docs link is the fallback.
 - [`signed-out` keeps a CLI running that can't serve requests] → it costs one idle process, and "Check again" can use it right away (ADR 0007's retry action). Unload and Reconnect stop it as usual.
-- [The 30 s timeout cuts a slow but healthy start] → 4a measured starts of 0.4–2.3 s, and the login shell is bounded at 10 s inside it.
+- [The 30 s timeout cuts a slow but healthy start] → 4a measured starts of 0.4–2.3 s, and the login shell is bounded at 10 s inside it. But on the Windows test machine (company-managed) on 2026-11-30, with 1.5.0-dev.6, the WinGet `copilot.exe` took 12–16 s inside the SDK's start (2 s the day before), and a start through a `.cmd` shim hit the limit. That leaves only about twice the time in hand. If Windows starts stay this slow, raise the limit before 1.5.0; it is one constant (`START_TIMEOUT_MS`).
 
 ## Migration Plan
 
@@ -257,5 +263,5 @@ No data migration and no setting. Rollback: revert.
 
 ## Open Questions
 
-- **Does a running CLI see a `copilot login` done after it started?** Measured by a human on this Mac before "Check again" is built (tasks 1.3). The design works either way (Decision 7). The result decides only how often the one Reconnect happens.
+- ~~Does a running CLI see a `copilot login` done after it started?~~ Answered on 2026-11-30 (Decision 7): yes, as seen with a GitHub CLI sign-in; accepted by the human for tasks 1.3.
 - **Homebrew formula name.** `brew upgrade copilot-cli` is the formula the docs name. It isn't verified here, because this Mac's CLI is an npm install.

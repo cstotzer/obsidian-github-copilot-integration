@@ -48,7 +48,7 @@ Start only on a branch with runtime-connection 4a applied (`runtime-manager` and
 - [x] 2.3 `state.ts`: the `incompatible` and `signed-out` members and the `ready` fields; `describeRuntimeState` texts (Decision 2). Verify: `tests/runtime-state.test.cjs`:
   - each new state's label, detail and "not running" text;
   - both directions of `incompatible`, and an unknown version;
-  - `ready` with an environment token, and with `checkError`;
+  - `ready` with an environment token, and with `checkError` (split into `versionError` and `authError` after verify, 2026-11-30);
   - the switch stays exhaustive (`npm run typecheck`).
 - [x] 2.4 `discovery.ts`: `WINGET_PACKAGE_PREFIX`, `pickWingetPackage`, the candidate after `GitHubCopilotCLI` (Decision 9). Verify: `tests/discovery-candidates.test.cjs`: no folder, one folder, three folders → the newest, non-matching names and files ignored, and the order.
 - [x] 2.5 Ports: `CopilotRuntime.getStatus`/`getAuthStatus`, `CliStatus`; `FileProbe.listDir`. Verify: `npm run lint`, `npm run typecheck`.
@@ -69,7 +69,7 @@ Start only on a branch with runtime-connection 4a applied (`runtime-manager` and
   - version below the minimum → `incompatible`, the CLI stopped;
   - newer version → `ready`;
   - signed out → `signed-out` with the runtime kept;
-  - `getStatus` or `getAuthStatus` failing → `ready` with `checkError` and a warn line.
+  - `getStatus` or `getAuthStatus` failing → `ready` with `checkError` (now `versionError` or `authError`) and a warn line.
 - [x] 4.2 The 30 s start timeout (Decision 3, step 6). Verify: with fake timers, a held-open start → `forceStop` on that runtime, `failed` with "Copilot did not start within 30 s", the warn line with the pid, a late result ignored, and the queue free for the next start.
 - [x] 4.3 "Check again" (`checkSignIn`) and the lost sign-in (Decision 7). Verify:
   - "Check again" signed in → `ready`;
