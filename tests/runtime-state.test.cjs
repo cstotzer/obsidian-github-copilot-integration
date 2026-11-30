@@ -95,3 +95,37 @@ test('signed-out: the copilot login hint and Check again; the CLI\'s message', (
   assert.equal(describeRuntimeState({ status: 'signed-out', cliPath: '/c', foundBy: 'PATH', since: 0, version: null, message: 'Not logged in' }).detail,
     'The Copilot CLI is not signed in: Not logged in. Run copilot login in a terminal, then click Check again.');
 });
+
+// ── runtime-crash-recovery: the crashed state (Decision 2) ──
+
+const crashedBase = {
+  status: 'crashed', cliPath: '/bin/copilot', pid: 4242, code: null, signal: 'SIGKILL',
+  lastStderr: ['l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'l7'], restarts: 1, restartDelayMs: 2000, nextRestartAt: 3000,
+};
+
+test('crashed, restart pending: label, how it ended, when it restarts; the last 5 stderr lines', () => {
+  const text = describeRuntimeState(crashedBase);
+  assert.equal(text.label, 'Stopped unexpectedly');
+  assert.equal(text.detail, 'The Copilot CLI exited (signal SIGKILL). Restarting in 2 s (restart 1 of 3).');
+  assert.deepEqual(text.lines, ['l3', 'l4', 'l5', 'l6', 'l7']);
+  assert.equal(text.notRunning, 'Copilot stopped unexpectedly and is restarting.');
+});
+
+test('crashed, limit reached: 3 times within 10 minutes, points to Reconnect', () => {
+  const text = describeRuntimeState({ ...crashedBase, code: 1, signal: null, restarts: 3, restartDelayMs: null, nextRestartAt: null });
+  assert.equal(text.detail, 'The Copilot CLI exited (code 1) 3 times within 10 minutes. Use Reconnect to start it again.');
+  assert.equal(text.notRunning, 'Copilot stopped unexpectedly and was not restarted. Use Reconnect in Settings → Copilot Agents → Copilot CLI.');
+});
+
+test('crashed: code and signal both, neither, and fewer than 5 stderr lines', () => {
+  assert.equal(describeRuntimeState({ ...crashedBase, code: 134, signal: 'SIGABRT', restarts: 2, restartDelayMs: 10_000 }).detail,
+    'The Copilot CLI exited (code 134, signal SIGABRT). Restarting in 10 s (restart 2 of 3).');
+  assert.equal(describeRuntimeState({ ...crashedBase, signal: null, restarts: 3, restartDelayMs: 30_000 }).detail,
+    'The Copilot CLI exited (no exit code). Restarting in 30 s (restart 3 of 3).');
+  assert.deepEqual(describeRuntimeState({ ...crashedBase, lastStderr: ['only'] }).lines, ['only']);
+  assert.equal(describeRuntimeState({ ...crashedBase, lastStderr: [] }).lines, undefined, 'no lines → no list');
+});
+
+test('other states have no stderr lines', () => {
+  assert.equal(describeRuntimeState({ status: 'stopped' }).lines, undefined);
+});

@@ -19,6 +19,7 @@ import {
 import type { Log } from '../../core/diagnostics/logger';
 import {
   CliProtocolMismatch,
+  type CliExit,
   type CliLaunch,
   type CliStatus,
   type CopilotRuntime,
@@ -121,7 +122,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
   private client: CopilotClient | null = null;
   private workingDirectory: string | null = null;
   private currentStatus: RuntimeConnectionStatus = 'idle';
-  private readonly exitListeners = new Set<(info: { code: number | null; signal: string | null }) => void>();
+  private readonly exitListeners = new Set<(exit: CliExit) => void>();
   private child: CliChild | null = null;
   /** Resolves on the child's exit event. */
   private exited: Promise<void> | null = null;
@@ -314,7 +315,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
   }
 
   /** Not wired to the CLI process yet: crash detection is runtime-connection 4b. */
-  onExit(listener: (info: { code: number | null; signal: string | null }) => void): () => void {
+  onExit(listener: (exit: CliExit) => void): () => void {
     this.exitListeners.add(listener);
     return () => {
       this.exitListeners.delete(listener);

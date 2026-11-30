@@ -5,6 +5,7 @@
 
 import type { LaunchEnvironment } from '../ports/copilot-runtime';
 import { ENVIRONMENT_TOKEN_NOTE, describeAuthKind, type AuthStatus } from './auth';
+import { CRASH_WINDOW_MS, MAX_RESTARTS } from './crash-policy';
 
 /**
  * `environment`: where the CLI's environment came from for that start
@@ -43,6 +44,19 @@ export type RuntimeState =
       version: string | null;
       /** The CLI's own status text. */
       message?: string;
+    }
+  | {
+      /** The CLI exited without the plugin asking it to (runtime-crash-recovery, Decision 2). */
+      status: 'crashed'; cliPath: string; pid: number | null;
+      code: number | null; signal: string | null;
+      /** The last stderr lines of the process, oldest first (at most 50); Status shows the last 5. */
+      lastStderr: string[];
+      /** The restart scheduled, 1 to 3; at the limit, the restarts used (3). */
+      restarts: number;
+      /** How long the scheduled restart waits; null at the limit. */
+      restartDelayMs: number | null;
+      /** When the scheduled restart runs; null at the limit: Reconnect needed. */
+      nextRestartAt: number | null;
     };
 
 export type RuntimeStatus = RuntimeState['status'];
@@ -78,7 +92,12 @@ export interface RuntimeStateText {
   detail: string;
   /** What chat and actions say when they cannot run in this state. */
   notRunning: string;
+  /** Lines shown under the description: the last CLI stderr lines after a crash. */
+  lines?: string[];
 }
+
+/** How many stderr lines Status shows after a crash. */
+export const STATUS_STDERR_LINES = 5;
 
 function sentence(text: string): string {
   const trimmed = text.trim();
@@ -136,6 +155,26 @@ export function describeRuntimeState(state: RuntimeState): RuntimeStateText {
         detail: `The Copilot CLI is not signed in${state.message ? `: ${state.message.trim().replace(/[.!]$/, '')}` : ''}. Run copilot login in a terminal, then click Check again.`,
         notRunning: `Copilot isn't signed in. Run copilot login in a terminal, then use Check again in ${RECONNECT_LOCATION}.`,
       };
+    case 'crashed': {
+      const exit = describeExit(state.code, state.signal);
+      const lines = state.lastStderr.slice(-STATUS_STDERR_LINES);
+      const withLines = lines.length > 0 ? { lines } : {};
+      if (state.nextRestartAt === null || state.restartDelayMs === null) {
+        return {
+          label: 'Stopped unexpectedly',
+          detail: `The Copilot CLI exited (${exit}) ${MAX_RESTARTS} times within ${CRASH_WINDOW_MS / 60_000} minutes. Use Reconnect to start it again.`,
+          notRunning: `Copilot stopped unexpectedly and was not restarted. Use Reconnect in ${RECONNECT_LOCATION}.`,
+          ...withLines,
+        };
+      }
+      return {
+        label: 'Stopped unexpectedly',
+        detail: `The Copilot CLI exited (${exit}). Restarting in ${Math.round(state.restartDelayMs / 1000)} s (restart ${state.restarts} of ${MAX_RESTARTS}).`,
+        // Requests wait while a restart is scheduled (Decision 5); this text is the fallback.
+        notRunning: 'Copilot stopped unexpectedly and is restarting.',
+        ...withLines,
+      };
+    }
     default:
       return assertNever(state);
   }
@@ -150,6 +189,12 @@ function readyDetail(state: Extract<RuntimeState, { status: 'ready' }>): string 
   if (state.versionError) parts.push(`The CLI version could not be read: ${sentence(state.versionError)}`);
   if (state.authError) parts.push(`Sign-in could not be checked: ${sentence(state.authError)}`);
   return parts.join(' ');
+}
+
+/** "code 1", "signal SIGKILL", both, or "no exit code". */
+export function describeExit(code: number | null, signal: string | null): string {
+  const parts = [code !== null ? `code ${code}` : null, signal ? `signal ${signal}` : null].filter((p): p is string => p !== null);
+  return parts.length > 0 ? parts.join(', ') : 'no exit code';
 }
 
 function assertNever(value: never): never {

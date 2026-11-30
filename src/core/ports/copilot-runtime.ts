@@ -79,8 +79,19 @@ export interface CopilotRuntime<S> {
   getStatus(): Promise<CliStatus>;
   /** Who is signed in. Only on a started runtime. */
   getAuthStatus(): Promise<AuthStatus>;
-  /** Called when the process ends without stop(). Unused until runtime-connection 4b. */
-  onExit(listener: (info: { code: number | null; signal: string | null }) => void): () => void;
+  /**
+   * Fires once when the CLI process exits and neither stop() nor forceStop() was
+   * called (runtime-crash-recovery, Decision 2). Returns the unsubscribe function.
+   */
+  onExit(listener: (exit: CliExit) => void): () => void;
+}
+
+/** How the CLI process ended, for a crash (runtime-crash-recovery, Decision 1). */
+export interface CliExit {
+  code: number | null;
+  signal: string | null;
+  /** The last stderr lines of this process, oldest first (at most 50). */
+  lastStderr: string[];
 }
 
 export interface CopilotRuntimeFactory<S> {

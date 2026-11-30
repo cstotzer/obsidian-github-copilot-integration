@@ -12,17 +12,21 @@ Start only after `runtime-health-checks` is applied and archived; this change bu
 
 ## 2. Core
 
-- [ ] 2.1 `src/core/runtime/crash-policy.ts` (Decision 5). Verify: `tests/crash-policy.test.cjs`:
+- [x] 2.1 `src/core/runtime/crash-policy.ts` (Decision 5). Verify: `tests/crash-policy.test.cjs`:
   - delays of 2 s, 10 s and 30 s;
   - `null` on the fourth crash in the window;
   - old crashes dropped after 10 minutes.
-- [ ] 2.2 `src/core/runtime/leftovers.ts` (Decision 6). Verify: `tests/leftovers.test.cjs`:
+- [x] 2.2 `src/core/runtime/leftovers.ts` (Decision 6). Verify: `tests/leftovers.test.cjs`:
   - match → `end`, gone → `gone`;
   - image mismatch, start time off by more than 2 s, and an unreadable start time → `keep`, with the reason;
   - case-insensitive image on Windows.
-- [ ] 2.3 `state.ts`: the `crashed` member and texts (Decision 2). Verify: `tests/runtime-state.test.cjs`, both texts and the last 5 stderr lines.
-- [ ] 2.4 Ports: `CliExit`, `onExit` info; `src/core/ports/processes.ts`. Verify: `npm run lint`, `npm run typecheck`.
-- [ ] 2.5 Group check: `npm test`, `npm run build:release` pass.
+- [x] 2.3 `state.ts`: the `crashed` member and texts (Decision 2). Verify: `tests/runtime-state.test.cjs`, both texts and the last 5 stderr lines.
+- [x] 2.4 Ports: `CliExit`, `onExit` info; `src/core/ports/processes.ts`. Verify: `npm run lint`, `npm run typecheck`.
+- [x] 2.5 Group check: `npm test`, `npm run build:release` pass.
+  - 2026-11-30: 560 tests, lint, typecheck and the release build pass. Built differently from design.md (for verify):
+    - `leftoverAction(record, info, platform)` takes the platform (case-insensitive image on Windows; Linux's 15-character `comm` matches a prefix of the recorded image), not `now`.
+    - `crashed` also carries `pid` (for the error line) and `restartDelayMs` (for "Restarting in N s"); `describeRuntimeState` returns the last 5 stderr lines as `lines`, so Status can show them as lines.
+    - A `crashed` state with a restart pending has a not-running text too ("Copilot stopped unexpectedly and is restarting."), as a fallback; requests wait then (Decision 5).
 
 ## 3. Adapters
 
