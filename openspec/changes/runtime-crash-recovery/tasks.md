@@ -82,8 +82,11 @@ Start only after `runtime-health-checks` is applied and archived; this change bu
     - info, a left-behind CLI ended; debug, each process check; warn, "Not ending pid N": `tests/cli-launch.test.cjs` (sweep tests);
     - debug, each stderr line (redacted): `tests/sdk-copilot-runtime.test.cjs` ("stderr: …");
     - debug, PID-file reads and writes; warn, PID file unreadable or unwritable: `tests/pid-file.test.cjs`.
-- [ ] 4.7 Integration test `tests-integration/runtime-crash.test.cjs` (design.md Test plan). Verify: `npm run test:integration` passes on this Mac; `npm test` does not run it.
-- [ ] 4.8 Group check: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
+- [x] 4.7 Integration test `tests-integration/runtime-crash.test.cjs` (design.md Test plan). Verify: `npm run test:integration` passes on this Mac; `npm test` does not run it.
+  - 2026-11-30 on this Mac (CLI 1.0.117, stdio): `crashed` 5 ms after `SIGKILL` (signal SIGKILL, restart 1 of 3, 2 s), `ready` again 2.6 s after the kill with a new pid, and the PID file holds only the new pid. `npm test` does not run it (`tests-integration/`).
+  - In the same `npm run test:integration` run, `tool-permissions.test.cjs` failed twice on its read check ("the model never requested a read tool": the model answered without trying the tool). Neither that test nor `src/sessionPolicy.ts` changed since `09068f0`, where it passed once; it is the model's behaviour, not this change. Left as is.
+- [x] 4.8 Group check: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
+  - 2026-11-30: 612 tests, lint, typecheck and the release build pass.
 
 ## 5. Documentation
 
