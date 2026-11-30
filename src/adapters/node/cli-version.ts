@@ -6,6 +6,8 @@ import { execFile as nodeExecFile } from 'child_process';
 import { promisify } from 'util';
 import type { Log } from '../../core/diagnostics/logger';
 import type { CliLaunch } from '../../core/ports/copilot-runtime';
+// The one cmd.exe quoting (ported from cross-spawn 7.1.1); build.js injects the same function into the SDK.
+import { quoteCmdLine } from '../../../build-patches/windows-cmd-line.cjs';
 
 export const VERSION_PROBE_TIMEOUT_MS = 5000;
 
@@ -40,9 +42,8 @@ export async function probeCliVersion(
   try {
     let result: { stdout: string };
     if (platform === 'win32' && /\.(cmd|bat)$/i.test(launch.cliPath)) {
-      // As the build.js shim patch does: quoted, % neutralised, verbatim (cross-spawn 7.1.1's batch rules).
-      const percent = (s: string) => s.replace(/%/g, '%%cd:~,%');
-      const line = `""${[launch.cliPath, ...VERSION_PROBE_ARGS].map(percent).join('" "')}""`;
+      // As the build.js shim patch does: the same quoting, run verbatim through cmd.exe.
+      const line = quoteCmdLine(launch.cliPath, VERSION_PROBE_ARGS);
       const shell = launch.env.ComSpec ?? launch.env.COMSPEC ?? 'C:\\Windows\\System32\\cmd.exe';
       result = await execFile(shell, ['/d', '/e:on', '/v:off', '/s', '/c', line], { ...options, windowsVerbatimArguments: true });
     } else {

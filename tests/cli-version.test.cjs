@@ -48,3 +48,13 @@ test('Windows .cmd: through cmd.exe /d /e:on /v:off /s /c with the path quoted a
   assert.deepEqual(s.calls[0].args, ['/d', '/e:on', '/v:off', '/s', '/c', '""C:\\Program Files (x86)\\100%%cd:~,%\\copilot.cmd" "--no-auto-update" "--version""']);
   assert.equal(s.calls[0].options.windowsVerbatimArguments, true);
 });
+
+test('Windows .cmd: the command line is the shared quoteCmdLine (build-patches/windows-cmd-line.cjs) for path and arguments', async () => {
+  const { quoteCmdLine } = require('../build-patches/windows-cmd-line.cjs');
+  const { VERSION_PROBE_ARGS } = loadSource('adapters/node/cli-version.ts');
+  for (const cliPath of ['C:\\Program Files (x86)\\100%\\copilot.cmd', 'C:\\a & b\\^caret\\copilot.cmd', 'C:\\Users\\x\\copilot check (x86)\\copilot.bat']) {
+    const s = setup('GitHub Copilot CLI 1.0.117.\r\n');
+    await probeCliVersion({ ...launch, cliPath, env: {} }, { platform: 'win32', execFile: s.execFile, log: s.log });
+    assert.equal(s.calls[0].args.at(-1), quoteCmdLine(cliPath, VERSION_PROBE_ARGS), cliPath);
+  }
+});
