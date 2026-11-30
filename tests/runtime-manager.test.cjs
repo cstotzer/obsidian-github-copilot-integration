@@ -656,19 +656,25 @@ test('nobody signed in → signed-out; the CLI keeps running; sessions and model
   assert.deepEqual(lines('error'), []);
 });
 
-test('a failing version or sign-in check keeps ready, with checkError and a warn', async () => {
+test('a failing version or sign-in check keeps ready, each error in its own field, with a warn', async () => {
   const { manager, world, lines } = setup();
   world.auth = new Error('auth.getStatus timed out');
   const state = await manager.start();
   assert.equal(state.status, 'ready');
   assert.equal(state.auth, null);
-  assert.equal(state.checkError, 'auth.getStatus timed out');
+  assert.deepEqual([state.version, state.authError, state.versionError], ['1.0.117', 'auth.getStatus timed out', undefined]);
   assert.ok(lines('warn').some((t) => t.startsWith('Could not check the sign-in')));
   const second = setup();
   second.world.status = new Error('status.get failed');
   const s2 = await second.manager.start();
-  assert.deepEqual([s2.status, s2.version, s2.checkError], ['ready', null, 'status.get failed']);
+  assert.deepEqual([s2.status, s2.version, s2.versionError, s2.authError], ['ready', null, 'status.get failed', undefined]);
+  assert.equal(s2.auth.signedIn, true, 'the sign-in check still ran and succeeded');
   assert.ok(second.lines('warn').some((t) => t.startsWith('Could not read the Copilot CLI version')));
+  const third = setup();
+  third.world.status = new Error('status.get failed');
+  third.world.auth = new Error('auth.getStatus timed out');
+  const s3 = await third.manager.start();
+  assert.deepEqual([s3.status, s3.versionError, s3.authError], ['ready', 'status.get failed', 'auth.getStatus timed out'], 'neither error overwrites the other');
 });
 
 test('a start that hangs is ended after 30 s: forceStop, failed, the warn with the pid, a late result ignored', async () => {

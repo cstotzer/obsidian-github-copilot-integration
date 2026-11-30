@@ -59,8 +59,14 @@ test('ready with version and sign-in; the environment-token note; a check error'
     'Running /bin/copilot (PATH), CLI 1.0.117. Signed in as octo through the GitHub CLI.');
   assert.equal(describeRuntimeState({ ...base, version: '1.0.117', auth: auth('environment-token') }).detail,
     'Running /bin/copilot (PATH), CLI 1.0.117. Signed in as octo through a token from the environment. GH_TOKEN or GITHUB_TOKEN from the environment is used instead of copilot login.');
-  assert.equal(describeRuntimeState({ ...base, version: '1.0.117', auth: null, checkError: 'timeout' }).detail,
+  assert.equal(describeRuntimeState({ ...base, version: '1.0.117', auth: null, authError: 'timeout' }).detail,
     'Running /bin/copilot (PATH), CLI 1.0.117. Sign-in could not be checked: timeout.');
+  assert.equal(describeRuntimeState({ ...base, version: null, auth: auth('github-cli'), versionError: 'status.get failed' }).detail,
+    'Running /bin/copilot (PATH). Signed in as octo through the GitHub CLI. The CLI version could not be read: status.get failed.',
+    'a failed version check names the version, not the sign-in');
+  assert.equal(describeRuntimeState({ ...base, version: null, auth: null, versionError: 'status.get failed', authError: 'timeout' }).detail,
+    'Running /bin/copilot (PATH). The CLI version could not be read: status.get failed. Sign-in could not be checked: timeout.',
+    'both failed checks are shown, each with its own error');
   assert.equal(describeRuntimeState({ ...base, version: null, auth: auth('copilot-login') }).detail,
     'Running /bin/copilot (PATH). Signed in as octo through copilot login.');
   assert.equal(describeRuntimeState(base).detail, 'Running /bin/copilot (PATH).', 'a state without the new fields keeps its text');

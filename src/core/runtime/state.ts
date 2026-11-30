@@ -20,8 +20,10 @@ export type RuntimeState =
       version?: string | null;
       /** Who is signed in; null when it could not be checked. */
       auth?: AuthStatus | null;
-      /** Why the version or the sign-in could not be read. */
-      checkError?: string;
+      /** Why the version could not be read (getStatus failed). */
+      versionError?: string;
+      /** Why the sign-in could not be checked (getAuthStatus failed). */
+      authError?: string;
     }
   | { status: 'missing'; reason: string; environment?: LaunchEnvironment }
   | { status: 'failed'; reason: string; error: unknown; cliPath: string | null; environment?: LaunchEnvironment }
@@ -145,7 +147,8 @@ function readyDetail(state: Extract<RuntimeState, { status: 'ready' }>): string 
     parts.push(`Signed in as ${state.auth.login ?? 'an unknown user'} through ${describeAuthKind(state.auth.kind)}.`);
     if (state.auth.kind === 'environment-token') parts.push(ENVIRONMENT_TOKEN_NOTE);
   }
-  if (state.checkError) parts.push(`Sign-in could not be checked: ${sentence(state.checkError)}`);
+  if (state.versionError) parts.push(`The CLI version could not be read: ${sentence(state.versionError)}`);
+  if (state.authError) parts.push(`Sign-in could not be checked: ${sentence(state.authError)}`);
   return parts.join(' ');
 }
 

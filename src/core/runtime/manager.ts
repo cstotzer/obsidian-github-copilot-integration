@@ -436,13 +436,13 @@ export class RuntimeManager<S> {
 
     // The version (ADR 0006): at least the SDK's own CLI version; newer is fine.
     let version: string | null = null;
-    let checkError: string | undefined;
+    let versionError: string | undefined;
     try {
       const status = await runtime.getStatus();
       version = status.version;
       this.log.info(`Copilot CLI ${status.version}, protocol ${status.protocolVersion}`);
     } catch (error) {
-      checkError = errorMessage(error);
+      versionError = errorMessage(error);
       this.log.warn('Could not read the Copilot CLI version', error);
     }
     if (attempt.timedOut) return this.current;
@@ -454,10 +454,11 @@ export class RuntimeManager<S> {
 
     // The sign-in (ADR 0007).
     let auth: AuthStatus | null = null;
+    let authError: string | undefined;
     try {
       auth = await runtime.getAuthStatus();
     } catch (error) {
-      checkError = errorMessage(error);
+      authError = errorMessage(error);
       this.log.warn('Could not check the sign-in', error);
     }
     if (attempt.timedOut) return this.current;
@@ -473,7 +474,7 @@ export class RuntimeManager<S> {
     if (auth) this.log.info(`Signed in as ${auth.login ?? 'an unknown user'} through ${describeAuthKind(auth.kind)}`);
     return finish({
       status: 'ready', cliPath: launch.cliPath, foundBy, since: this.now(), version, auth,
-      ...(checkError ? { checkError } : {}), ...environment,
+      ...(versionError ? { versionError } : {}), ...(authError ? { authError } : {}), ...environment,
     });
   }
 
