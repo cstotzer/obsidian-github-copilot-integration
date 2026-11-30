@@ -18,6 +18,8 @@ class CopilotClient {
     this.calls.push('start');
     // Like the SDK: the spawned child is kept in the private field cliProcess.
     if (CopilotClient.nextChild) { this.cliProcess = CopilotClient.nextChild; CopilotClient.nextChild = null; }
+    // A start that hangs after the spawn (the CLI never answers the protocol check).
+    if (CopilotClient.holdStart) await CopilotClient.holdStart;
     if (CopilotClient.startError) throw CopilotClient.startError;
   }
   async stop() {
@@ -26,7 +28,11 @@ class CopilotClient {
     const child = this.cliProcess;
     if (child && !child.holdExit) child.exitWith(0, null);
   }
-  async forceStop() { this.calls.push('forceStop'); }
+  async forceStop() {
+    this.calls.push('forceStop');
+    const child = this.cliProcess;
+    if (child && !child.holdExit) child.exitWith(null, 'SIGKILL');
+  }
   async createSession(config) { this.calls.push('createSession'); return { config }; }
   async resumeSession(id, config) { this.calls.push('resumeSession'); return { id, config }; }
   async listModels() {
@@ -39,6 +45,7 @@ class CopilotClient {
 }
 CopilotClient.startError = null;
 CopilotClient.nextChild = null;
+CopilotClient.holdStart = null;
 
 const { EventEmitter } = require('node:events');
 /** A spawned child as Node's ChildProcess shows it: pid, spawnfile, exitCode, signalCode and the exit event. */
@@ -330,4 +337,62 @@ test('the factory names the minimum CLI version from the build-time constant', (
   }
   const without = loadSource('adapters/sdk/copilot-runtime.ts', mocks);
   assert.equal(new without.SdkCopilotRuntimeFactory(logger.forSource('runtime-connection')).minCliVersion, null);
+});
+
+// ── runtime-health-checks: the pid of a start that hangs (verify warning 2) ──
+
+test('processId: known while start() hangs, as soon as the SDK has spawned the child', async () => {
+  const { runtimeFactory } = processRuntime();
+  CopilotClient.nextChild = fakeChild(303);
+  let release;
+  CopilotClient.holdStart = new Promise((resolve) => { release = resolve; });
+  const runtime = runtimeFactory.create();
+  const starting = runtime.start(launch);
+  await new Promise((resolve) => setImmediate(resolve));
+  try {
+    assert.equal(runtime.processId, 303, 'read from the SDK field cliProcess before start() returns');
+  } finally {
+    CopilotClient.holdStart = null;
+    release();
+    await starting;
+  }
+  assert.equal(runtime.processId, 303);
+});
+
+test('a start that hangs with the real adapter: the 30 s warn names the pid of the SDK child, and forceStop ends it', async () => {
+  const { RuntimeManager } = loadSource('core/runtime/manager.ts');
+  const { fakeTimers } = require('./helpers/fake-timers.cjs');
+  const { storeWith } = require('./helpers/settings-store.cjs');
+  const { fakeRuntimeWorld } = require('./helpers/fake-runtime.cjs');
+  const { logger, entries } = recordingLogger();
+  const log = logger.forSource('runtime-connection');
+  const timers = fakeTimers();
+  const manager = new RuntimeManager({
+    launcher: fakeRuntimeWorld().launcher,
+    factory: new SdkCopilotRuntimeFactory(log, 'darwin', { now: () => 0 }),
+    store: storeWith({ cliPathOverride: false, cliPath: '' }),
+    log,
+    timers,
+    now: () => 0,
+  });
+  const child = fakeChild(4343);
+  CopilotClient.nextChild = child;
+  let release;
+  CopilotClient.holdStart = new Promise((resolve) => { release = resolve; });
+  const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)); };
+  try {
+    const starting = manager.start();
+    await flush();
+    timers.advance(30_000);
+    const state = await starting;
+    assert.deepEqual([state.status, state.reason], ['failed', 'Copilot did not start within 30 s']);
+    const warns = entries.filter((e) => e.level === 'warn' && e.source === 'runtime-connection').map((e) => e.text);
+    assert.ok(warns.includes('Copilot did not start within 30 s; ended the CLI (pid 4343)'), warns.join(' | '));
+    assert.ok(clients.at(-1).calls.includes('forceStop'));
+    assert.equal(child.signalCode, 'SIGKILL', 'the hung child was ended');
+  } finally {
+    CopilotClient.holdStart = null;
+    release();
+    await flush();
+  }
 });

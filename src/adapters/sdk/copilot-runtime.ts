@@ -143,9 +143,15 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
     return this.currentStatus;
   }
 
-  /** The pid of the spawned CLI child; null when unknown (not started, or the SDK field is missing). */
+  /**
+   * The pid of the spawned CLI child; null when unknown (not spawned yet, or the SDK field is missing).
+   * Read from the SDK's `cliProcess` field while `start()` still runs, so a start that hangs after
+   * the spawn can name the process it ends (runtime-health-checks, Decision 3).
+   */
   get processId(): number | null {
-    return this.child?.pid ?? null;
+    if (this.child) return this.child.pid ?? null;
+    const value: unknown = this.client ? (this.client as unknown as Record<string, unknown>)[CLI_PROCESS_FIELD] : undefined;
+    return isCliChild(value) ? (value.pid as number) : null;
   }
 
   async start(launch: CliLaunch): Promise<void> {
