@@ -9,6 +9,7 @@ import { Emitter } from '../events/emitter';
 import type { Log } from '../diagnostics/logger';
 import {
   isCliProtocolMismatch,
+  type CliExit,
   type CliLaunch,
   type CliLauncher,
   type CopilotRuntime,
@@ -22,8 +23,10 @@ import { compareVersions, installKind, updateHint } from './versions';
 import type { RuntimeSettings } from './settings';
 import { RESTART_DEBOUNCE_MS, RESTART_FIELDS, launchKey } from './restart-policy';
 import { SerialQueue } from './serial-queue';
+import { MAX_RESTARTS, nextRestart, recentCrashes } from './crash-policy';
 import {
   RuntimeNotRunning,
+  describeExit,
   isReady,
   type PendingRestart,
   type RuntimeEvents,
@@ -60,7 +63,15 @@ export interface RuntimeManagerOptions<S> {
   platform?: string;
   /** Launch inputs outside the settings data, e.g. the parsed "Environment variables"; part of the launch key. */
   launchInputs?: () => string;
+  /**
+   * The CLI stopped unexpectedly (runtime-crash-recovery, Decision 3): end running
+   * chat turns and editor actions with `reason`; their sessions are gone.
+   */
+  onRuntimeLost?: (reason: string) => void;
 }
+
+/** What running replies and actions are told after a crash. */
+export const RUNTIME_LOST_REASON = 'Copilot stopped unexpectedly';
 
 export type ShutdownResult = 'stopped' | 'forced' | 'none';
 
@@ -72,6 +83,10 @@ export const START_TIMEOUT_MS = 30_000;
 interface StartAttempt<S> {
   timedOut: boolean;
   runtime: CopilotRuntime<S> | null;
+  /** The step returned: an exit after this is a crash, not a failed start. */
+  finished: boolean;
+  /** The CLI exited while the step ran (runtime-crash-recovery, Decision 2). */
+  exit: CliExit | null;
 }
 
 const defaultTimers: ManagerTimers = {
@@ -112,6 +127,10 @@ export class RuntimeManager<S> {
   private readonly startTimeoutMs: number;
   /** A sign-in check shared by concurrent failing requests. */
   private signInCheck: Promise<boolean> | null = null;
+  /** When the CLI crashed, for the restart policy (runtime-crash-recovery, Decision 5). */
+  private crashTimes: number[] = [];
+  /** The scheduled restart after a crash. */
+  private crashRestart: unknown = null;
   private readonly log: Log;
   private readonly unsubscribeSettings: () => void;
 
@@ -161,6 +180,7 @@ export class RuntimeManager<S> {
 
   /** Stops the CLI. Resolves with the state afterwards. */
   stop(): Promise<RuntimeState> {
+    this.cancelCrashRestart();
     return this.queue.run('stop', async () => {
       await this.stopStep();
       return this.current;
@@ -178,6 +198,9 @@ export class RuntimeManager<S> {
       return this.queuedReconnect.promise;
     }
     this.setPending(null);
+    // A Reconnect (the user, a settings restart, "Check again") starts the crash count again.
+    this.crashTimes = [];
+    this.cancelCrashRestart();
     const token = {};
     const began = this.now();
     this.startsQueued++;
@@ -326,6 +349,7 @@ export class RuntimeManager<S> {
     if (this.shutDown) return Promise.resolve('none');
     this.shutDown = true;
     this.clearDebounce();
+    this.cancelCrashRestart();
     this.unsubscribeSettings();
     this.pending = null;
     // Waiters for a start settle: no start follows a shutdown.
@@ -368,13 +392,14 @@ export class RuntimeManager<S> {
     this.setState({ status: 'starting', since: began });
 
     // The whole step, checks included, is bounded (runtime-health-checks, Decision 3).
-    const attempt: StartAttempt<S> = { timedOut: false, runtime: null };
+    const attempt: StartAttempt<S> = { timedOut: false, runtime: null, finished: false, exit: null };
     let timer: unknown;
     const timedOut = new Promise<'timeout'>((resolve) => {
       timer = this.timers.setTimeout(() => resolve('timeout'), this.startTimeoutMs);
     });
     const result = await Promise.race([this.runStart(attempt, began), timedOut]);
     this.timers.clearTimeout(timer);
+    attempt.finished = true;
     if (result !== 'timeout') return result;
 
     attempt.timedOut = true;
@@ -417,6 +442,7 @@ export class RuntimeManager<S> {
     const { launch, foundBy } = plan;
     const runtime = this.options.factory.create();
     attempt.runtime = runtime;
+    runtime.onExit((exit) => this.onRuntimeExit(runtime, attempt, launch.cliPath, exit));
     try {
       await runtime.start(launch);
     } catch (error) {
@@ -462,6 +488,13 @@ export class RuntimeManager<S> {
       this.log.warn('Could not check the sign-in', error);
     }
     if (attempt.timedOut) return this.current;
+    if (attempt.exit) {
+      // An exit during the start step is a failed start, not a crash (Decision 2).
+      await this.forceStop(runtime);
+      const reason = `The Copilot CLI exited during the start (${describeExit(attempt.exit.code, attempt.exit.signal)})`;
+      this.log.error(reason, { lastStderr: attempt.exit.lastStderr });
+      return finish({ status: 'failed', reason, error: null, cliPath: launch.cliPath, ...environment });
+    }
     this.runtime = runtime;
     if (auth && !auth.signedIn) {
       if (auth.message) this.log.info('Copilot CLI is not signed in', auth.message);
@@ -476,6 +509,57 @@ export class RuntimeManager<S> {
       status: 'ready', cliPath: launch.cliPath, foundBy, since: this.now(), version, auth,
       ...(versionError ? { versionError } : {}), ...(authError ? { authError } : {}), ...environment,
     });
+  }
+
+  /**
+   * The CLI exited without stop() or forceStop() (runtime-crash-recovery,
+   * Decision 2). During the start step it is a failed start; afterwards, for the
+   * current runtime while ready or signed out, a crash: drop the runtime, end
+   * running turns, set `crashed` and schedule the restart (Decision 5).
+   */
+  private onRuntimeExit(runtime: CopilotRuntime<S>, attempt: StartAttempt<S>, cliPath: string, exit: CliExit): void {
+    if (!attempt.finished) {
+      attempt.exit = exit;
+      return;
+    }
+    const status = this.current.status;
+    if (this.shutDown || runtime !== this.runtime || (status !== 'ready' && status !== 'signed-out')) return;
+    const pid = runtime.processId ?? null;
+    this.runtime = null;
+    // Releases the SDK client; never stop(), which would wait on a dead connection.
+    void this.forceStop(runtime);
+    try {
+      this.options.onRuntimeLost?.(RUNTIME_LOST_REASON);
+    } catch (error) {
+      this.log.warn('Ending running replies after a crash failed', error);
+    }
+    const now = this.now();
+    this.crashTimes = recentCrashes([...this.crashTimes, now], now);
+    const next = nextRestart(this.crashTimes, now);
+    const which = pid === null ? 'Copilot CLI' : `Copilot CLI pid ${pid}`;
+    this.log.error(`${which} stopped unexpectedly (${describeExit(exit.code, exit.signal)})`, { lastStderr: exit.lastStderr });
+    this.setState({
+      status: 'crashed', cliPath, pid, code: exit.code, signal: exit.signal, lastStderr: exit.lastStderr,
+      restarts: next?.attempt ?? MAX_RESTARTS,
+      restartDelayMs: next?.delayMs ?? null,
+      nextRestartAt: next ? now + next.delayMs : null,
+    });
+    if (!next) {
+      this.log.info(`Copilot CLI crashed ${MAX_RESTARTS} times within 10 minutes; not restarting`);
+      return;
+    }
+    this.log.info(`Restarting Copilot CLI in ${next.delayMs / 1000} s (restart ${next.attempt} of ${MAX_RESTARTS})`);
+    this.crashRestart = this.timers.setTimeout(() => {
+      this.crashRestart = null;
+      if (this.shutDown) return;
+      // A queued start, so the lock and the deferred-restart rules apply (Decision 5).
+      void this.start();
+    }, next.delayMs);
+  }
+
+  private cancelCrashRestart(): void {
+    if (this.crashRestart !== null) this.timers.clearTimeout(this.crashRestart);
+    this.crashRestart = null;
   }
 
   private incompatible(
@@ -623,8 +707,10 @@ export class RuntimeManager<S> {
     if (this.current.status === 'starting') return false;
     // A Reconnect is about to replace the running CLI: wait for the new one.
     if (this.reconnectsQueued > 0) return false;
-    // Stopped, but a start is queued (plugin load, or between the stop and the start of a Reconnect).
-    if (this.current.status === 'stopped' && this.startsQueued > 0) return false;
+    // A restart after a crash is scheduled: requests wait for it (runtime-crash-recovery, Decision 5).
+    if (this.crashRestart !== null) return false;
+    // Stopped or crashed, but a start is queued (plugin load, a crash restart, or between the stop and the start of a Reconnect).
+    if ((this.current.status === 'stopped' || this.current.status === 'crashed') && this.startsQueued > 0) return false;
     return true;
   }
 
@@ -658,6 +744,13 @@ function stateDetails(state: RuntimeState, timing: { durationMs?: number }): Rec
     details.required = state.required;
   }
   if (state.status === 'signed-out') details.version = state.version;
+  if (state.status === 'crashed') {
+    details.pid = state.pid;
+    details.code = state.code;
+    details.signal = state.signal;
+    details.restarts = state.restarts;
+    details.nextRestartAt = state.nextRestartAt;
+  }
   if (timing.durationMs !== undefined) details.durationMs = timing.durationMs;
   return details;
 }

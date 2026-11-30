@@ -14,13 +14,14 @@ const { RuntimeManager } = loadSource('core/runtime/manager.ts');
 
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)); };
 
-function setup({ settings = { cliPathOverride: false, cliPath: '' }, beforeStop, launchInputs } = {}) {
+function setup({ settings = { cliPathOverride: false, cliPath: '' }, beforeStop, launchInputs, onRuntimeLost } = {}) {
   const world = fakeRuntimeWorld();
   const timers = fakeTimers();
   let clock = 1000;
   const { logger, entries } = recordingLogger();
   const store = storeWith(settings);
   const order = [];
+  const lost = [];
   const manager = new RuntimeManager({
     launcher: world.launcher,
     factory: world.factory,
@@ -30,11 +31,12 @@ function setup({ settings = { cliPathOverride: false, cliPath: '' }, beforeStop,
     timers,
     now: () => clock,
     launchInputs,
+    onRuntimeLost: onRuntimeLost ?? ((reason) => lost.push(reason)),
   });
   const states = [];
   manager.subscribe((e) => states.push(e.current.status));
   const lines = (level) => entries.filter((e) => e.source === 'runtime-connection' && (!level || e.level === level)).map((e) => e.text);
-  return { world, timers, manager, store, states, entries, lines, order, advance: (ms) => { clock += ms; } };
+  return { world, timers, manager, store, states, entries, lines, order, lost, advance: (ms) => { clock += ms; }, tick: (ms) => { clock += ms; timers.advance(ms); } };
 }
 
 async function changeSetting(store, change) {
@@ -806,4 +808,184 @@ test('log: the CLI\'s sign-in message goes through redaction', async () => {
   const all = entries.map((e) => e.text).join('\n');
   assert.ok(all.includes('Copilot CLI is not signed in'));
   assert.ok(!all.includes('ghp_abcdefghijklmnopqrstuvwxyz0123456789'), 'the token in the CLI message is masked');
+});
+
+// ── runtime-crash-recovery: crash handling and restarts (tasks 4.1, 4.2) ──────
+
+const crashOf = (world, n = world.created.length) => world.created[n - 1];
+
+test('ready + crash → crashed: forceStop but no stop, onRuntimeLost, the error line with the exit and the stderr lines', async () => {
+  const { manager, world, lines, lost, entries } = setup();
+  await manager.start();
+  crashOf(world).processId = 4242;
+  crashOf(world).crash({ code: null, signal: 'SIGKILL', lastStderr: ['panic: boom', 'at main'] });
+  await flush();
+  const state = manager.state;
+  assert.equal(state.status, 'crashed');
+  assert.deepEqual([state.pid, state.code, state.signal, state.restarts, state.restartDelayMs], [4242, null, 'SIGKILL', 1, 2000]);
+  assert.deepEqual(state.lastStderr, ['panic: boom', 'at main']);
+  assert.equal(state.cliPath, '/bin/copilot');
+  assert.ok(world.calls.includes('forceStop 1'));
+  assert.ok(!world.calls.includes('stop 1'), 'stop() would wait on a dead connection');
+  assert.deepEqual(lost, ['Copilot stopped unexpectedly']);
+  const error = entries.find((e) => e.level === 'error' && e.text.startsWith('Copilot CLI pid 4242 stopped unexpectedly (signal SIGKILL)'));
+  assert.ok(error, lines('error').join(' | '));
+  assert.match(error.text, /panic: boom/);
+});
+
+test('a crash while signed out is a crash too', async () => {
+  const { manager, world } = setup();
+  world.auth = { signedIn: false, kind: null };
+  await manager.start();
+  assert.equal(manager.state.status, 'signed-out');
+  crashOf(world).crash({ code: 1, signal: null });
+  await flush();
+  assert.equal(manager.state.status, 'crashed');
+});
+
+test('a crash during the start step → failed, no restart, no onRuntimeLost', async () => {
+  const { manager, world, timers, lost } = setup();
+  world.auth = () => {
+    crashOf(world).crash({ code: 3, signal: null, lastStderr: ['fatal'] });
+    return { signedIn: true, kind: 'copilot-login', login: 'octo' };
+  };
+  const state = await manager.start();
+  assert.equal(state.status, 'failed');
+  assert.equal(state.reason, 'The Copilot CLI exited during the start (code 3)');
+  assert.deepEqual(lost, []);
+  timers.advance(60_000);
+  await flush();
+  assert.equal(world.created.length, 1, 'no restart');
+});
+
+test('a crash of a runtime that is no longer current is ignored', async () => {
+  const { manager, world, lost } = setup();
+  await manager.start();
+  const old = crashOf(world);
+  await manager.reconnect('user');
+  old.crash();
+  await flush();
+  assert.equal(manager.state.status, 'ready');
+  assert.deepEqual(lost, []);
+});
+
+test('restarts after 2 s, 10 s and 30 s; the fourth crash stays crashed with nextRestartAt null', async () => {
+  const { manager, world, tick, lines } = setup();
+  await manager.start();
+  const delays = [2000, 10_000, 30_000];
+  for (let i = 0; i < 3; i++) {
+    crashOf(world).crash();
+    await flush();
+    assert.equal(manager.state.status, 'crashed');
+    assert.equal(manager.state.restartDelayMs, delays[i]);
+    assert.equal(manager.state.restarts, i + 1);
+    assert.ok(lines('info').includes(`Restarting Copilot CLI in ${delays[i] / 1000} s (restart ${i + 1} of 3)`), lines('info').join(' | '));
+    tick(delays[i] - 1);
+    await flush();
+    assert.equal(world.created.length, i + 1, 'not yet');
+    tick(1);
+    await flush();
+    assert.equal(manager.state.status, 'ready');
+    assert.equal(world.created.length, i + 2, 'a new CLI');
+  }
+  crashOf(world).crash();
+  await flush();
+  assert.equal(manager.state.status, 'crashed');
+  assert.equal(manager.state.nextRestartAt, null);
+  assert.equal(manager.state.restarts, 3);
+  assert.ok(lines('info').includes('Copilot CLI crashed 3 times within 10 minutes; not restarting'));
+  tick(10 * 60_000);
+  await flush();
+  assert.equal(world.created.length, 4, 'no fifth CLI');
+  await assert.rejects(manager.createSession({ model: 'auto', systemMessage: '' }), (error) => error.state.status === 'crashed');
+});
+
+test('Reconnect resets the count and cancels a pending restart', async () => {
+  const { manager, world, tick } = setup();
+  await manager.start();
+  crashOf(world).crash();
+  await flush();
+  tick(2000);
+  await flush();
+  crashOf(world).crash();
+  await flush();
+  assert.equal(manager.state.restarts, 2);
+  await manager.reconnect('user');
+  assert.equal(manager.state.status, 'ready');
+  const count = world.created.length;
+  tick(60_000);
+  await flush();
+  assert.equal(world.created.length, count, 'the cancelled restart does not run');
+  crashOf(world).crash();
+  await flush();
+  assert.deepEqual([manager.state.restarts, manager.state.restartDelayMs], [1, 2000], 'the count starts again');
+});
+
+test('10 minutes ready resets the count', async () => {
+  const { manager, world, tick } = setup();
+  await manager.start();
+  for (let i = 0; i < 2; i++) {
+    crashOf(world).crash();
+    await flush();
+    tick(manager.state.restartDelayMs);
+    await flush();
+  }
+  tick(10 * 60_000);
+  await flush();
+  crashOf(world).crash();
+  await flush();
+  assert.deepEqual([manager.state.restarts, manager.state.restartDelayMs], [1, 2000]);
+});
+
+test('shutdown cancels a pending restart', async () => {
+  const { manager, world, tick } = setup();
+  await manager.start();
+  crashOf(world).crash();
+  await flush();
+  await manager.shutdown();
+  tick(60_000);
+  await flush();
+  assert.equal(world.created.length, 1);
+});
+
+test('waiting is true while a restart is pending; a createSession sent then waits and runs on the new CLI', async () => {
+  const { manager, world, tick } = setup();
+  await manager.start();
+  crashOf(world).crash();
+  await flush();
+  assert.equal(manager.waiting, true);
+  let created = null;
+  const pending = manager.createSession({ model: 'auto', systemMessage: 'sys' }).then((s) => { created = s; });
+  await flush();
+  assert.equal(created, null, 'waits for the restart');
+  tick(2000);
+  await pending;
+  assert.equal(created.runtime, 2, 'on the new CLI');
+  assert.equal(manager.waiting, false);
+});
+
+test('a crash restart that fails to start → failed, and it is not counted as a crash', async () => {
+  const { manager, world, tick } = setup();
+  await manager.start();
+  crashOf(world).crash();
+  await flush();
+  world.startError = new Error('spawn EACCES');
+  tick(2000);
+  await flush();
+  assert.equal(manager.state.status, 'failed');
+  world.startError = null;
+  tick(60_000);
+  await flush();
+  assert.equal(world.created.length, 2, 'no restart after a failed start');
+});
+
+test('log: the state change to crashed carries the exit and the restart', async () => {
+  const { manager, world, entries } = setup();
+  await manager.start();
+  crashOf(world).crash({ code: 1, signal: null });
+  await flush();
+  const change = entries.find((e) => e.level === 'info' && e.text.startsWith('Copilot runtime: ready → crashed'));
+  assert.ok(change);
+  assert.match(change.text, /"code":1/);
+  assert.match(change.text, /"restarts":1/);
 });

@@ -1,6 +1,7 @@
 // Fakes for the CopilotRuntime and CliLauncher ports (runtime-manager tests):
 // runtimes record their calls, and start/stop can be held open (deferred) so a
 // test controls when they end. `live` counts runtimes started and not yet stopped.
+// `crash(exit)` makes a runtime's CLI exit on its own (runtime-crash-recovery).
 
 function deferred() {
   let resolve, reject;
@@ -95,7 +96,18 @@ function fakeRuntimeWorld() {
         if (auth instanceof Error) throw auth;
         return auth;
       },
-      onExit() { return () => {}; },
+      exitListeners: new Set(),
+      onExit(listener) {
+        runtime.exitListeners.add(listener);
+        return () => runtime.exitListeners.delete(listener);
+      },
+      /** The CLI exits on its own (runtime-crash-recovery): onExit fires once. */
+      crash(exit = {}) {
+        if (runtime.status === 'ready' || runtime.status === 'starting') world.live--;
+        runtime.status = 'stopped';
+        const info = { code: null, signal: 'SIGKILL', lastStderr: [], ...exit };
+        for (const listener of [...runtime.exitListeners]) listener(info);
+      },
     };
     world.created.push(runtime);
     return runtime;
