@@ -41,14 +41,14 @@ Start only after `runtime-health-checks` is applied and archived; this change bu
   - add, remove, read;
   - an atomic write (temp file plus rename);
   - an unreadable file → `null` and a warn line.
-- [ ] 3.3 `src/adapters/node/process-table.ts`. Verify: `tests/process-table.test.cjs` with a stubbed `execFile`:
+- [x] 3.3 `src/adapters/node/process-table.ts`. Verify: `tests/process-table.test.cjs` with a stubbed `execFile`:
   - the measured macOS `ps` line (`Sun Nov 29 22:28:59 2026     /opt/homebrew/…/copilot`) and a Linux line;
   - a `tasklist` CSV line and the PowerShell ISO time;
   - "no tasks" output → `gone`;
   - a PowerShell failure → `startedAt: null`;
   - `endTree` calls `taskkill /PID N /T /F` on win32, and SIGTERM then SIGKILL on POSIX (fake timers);
   - `LC_ALL=C` in the `ps` environment.
-- [ ] 3.4 Group check: `npm test`, `npm run build:release` pass.
+- [x] 3.4 Group check: `npm test`, `npm run build:release` pass.
 
 ## 4. Manager, launcher, wiring
 
