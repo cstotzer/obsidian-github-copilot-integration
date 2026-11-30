@@ -70,12 +70,15 @@ export interface ProcessTable {
 
 `onExit` keeps its name and signature shape. The info object gains `lastStderr`; nothing reads it today.
 
+As built, `onExit` fires for every exit that neither `stop()` nor `forceStop()` caused, also one during the start; the manager decides what it is (Decision 2).
+
 ### 2. Crash detection and the crashed state
 
 - **Adapter:** `stop()` and `forceStop()` set a flag before they act. On the child's `exit`, when the flag is not set, the adapter calls the `onExit` listeners once, with code, signal and the stderr ring (Decision 4).
+- **Finding the child** (added while building): `start()` looks for the spawned child in the SDK's `cliProcess` field every 25 ms (`SPAWN_POLL_MS`) while the SDK's start runs, and once after it. So stderr, the PID record and the pid are there from the spawn on, also for a start that hangs, and the recorded `startedAt` is within about 25 ms of the spawn. Taking it only after `start()` returned would be up to 15 s late on Windows (runtime-health-checks, Risks), beyond Decision 6's 2 s tolerance.
 - **Manager:** it subscribes to `onExit` for each runtime it creates. The listener acts only when:
   - that runtime is still the current one;
-  - no start step is running for it (an exit during the start step is a failed start, which the start step already reports);
+  - no start step is running for it. An exit during the start step is kept on the start attempt; when the step would otherwise end `ready` or `signed-out`, it ends `failed` with "The Copilot CLI exited during the start (<exit>)" and the stderr lines logged at error, instead of `ready` on a dead CLI;
   - the state is `ready` or `signed-out`.
 - **Then the manager:**
   1. drops the runtime. It calls `forceStop()` to release the SDK client, whose process is already gone, but never `stop()`, which would wait on a dead connection;
@@ -83,9 +86,11 @@ export interface ProcessTable {
   3. sets the state, logs the crash at error, and schedules the restart (Decision 5).
 
 ```ts
-| { status: 'crashed'; cliPath: string; code: number | null; signal: string | null;
+| { status: 'crashed'; cliPath: string; pid: number | null;   // pid: for the error line
+    code: number | null; signal: string | null;
     lastStderr: string[];            // the last 50; Status shows the last 5
-    restarts: number;                // restarts already used in the window
+    restarts: number;                // the restart scheduled (1–3); at the limit, 3
+    restartDelayMs: number | null;   // for "Restarting in N s"; null at the limit
     nextRestartAt: number | null }   // null: limit reached, Reconnect needed
 ```
 
@@ -93,8 +98,12 @@ Texts:
 
 | State | Label | Detail (Status) | Not running |
 |---|---|---|---|
-| `crashed`, restart pending | Stopped unexpectedly | "The Copilot CLI exited (code C, signal S). Restarting in N s (restart R of 3)." + the last 5 stderr lines | — (requests wait, Decision 5) |
-| `crashed`, limit reached | Stopped unexpectedly | "The Copilot CLI exited (code C, signal S) 3 times within 10 minutes. Use Reconnect to start it again." + the last 5 stderr lines | "Copilot stopped unexpectedly and was not restarted. Use Reconnect in Settings → Copilot Agents → Copilot CLI." |
+| `crashed`, restart pending | Stopped unexpectedly | "The Copilot CLI exited (<exit>). Restarting in N s (restart R of 3)." + the last 5 stderr lines | Requests wait (Decision 5); fallback text "Copilot stopped unexpectedly and is restarting." |
+| `crashed`, limit reached | Stopped unexpectedly | "The Copilot CLI exited (<exit>) again after 3 restarts within 10 minutes. Use Reconnect to start it again." + the last 5 stderr lines | "Copilot stopped unexpectedly and was not restarted. Use Reconnect in Settings → Copilot Agents → Copilot CLI." |
+
+- `<exit>` is `describeExit()`: "code C", "signal S", both, or "no exit code".
+- `describeRuntimeState()` returns the last 5 stderr lines as `lines`. Status shows them after "Last error output:", one per line (the description keeps line breaks, `white-space: pre-line`).
+- The limit text counts restarts, not crashes: at the limit the CLI has crashed 4 times (changed after the manual check 6.3, which read "3 times" for the fourth crash).
 
 ### 3. What running turns and actions see
 
@@ -103,6 +112,11 @@ Texts:
 - the editor actions' abort controllers, with the notice "Copilot stopped unexpectedly". Nothing is inserted.
 
 Turns are never sent again by the plugin. The user sends the message again once Copilot is back.
+
+**As built:**
+- The abort carries a `RuntimeLost` reason (`src/turnRunner.ts`). On it, `runTurn` ends the turn at once as `failed` with `runtimeLost`, keeps the text, and sends no `abort()` to the dead CLI. A plain abort would wait `ABORT_CONFIRM_MS` (10 s) for a confirm that never comes.
+- Each chat view forgets all its sessions (`ChatSessionManager.forgetAllSessions()`), not only the running thread's: they all belonged to the CLI that is gone.
+- The manager logs the crash at error; chat and actions log their end at warn ("Reply ended: …", "Action ended: …"), without the generic error notice.
 
 ### 4. CLI stderr: log lines and ring buffer (adapter)
 
@@ -126,9 +140,10 @@ export function nextRestart(crashTimes: number[], now: number): { delayMs: numbe
 - **The manager:**
   - schedules the restart with its injected timers, as a queued start (`start('crash restart')`), so 4a's lock and deferred-restart rules apply;
   - logs info "Restarting Copilot CLI in N s (restart R of 3)" at scheduling, and the state change at the start;
-  - when the limit is reached, logs info "Copilot CLI crashed 3 times within 10 minutes; not restarting" and keeps `crashed` with `nextRestartAt: null`.
+  - when the limit is reached, logs info "Copilot CLI stopped unexpectedly again after 3 restarts within 10 minutes; not restarting" and keeps `crashed` with `nextRestartAt: null`.
+  - As built, the restart is a plain queued `start()`.
 - **Waiting:** while a restart is scheduled, `isSettled()` is false. `waiting` is then true, so a chat message or action waits and shows "Copilot is starting", as for a queued start. After the limit, requests get `RuntimeNotRunning(crashed)`.
-- **Reset:** Reconnect (by the user, a settings restart or "Check again") clears the crash times and cancels a scheduled restart. A runtime that stays `ready` or `signed-out` for `CRASH_WINDOW_MS` clears them too. A shutdown cancels a scheduled restart.
+- **Reset:** Reconnect (by the user, a settings restart or "Check again") clears the crash times and cancels a scheduled restart. A runtime that stays `ready` or `signed-out` for `CRASH_WINDOW_MS` clears them too; this needs no timer, because every crash before such a run is then outside the window (`recentCrashes()`). A shutdown and `stop()` cancel a scheduled restart.
 - A crash restart that fails to start becomes `failed`, as any start. It is not counted as a crash.
 
 ### 6. CLIs left behind by an earlier instance (ADR 0018)
@@ -141,17 +156,18 @@ export function nextRestart(crashTimes: number[], now: number): { delayMs: numbe
   { "version": 1, "entries": [ { "pid": 27964, "startedAt": "2026-11-29T21:28:59.000Z", "image": "copilot.exe", "cliPath": "C:\\…\\copilot.exe", "vaultId": "bef1e6" } ] }
   ```
 
-  `startedAt` is the time the plugin saw the spawn. `image` is the basename of the spawned file (`copilot`, `copilot.exe`, `cmd.exe` for a shim, `node` for a loader).
+  `startedAt` is the time the plugin saw the spawn (within about 25 ms of it, Decision 2). `image` is the basename of the spawned file (`copilot`, `copilot.exe`, `cmd.exe` for a shim, `node` for a loader).
 - **Writes:** temp file plus rename. `add` at each spawn, from the SDK adapter's `watchProcess()`. `remove` on each exit the plugin saw, clean or crash.
 - **Errors:** an unreadable or unwritable file → warn "Copilot CLI PID file could not be read/written", and startup goes on.
 
 **The sweep** (launcher, before the first `prepare()` after plugin load, once per load):
 
 1. `read()`. For each entry, `ProcessTable.lookup(pid)`.
-2. Core `leftoverAction(record, info, now) → 'end' | 'gone' | { keep: reason }` (`src/core/runtime/leftovers.ts`):
+2. Core `leftoverAction(record, info, platform) → 'end' | 'gone' | { keep: reason }` (`src/core/runtime/leftovers.ts`):
    - `'gone'` when the process doesn't exist;
-   - `'end'` only when `basename(info.image)` equals `record.image` (case-insensitive on Windows) **and** `|info.startedAt − record.startedAt| ≤ 2 s`;
+   - `'end'` only when `basename(info.image)` equals `record.image` (case-insensitive on Windows; on Linux a 15-character `comm` also matches as a prefix of the recorded image, because `ps` cuts it there) **and** `|info.startedAt − record.startedAt| ≤ 2 s`;
    - otherwise `{ keep }`, with reason "image <x> ≠ <y>", "started at <t>, recorded <r>" or "start time unreadable".
+   - A lookup that fails keeps the process too: "Not ending pid N: the process could not be looked up: <error>".
 3. `'end'` → `endTree(pid)`, then info "Ended a Copilot CLI left behind by an earlier instance (pid N, started X ago)". `{ keep }` → warn "Not ending pid N: <reason>". Every entry is then removed from the file; a mismatch or a gone process can never be ours again.
 
 **Process lookups per OS** (`src/adapters/node/process-table.ts`, `execFile` with a 5 s timeout, no shell):
@@ -162,6 +178,8 @@ export function nextRestart(crashTimes: number[], now: number): { delayMs: numbe
 | Windows | `tasklist /FI "PID eq N" /FO CSV /NH` → first column | `powershell.exe -NoProfile -NonInteractive -Command "(Get-Process -Id N).StartTime.ToUniversalTime().ToString('o')"` through `execFile` | `taskkill /PID N /T /F` |
 
 - **Beyond the task's lookup list:** `tasklist` has no start time, so Windows needs PowerShell for the second proof. It runs through `execFile` with an argument array, so `cmd.exe` never parses it; 4a's PowerShell bug came from `cmd.exe` quoting. Where PowerShell is blocked or slow, the start time is unreadable, so `{ keep }`: such a CLI is reported, not ended (new known-gaps row).
+- **Ending on macOS and Linux** checks every 100 ms (`KILL_POLL_MS`) after SIGTERM and returns once the process is gone; SIGKILL follows after 2 s only if it still runs. (Changed after the manual check 6.5: a fixed 2 s wait held up every start that swept a CLI.)
+- **Wiring** (`main.ts`, `processPorts()`): one `JsonPidFile` at `pidFilePath(<default log file>)` for the launcher's sweep and the SDK factory's records, and `NodeProcessTable`. `vaultId` is the log file's base name (`<vault>-<id>`). Before the diagnostics have set the default log file path, neither is used.
 - **macOS and Linux kill a single process, not a group:** the SDK does not spawn the CLI detached, so it shares Obsidian's process group. With the native binary first (4a), the recorded process is the CLI itself. A loader (`node`) with a native grandchild is the rare case left (known-gaps row).
 
 ### 7. Tying the CLI to its parent: what was found
@@ -189,6 +207,9 @@ Source `runtime-connection` for all.
 | debug | sweep | "Checking pid N: <image>, started <t> → end / gone / keep (<reason>)" | none |
 | warn | sweep | "Not ending pid N: <reason>" | none |
 | warn | `pid-file.ts` | "Copilot CLI PID file could not be read / written", with the error | structural |
+| warn | sweep | "Not ending pid N: the process could not be looked up: <error>"; "Could not end pid N", with the error | text / structural |
+| error | manager | "The Copilot CLI exited during the start (<exit>)", with the last stderr lines as a detail | text redaction of the lines |
+| warn | chat-session, editor-actions | "Reply ended: Copilot stopped unexpectedly" / "Action ended: Copilot stopped unexpectedly" | none |
 
 The existing exit line ("Copilot CLI pid N exited …") and the live count stay as they are.
 
@@ -212,18 +233,18 @@ The existing exit line ("Copilot CLI pid N exited …") and the live count stay 
 
 ### Evidence table
 
-Planned locations; `:line` is filled in when built.
+Filled in after verify on 2026-11-30.
 
-| Requirement (spec) | Code (to be) | Test (to be) |
+| Requirement (spec) | Code | Test |
 | --- | --- | --- |
-| RC: The Copilot CLI section shows a crash | `src/core/runtime/state.ts` (`crashed` texts), `src/ui/settings/runtime-section.ts` | `tests/runtime-state.test.cjs`, `tests/settings-tab.test.cjs` |
-| RC: Chat and actions report a runtime that isn't running (crashed) | `state.ts`, `manager.ts` (`createSession` after the limit) | `tests/chat-turns.test.cjs` |
-| RC: A CLI that exits on its own is detected | `src/adapters/sdk/copilot-runtime.ts` (`onExit`), `src/core/runtime/manager.ts` (crash handler) | `tests/sdk-copilot-runtime.test.cjs` (exit without stop fires, after stop doesn't), `tests/runtime-manager.test.cjs`; integration test |
-| RC: Running replies and actions end when the CLI stops unexpectedly | `manager.ts` (`onRuntimeLost`), `src/main.ts`, `src/chatView.ts` (`endRunningTurn`) | `tests/chat-turns.test.cjs` |
-| RC: Copilot restarts after a crash, within limits | `src/core/runtime/crash-policy.ts`, `manager.ts` | `tests/crash-policy.test.cjs`, `tests/runtime-manager.test.cjs` (fake timers); integration test |
-| RC: The CLI's error output reaches the plugin log | adapter (`watchProcess` stderr) | `tests/sdk-copilot-runtime.test.cjs` (lines, 2 KB cap, ring of 50, redaction) |
-| RC: A CLI left behind by an earlier instance is ended | `src/adapters/node/pid-file.ts`, `src/adapters/node/process-table.ts`, launcher sweep | `tests/pid-file.test.cjs`, `tests/process-table.test.cjs` (stubbed `execFile`, the measured `ps` output), `tests/cli-launch.test.cjs` (sweep) |
-| RC: A process that is not shown to be the plugin's CLI is never ended | `src/core/runtime/leftovers.ts` | `tests/leftovers.test.cjs` (image mismatch, time mismatch, unreadable time, gone, match) |
+| RC: Chat and actions report a runtime that isn't running (crashed, not restarted) | `src/core/runtime/state.ts:158` (`crashed` texts); `src/core/runtime/manager.ts:711` (requests wait while a restart is scheduled) | `tests/chat-turns.test.cjs:815`; `tests/runtime-state.test.cjs:114`; `tests/runtime-manager.test.cjs:872` |
+| RC: The Copilot CLI section shows a crash | `src/core/runtime/state.ts:50`, `:158`, `:100` (`STATUS_STDERR_LINES`); `src/ui/settings/runtime-section.ts:71` | `tests/runtime-state.test.cjs:106`, `:114`, `:120`; `tests/settings-tab.test.cjs:631`, `:649`; human-run checks 6.2, 6.3 |
+| RC: A CLI that exits on its own is detected | `src/adapters/sdk/copilot-runtime.ts:238` (spawn polling), `:348` (`onExit` only without `stop()`); `src/core/ports/copilot-runtime.ts:86`, `:90` (`CliExit`); `src/core/runtime/manager.ts:520` (`onRuntimeExit`), `:491` (exit during the start) | `tests/sdk-copilot-runtime.test.cjs:415`, `:429`, `:444`; `tests/runtime-manager.test.cjs:817`, `:836`, `:846`, `:861`; `tests-integration/runtime-crash.test.cjs:69`; checks 6.2, 6.8 |
+| RC: Running replies and actions end when the CLI stops unexpectedly | `src/core/runtime/manager.ts:74` (`RUNTIME_LOST_REASON`); `src/main.ts:396` (`onRuntimeLost`), `:629`; `src/chatView.ts:606` (`endRunningTurn`); `src/chatSession.ts:105`; `src/turnRunner.ts:32` (`RuntimeLost`), `:136` | `tests/chat-turns.test.cjs:706`, `:720`, `:739`, `:759`, `:779`, `:786`, `:803`; check 6.4 |
+| RC: Copilot restarts after a crash, within limits | `src/core/runtime/crash-policy.ts:18` (`nextRestart`), `:10` (`recentCrashes`); `src/core/runtime/manager.ts:520`, `:560`, `:202` (Reconnect resets) | `tests/crash-policy.test.cjs:11`–`:35`; `tests/runtime-manager.test.cjs:872`, `:903`, `:924`, `:940`, `:951`, `:967`; checks 6.2, 6.3 |
+| RC: The CLI's error output reaches the plugin log | `src/adapters/sdk/copilot-runtime.ts:94` (`StderrLines`) | `tests/sdk-copilot-runtime.test.cjs:458`, `:475`, `:494`; `tests/runtime-manager.test.cjs:993` |
+| RC: A CLI left behind by an earlier instance is ended | `src/core/ports/processes.ts:17`, `:29`; `src/adapters/node/pid-file.ts:12`, `:32`; `src/adapters/sdk/copilot-runtime.ts:333` (record at the spawn); `src/adapters/node/process-table.ts:44`, `:59` (`endTree`); `src/adapters/node/cli-launch.ts:162`, `:111`, `:123` (sweep); `src/main.ts:288` (`processPorts`) | `tests/pid-file.test.cjs:24`–`:85`; `tests/process-table.test.cjs:31`–`:135`; `tests/sdk-copilot-runtime.test.cjs:508`, `:532`; `tests/cli-launch.test.cjs:295`, `:336`, `:344`, `:351`; `tests/plugin-load.test.cjs:105`, `:122`; checks 6.6, 6.7 (Windows) |
+| RC: A process that is not shown to be the plugin's CLI is never ended | `src/core/runtime/leftovers.ts:24` (`leftoverAction`) | `tests/leftovers.test.cjs:12`–`:53`; `tests/cli-launch.test.cjs:307`, `:322`; check 6.5 |
 
 ### Test plan
 
@@ -250,5 +271,5 @@ No data migration and no setting. The PID file is new and created on demand. Rol
 
 ## Open Questions
 
-- **The Windows tree kill is not measured yet:** that `taskkill /T /F` on a `.cmd` shim's `cmd.exe` ends its `copilot.exe` and the MCP servers. It is a human Windows check (tasks).
+- ~~The Windows tree kill is not measured yet.~~ Answered on 2026-11-30 with `1.5.0-dev.7` (tasks 6.7): the sweep's `taskkill /T /F` on a `.cmd` shim's `cmd.exe` also ended its `copilot.exe`. And after `Stop-Process` on the shim's `cmd.exe` (tasks 6.8), no `copilot.exe` was left either: the human never saw more than one copilot process. MCP servers were not part of the check.
 - **macOS and Linux with an npm loader CLI** (`node` with a native grandchild): with native-first it should not occur. Whether SIGTERM to the loader ends its child is not measured.
