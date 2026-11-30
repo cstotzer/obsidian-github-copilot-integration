@@ -91,17 +91,18 @@ Start only after `runtime-health-checks` is applied and archived; this change bu
 
 ## 5. Documentation
 
-- [ ] 5.1 `docs/architecture.md`: the `crashed` state, the crash flow and restart policy, the stderr ring, the PID file and the sweep, the new ports and files. Verify: the named paths exist (`git grep`).
-- [ ] 5.2 `docs/known-gaps.md`:
+- [x] 5.1 `docs/architecture.md`: the `crashed` state, the crash flow and restart policy, the stderr ring, the PID file and the sweep, the new ports and files. Verify: the named paths exist (`git grep`).
+- [x] 5.2 `docs/known-gaps.md`:
   - F9 fixed;
   - "Obsidian does not await `onunload()`" partly fixed;
   - the stderr row partly fixed (the SDK's own lines stay open);
   - the two new rows of proposal.md.
 
   Verify: each row named in proposal.md has its new status.
+  - 2026-11-30: F9 fixed; "Obsidian does not await `onunload()`" and the stderr row partly fixed; the two new rows (nothing ties the CLI to Obsidian's process; the Windows start time through PowerShell) open.
 - [x] 5.3 ADR 0018: the human accepts it (Status Accepted) or asks for changes before archiving. Verify: the status in the file and in `docs/adr/README.md`.
   - Accepted by the human on 2026-11-29, before `runtime-health-checks` was applied.
-- [ ] 5.4 Group check: `npm test`, `npm run build:release` pass.
+- [x] 5.4 Group check: `npm test`, `npm run build:release` pass.
 
 ## 6. Manual checks
 
