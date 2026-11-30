@@ -108,13 +108,17 @@ Start only after `runtime-health-checks` is applied and archived; this change bu
 
 macOS checks run through the Obsidian CLI against the dev vault, as in 4a. Ending the CLI from outside needs no settings change. Record each result here.
 
-- [ ] 6.1 Confirm the dev vault.
-- [ ] 6.2 **Crash and restart:**
+- [x] 6.1 Confirm the dev vault.
+  - 2026-11-30: `obsidian eval` → `data-engineering-wiki-main`; Ready on `/opt/homebrew/…/copilot-darwin-arm64/copilot`, override off.
+- [x] 6.2 **Crash and restart:**
   1. Note the CLI pid (log "Copilot CLI started (pid N").
   2. `kill -9 N`.
   3. Status shows "Stopped unexpectedly … Restarting in 2 s (restart 1 of 3)", then Ready with a new pid.
   4. The log has the error line with code or signal, and "Restarting Copilot CLI in 2 s".
-- [ ] 6.3 **Restart limit:** kill the CLI four times within 10 minutes, each time after it is Ready again. After the fourth, Status says "… 3 times within 10 minutes. Use Reconnect…" and no new CLI starts. Reconnect starts one, and the count is reset.
+  - 2026-11-30, agent: `kill -9 28102` → `crashed` at once; log: error "Copilot CLI pid 28102 stopped unexpectedly (signal SIGKILL)" (`lastStderr` empty: this CLI printed nothing on stderr), "Restarting Copilot CLI in 2 s (restart 1 of 3)", "PID file: removed pid 28102"; 2.05 s later `crashed → starting`, Ready with pid 29410, "PID file: added pid 29410".
+- [x] 6.3 **Restart limit:** kill the CLI four times within 10 minutes, each time after it is Ready again. After the fourth, Status says "… 3 times within 10 minutes. Use Reconnect…" and no new CLI starts. Reconnect starts one, and the count is reset.
+  - 2026-11-30, agent, with the settings tab open (`app:open-settings`, `openTabById`) and Status read from the DOM after each `kill -9`: "Restarting in 2 s (restart 1 of 3)", "… 10 s (restart 2 of 3)", "… 30 s (restart 3 of 3)", then "Stopped unexpectedly — The Copilot CLI exited (signal SIGKILL) again after 3 restarts within 10 minutes. Use Reconnect to start it again."; no fifth CLI; Reconnect is `mod-cta`. Reconnect (clicked in the UI) → Ready (pid 37969); the next `kill -9` → "restart 1 of 3", Ready again (pid 38129).
+  - Found and fixed here: the limit texts said the CLI "crashed 3 times within 10 minutes", but it is the fourth crash (3 is the number of restarts). Now "exited … again after 3 restarts within 10 minutes" in Status and "stopped unexpectedly again after 3 restarts within 10 minutes; not restarting" in the log (design.md Decisions 2 and 5 to update at verify).
 - [ ] 6.4 **Reply during a crash:** start a chat reply, then kill the CLI while it streams. The reply ends with "Copilot stopped unexpectedly", keeps its text, and is not sent again.
 - [ ] 6.5 **A recorded pid that isn't ours:**
   1. Start `sleep 600` in a terminal.

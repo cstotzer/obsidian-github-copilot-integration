@@ -111,9 +111,9 @@ test('crashed, restart pending: label, how it ended, when it restarts; the last 
   assert.equal(text.notRunning, 'Copilot stopped unexpectedly and is restarting.');
 });
 
-test('crashed, limit reached: 3 times within 10 minutes, points to Reconnect', () => {
+test('crashed, limit reached: exited again after 3 restarts within 10 minutes, points to Reconnect', () => {
   const text = describeRuntimeState({ ...crashedBase, code: 1, signal: null, restarts: 3, restartDelayMs: null, nextRestartAt: null });
-  assert.equal(text.detail, 'The Copilot CLI exited (code 1) 3 times within 10 minutes. Use Reconnect to start it again.');
+  assert.equal(text.detail, 'The Copilot CLI exited (code 1) again after 3 restarts within 10 minutes. Use Reconnect to start it again.');
   assert.equal(text.notRunning, 'Copilot stopped unexpectedly and was not restarted. Use Reconnect in Settings → Copilot Agents → Copilot CLI.');
 });
 

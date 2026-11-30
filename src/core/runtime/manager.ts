@@ -545,7 +545,7 @@ export class RuntimeManager<S> {
       nextRestartAt: next ? now + next.delayMs : null,
     });
     if (!next) {
-      this.log.info(`Copilot CLI crashed ${MAX_RESTARTS} times within 10 minutes; not restarting`);
+      this.log.info(`Copilot CLI stopped unexpectedly again after ${MAX_RESTARTS} restarts within 10 minutes; not restarting`);
       return;
     }
     this.log.info(`Restarting Copilot CLI in ${next.delayMs / 1000} s (restart ${next.attempt} of ${MAX_RESTARTS})`);

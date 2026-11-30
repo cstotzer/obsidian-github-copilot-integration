@@ -162,7 +162,7 @@ export function describeRuntimeState(state: RuntimeState): RuntimeStateText {
       if (state.nextRestartAt === null || state.restartDelayMs === null) {
         return {
           label: 'Stopped unexpectedly',
-          detail: `The Copilot CLI exited (${exit}) ${MAX_RESTARTS} times within ${CRASH_WINDOW_MS / 60_000} minutes. Use Reconnect to start it again.`,
+          detail: `The Copilot CLI exited (${exit}) again after ${MAX_RESTARTS} restarts within ${CRASH_WINDOW_MS / 60_000} minutes. Use Reconnect to start it again.`,
           notRunning: `Copilot stopped unexpectedly and was not restarted. Use Reconnect in ${RECONNECT_LOCATION}.`,
           ...withLines,
         };

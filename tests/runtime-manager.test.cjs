@@ -893,7 +893,7 @@ test('restarts after 2 s, 10 s and 30 s; the fourth crash stays crashed with nex
   assert.equal(manager.state.status, 'crashed');
   assert.equal(manager.state.nextRestartAt, null);
   assert.equal(manager.state.restarts, 3);
-  assert.ok(lines('info').includes('Copilot CLI crashed 3 times within 10 minutes; not restarting'));
+  assert.ok(lines('info').includes('Copilot CLI stopped unexpectedly again after 3 restarts within 10 minutes; not restarting'));
   tick(10 * 60_000);
   await flush();
   assert.equal(world.created.length, 4, 'no fifth CLI');

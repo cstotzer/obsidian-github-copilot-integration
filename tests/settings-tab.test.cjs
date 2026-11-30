@@ -659,7 +659,7 @@ test('crashed after the limit: Status points to Reconnect, which stays the call-
   world.created.at(-1).crash({ code: 1, signal: null, lastStderr: [] });
   await settle();
   openTab(plugin);
-  assert.equal(ui.setting('Status').desc, 'Stopped unexpectedly — The Copilot CLI exited (code 1) 3 times within 10 minutes. Use Reconnect to start it again.');
+  assert.equal(ui.setting('Status').desc, 'Stopped unexpectedly — The Copilot CLI exited (code 1) again after 3 restarts within 10 minutes. Use Reconnect to start it again.');
   assert.equal(reconnectButton().cta, true);
   assert.equal(checkAgain().buttonEl.style.display, 'none');
 });
