@@ -28,6 +28,7 @@ Start only on a branch with runtime-connection 4a applied (`runtime-manager` and
   1. Run `copilot logout` in a terminal.
   2. Start the CLI from a scratch Node script with the SDK. The script prints `getAuthStatus()`, waits for Enter, then prints it again.
   3. While it waits, run `copilot login` in another terminal, then press Enter.
+  - Partly answered by 7.5 (2026-11-30): a running CLI saw a sign-in made after it started, through the GitHub CLI (no restart). Not yet seen for a `copilot login` token.
   4. Record both results here.
   5. Sign in again if needed.
 
@@ -107,19 +108,23 @@ macOS checks run through the Obsidian CLI against the dev vault, as in 4a: `npm 
   - 2026-11-30: `data-engineering-wiki-main`.
 - [x] 7.2 **Ready with version and sign-in:** Status reads "Ready — Running … CLI 1.0.117. Signed in as <login> through the GitHub CLI." (this Mac uses `gh`). The log has the version and sign-in lines at info.
   - 2026-11-30: after `plugin:reload`: state `ready`, version `1.0.117`, auth kind `github-cli`. Log at info: "Copilot CLI 1.0.117, protocol 4", "Signed in as <login> through the GitHub CLI", then "starting → ready" (1295 ms). `dev:errors` empty.
-- [ ] 7.3 **Override path that doesn't exist:** "Use custom CLI path" on, path `/nonexistent/copilot-check`. Status "Not found — The CLI path set in 'Path to Copilot executable' does not exist: /nonexistent/copilot-check." The notice is the same, nothing mentions `COPILOT_CLI_PATH`, and no CLI process runs. Restore.
+- [x] 7.3 **Override path that doesn't exist:** "Use custom CLI path" on, path `/nonexistent/copilot-check`. Status "Not found — The CLI path set in 'Path to Copilot executable' does not exist: /nonexistent/copilot-check." The notice is the same, nothing mentions `COPILOT_CLI_PATH`, and no CLI process runs. Restore.
   - Handed to the human (2026-11-30): it changes "Use custom CLI path" and the path, which the agent's permission classifier blocked in cli-environment-and-discovery. Covered by `tests/cli-launch.test.cjs` and `tests/settings-tab.test.cjs` meanwhile.
-- [ ] 7.4 **Start that hangs:** override path to a scratch script `#!/bin/sh` / `sleep 120`. After about 30 s, Status "Failed — Copilot could not be started: Copilot did not start within 30 s." The warn line names the pid, and `pgrep -f sleep\ 120` finds nothing right after. Restore.
+  - Confirmed by the human on macOS (2026-11-30, dev build). Log: error "The CLI path set in 'Path to Copilot executable' does not exist: /nonexistent/copilot-check", then `starting → missing` with that reason.
+- [x] 7.4 **Start that hangs:** override path to a scratch script `#!/bin/sh` / `sleep 120`. After about 30 s, Status "Failed — Copilot could not be started: Copilot did not start within 30 s." The warn line names the pid, and `pgrep -f sleep\ 120` finds nothing right after. Restore.
   - Handed to the human (2026-11-30), for the same reason. Covered by `tests/runtime-manager.test.cjs` (fake timers) meanwhile.
+  - Confirmed by the human on macOS (2026-11-30, dev build, the `exec sleep 120` script). Log: warn "Copilot did not start within 30 s; ended the CLI", then `starting → failed` after 30 007–30 074 ms. The warn line has no pid: the pid is known only once the SDK's start returns, so the check's "names the pid" does not hold for a start that never returns (design drift, for verify).
   - Seen on Windows with dev.6 (2026-11-30), not as a planned check: a start through the `.cmd` override did not finish; after 30 s the log had "Copilot did not start within 30 s; ended the CLI" without a pid (the pid is known only once the SDK's start returns), and the state went to failed. Whether the shim's child `copilot.exe` was left running was not checked.
-- [ ] 7.5 **(human) Signed-out flow:**
+- [x] 7.5 **(human) Signed-out flow:**
   1. `copilot logout` (and `gh auth logout` if the CLI uses `gh`), then Reconnect: Status "Signed out", the notice says to run `copilot login`, "Check again" is the call-to-action, and no models are loaded.
   2. `copilot login` in a terminal, then "Check again": Status Ready with the login, and the models load.
   3. Record whether "Check again" needed its one Reconnect (log: "still signed out; restarting the CLI once").
+  - Confirmed by the human on macOS (2026-11-30, dev build). Log: "Copilot CLI is not signed in Not authenticated", `starting → signed-out`; after signing in, "Check again: signed in as … through the GitHub CLI" and `signed-out → ready` without a restart. The running CLI saw the new sign-in; "Check again" did not need its Reconnect.
 - [ ] 7.6 **(human) Old CLI:**
   1. `npm install -g --prefix "$TMPDIR/old-copilot" @github/copilot@1.0.100`, then run its `bin/copilot --no-auto-update --version` and check that it reports `1.0.100`. Without `--no-auto-update` it reports the newest version in `~/.copilot/pkg` (1.0.117 on this Mac, 2026-11-30), not its own; the plugin starts the CLI with the flag. Then set the override to that `bin/copilot`.
    - 2026-11-30: installed into the session scratchpad (`…/scratchpad/old-copilot`); `--no-auto-update --version` reports 1.0.100. This found that the plugin's `--version` probe lacked `--no-auto-update`; fixed in `src/adapters/node/cli-version.ts` (`VERSION_PROBE_ARGS`).
   2. Status "Update needed" names the version, `1.0.117` and the npm command, and the CLI process is gone. Chat says the same.
+   - First run (2026-11-30, 22:19): 1.0.100 speaks protocol 3, so the start failed the SDK's protocol check and the state became `incompatible` ("Update needed"). But the log shows "Copilot CLI --version: GitHub Copilot CLI 1.0.117.": the plugin had not been reloaded after the `--no-auto-update` fix was built (22:18), so the old probe ran. To repeat after a reload.
   3. Restore, and remove the temp prefix.
 - [ ] 7.7 **(human, Windows, through a BRAT pre-release)** WinGet package folder: with the CLI's folder taken off the user `Path` (or on a machine where it is not on `Path`), the log has "WinGet package folders: … (chosen)" and "Found Copilot CLI at: …\WinGet\Packages\GitHub.Copilot_…\copilot.exe (known location)". Restore `Path`.
   - Runs on the pre-release [1.5.0-dev.6](https://github.com/cstotzer/obsidian-github-copilot-integration/releases/tag/1.5.0-dev.6) (2026-11-30).
