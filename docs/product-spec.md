@@ -149,7 +149,7 @@ flowchart LR
 
 ## Getting started
 
-Steps 1 to 5b, `plugin-settings`, `diagnostics-logging` and `runtime-connection` 4a are done; next is `runtime-connection` 4b.
+Steps 1 to 5b, `plugin-settings`, `diagnostics-logging`, `runtime-connection` 4a and the first half of 4b (`runtime-health-checks`) are done; next is `runtime-crash-recovery`, the second half of 4b.
 
 - [x] **1. Run the fork as it is.** Dev vault only, build and copy, chat works with the `copilot` CLI, own plugin `id` (`copilot-agents`) and `name` in `manifest.json`, `docs/product-spec.md` committed, `AGENTS.md` and `CLAUDE.md` reviewed.
 - [x] **2. Set up OpenSpec.** `openspec init` for GitHub Copilot and Claude Code, a custom profile with the verify workflow, and `openspec/config.yaml` with project context, artifact rules and archive guidance (verify before archiving; only the human accepts warnings).
@@ -161,7 +161,7 @@ Steps 1 to 5b, `plugin-settings`, `diagnostics-logging` and `runtime-connection`
 
   `plugin-settings` done in two changes: `plugin-settings-store` (one store in core, versions, change events; ADRs 0012, 0013) and `plugin-settings-tab` (one section per capability, both default models, restore and confirmations; ADR 0014). Known gaps are tracked in `docs/known-gaps.md`.
 
-  `runtime-connection` 4a done in two changes: `runtime-manager` (the runtime manager in core with a serialized lifecycle, background start, status and Reconnect, CLI settings that apply without Reconnect) and `cli-environment-and-discovery` (the CLI environment of ADR 0017, discovery per OS with the native binary first, `.cmd` shims with their own quoting). 4b (version and protocol check, sign-in, crash and orphan handling) is next.
+  `runtime-connection` 4a done in two changes: `runtime-manager` (the runtime manager in core with a serialized lifecycle, background start, status and Reconnect, CLI settings that apply without Reconnect) and `cli-environment-and-discovery` (the CLI environment of ADR 0017, discovery per OS with the native binary first, `.cmd` shims with their own quoting). 4b in two changes: `runtime-health-checks` done (protocol and version check after each start with the update command per install kind, sign-in status with "signed out" and "Check again", a lost sign-in detected, a 30 s bound on the start, the override path checked, the WinGet package folder as a known location); `runtime-crash-recovery` (crash detection and restart, CLI stderr in the log, CLIs left behind by an earlier instance) is next.
 
   `diagnostics-logging` done in one change: one logger with named sources and redaction, a rotating log file on `rotating-file-stream` outside the vault, the Diagnostics settings section, and the CLI log level at each start (ADRs 0015, 0016).
 
