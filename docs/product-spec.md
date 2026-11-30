@@ -149,7 +149,7 @@ flowchart LR
 
 ## Getting started
 
-Steps 1 to 5b, `plugin-settings`, `diagnostics-logging`, `runtime-connection` 4a and the first half of 4b (`runtime-health-checks`) are done; next is `runtime-crash-recovery`, the second half of 4b.
+Steps 1 to 6 are done, which closes M0 (`runtime-connection` 4b ended with `runtime-crash-recovery`); next is M1.
 
 - [x] **1. Run the fork as it is.** Dev vault only, build and copy, chat works with the `copilot` CLI, own plugin `id` (`copilot-agents`) and `name` in `manifest.json`, `docs/product-spec.md` committed, `AGENTS.md` and `CLAUDE.md` reviewed.
 - [x] **2. Set up OpenSpec.** `openspec init` for GitHub Copilot and Claude Code, a custom profile with the verify workflow, and `openspec/config.yaml` with project context, artifact rules and archive guidance (verify before archiving; only the human accepts warnings).
@@ -157,11 +157,11 @@ Steps 1 to 5b, `plugin-settings`, `diagnostics-logging`, `runtime-connection` 4a
 - [x] **4. Baseline change.** Done in two changes, both archived: `baseline-settings-runtime-chat` and `baseline-history-context-actions`. Before them, a code review (`docs/reviews/2026-11-28-codebase-review.md`) and three fixes (`restrict-agent-tools`, `fix-turn-timeout-and-cancel`, `fix-settings-overwrite`). Known gaps are listed in each baseline proposal.
 - [x] **5. Test harness.** Shared test helpers in `tests/helpers/`, opt-in integration tests against the real CLI (`npm run test:integration`), and manual checks run by agents through the Obsidian CLI. End-to-end tests with wdio-obsidian-service come later (around M1).
 - [x] **5b. Enforce the architecture.** Tooling change: ESLint with import rules per folder (ADR 0011), plus a CI workflow running lint, type check, tests and the release build on every push and pull request (review F24).
-- [ ] **6. First features, smallest first.** `plugin-settings`, then `diagnostics-logging`, then `runtime-connection` (4a: extract the runtime manager; 4b: version, sign-in, crash). This closes M0.
+- [x] **6. First features, smallest first.** `plugin-settings`, then `diagnostics-logging`, then `runtime-connection` (4a: extract the runtime manager; 4b: version, sign-in, crash). This closes M0.
 
   `plugin-settings` done in two changes: `plugin-settings-store` (one store in core, versions, change events; ADRs 0012, 0013) and `plugin-settings-tab` (one section per capability, both default models, restore and confirmations; ADR 0014). Known gaps are tracked in `docs/known-gaps.md`.
 
-  `runtime-connection` 4a done in two changes: `runtime-manager` (the runtime manager in core with a serialized lifecycle, background start, status and Reconnect, CLI settings that apply without Reconnect) and `cli-environment-and-discovery` (the CLI environment of ADR 0017, discovery per OS with the native binary first, `.cmd` shims with their own quoting). 4b in two changes: `runtime-health-checks` done (protocol and version check after each start with the update command per install kind, sign-in status with "signed out" and "Check again", a lost sign-in detected, a 30 s bound on the start, the override path checked, the WinGet package folder as a known location); `runtime-crash-recovery` (crash detection and restart, CLI stderr in the log, CLIs left behind by an earlier instance) is next.
+  `runtime-connection` 4a done in two changes: `runtime-manager` (the runtime manager in core with a serialized lifecycle, background start, status and Reconnect, CLI settings that apply without Reconnect) and `cli-environment-and-discovery` (the CLI environment of ADR 0017, discovery per OS with the native binary first, `.cmd` shims with their own quoting). 4b in two changes: `runtime-health-checks` done (protocol and version check after each start with the update command per install kind, sign-in status with "signed out" and "Check again", a lost sign-in detected, a 30 s bound on the start, the override path checked, the WinGet package folder as a known location); `runtime-crash-recovery` done (crash detection with "Stopped unexpectedly", running replies and actions ended at once, up to 3 restarts within 10 minutes, CLI stderr in the log, CLIs left behind by an earlier instance ended only on two proofs; ADR 0018).
 
   `diagnostics-logging` done in one change: one logger with named sources and redaction, a rotating log file on `rotating-file-stream` outside the vault, the Diagnostics settings section, and the CLI log level at each start (ADRs 0015, 0016).
 
