@@ -139,7 +139,8 @@ macOS checks run through the Obsidian CLI against the dev vault, as in 4a. Endin
   1. Reload Obsidian.
   2. The sweep ends `cmd.exe` and its `copilot.exe` (`Get-Process copilot,cmd` before and after).
 - [ ] 6.8 **(human, Windows) Crash on TCP:** `Stop-Process -Id <cli pid> -Force`. Status goes "Stopped unexpectedly", then Ready with a new pid.
-- [ ] 6.9 Checks left for Windows: 6.6, 6.7, 6.8.
+- [x] 6.9 Checks left for Windows: 6.6, 6.7, 6.8.
+  - 2026-11-30: 6.1–6.5 done on macOS by the agent; left for the human on Windows through a BRAT pre-release: 6.6, 6.7, 6.8.
 
 ## Workflow follow-up
 
