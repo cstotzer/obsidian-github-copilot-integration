@@ -30,12 +30,13 @@ Start only after `runtime-health-checks` is applied and archived; this change bu
 
 ## 3. Adapters
 
-- [ ] 3.1 SDK adapter: `onExit` fires only for an exit not caused by `stop()`/`forceStop()`; the stderr listener with lines, the 2 KB cap and the 50-line ring; the PID record on spawn and exit (Decisions 2, 4, 6). Verify: `tests/sdk-copilot-runtime.test.cjs` with the fake child:
+- [x] 3.1 SDK adapter: `onExit` fires only for an exit not caused by `stop()`/`forceStop()`; the stderr listener with lines, the 2 KB cap and the 50-line ring; the PID record on spawn and exit (Decisions 2, 4, 6). Verify: `tests/sdk-copilot-runtime.test.cjs` with the fake child:
   - an exit after `stop` does not fire;
   - an exit without it fires once, with the ring;
   - lines split across chunks;
   - redaction of a line holding a registered secret;
   - add and remove on the fake `PidFile`.
+  - 2026-11-30: also beyond design.md: `start()` looks for the spawned child every 25 ms while the SDK's start runs (`SPAWN_POLL_MS`), so stderr, the PID record and the pid are there from the spawn on, also for a start that hangs. The recorded `startedAt` is then within about 25 ms of the spawn, not the end of a start that may take 15 s on Windows, which the 2 s tolerance of Decision 6 needs. `onExit` fires for any exit without `stop()`/`forceStop()`; the manager decides whether it is a crash (Decision 2).
 - [ ] 3.2 `src/adapters/node/pid-file.ts`. Verify: `tests/pid-file.test.cjs` on a temp folder:
   - add, remove, read;
   - an atomic write (temp file plus rename);

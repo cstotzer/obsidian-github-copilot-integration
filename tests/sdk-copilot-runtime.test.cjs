@@ -51,7 +51,7 @@ const { EventEmitter } = require('node:events');
 /** A spawned child as Node's ChildProcess shows it: pid, spawnfile, exitCode, signalCode and the exit event. */
 function fakeChild(pid, spawnfile = '/bin/copilot') {
   const child = new EventEmitter();
-  Object.assign(child, { pid, spawnfile, exitCode: null, signalCode: null, holdExit: false });
+  Object.assign(child, { pid, spawnfile, exitCode: null, signalCode: null, holdExit: false, stderr: new EventEmitter() });
   child.exitWith = (code, signal) => {
     child.exitCode = code;
     child.signalCode = signal;
@@ -171,13 +171,13 @@ test('log: transport and start progress at debug, the started client at info', a
 
 // ── The CLI process lifecycle in the log (task 7.8) ───────────────────────────
 
-function processRuntime({ platform = 'darwin', clock = { now: 1000 }, exitWaitMs } = {}) {
+function processRuntime({ platform = 'darwin', clock = { now: 1000 }, exitWaitMs, pidFile, vaultId } = {}) {
   const { logger, entries } = recordingLogger();
   const log = logger.forSource('runtime-connection');
-  const options = { now: () => clock.now, ...(exitWaitMs !== undefined ? { exitWaitMs } : {}) };
+  const options = { now: () => clock.now, ...(exitWaitMs !== undefined ? { exitWaitMs } : {}), ...(pidFile ? { pidFile } : {}), ...(vaultId ? { vaultId } : {}) };
   const runtimeFactory = new SdkCopilotRuntimeFactory(log, platform, options);
   const info = () => entries.filter((e) => e.level === 'info' && e.source === 'runtime-connection').map((e) => e.text);
-  return { runtimeFactory, entries, info, clock };
+  return { runtimeFactory, entries, info, clock, logger };
 }
 
 test('log: the spawned CLI at info with pid, transport and path, and the live count', async () => {
@@ -395,4 +395,155 @@ test('a start that hangs with the real adapter: the 30 s warn names the pid of t
     release();
     await flush();
   }
+});
+
+// ── runtime-crash-recovery: onExit, CLI stderr, the PID record (task 3.1) ────
+
+/** A PidFile that records its calls. */
+function fakePidFile() {
+  const calls = [];
+  return {
+    calls,
+    async read() { return []; },
+    async add(record) { calls.push(['add', record]); },
+    async remove(pid) { calls.push(['remove', pid]); },
+  };
+}
+
+const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve)); };
+
+test('onExit: an exit after stop() or forceStop() does not fire', async () => {
+  for (const how of ['stop', 'forceStop']) {
+    const { runtimeFactory } = processRuntime();
+    CopilotClient.nextChild = fakeChild(501);
+    const runtime = runtimeFactory.create();
+    const exits = [];
+    runtime.onExit((exit) => exits.push(exit));
+    await runtime.start(launch);
+    await runtime[how]();
+    await settle();
+    assert.deepEqual(exits, [], how);
+  }
+});
+
+test('onExit: an exit without stop fires once, with code, signal and the stderr ring', async () => {
+  const { runtimeFactory } = processRuntime();
+  const child = fakeChild(502);
+  CopilotClient.nextChild = child;
+  const runtime = runtimeFactory.create();
+  const exits = [];
+  runtime.onExit((exit) => exits.push(exit));
+  await runtime.start(launch);
+  child.stderr.emit('data', Buffer.from('panic: boom\n'));
+  child.exitWith(null, 'SIGKILL');
+  child.emit('exit', null, 'SIGKILL');
+  await settle();
+  assert.deepEqual(exits, [{ code: null, signal: 'SIGKILL', lastStderr: ['panic: boom'] }]);
+});
+
+test('onExit: the unsubscribe function removes the listener', async () => {
+  const { runtimeFactory } = processRuntime();
+  const child = fakeChild(503);
+  CopilotClient.nextChild = child;
+  const runtime = runtimeFactory.create();
+  const exits = [];
+  const off = runtime.onExit((exit) => exits.push(exit));
+  await runtime.start(launch);
+  off();
+  child.exitWith(1, null);
+  await settle();
+  assert.deepEqual(exits, []);
+});
+
+test('stderr: lines split across chunks, \r trimmed, each at debug as "CLI stderr: …"; a partial last line is kept at the exit', async () => {
+  const { runtimeFactory, entries } = processRuntime();
+  const child = fakeChild(504);
+  CopilotClient.nextChild = child;
+  const runtime = runtimeFactory.create();
+  const exits = [];
+  runtime.onExit((exit) => exits.push(exit));
+  await runtime.start(launch);
+  child.stderr.emit('data', Buffer.from('first li'));
+  child.stderr.emit('data', 'ne\r\nsecond line\nthird'); // a string chunk, as with setEncoding
+  child.exitWith(2, null);
+  await settle();
+  const debug = entries.filter((e) => e.level === 'debug' && e.text.startsWith('CLI stderr: ')).map((e) => e.text);
+  assert.deepEqual(debug, ['CLI stderr: first line', 'CLI stderr: second line', 'CLI stderr: third']);
+  assert.deepEqual(exits[0].lastStderr, ['first line', 'second line', 'third']);
+});
+
+test('stderr: a line is cut at 2 KB; the ring keeps the last 50 lines', async () => {
+  const { runtimeFactory, entries } = processRuntime();
+  const child = fakeChild(505);
+  CopilotClient.nextChild = child;
+  const runtime = runtimeFactory.create();
+  const exits = [];
+  runtime.onExit((exit) => exits.push(exit));
+  await runtime.start(launch);
+  child.stderr.emit('data', 'x'.repeat(3000) + '\n');
+  for (let i = 1; i <= 60; i++) child.stderr.emit('data', `line ${i}\n`);
+  child.exitWith(1, null);
+  await settle();
+  const long = entries.find((e) => e.level === 'debug' && e.text.startsWith('CLI stderr: xxx'));
+  assert.equal(long.text, 'CLI stderr: ' + 'x'.repeat(2048) + ' …(cut)');
+  assert.equal(exits[0].lastStderr.length, 50);
+  assert.equal(exits[0].lastStderr[0], 'line 11');
+  assert.equal(exits[0].lastStderr[49], 'line 60');
+});
+
+test('stderr: a line holding a registered secret is masked in the log', async () => {
+  const { runtimeFactory, entries, logger } = processRuntime();
+  logger.addSecret('ghp_s3cr3tvalue');
+  const child = fakeChild(506);
+  CopilotClient.nextChild = child;
+  const runtime = runtimeFactory.create();
+  await runtime.start(launch);
+  child.stderr.emit('data', 'auth failed for token ghp_s3cr3tvalue\n');
+  const line = entries.find((e) => e.level === 'debug' && e.text.startsWith('CLI stderr: auth failed'));
+  assert.ok(line, 'logged');
+  assert.ok(!line.text.includes('ghp_s3cr3tvalue'), line.text);
+  await runtime.stop();
+});
+
+test('PID record: added at the spawn with pid, start time, image, CLI path and vault; removed at a clean exit and at a crash', async () => {
+  const pidFile = fakePidFile();
+  const clock = { now: Date.parse('2026-11-30T21:00:00.000Z') };
+  const { runtimeFactory } = processRuntime({ pidFile, vaultId: 'bef1e6', clock });
+  CopilotClient.nextChild = fakeChild(601, '/opt/homebrew/lib/node_modules/@github/copilot/node_modules/@github/copilot-darwin-arm64/copilot');
+  const clean = runtimeFactory.create();
+  await clean.start(launch);
+  await settle();
+  assert.deepEqual(pidFile.calls[0], ['add', { pid: 601, startedAt: '2026-11-30T21:00:00.000Z', image: 'copilot', cliPath: '/bin/copilot', vaultId: 'bef1e6' }]);
+  await clean.stop();
+  await settle();
+  assert.deepEqual(pidFile.calls[1], ['remove', 601]);
+
+  const child = fakeChild(602, 'C:\\Windows\\System32\\cmd.exe');
+  CopilotClient.nextChild = child;
+  const crashing = runtimeFactory.create();
+  await crashing.start({ ...launch, cliPath: 'C:\\npm\\copilot.cmd' });
+  await settle();
+  assert.equal(pidFile.calls[2][1].image, 'cmd.exe');
+  child.exitWith(null, 'SIGKILL');
+  await settle();
+  assert.deepEqual(pidFile.calls[3], ['remove', 602]);
+});
+
+test('PID record: a start that hangs after the spawn is recorded before start() returns', async () => {
+  const pidFile = fakePidFile();
+  const { runtimeFactory } = processRuntime({ pidFile, vaultId: 'v' });
+  CopilotClient.nextChild = fakeChild(603);
+  let release;
+  CopilotClient.holdStart = new Promise((resolve) => { release = resolve; });
+  const runtime = runtimeFactory.create();
+  const starting = runtime.start(launch);
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.deepEqual(pidFile.calls.map((c) => c[0]), ['add'], 'recorded while start() still runs');
+  } finally {
+    CopilotClient.holdStart = null;
+    release();
+    await starting;
+  }
+  assert.equal(pidFile.calls.filter((c) => c[0] === 'add').length, 1, 'recorded once');
 });

@@ -17,6 +17,7 @@ import {
   type CreateSessionOptions,
 } from '@microsoft/copilot-sdk';
 import type { Log } from '../../core/diagnostics/logger';
+import type { PidFile } from '../../core/ports/processes';
 import {
   CliProtocolMismatch,
   type CliExit,
@@ -72,13 +73,50 @@ export const CLI_PROCESS_FIELD = 'cliProcess';
 /** How long stop() waits for the child's exit event after the SDK's stop returned. */
 export const EXIT_WAIT_MS = 5000;
 
+/** How often start() looks for the spawned child while the SDK's start runs. */
+export const SPAWN_POLL_MS = 25;
+/** CLI stderr: a longer line is cut (runtime-crash-recovery, Decision 4). */
+export const STDERR_LINE_MAX = 2048;
+/** CLI stderr: the lines kept per process for a crash. */
+export const STDERR_RING_SIZE = 50;
+
 /** The part of Node's ChildProcess the adapter reads. */
 interface CliChild {
   readonly pid?: number;
   readonly spawnfile?: string;
   readonly exitCode: number | null;
   readonly signalCode: string | null;
+  readonly stderr?: { on(event: 'data', listener: (chunk: Buffer | string) => void): unknown } | null;
   once(event: 'exit', listener: (code: number | null, signal: string | null) => void): unknown;
+}
+
+/** Splits a byte stream into lines, cut at STDERR_LINE_MAX, and keeps the last STDERR_RING_SIZE. */
+class StderrLines {
+  private partial = '';
+  readonly ring: string[] = [];
+
+  constructor(private readonly onLine: (line: string) => void) {}
+
+  push(chunk: Buffer | string): void {
+    const text = this.partial + (typeof chunk === 'string' ? chunk : chunk.toString('utf8'));
+    const parts = text.split('\n');
+    this.partial = parts.pop() ?? '';
+    for (const part of parts) this.emit(part);
+  }
+
+  /** The partial last line, at the exit. */
+  flush(): void {
+    if (this.partial !== '') this.emit(this.partial);
+    this.partial = '';
+  }
+
+  private emit(raw: string): void {
+    const trimmed = raw.replace(/\r$/, '');
+    const line = trimmed.length > STDERR_LINE_MAX ? `${trimmed.slice(0, STDERR_LINE_MAX)} …(cut)` : trimmed;
+    this.ring.push(line);
+    if (this.ring.length > STDERR_RING_SIZE) this.ring.shift();
+    this.onLine(line);
+  }
 }
 
 function isCliChild(value: unknown): value is CliChild {
@@ -116,6 +154,10 @@ export interface SdkCopilotRuntimeOptions {
   tracker?: CliProcessTracker;
   now?: () => number;
   exitWaitMs?: number;
+  /** Where each spawned CLI is recorded, so a later instance can end it (ADR 0018). */
+  pidFile?: PidFile;
+  /** The vault the records belong to. */
+  vaultId?: string;
 }
 
 export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
@@ -129,6 +171,10 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
   private readonly tracker: CliProcessTracker;
   private readonly now: () => number;
   private readonly exitWaitMs: number;
+  private readonly pidFile: PidFile | null;
+  private readonly vaultId: string;
+  /** Set by stop() and forceStop() before they act: the exit that follows is not a crash. */
+  private stopping = false;
 
   constructor(
     private readonly log: Log,
@@ -138,6 +184,8 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
     this.tracker = options.tracker ?? new CliProcessTracker();
     this.now = options.now ?? (() => Date.now());
     this.exitWaitMs = options.exitWaitMs ?? EXIT_WAIT_MS;
+    this.pidFile = options.pidFile ?? null;
+    this.vaultId = options.vaultId ?? '';
   }
 
   get status(): RuntimeConnectionStatus {
@@ -184,6 +232,10 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
     this.client = new CopilotClient(clientOptions);
     this.workingDirectory = launch.workingDirectory;
     this.log.debug('Starting Copilot client...');
+    // The SDK spawns the child inside start(); look for it meanwhile, so its stderr,
+    // its PID record and its pid are there from the spawn on, also for a start that hangs.
+    const client = this.client;
+    const poll = setInterval(() => this.watchProcess(client, launch.cliPath, isWindows, { quiet: true }), SPAWN_POLL_MS);
     try {
       await this.client.start();
     } catch (error) {
@@ -195,6 +247,8 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
         throw new CliProtocolMismatch(classified.direction, classified.serverProtocol, error instanceof Error ? error.message : String(error));
       }
       throw error;
+    } finally {
+      clearInterval(poll);
     }
     this.watchProcess(this.client, launch.cliPath, isWindows, { quiet: false });
     this.currentStatus = 'ready';
@@ -204,6 +258,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
   /** The SDK's stop, then the child's exit event (at most exitWaitMs), so the exit is logged before stop() resolves. */
   async stop(): Promise<void> {
     const client = this.client;
+    this.stopping = true;
     this.currentStatus = 'stopped';
     if (client) await client.stop();
     await this.waitForExit();
@@ -211,6 +266,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
 
   async forceStop(): Promise<void> {
     const client = this.client;
+    this.stopping = true;
     this.currentStatus = 'stopped';
     if (client) await client.forceStop();
   }
@@ -247,7 +303,11 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
     }
   }
 
-  /** Reads the child the SDK spawned, logs it with the live count, and logs its exit. */
+  /**
+   * Reads the child the SDK spawned: logs it with the live count, records it in the
+   * PID file, logs its stderr, and on its exit logs it, removes the record and, when
+   * neither stop() nor forceStop() was called, tells the onExit listeners.
+   */
   private watchProcess(client: CopilotClient, cliPath: string, isWindows: boolean, { quiet }: { quiet: boolean }): void {
     if (this.child) return;
     const value: unknown = (client as unknown as Record<string, unknown>)[CLI_PROCESS_FIELD];
@@ -268,12 +328,26 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
     this.log.info(`Copilot CLI started (pid ${pid}, transport ${isWindows ? 'tcp' : 'stdio'}, path ${cliPath}${shim})`);
     this.tracker.add(pid);
     this.log.info(this.tracker.describe());
+    if (this.pidFile) {
+      const image = (child.spawnfile ?? cliPath).split(/[\\/]/).pop() ?? '';
+      void this.pidFile.add({ pid, startedAt: new Date(began).toISOString(), image, cliPath, vaultId: this.vaultId }).catch(() => undefined);
+    }
+    const stderr = new StderrLines((line) => this.log.debug(`CLI stderr: ${line}`));
+    child.stderr?.on('data', (chunk) => stderr.push(chunk));
 
+    let exitSeen = false;
     const onExit = (code: number | null, signal: string | null) => {
+      if (exitSeen) return;
+      exitSeen = true;
+      stderr.flush();
       const seconds = ((this.now() - began) / 1000).toFixed(1);
       this.log.info(`Copilot CLI pid ${pid} exited (code ${code}, signal ${signal}) after ${seconds} s`);
       this.tracker.remove(pid);
       this.log.info(this.tracker.describe());
+      if (this.pidFile) void this.pidFile.remove(pid).catch(() => undefined);
+      if (this.stopping) return;
+      const exit: CliExit = { code, signal, lastStderr: [...stderr.ring] };
+      for (const listener of [...this.exitListeners]) listener(exit);
     };
     if (hasExited(child)) {
       onExit(child.exitCode, child.signalCode);
@@ -314,7 +388,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
     return this.client;
   }
 
-  /** Not wired to the CLI process yet: crash detection is runtime-connection 4b. */
+  /** Fires once when the CLI exits without stop() or forceStop() (runtime-crash-recovery, Decision 2). */
   onExit(listener: (exit: CliExit) => void): () => void {
     this.exitListeners.add(listener);
     return () => {
