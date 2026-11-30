@@ -130,16 +130,19 @@ macOS checks run through the Obsidian CLI against the dev vault, as in 4a. Endin
   The agent may edit the PID file in the OS log folder; it is the plugin's own file, outside the vault.
   - 2026-11-30, agent: `sleep 600` (pid 40241); an entry `{ pid: 40241, startedAt: <now − 1 h>, image: "copilot", … }` added to `data-engineering-wiki-main-bef1e6.cli-pids.json`; a plugin reload instead of closing Obsidian (a reload starts a new launcher, so a new sweep). `sleep` still ran; log: debug "Checking pid 40241: sleep, started … → keep (image sleep ≠ copilot)", warn "Not ending pid 40241: image sleep ≠ copilot"; the entry was removed. `sleep` ended afterwards.
   - The same reload also showed the end path for real: the old instance's CLI (pid 39355) still ran when the new instance swept (Obsidian does not await `onunload()`), matched image and start time, and was ended: "Ended a Copilot CLI left behind by an earlier instance (pid 39355, started 41 s ago)". It took 2 s, because `endTree()` always waited the full grace time; it now checks every 100 ms (`KILL_POLL_MS`) and returns once the process is gone (`tests/process-table.test.cjs`).
-- [ ] 6.6 **(human, Windows, through a BRAT pre-release) Left behind by a reload:**
+- [x] 6.6 **(human, Windows, through a BRAT pre-release) Left behind by a reload:**
   - Runs on the pre-release [1.5.0-dev.7](https://github.com/cstotzer/obsidian-github-copilot-integration/releases/tag/1.5.0-dev.7) (2026-11-30), as do 6.7 and 6.8.
   1. Note the CLI pid.
   2. Reload Obsidian (Ctrl+R).
   3. `Get-Process copilot` shows the old pid until the plugin starts.
   4. Then the log has "Ended a Copilot CLI left behind by an earlier instance (pid N …)", and `Get-Process copilot` shows only the new CLI.
-- [ ] 6.7 **(human, Windows) Tree kill of a shim:** with 4a's `copilot check (x86)\copilot.cmd` as the override:
+  - 2026-11-30, human, Windows, dev.7: before the reload at 23:38:33 the log has no "Stopping Copilot CLI on unload" (Obsidian did not let the old instance finish), so its CLI (pid 3832) still ran. The new instance's sweep: "PID file: read 1 entries", "Checking pid 3832: copilot.exe, started 2026-11-30T22:37:54.861Z → end", "Ended a Copilot CLI left behind by an earlier instance (pid 3832, started 38 s ago)", entry removed, new CLI started. Again at 23:45:06 with pid 8024. The PowerShell start-time check worked on that company-managed machine (about 1.8 s per process). The human never saw more than one copilot process at a time.
+- [x] 6.7 **(human, Windows) Tree kill of a shim:** with 4a's `copilot check (x86)\copilot.cmd` as the override:
   1. Reload Obsidian.
   2. The sweep ends `cmd.exe` and its `copilot.exe` (`Get-Process copilot,cmd` before and after).
-- [ ] 6.8 **(human, Windows) Crash on TCP:** `Stop-Process -Id <cli pid> -Force`. Status goes "Stopped unexpectedly", then Ready with a new pid.
+  - 2026-11-30, human, Windows, dev.7, override `copilot check (x86)\copilot.cmd`: at the reload, "Checking pid 36312: cmd.exe, … → end", "Ended a Copilot CLI left behind by an earlier instance (pid 36312, started 88 s ago)". `taskkill /T` took the shim's `copilot.exe` too: the human never saw more than one copilot process at a time.
+- [x] 6.8 **(human, Windows) Crash on TCP:** `Stop-Process -Id <cli pid> -Force`. Status goes "Stopped unexpectedly", then Ready with a new pid.
+  - 2026-11-30, human, Windows, dev.7, with the `.cmd` override: `Stop-Process` on the CLI pid (33700, the shim's `cmd.exe`) → error "Copilot CLI pid 33700 stopped unexpectedly (code 4294967295)" (the -1 of `Stop-Process`), "Restarting Copilot CLI in 2 s (restart 1 of 3)", Ready 3 s later with pid 37748. No `copilot.exe` was left behind by the killed `cmd.exe` (never more than one copilot process).
 - [x] 6.9 Checks left for Windows: 6.6, 6.7, 6.8.
   - 2026-11-30: 6.1–6.5 done on macOS by the agent; left for the human on Windows through a BRAT pre-release: 6.6, 6.7, 6.8.
 
