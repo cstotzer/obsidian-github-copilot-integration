@@ -473,7 +473,7 @@ const { fakeRuntimeWorld } = require('./helpers/fake-runtime.cjs');
 const { STARTING_TEXT } = loadSource('chatView.ts', mocks);
 
 /** A real runtime manager on fake ports whose sessions are fakeSession()s; `holdStart` keeps it starting. */
-function managerWorld({ holdStart = false, plan } = {}) {
+function managerWorld({ holdStart = false, plan, timers } = {}) {
   const world = fakeRuntimeWorld();
   world.holdStart = holdStart;
   if (plan) world.plans.push(plan);
@@ -488,6 +488,7 @@ function managerWorld({ holdStart = false, plan } = {}) {
   };
   const manager = new RuntimeManager({
     launcher: world.launcher, factory, store: storeWith({}), log: testLogger.forSource('runtime-connection'),
+    ...(timers ? { timers } : {}),
   });
   return { world, manager, sessions };
 }
@@ -807,4 +808,35 @@ test('main: onRuntimeLost ends the running turn of every chat view', () => {
   plugin.app.workspace.getLeavesOfType = () => [{ view }, { view }];
   plugin.onRuntimeLost(LOST);
   assert.deepEqual(ended, [LOST, LOST]);
+});
+
+// ── runtime-crash-recovery: after the restart limit (verify suggestion 2) ──
+
+test('chat and action after the restart limit: no session; they say Copilot stopped unexpectedly and point to Reconnect', async () => {
+  notices.length = 0;
+  const timers = fakeTimers();
+  const { world, manager, sessions } = managerWorld({ timers });
+  await manager.start();
+  const settle = async () => { for (let i = 0; i < 20; i++) await flush(); };
+  for (const delay of [2000, 10_000, 30_000]) {
+    world.created.at(-1).crash();
+    await settle();
+    timers.advance(delay);
+    await settle();
+  }
+  world.created.at(-1).crash();
+  await settle();
+  assert.deepEqual([manager.state.status, manager.state.nextRestartAt], ['crashed', null]);
+  const expected = 'Copilot stopped unexpectedly and was not restarted. Use Reconnect in Settings → Copilot Agents → Copilot CLI.';
+
+  const { chat, thread: t } = chatOn(manager);
+  await chat.send('hello');
+  assert.equal(sessions.length, 0, 'no session on a CLI that is gone');
+  assert.equal(t.messages[1].content, `_Error: ${expected}_`);
+
+  const { plugin, editor, inserted } = createActionPlugin();
+  plugin.runtime = manager;
+  await plugin.executeAction(editor, appendAction);
+  assert.deepEqual(inserted, []);
+  assert.ok(notices.includes(expected), notices.join(' | '));
 });
