@@ -8,7 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { recordingLogger } = require('./helpers/recording-log.cjs');
-const { fakeLauncherDeps } = require('./helpers/fake-launcher.cjs');
+const { fakeLauncherDeps, fakePidFile, fakeProcessTable } = require('./helpers/fake-launcher.cjs');
 
 const { NodeCliLauncher } = loadSource('adapters/node/cli-launch.ts');
 const { CLI_NOT_FOUND_MESSAGE, SANDBOX_UNSUPPORTED } = loadSource('core/runtime/discovery.ts');
@@ -274,4 +274,87 @@ test('probeVersion runs the CLI\'s --version through the injected execFile', asy
   const { launcher: l } = launcher({});
   l.options.execFile = async () => ({ stdout: 'GitHub Copilot CLI 1.0.90.\n', stderr: '' });
   assert.equal(await l.probeVersion({ cliPath: '/c', env: {}, workingDirectory: '/w', logLevel: 'info' }), '1.0.90');
+});
+
+// ── runtime-crash-recovery: the leftover sweep (task 4.3; ADR 0018) ──────────
+
+const NOW = Date.parse('2026-11-30T21:00:00.000Z');
+const leftover = (pid, extra = {}) => ({ pid, startedAt: '2026-11-30T20:57:00.000Z', image: 'copilot', cliPath: '/opt/homebrew/bin/copilot', vaultId: 'bef1e6', ...extra });
+
+function sweepLauncher({ entries, processes, platform = 'darwin' } = {}) {
+  const pidFile = fakePidFile(entries);
+  const processTable = fakeProcessTable(processes);
+  const files = platform === 'win32' ? [] : ['/opt/homebrew/bin/copilot'];
+  const l = launcher({ files, env: { PATH: '/opt/homebrew/bin:/usr/bin', HOME: '/Users/me' }, platform });
+  l.launcher.options.pidFile = pidFile;
+  l.launcher.options.processTable = processTable;
+  l.launcher.options.now = () => NOW;
+  return { ...l, pidFile, processTable };
+}
+
+test('sweep: a recorded CLI that matches image and start time is ended and removed, logged at info', async () => {
+  const { launcher: l, pidFile, processTable, lines } = sweepLauncher({
+    entries: [leftover(27964)],
+    processes: { 27964: { image: '/opt/homebrew/lib/node_modules/@github/copilot/node_modules/@github/copilot-darwin-arm64/copilot', startedAt: '2026-11-30T20:57:01.000Z' } },
+  });
+  await l.prepare();
+  assert.deepEqual(processTable.ended, [27964]);
+  assert.deepEqual(pidFile.entries, []);
+  assert.ok(lines('info').includes('Ended a Copilot CLI left behind by an earlier instance (pid 27964, started 3 min ago)'), lines('info').join(' | '));
+  assert.ok(lines('debug').some((t) => t.startsWith('Checking pid 27964: ') && t.endsWith('→ end')), lines('debug').join(' | '));
+});
+
+test('sweep: a mismatch is kept running, logged at warn with the reason, and removed from the file', async () => {
+  const { launcher: l, pidFile, processTable, lines } = sweepLauncher({
+    entries: [leftover(600), leftover(601)],
+    processes: {
+      600: { image: '/bin/sleep', startedAt: '2026-11-30T20:57:00.000Z' },
+      601: { image: 'copilot', startedAt: '2026-11-30T19:00:00.000Z' },
+    },
+  });
+  await l.prepare();
+  assert.deepEqual(processTable.ended, []);
+  assert.deepEqual(pidFile.entries, []);
+  assert.ok(lines('warn').includes('Not ending pid 600: image sleep ≠ copilot'), lines('warn').join(' | '));
+  assert.ok(lines('warn').includes('Not ending pid 601: started at 2026-11-30T19:00:00.000Z, recorded 2026-11-30T20:57:00.000Z'));
+});
+
+test('sweep: a gone entry is removed; an unreadable start time or a failed lookup is kept and reported', async () => {
+  const { launcher: l, pidFile, processTable, lines } = sweepLauncher({
+    entries: [leftover(700), leftover(701, { image: 'copilot.exe' }), leftover(702)],
+    processes: { 701: { image: 'copilot.exe', startedAt: null }, 702: new Error('ps: timeout') },
+    platform: 'win32',
+  });
+  await l.prepare();
+  assert.deepEqual(processTable.ended, []);
+  assert.deepEqual(pidFile.entries, []);
+  assert.ok(lines('debug').some((t) => t.startsWith('Checking pid 700: ') && t.endsWith('→ gone')));
+  assert.ok(lines('warn').includes('Not ending pid 701: start time unreadable'));
+  assert.ok(lines('warn').includes('Not ending pid 702: the process could not be looked up: ps: timeout'));
+});
+
+test('sweep: runs once per load, before the first prepare, not on Reconnect', async () => {
+  const { launcher: l, pidFile, processTable } = sweepLauncher({ entries: [leftover(800)], processes: {} });
+  await l.prepare();
+  pidFile.entries = [leftover(801)];
+  await l.prepare();
+  assert.deepEqual(processTable.looked, [800], 'the second prepare (a Reconnect) does not sweep');
+});
+
+test('sweep: an unreadable PID file is skipped, and the start goes on', async () => {
+  const { launcher: l, processTable } = sweepLauncher({ entries: null });
+  const plan = await l.prepare();
+  assert.equal(plan.kind, 'launch');
+  assert.deepEqual(processTable.looked, []);
+});
+
+test('sweep: an end that fails is logged at warn; the entry is still removed', async () => {
+  const { launcher: l, pidFile, processTable, lines } = sweepLauncher({
+    entries: [leftover(900)],
+    processes: { 900: { image: 'copilot', startedAt: '2026-11-30T20:57:00.000Z' } },
+  });
+  processTable.endTree = async () => { throw new Error('EPERM'); };
+  await l.prepare();
+  assert.deepEqual(pidFile.entries, []);
+  assert.ok(lines('warn').some((t) => t.startsWith('Could not end pid 900')), lines('warn').join(' | '));
 });

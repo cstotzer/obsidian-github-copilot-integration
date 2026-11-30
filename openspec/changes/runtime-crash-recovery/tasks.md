@@ -66,7 +66,7 @@ Start only after `runtime-health-checks` is applied and archived; this change bu
     - An exit during the start step is kept on the start attempt; the step then ends `failed` with "The Copilot CLI exited during the start (code C)" and the stderr lines at error, instead of `ready` on a dead CLI.
     - "10 minutes `ready` resets the count" needs no timer: every crash before 10 minutes without one is outside the window (`recentCrashes`).
     - `stop()` cancels a scheduled restart too, like Reconnect and shutdown.
-- [ ] 4.3 The leftover sweep before the first start after load (Decision 6). Verify: `tests/cli-launch.test.cjs` with the fake `PidFile` and `ProcessTable`:
+- [x] 4.3 The leftover sweep before the first start after load (Decision 6). Verify: `tests/cli-launch.test.cjs` with the fake `PidFile` and `ProcessTable`:
   - a match is ended and removed;
   - a mismatch is kept, logged at warn and removed from the file;
   - a gone entry is removed;

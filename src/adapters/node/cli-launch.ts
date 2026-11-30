@@ -39,6 +39,8 @@ import {
   type Environment,
 } from '../../core/runtime/environment';
 import type { RuntimeSettings } from '../../core/runtime/settings';
+import { leftoverAction } from '../../core/runtime/leftovers';
+import type { PidFile, PidRecord, ProcessTable } from '../../core/ports/processes';
 import { getWorkspaceDirectory } from '../../sessionPolicy';
 import { NodeFileProbe } from './file-probe';
 import { LoginShellEnvironment } from './login-shell-env';
@@ -72,6 +74,19 @@ export interface NodeCliLauncherOptions {
   ensureDirectory?: (dir: string) => void;
   /** For the --version probe; Node's by default. */
   execFile?: Parameters<typeof probeCliVersion>[1]['execFile'];
+  /** The CLIs earlier instances started; with processTable, the leftover sweep (runtime-crash-recovery, Decision 6). */
+  pidFile?: PidFile;
+  processTable?: ProcessTable;
+  now?: () => number;
+}
+
+/** "45 s", "3 min", "2 h" since `iso`. */
+function ago(iso: string, now: number): string {
+  const seconds = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
+  if (Number.isNaN(seconds)) return 'at an unknown time';
+  if (seconds < 120) return `${seconds} s ago`;
+  if (seconds < 2 * 3600) return `${Math.round(seconds / 60)} min ago`;
+  return `${Math.round(seconds / 3600)} h ago`;
 }
 
 function processEnvironment(): Environment {
@@ -83,7 +98,53 @@ function processEnvironment(): Environment {
 const CHECK_TEXT = { found: 'found', missing: 'missing', 'not-executable': 'not executable' } as const;
 
 export class NodeCliLauncher implements CliLauncher {
+  /** The sweep runs once per launcher, that is once per plugin load, before the first start. */
+  private swept = false;
+
   constructor(readonly options: NodeCliLauncherOptions) {}
+
+  /**
+   * Ends the CLIs that an earlier instance recorded and left running, but only
+   * those whose image and start time match the record (ADR 0018). Every entry is
+   * then removed: a mismatch or a gone process can never be ours again.
+   */
+  private async sweepLeftovers(platform: string): Promise<void> {
+    const { pidFile, processTable } = this.options;
+    if (!pidFile || !processTable) return;
+    const now = this.options.now?.() ?? Date.now();
+    const entries = await pidFile.read();
+    if (!entries) return;
+    for (const record of entries) {
+      await this.sweepOne(record, processTable, platform, now);
+      await pidFile.remove(record.pid);
+    }
+  }
+
+  private async sweepOne(record: PidRecord, processTable: ProcessTable, platform: string, now: number): Promise<void> {
+    const log = this.options.log;
+    let info;
+    try {
+      info = await processTable.lookup(record.pid);
+    } catch (error) {
+      log.warn(`Not ending pid ${record.pid}: the process could not be looked up: ${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
+    const action = leftoverAction(record, info, platform);
+    const seen = info === 'gone' ? 'not running' : `${info.image}, started ${info.startedAt ?? 'unknown'}`;
+    const outcome = typeof action === 'string' ? action : `keep (${action.keep})`;
+    log.debug(`Checking pid ${record.pid}: ${seen} → ${outcome}`);
+    if (action === 'gone') return;
+    if (action !== 'end') {
+      log.warn(`Not ending pid ${record.pid}: ${action.keep}`);
+      return;
+    }
+    try {
+      await processTable.endTree(record.pid);
+      log.info(`Ended a Copilot CLI left behind by an earlier instance (pid ${record.pid}, started ${ago(record.startedAt, now)})`);
+    } catch (error) {
+      log.warn(`Could not end pid ${record.pid}`, error);
+    }
+  }
 
   /** `<cliPath> --version`, after a start failed with a protocol mismatch. */
   probeVersion(launch: CliLaunch): Promise<string | null> {
@@ -98,6 +159,10 @@ export class NodeCliLauncher implements CliLauncher {
     const processEnv = o.processEnv ?? processEnvironment();
     const probe = o.probe ?? new NodeFileProbe({ platform });
     const settings = o.runtimeSettings();
+    if (!this.swept) {
+      this.swept = true;
+      await this.sweepLeftovers(platform);
+    }
     log.debug('Attempting to locate GitHub Copilot CLI...');
 
     // 1. The environment: one lookup per start (design.md, Decisions 3–5).

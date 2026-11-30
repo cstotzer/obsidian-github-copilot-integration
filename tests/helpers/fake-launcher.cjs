@@ -85,4 +85,43 @@ function fakeLauncherDeps({
   };
 }
 
-module.exports = { fakeProbe, fixedEnvironment, fakeLauncherDeps };
+/** A PidFile over `entries` (null: unreadable); records add and remove (runtime-crash-recovery). */
+function fakePidFile(entries = []) {
+  const pidFile = {
+    entries: entries === null ? null : [...entries],
+    calls: [],
+    async read() {
+      pidFile.calls.push(['read']);
+      return pidFile.entries === null ? null : [...pidFile.entries];
+    },
+    async add(record) {
+      pidFile.calls.push(['add', record.pid]);
+      pidFile.entries = [...(pidFile.entries ?? []), record];
+    },
+    async remove(pid) {
+      pidFile.calls.push(['remove', pid]);
+      pidFile.entries = (pidFile.entries ?? []).filter((e) => e.pid !== pid);
+    },
+  };
+  return pidFile;
+}
+
+/** A ProcessTable over `processes` (pid → { image, startedAt }; missing → gone, an Error → lookup fails). */
+function fakeProcessTable(processes = {}) {
+  const table = {
+    ended: [],
+    looked: [],
+    async lookup(pid) {
+      table.looked.push(pid);
+      const info = processes[pid];
+      if (info instanceof Error) throw info;
+      return info ?? 'gone';
+    },
+    async endTree(pid) {
+      table.ended.push(pid);
+    },
+  };
+  return table;
+}
+
+module.exports = { fakeProbe, fixedEnvironment, fakeLauncherDeps, fakePidFile, fakeProcessTable };
