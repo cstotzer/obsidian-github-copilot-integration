@@ -106,10 +106,20 @@ test('endTree on POSIX: SIGTERM, then SIGKILL after 2 s if the process still run
     return true;
   };
   const { t } = table('darwin', {}, { kill, timers });
+  // The polling sets each next 100 ms timer after an await: advance step by step.
+  const advanceBy = async (ms) => {
+    for (let passed = 0; passed < ms; passed += 100) {
+      await new Promise((resolve) => setImmediate(resolve));
+      timers.advance(100);
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+  };
   const ending = t.endTree(75885);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(signals, [[75885, 'SIGTERM']]);
-  timers.advance(2000);
+  await advanceBy(1900);
+  assert.deepEqual(signals, [[75885, 'SIGTERM']], 'no SIGKILL before 2 s');
+  await advanceBy(100);
   await ending;
   assert.deepEqual(signals, [[75885, 'SIGTERM'], [75885, 'SIGKILL']]);
 
@@ -117,7 +127,29 @@ test('endTree on POSIX: SIGTERM, then SIGKILL after 2 s if the process still run
   const second = t.endTree(75886);
   await new Promise((resolve) => setImmediate(resolve));
   alive = false;
-  timers.advance(2000);
+  await advanceBy(2000);
   await second;
   assert.deepEqual(signals, [[75886, 'SIGTERM']], 'gone after SIGTERM: no SIGKILL');
+});
+
+test('endTree on POSIX: returns as soon as the process is gone after SIGTERM, without waiting the full 2 s', async () => {
+  const timers = fakeTimers();
+  const signals = [];
+  let alive = true;
+  const kill = (pid, signal) => {
+    if (signal === 0) { if (!alive) throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' }); return true; }
+    signals.push(signal);
+    return true;
+  };
+  const { t } = table('darwin', {}, { kill, timers });
+  let done = false;
+  const ending = t.endTree(1).then(() => { done = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  alive = false;
+  timers.advance(100);
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(done, true, 'done 100 ms after SIGTERM');
+  await ending;
+  assert.deepEqual(signals, ['SIGTERM']);
 });

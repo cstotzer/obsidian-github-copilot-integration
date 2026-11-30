@@ -119,14 +119,17 @@ macOS checks run through the Obsidian CLI against the dev vault, as in 4a. Endin
 - [x] 6.3 **Restart limit:** kill the CLI four times within 10 minutes, each time after it is Ready again. After the fourth, Status says "… 3 times within 10 minutes. Use Reconnect…" and no new CLI starts. Reconnect starts one, and the count is reset.
   - 2026-11-30, agent, with the settings tab open (`app:open-settings`, `openTabById`) and Status read from the DOM after each `kill -9`: "Restarting in 2 s (restart 1 of 3)", "… 10 s (restart 2 of 3)", "… 30 s (restart 3 of 3)", then "Stopped unexpectedly — The Copilot CLI exited (signal SIGKILL) again after 3 restarts within 10 minutes. Use Reconnect to start it again."; no fifth CLI; Reconnect is `mod-cta`. Reconnect (clicked in the UI) → Ready (pid 37969); the next `kill -9` → "restart 1 of 3", Ready again (pid 38129).
   - Found and fixed here: the limit texts said the CLI "crashed 3 times within 10 minutes", but it is the fourth crash (3 is the number of restarts). Now "exited … again after 3 restarts within 10 minutes" in Status and "stopped unexpectedly again after 3 restarts within 10 minutes; not restarting" in the log (design.md Decisions 2 and 5 to update at verify).
-- [ ] 6.4 **Reply during a crash:** start a chat reply, then kill the CLI while it streams. The reply ends with "Copilot stopped unexpectedly", keeps its text, and is not sent again.
-- [ ] 6.5 **A recorded pid that isn't ours:**
+- [x] 6.4 **Reply during a crash:** start a chat reply, then kill the CLI while it streams. The reply ends with "Copilot stopped unexpectedly", keeps its text, and is not sent again.
+  - 2026-11-30, agent, through the chat view (`open-copilot-chat`, `handleSendMessage`): a 600-word story streaming (481 characters read), `kill -9 38129` → the reply ended at once, not streaming, with its text (998 characters) and "_Copilot stopped unexpectedly_"; the prompt is in the thread once; log: the crash error, then warn "[chat-session] Reply ended: Copilot stopped unexpectedly". After the restart, a new message got its reply ("ok") on a new session.
+- [x] 6.5 **A recorded pid that isn't ours:**
   1. Start `sleep 600` in a terminal.
   2. With Obsidian closed, add an entry `{ pid: <sleep pid>, startedAt: <now − 1 h>, image: "copilot", … }` to the PID file.
   3. Start Obsidian. `sleep` still runs, and the log has "Not ending pid N: …".
   4. End `sleep`.
 
   The agent may edit the PID file in the OS log folder; it is the plugin's own file, outside the vault.
+  - 2026-11-30, agent: `sleep 600` (pid 40241); an entry `{ pid: 40241, startedAt: <now − 1 h>, image: "copilot", … }` added to `data-engineering-wiki-main-bef1e6.cli-pids.json`; a plugin reload instead of closing Obsidian (a reload starts a new launcher, so a new sweep). `sleep` still ran; log: debug "Checking pid 40241: sleep, started … → keep (image sleep ≠ copilot)", warn "Not ending pid 40241: image sleep ≠ copilot"; the entry was removed. `sleep` ended afterwards.
+  - The same reload also showed the end path for real: the old instance's CLI (pid 39355) still ran when the new instance swept (Obsidian does not await `onunload()`), matched image and start time, and was ended: "Ended a Copilot CLI left behind by an earlier instance (pid 39355, started 41 s ago)". It took 2 s, because `endTree()` always waited the full grace time; it now checks every 100 ms (`KILL_POLL_MS`) and returns once the process is gone (`tests/process-table.test.cjs`).
 - [ ] 6.6 **(human, Windows, through a BRAT pre-release) Left behind by a reload:**
   1. Note the CLI pid.
   2. Reload Obsidian (Ctrl+R).

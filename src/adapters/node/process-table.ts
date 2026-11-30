@@ -11,6 +11,8 @@ import type { ProcessInfo, ProcessTable } from '../../core/ports/processes';
 export const PROCESS_LOOKUP_TIMEOUT_MS = 5000;
 /** POSIX: how long a process gets after SIGTERM before SIGKILL. */
 export const KILL_GRACE_MS = 2000;
+/** POSIX: how often endTree() checks whether the process is gone. */
+export const KILL_POLL_MS = 100;
 
 type ExecFile = (
   file: string,
@@ -66,16 +68,25 @@ export class NodeProcessTable implements ProcessTable {
     } catch {
       return;
     }
-    await new Promise<void>((resolve) => this.timers.setTimeout(resolve, KILL_GRACE_MS));
-    try {
-      this.kill(pid, 0);
-    } catch {
-      return;
+    // Checked every KILL_POLL_MS, so a process that ends at once does not hold up the start.
+    for (let waited = 0; waited < KILL_GRACE_MS; waited += KILL_POLL_MS) {
+      await new Promise<void>((resolve) => this.timers.setTimeout(resolve, KILL_POLL_MS));
+      if (!this.isRunning(pid)) return;
     }
     try {
       this.kill(pid, 'SIGKILL');
     } catch {
       // It ended between the check and the kill.
+    }
+  }
+
+  /** Signal 0: true while the process exists. */
+  private isRunning(pid: number): boolean {
+    try {
+      this.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
     }
   }
 
