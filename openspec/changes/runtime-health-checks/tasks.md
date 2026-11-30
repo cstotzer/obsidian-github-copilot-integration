@@ -111,6 +111,7 @@ macOS checks run through the Obsidian CLI against the dev vault, as in 4a: `npm 
   - Handed to the human (2026-11-30): it changes "Use custom CLI path" and the path, which the agent's permission classifier blocked in cli-environment-and-discovery. Covered by `tests/cli-launch.test.cjs` and `tests/settings-tab.test.cjs` meanwhile.
 - [ ] 7.4 **Start that hangs:** override path to a scratch script `#!/bin/sh` / `sleep 120`. After about 30 s, Status "Failed — Copilot could not be started: Copilot did not start within 30 s." The warn line names the pid, and `pgrep -f sleep\ 120` finds nothing right after. Restore.
   - Handed to the human (2026-11-30), for the same reason. Covered by `tests/runtime-manager.test.cjs` (fake timers) meanwhile.
+  - Seen on Windows with dev.6 (2026-11-30), not as a planned check: a start through the `.cmd` override did not finish; after 30 s the log had "Copilot did not start within 30 s; ended the CLI" without a pid (the pid is known only once the SDK's start returns), and the state went to failed. Whether the shim's child `copilot.exe` was left running was not checked.
 - [ ] 7.5 **(human) Signed-out flow:**
   1. `copilot logout` (and `gh auth logout` if the CLI uses `gh`), then Reconnect: Status "Signed out", the notice says to run `copilot login`, "Check again" is the call-to-action, and no models are loaded.
   2. `copilot login` in a terminal, then "Check again": Status Ready with the login, and the models load.
@@ -121,6 +122,8 @@ macOS checks run through the Obsidian CLI against the dev vault, as in 4a: `npm 
   3. Restore, and remove the temp prefix.
 - [ ] 7.7 **(human, Windows, through a BRAT pre-release)** WinGet package folder: with the CLI's folder taken off the user `Path` (or on a machine where it is not on `Path`), the log has "WinGet package folders: … (chosen)" and "Found Copilot CLI at: …\WinGet\Packages\GitHub.Copilot_…\copilot.exe (known location)". Restore `Path`.
   - Runs on the pre-release [1.5.0-dev.6](https://github.com/cstotzer/obsidian-github-copilot-integration/releases/tag/1.5.0-dev.6) (2026-11-30).
+  - First run on dev.6 (2026-11-30, Windows): each start logs "WinGet package folders: GitHub.Copilot_Microsoft.Winget.Source_8wekyb3d8bbwe (chosen)". The package folder was still on the registry `Path`, so the CLI was found by PATH and the known-location candidate was not reached. To repeat with the folder taken off the user `Path`.
+  - Same run: Status "Ready — Running <WinGet path>\copilot.exe (PATH), CLI 1.0.117. Signed in as <login> through copilot login. Environment: …"; log "Copilot CLI 1.0.117, protocol 4" and "Signed in as … through copilot login" at info. Starts took 12–16 s on that machine (2 s on 2026-11-29).
 - [x] 7.8 Checks left for Windows: 7.7. For a human on macOS: 7.5, 7.6 (and 7.3, 7.4 if the agent can't change the setting).
   - 2026-11-30: left for the human: 1.3, 7.3, 7.4, 7.5, 7.6 (macOS) and 7.7 (Windows, BRAT).
 
