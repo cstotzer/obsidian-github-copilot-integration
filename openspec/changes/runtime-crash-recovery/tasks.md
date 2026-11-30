@@ -73,8 +73,15 @@ Start only after `runtime-health-checks` is applied and archived; this change bu
   - the sweep runs once per load, not on Reconnect.
 - [x] 4.4 `main.ts` and `chatView.ts`: `onRuntimeLost` ends running chat turns ("Copilot stopped unexpectedly", text kept, session dropped without `disconnect`) and editor actions (notice, nothing inserted) (Decision 3). Verify: `tests/chat-turns.test.cjs`.
   - 2026-11-30: the abort carries a `RuntimeLost` reason (`src/turnRunner.ts`). `runTurn` then ends the turn at once as `failed` with `runtimeLost`, keeps the text and sends no `abort()` to the dead CLI; without that it would wait `ABORT_CONFIRM_MS` (10 s) for a confirm. Every chat view forgets all its sessions (`forgetAllSessions`), not only the running thread's: they all belonged to the CLI that is gone. The crash is logged at error by the manager; chat and actions log their end at warn.
-- [ ] 4.5 Status: the crashed texts with the last 5 stderr lines, Reconnect after the limit. Verify: `tests/settings-tab.test.cjs`.
-- [ ] 4.6 Log points of design.md Decision 8. Verify: recording-log tests for each row, including redaction of a stderr line.
+- [x] 4.5 Status: the crashed texts with the last 5 stderr lines, Reconnect after the limit. Verify: `tests/settings-tab.test.cjs`.
+  - 2026-11-30: the lines follow the description after "Last error output:", one per line; the Status description keeps line breaks (`white-space: pre-line`). Reconnect stays shown and the call-to-action in `crashed`.
+- [x] 4.6 Log points of design.md Decision 8. Verify: recording-log tests for each row, including redaction of a stderr line.
+  - 2026-11-30, one recording-log test per row of Decision 8:
+    - error, crash with the stderr lines (redacted): `tests/runtime-manager.test.cjs` ("ready + crash → crashed", "log: the crash error carries the stderr lines through redaction");
+    - info, restart and limit: `tests/runtime-manager.test.cjs` ("restarts after 2 s, 10 s and 30 s");
+    - info, a left-behind CLI ended; debug, each process check; warn, "Not ending pid N": `tests/cli-launch.test.cjs` (sweep tests);
+    - debug, each stderr line (redacted): `tests/sdk-copilot-runtime.test.cjs` ("stderr: …");
+    - debug, PID-file reads and writes; warn, PID file unreadable or unwritable: `tests/pid-file.test.cjs`.
 - [ ] 4.7 Integration test `tests-integration/runtime-crash.test.cjs` (design.md Test plan). Verify: `npm run test:integration` passes on this Mac; `npm test` does not run it.
 - [ ] 4.8 Group check: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
 

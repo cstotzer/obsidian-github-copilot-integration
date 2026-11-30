@@ -625,3 +625,41 @@ test('update needed: Status names the version found, the version needed and the 
   openTab(plugin);
   assert.match(ui.setting('Status').desc, /^Update needed — Copilot CLI 1\.0\.100 is too old: 1\.0\.117 or newer is needed\. Update it /);
 });
+
+// ── runtime-crash-recovery: Status after a crash (task 4.5) ──
+
+test('crashed: Status says how the CLI ended, when it restarts, and the last 5 stderr lines, updated in place', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world, timers } = realRuntime(plugin);
+  await plugin.runtime.start();
+  openTab(plugin);
+  await settle(); // the tab's own catalog load redraws it once
+  const status = ui.setting('Status');
+  world.created[0].crash({ code: null, signal: 'SIGKILL', lastStderr: ['a', 'b', 'c', 'd', 'e', 'f'] });
+  await settle();
+  assert.equal(ui.setting('Status'), status, 'updated in place');
+  assert.equal(status.desc,
+    'Stopped unexpectedly — The Copilot CLI exited (signal SIGKILL). Restarting in 2 s (restart 1 of 3).\nLast error output:\nb\nc\nd\ne\nf');
+  assert.equal(reconnectButton().cta, true);
+  timers.advance(2000);
+  await settle();
+  assert.match(status.desc, /^Ready — /);
+});
+
+test('crashed after the limit: Status points to Reconnect, which stays the call-to-action; Check again is hidden', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world, timers } = realRuntime(plugin);
+  await plugin.runtime.start();
+  for (const delay of [2000, 10_000, 30_000]) {
+    world.created.at(-1).crash({ code: 1, signal: null });
+    await settle();
+    timers.advance(delay);
+    await settle();
+  }
+  world.created.at(-1).crash({ code: 1, signal: null, lastStderr: [] });
+  await settle();
+  openTab(plugin);
+  assert.equal(ui.setting('Status').desc, 'Stopped unexpectedly — The Copilot CLI exited (code 1) 3 times within 10 minutes. Use Reconnect to start it again.');
+  assert.equal(reconnectButton().cta, true);
+  assert.equal(checkAgain().buttonEl.style.display, 'none');
+});

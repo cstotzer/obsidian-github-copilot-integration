@@ -36,7 +36,7 @@ function setup({ settings = { cliPathOverride: false, cliPath: '' }, beforeStop,
   const states = [];
   manager.subscribe((e) => states.push(e.current.status));
   const lines = (level) => entries.filter((e) => e.source === 'runtime-connection' && (!level || e.level === level)).map((e) => e.text);
-  return { world, timers, manager, store, states, entries, lines, order, lost, advance: (ms) => { clock += ms; }, tick: (ms) => { clock += ms; timers.advance(ms); } };
+  return { world, timers, manager, store, states, entries, lines, order, lost, logger, advance: (ms) => { clock += ms; }, tick: (ms) => { clock += ms; timers.advance(ms); } };
 }
 
 async function changeSetting(store, change) {
@@ -988,4 +988,16 @@ test('log: the state change to crashed carries the exit and the restart', async 
   assert.ok(change);
   assert.match(change.text, /"code":1/);
   assert.match(change.text, /"restarts":1/);
+});
+
+test('log: the crash error carries the stderr lines through redaction', async () => {
+  const { manager, world, entries, logger } = setup();
+  logger.addSecret('ghp_crashsecret42');
+  await manager.start();
+  crashOf(world).crash({ code: 1, signal: null, lastStderr: ['token ghp_crashsecret42 rejected'] });
+  await flush();
+  const error = entries.find((e) => e.level === 'error' && e.text.startsWith('Copilot CLI stopped unexpectedly (code 1)'));
+  assert.ok(error, 'logged without a pid when the runtime does not know it');
+  assert.match(error.text, /token .* rejected/);
+  assert.ok(!error.text.includes('ghp_crashsecret42'), error.text);
 });
