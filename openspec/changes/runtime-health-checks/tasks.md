@@ -117,7 +117,8 @@ macOS checks run through the Obsidian CLI against the dev vault, as in 4a: `npm 
   2. `copilot login` in a terminal, then "Check again": Status Ready with the login, and the models load.
   3. Record whether "Check again" needed its one Reconnect (log: "still signed out; restarting the CLI once").
 - [ ] 7.6 **(human) Old CLI:**
-  1. `npm install -g --prefix "$TMPDIR/old-copilot" @github/copilot@1.0.100`, then run its `bin/copilot --version` and check that it reports a version below `1.0.117`. The npm package version and the native binary's version can differ: this Mac's npm package says `0.0.410`, while its native binary reports `1.0.117`. Then set the override to that `bin/copilot`.
+  1. `npm install -g --prefix "$TMPDIR/old-copilot" @github/copilot@1.0.100`, then run its `bin/copilot --no-auto-update --version` and check that it reports `1.0.100`. Without `--no-auto-update` it reports the newest version in `~/.copilot/pkg` (1.0.117 on this Mac, 2026-11-30), not its own; the plugin starts the CLI with the flag. Then set the override to that `bin/copilot`.
+   - 2026-11-30: installed into the session scratchpad (`…/scratchpad/old-copilot`); `--no-auto-update --version` reports 1.0.100. This found that the plugin's `--version` probe lacked `--no-auto-update`; fixed in `src/adapters/node/cli-version.ts` (`VERSION_PROBE_ARGS`).
   2. Status "Update needed" names the version, `1.0.117` and the npm command, and the CLI process is gone. Chat says the same.
   3. Restore, and remove the temp prefix.
 - [ ] 7.7 **(human, Windows, through a BRAT pre-release)** WinGet package folder: with the CLI's folder taken off the user `Path` (or on a machine where it is not on `Path`), the log has "WinGet package folders: … (chosen)" and "Found Copilot CLI at: …\WinGet\Packages\GitHub.Copilot_…\copilot.exe (known location)". Restore `Path`.

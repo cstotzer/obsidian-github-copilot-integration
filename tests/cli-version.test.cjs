@@ -29,7 +29,7 @@ test('parseCliVersion: the measured output, a pre-release, and no version', () =
 test('runs <cliPath> --version with the launch environment, hidden, with a 5 s timeout; logs at debug', async () => {
   const s = setup("GitHub Copilot CLI 1.0.117.\nRun 'copilot update' to check for updates.\n");
   assert.equal(await probeCliVersion(launch, { platform: 'darwin', execFile: s.execFile, log: s.log }), '1.0.117');
-  assert.deepEqual(s.calls[0], { file: '/opt/homebrew/bin/copilot', args: ['--version'], options: { env: { PATH: '/usr/bin' }, timeout: 5000, windowsHide: true } });
+  assert.deepEqual(s.calls[0], { file: '/opt/homebrew/bin/copilot', args: ['--no-auto-update', '--version'], options: { env: { PATH: '/usr/bin' }, timeout: 5000, windowsHide: true } });
   assert.equal(VERSION_PROBE_TIMEOUT_MS, 5000);
   assert.ok(s.entries.some((e) => e.level === 'debug' && e.text === 'Copilot CLI --version: GitHub Copilot CLI 1.0.117.'));
 });
@@ -45,6 +45,6 @@ test('Windows .cmd: through cmd.exe /d /e:on /v:off /s /c with the path quoted a
   const cmdLaunch = { ...launch, cliPath: 'C:\\Program Files (x86)\\100%\\copilot.cmd', env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' } };
   assert.equal(await probeCliVersion(cmdLaunch, { platform: 'win32', execFile: s.execFile, log: s.log }), '1.0.100');
   assert.equal(s.calls[0].file, 'C:\\Windows\\System32\\cmd.exe');
-  assert.deepEqual(s.calls[0].args, ['/d', '/e:on', '/v:off', '/s', '/c', '""C:\\Program Files (x86)\\100%%cd:~,%\\copilot.cmd" "--version""']);
+  assert.deepEqual(s.calls[0].args, ['/d', '/e:on', '/v:off', '/s', '/c', '""C:\\Program Files (x86)\\100%%cd:~,%\\copilot.cmd" "--no-auto-update" "--version""']);
   assert.equal(s.calls[0].options.windowsVerbatimArguments, true);
 });

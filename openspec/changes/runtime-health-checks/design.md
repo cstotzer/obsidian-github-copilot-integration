@@ -17,6 +17,7 @@ Builds on runtime-connection 4a (`runtime-manager`, `cli-environment-and-discove
 - `authType` (`dist/types.d.ts:2910`): `user`, `env`, `gh-cli`, `hmac`, `api-key`, `token`, `account`, `token-provider`, `copilot-api-token`.
 - `COPILOT_CLI_VERSION = "1.0.117"` is in `dist/cliVersion.js`, and also `copilotRuntime.version` in the SDK's `package.json`. Neither is exported: the package's `exports` map has only `.` and `./extension`, and the index does not re-export it.
 - `copilot --version` prints `GitHub Copilot CLI 1.0.117.` and a second line, `Run 'copilot update' to check for updates.`
+- Without `--no-auto-update`, the native binary hands off to the newest version cached in `~/.copilot/pkg` and reports that one: `@github/copilot@1.0.100` prints 1.0.117 on this Mac, and 1.0.100 with the flag (measured 2026-11-30). The plugin always starts the CLI with `--no-auto-update`, so the probe passes it too.
 - The 30 s "Timeout waiting for CLI server to start" (`:3695`) applies to TCP only; it waits for the "listening on port" line. A stdio start resolves at spawn, and a hang shows up in `verifyProtocolVersion()`.
 
 **Install layouts seen:**
@@ -140,7 +141,7 @@ A changed text fails the test at the SDK update, which already re-checks the bui
   - The SDK adapter exports `MIN_CLI_VERSION` from it. Tests set the global from the same file.
   - Why not an import: the `exports` map blocks `dist/cliVersion.js` and `package.json` (Context). Why not a copy in core: the minimum would drift from the SDK on an update.
 - **`compareVersions(a, b)`** (`src/core/runtime/versions.ts`): `major.minor.patch[-pre]`, numeric per part. A pre-release sorts below its release, and pre-release identifiers compare per dot-separated part, numerically when both parts are digits. Unparsable input → `null`; the caller then treats the version as unknown and lets the protocol check decide.
-- **`--version` probe** (`src/adapters/node/cli-version.ts`): only after a protocol mismatch. It runs `execFile(cliPath, ['--version'], { env, timeout: 5000, windowsHide: true })` with the launch environment. A `.cmd`/`.bat` path runs through `cmd.exe /d /e:on /v:off /s /c` with `quoteCmdLine` (4a's `build-patches/windows-cmd-line.cjs`, imported directly) and `windowsVerbatimArguments`. The output is parsed with `/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/`. A failure, timeout or no match → `null` ("unknown version"), logged at debug.
+- **`--version` probe** (`src/adapters/node/cli-version.ts`): only after a protocol mismatch. It runs `execFile(cliPath, ['--no-auto-update', '--version'], { env, timeout: 5000, windowsHide: true })` with the launch environment. A `.cmd`/`.bat` path runs through `cmd.exe /d /e:on /v:off /s /c` with `quoteCmdLine` (4a's `build-patches/windows-cmd-line.cjs`, imported directly) and `windowsVerbatimArguments`. The output is parsed with `/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/`. A failure, timeout or no match → `null` ("unknown version"), logged at debug.
 
 ### 6. Install kind and the update hint (core)
 

@@ -21,7 +21,15 @@ export function parseCliVersion(output: string): string | null {
   return match ? match[1] : null;
 }
 
-/** Runs `<cliPath> --version` with the launch environment; null on any failure. */
+/**
+ * The probe's arguments. Without `--no-auto-update` the CLI's native binary hands
+ * off to the newest version cached in `~/.copilot/pkg` and reports that one, not the
+ * version the plugin starts (it always passes `--no-auto-update`). Measured on macOS
+ * on 2026-11-30: `@github/copilot@1.0.100` reports 1.0.117 without the flag, 1.0.100 with it.
+ */
+export const VERSION_PROBE_ARGS = ['--no-auto-update', '--version'];
+
+/** Runs `<cliPath> --no-auto-update --version` with the launch environment; null on any failure. */
 export async function probeCliVersion(
   launch: CliLaunch,
   deps: { log: Log; platform?: string; execFile?: ExecFile },
@@ -34,11 +42,11 @@ export async function probeCliVersion(
     if (platform === 'win32' && /\.(cmd|bat)$/i.test(launch.cliPath)) {
       // As the build.js shim patch does: quoted, % neutralised, verbatim (cross-spawn 7.1.1's batch rules).
       const percent = (s: string) => s.replace(/%/g, '%%cd:~,%');
-      const line = `""${percent(launch.cliPath)}" "--version""`;
+      const line = `""${[launch.cliPath, ...VERSION_PROBE_ARGS].map(percent).join('" "')}""`;
       const shell = launch.env.ComSpec ?? launch.env.COMSPEC ?? 'C:\\Windows\\System32\\cmd.exe';
       result = await execFile(shell, ['/d', '/e:on', '/v:off', '/s', '/c', line], { ...options, windowsVerbatimArguments: true });
     } else {
-      result = await execFile(launch.cliPath, ['--version'], options);
+      result = await execFile(launch.cliPath, VERSION_PROBE_ARGS, options);
     }
     const first = result.stdout.split(/\r?\n/)[0]?.trim() ?? '';
     deps.log.debug(`Copilot CLI --version: ${first}`);
