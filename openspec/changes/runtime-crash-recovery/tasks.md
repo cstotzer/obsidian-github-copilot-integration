@@ -4,8 +4,11 @@ Start only after `runtime-health-checks` is applied and archived; this change bu
 
 ## 1. Baseline tests
 
-- [ ] 1.1 Confirm the baseline tests for "The CLI is stopped when the plugin unloads" and "Reconnect restarts the connection with the current settings" are green against the code after `runtime-health-checks`, and list them here. Verify: `npm test`.
-- [ ] 1.2 Group check: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
+- [x] 1.1 Confirm the baseline tests for "The CLI is stopped when the plugin unloads" and "Reconnect restarts the connection with the current settings" are green against the code after `runtime-health-checks`, and list them here. Verify: `npm test`.
+  - Green on 2026-11-30 after `runtime-health-checks` was archived (541 tests):
+    - **The CLI is stopped when the plugin unloads:** `tests/model-catalog.test.cjs:338`, `:348`; `tests/runtime-manager.test.cjs:402`, `:411`, `:423`, `:431`, `:442`, `:457`, `:501`.
+    - **Reconnect restarts the connection with the current settings:** `tests/runtime-manager.test.cjs:138`, `:147`, `:156`, `:167`, `:185`, `:386`; `tests/cli-discovery.test.cjs:225`; `tests/model-catalog.test.cjs:204`, `:377`.
+- [x] 1.2 Group check: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
 
 ## 2. Core
 
