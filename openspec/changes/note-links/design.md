@@ -57,7 +57,7 @@ interface NoteResolver {
 
 ### 3. Replies: Obsidian's render, then the unresolved look
 
-After each `ctx.renderMarkdown` that succeeds, `markUnresolved(el, ctx)` (`src/ui/chat/note-links.ts`) runs on the element just rendered: each `a.internal-link` whose `data-href` (else `href`) does not resolve through `resolveNote` gets `is-unresolved`; a resolving one loses it. External hrefs (`a.external-link`, or a scheme such as `https:`) are left alone. Embeds are left as Obsidian renders them (finding 1 covers the missing embed).
+After each `ctx.renderMarkdown` that succeeds, `markUnresolved(el, ctx)` (`src/ui/chat/note-links.ts`) runs on the element just rendered: each `a.internal-link` whose `data-href` (else `href`) does not resolve through `resolveNote` gets `is-unresolved`; a resolving one loses it. External hrefs (`a.external-link`, or a scheme such as `https:`) are left alone. Embeds are left as Obsidian renders them (finding 1 covers the missing embed), and so are links inside an embed's content: Obsidian draws that content from the embedded note, not from the vault root. All links are resolved before any class changes, so a resolver that throws leaves the block as rendered.
 
 - **Where.** The call sits in the UI layer right after the render: in `MarkdownStream.render` and after the tool diff preview's render. So the transcript tests can check it with a fake `renderMarkdown`.
 - **Streaming.** The open block re-renders every 100 ms and is marked each time; that is one map lookup per link. The final render is marked once.
@@ -75,7 +75,7 @@ After each `ctx.renderMarkdown` that succeeds, `markUnresolved(el, ctx)` (`src/u
 | `code` | a text node with the backticks as typed |
 
 - **Display text** follows Obsidian: the alias when given, else the link text with each `#` shown as ` > ` (`Note > Heading`, `Note > ^block`).
-- **Look.** The prompt is not `.markdown-rendered`, so `styles.css` gives `.copilot-message-prompt .internal-link.is-unresolved` the same three variables Obsidian uses (finding 2). Resolved links already get Obsidian's link style there.
+- **Look.** The prompt is not `.markdown-rendered`, so `styles.css` gives `.copilot-message-prompt .internal-link.is-unresolved` the same three variables Obsidian uses (finding 2). The same rule covers `.copilot-transcript-user .internal-link.is-unresolved`: sub-agent prompts in verbose, built by `UserView` the same way. Resolved links already get Obsidian's link style there.
 - **Kept as before.** No Markdown is interpreted; `white-space: pre-wrap` keeps line breaks. Without a resolver, or when `findWikilinks` throws, the text is set as `textContent` (the latter logged, Decision 9).
 - **Not `MarkdownRenderer`:** rendering the whole message would format `*` and `#`, against decision 4. Building the one element ourselves is small and gives the same element, so this is clean without it.
 

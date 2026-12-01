@@ -116,6 +116,12 @@ Setup for all checks:
 
   Result (Christoph, 2026-12-01): page preview works on Cmd/Ctrl-hover in replies, in the user's own messages and in tool rows; no fix needed (design.md, Open questions 4).
 
+## Verify follow-up
+
+- Verify (2026-12-01): no critical issues, no warnings, two suggestions.
+  - Suggestion 1, done: design.md records the unresolved style on `.copilot-transcript-user` (Decision 4) and that `markUnresolved` skips links inside an embed's content (Decision 3).
+  - Suggestion 2, accepted by Christoph (2026-12-01) without a manual check: the block half of the scenario "A link to a heading or a block" was not clicked in the dev vault. Reason: the handler passes the link text (`Note#^id`) to `openLinkText` unchanged, as tested for `Note#Agenda`, and opening at a block is Obsidian's own behaviour.
+
 ## Workflow follow-up
 
 - Run `openspec-verify-change` before archiving and after every fix; archive only with no critical issues and every warning fixed or accepted by the human.
