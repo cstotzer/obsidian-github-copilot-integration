@@ -47,6 +47,20 @@ test('the sub-agent scope covers hook requests for task only', () => {
   assert.equal(approvals.covers({ requestId: 'r', kind: 'custom-tool', rawKind: 'custom-tool', toolName: 'task' }), false);
 });
 
+test('match gives the approved scope that covers a request, or nothing', () => {
+  const approvals = new SessionApprovals();
+  assert.equal(approvals.match(urlAsk('https://example.com/')), undefined);
+  approvals.add({ type: 'url', host: 'Example.com' });
+  approvals.add({ type: 'mcp', server: 'time', tool: 'get_time' });
+  approvals.add({ type: 'subagent' });
+  assert.deepEqual(approvals.match(urlAsk('https://www.example.com/a')), { type: 'url', host: 'example.com' });
+  assert.equal(approvals.match(urlAsk('https://example.org/')), undefined);
+  assert.deepEqual(approvals.match(mcpAsk('time', 'get_time')), { type: 'mcp', server: 'time', tool: 'get_time' });
+  assert.equal(approvals.match(mcpAsk('time', 'convert_time')), undefined);
+  assert.deepEqual(approvals.match(hookAsk('task')), { type: 'subagent' });
+  assert.equal(approvals.match(hookAsk('bash')), undefined);
+});
+
 test('a new instance has no approvals, and adding a scope twice keeps one', () => {
   const approvals = new SessionApprovals();
   assert.equal(approvals.size, 0);

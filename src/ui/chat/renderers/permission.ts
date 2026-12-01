@@ -20,6 +20,8 @@ export function outcomeText(item: PermissionItem): string {
       return `Allowed once: ${name}${item.mainArg ? ` ${item.mainArg}` : ''}`;
     case 'allowed-session':
       return `Allowed for this session${item.sessionScopeLabel ? ` (${item.sessionScopeLabel})` : ''}: ${name}`;
+    case 'allowed-by-session':
+      return `Allowed by session approval${item.sessionScopeLabel ? ` (${item.sessionScopeLabel})` : ''}: ${name}`;
     case 'denied-user':
       return `Denied by you: ${name}${item.comment ? `: “${item.comment}”` : ''}`;
     case 'denied-stopped':
@@ -38,7 +40,7 @@ export function outcomeText(item: PermissionItem): string {
 
 function marker(item: PermissionItem): { cls: string; icon: string } {
   if (item.state === 'open') return { cls: 'is-attention', icon: 'shield-question' };
-  if (item.state === 'allowed-once' || item.state === 'allowed-session') return { cls: 'is-succeeded', icon: STATUS_ICONS.succeeded };
+  if (item.state === 'allowed-once' || item.state === 'allowed-session' || item.state === 'allowed-by-session') return { cls: 'is-succeeded', icon: STATUS_ICONS.succeeded };
   if (item.state === 'denied-error') return { cls: 'is-failed', icon: STATUS_ICONS.failed };
   return { cls: 'is-denied', icon: STATUS_ICONS.denied };
 }

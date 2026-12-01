@@ -136,6 +136,56 @@ test('fold: one call with its resolved card does not fold', () => {
   assert.deepEqual(foldItems(R.listItems(state)).map((s) => s.kind), ['item', 'item', 'item']);
 });
 
+// ── Calls a session approval covers (task 5.5) ───────────────────────────────
+
+const covered = (requestId, toolCallId, at, extra = {}) => ({
+  type: 'permission-covered', requestId, toolCallId, card: mcpCard('now'), scopeLabel: 'now on time', at, ...extra,
+});
+
+test('reducer: a covered call gets a resolved line right after its call, with the approval\'s label', () => {
+  const { state, anomalies } = run([
+    ...FIXTURE.slice(0, 7),
+    { type: 'tool-start', toolCallId: 'c3', toolName: 'time-now', title: 'now', mcpServer: 'time', at: 20 },
+    covered('r5', 'c3', 21),
+  ]);
+  assert.deepEqual(anomalies, []);
+  assert.equal(ids(R.listItems(state)), 'm1 c1 r1 c2 r2 c3 r5');
+  const r5 = state.byId.r5;
+  assert.equal(r5.kind, 'permission');
+  assert.equal(r5.state, 'allowed-by-session');
+  assert.equal(r5.toolCallId, 'c3');
+  assert.equal(r5.toolName, 'time-now');
+  assert.equal(r5.toolTitle, 'now');
+  assert.equal(r5.mcpServer, 'time');
+  assert.equal(r5.sessionScopeLabel, 'now on time');
+  assert.equal(r5.openedAt, 21);
+  assert.equal(r5.resolvedAt, 21);
+});
+
+test('reducer: a covered sub-agent call goes into the sub-agent\'s list; a repeated event changes nothing', () => {
+  const { state } = run([
+    ...FIXTURE,
+    { type: 'tool-start', toolCallId: 's2', toolName: 'time-zone', mcpServer: 'time', agentId: 'a1', at: 14 },
+    covered('r6', 's2', 15),
+    covered('r6', 's2', 16),
+  ]);
+  assert.equal(ids(R.listItems(state, 'a1')), 's1 r4 s2 r6');
+  assert.equal(state.byId.r6.resolvedAt, 15);
+});
+
+test('fold: a covered line joins its call\'s run', () => {
+  const { state } = run([
+    ...FIXTURE.slice(0, 7),
+    { type: 'permission-resolved', requestId: 'r2', toolCallId: 'c2', outcome: 'allowed-session', scopeLabel: 'now on time', at: 8 },
+    { type: 'tool-complete', toolCallId: 'c2', success: true, at: 9 },
+    { type: 'tool-start', toolCallId: 'c3', toolName: 'time-now', title: 'now', mcpServer: 'time', at: 10 },
+    covered('r5', 'c3', 11),
+    { type: 'tool-complete', toolCallId: 'c3', success: true, at: 12 },
+  ]);
+  const segments = foldItems(R.listItems(state));
+  assert.deepEqual(segments.map((s) => s.kind === 'fold' ? `fold(${ids(s.items)})` : s.item.id), ['m1', 'fold(c1 r1 c2 r2 c3 r5)']);
+});
+
 // ── Saved form ────────────────────────────────────────────────────────────────
 
 const card = (extra = {}) => ({
@@ -168,6 +218,13 @@ test('saved: a card inside a sub-agent is saved and loaded the same way', () => 
   const [loaded] = S.readSavedItems(S.toSavedItems([sub]));
   assert.equal(loaded.items[0].state, 'denied-closed');
   assert.equal(loaded.items[0].argsText, undefined);
+});
+
+test('saved: a covered line keeps its state and label through save and load, without its main argument', () => {
+  const [loaded] = S.readSavedItems(S.toSavedItems([card({ state: 'allowed-by-session', comment: undefined })]));
+  assert.equal(loaded.state, 'allowed-by-session');
+  assert.equal(loaded.sessionScopeLabel, 'example.com');
+  assert.equal(loaded.mainArg, undefined);
 });
 
 test('saved: a malformed card is dropped on load', () => {

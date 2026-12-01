@@ -4,12 +4,13 @@
 // transcript does not use it. SdkSession delivers a dropped event as
 // `activity`, so the turn's inactivity rule still sees every CLI event, and
 // logs each dropped type once per session at debug. It also passes its
-// permission broker's open/resolved events to the listeners as
-// `permission-request`/`permission-resolved` (tool-permissions, Decision 6).
+// permission broker's opened/resolved/covered events to the listeners as
+// `permission-request`/`permission-resolved`/`permission-covered`
+// (tool-permissions, Decision 6).
 
 import type { CopilotSession as SdkCopilotSession, SessionEvent } from '@microsoft/copilot-sdk';
 import type { Log } from '../../core/diagnostics/logger';
-import type { PermissionBroker, PermissionOpened, PermissionResolved } from '../../core/permissions/broker';
+import type { PermissionBroker, PermissionCovered, PermissionOpened, PermissionResolved } from '../../core/permissions/broker';
 import { toCardData } from '../../core/permissions/card';
 import type { DenyOpenReason, PermissionAnswer } from '../../core/permissions/types';
 import { TodosUnavailable, type CopilotSession, type TodoItem } from '../../core/ports/copilot-session';
@@ -204,6 +205,7 @@ export class SdkSession implements CopilotSession {
     const offPermissions = this.broker ? [
       this.broker.subscribe('opened', (opened) => handler(this.permissionRequest(opened))),
       this.broker.subscribe('resolved', (resolved) => handler(this.permissionResolved(resolved))),
+      this.broker.subscribe('covered', (covered) => handler(this.permissionCovered(covered))),
     ] : [];
     const offSdk = this.sdk.on((event: SessionEvent) => {
       const mapped = mapSessionEvent(event as IncomingEvent, this.now);
@@ -246,6 +248,19 @@ export class SdkSession implements CopilotSession {
 
   private permissionResolved(resolved: PermissionResolved): TurnEvent {
     return { type: 'permission-resolved', at: this.now(), ...resolved };
+  }
+
+  /** A covered call's one line; like a card, the PermissionAsk is never logged here. */
+  private permissionCovered(covered: PermissionCovered): TurnEvent {
+    return {
+      type: 'permission-covered',
+      at: this.now(),
+      ...(covered.ask.agentId !== undefined ? { agentId: covered.ask.agentId } : {}),
+      requestId: covered.requestId,
+      ...(covered.toolCallId !== undefined ? { toolCallId: covered.toolCallId } : {}),
+      card: toCardData({ requestId: covered.requestId, ask: covered.ask, openedAt: covered.at }),
+      scopeLabel: covered.scopeLabel,
+    };
   }
 
   abort(): Promise<void> {

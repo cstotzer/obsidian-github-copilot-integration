@@ -59,21 +59,28 @@ export class SessionApprovals {
 
   /** Whether an earlier "Allow for this session" covers this request. */
   covers(ask: PermissionAsk): boolean {
+    return this.match(ask) !== undefined;
+  }
+
+  /** The approved scope that covers this request, for its label; none if no approval covers it. */
+  match(ask: PermissionAsk): SessionScope | undefined {
     switch (ask.kind) {
       case 'url': {
         const host = hostOf(ask.url);
-        if (!host) return false;
+        if (!host) return undefined;
         for (const approved of this.hosts) {
-          if (host === approved || host.endsWith(`.${approved}`)) return true;
+          if (host === approved || host.endsWith(`.${approved}`)) return { type: 'url', host: approved };
         }
-        return false;
+        return undefined;
       }
       case 'mcp':
-        return !!ask.mcpServer && !!ask.mcpTool && this.mcpTools.has(mcpKey(ask.mcpServer, ask.mcpTool));
+        return ask.mcpServer && ask.mcpTool && this.mcpTools.has(mcpKey(ask.mcpServer, ask.mcpTool))
+          ? { type: 'mcp', server: ask.mcpServer, tool: ask.mcpTool }
+          : undefined;
       case 'hook':
-        return this.subagents && ask.toolName === 'task';
+        return this.subagents && ask.toolName === 'task' ? { type: 'subagent' } : undefined;
       default:
-        return false;
+        return undefined;
     }
   }
 }

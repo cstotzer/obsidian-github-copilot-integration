@@ -189,7 +189,14 @@ test('a chat request reaches the broker: a card event opens, and its answer retu
   // The next fetch from the same host is allowed by the session approval, without a card and unattributed.
   const again = await session.sdk.config.permissions.onRequest(f.request, { ...f.invocation, requestId: 'r-2' });
   assert.deepEqual(again, { kind: 'approve-once' });
-  assert.equal(events.length, 2);
+  // ... and shows as one line: a permission-covered event with the card data and the approval's label.
+  assert.equal(events.length, 3);
+  assert.equal(events[2].type, 'permission-covered');
+  assert.equal(events[2].requestId, 'r-2');
+  assert.equal(events[2].toolCallId, f.request.toolCallId);
+  assert.deepEqual(events[2].card, request.card);
+  assert.equal(events[2].scopeLabel, 'example.test');
+  assert.equal(typeof events[2].at, 'number');
 });
 
 test('denyOpenPermissions rejects open requests through the port', async () => {

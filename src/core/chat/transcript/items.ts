@@ -89,6 +89,8 @@ export type PermissionState =
   | 'open'
   | 'allowed-once'
   | 'allowed-session'
+  /** A call an earlier "Allow for this session" covers; never a card (task 5.5). */
+  | 'allowed-by-session'
   | 'denied-user'
   | 'denied-stopped'
   | 'denied-closed'
@@ -114,7 +116,7 @@ export interface PermissionItem {
   argsText?: string;
   /** The agent's stated reason. Not saved. */
   reason?: string;
-  /** The "Allow for this session" scope, e.g. "example.com"; absent = no session option. */
+  /** The "Allow for this session" scope, e.g. "example.com"; absent = no session option. For `allowed-by-session`, the approval that covers the call. */
   sessionScopeLabel?: string;
   /** The user's comment sent with a denial. */
   comment?: string;

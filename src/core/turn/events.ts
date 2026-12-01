@@ -84,6 +84,15 @@ export type TurnEventBody =
       comment?: string;
       scopeLabel?: string;
     }
+  | {
+      /** A call an earlier "Allow for this session" covers: no card, one line (tool-permissions, task 5.5). */
+      type: 'permission-covered';
+      requestId: string;
+      toolCallId?: string;
+      card: PermissionCardData;
+      /** The label of the approval that covers the call, e.g. "example.com". */
+      scopeLabel: string;
+    }
   | { type: 'compaction'; phase: 'start' | 'end'; success?: boolean }
   | { type: 'todos-changed' }
   | { type: 'error'; message: string }

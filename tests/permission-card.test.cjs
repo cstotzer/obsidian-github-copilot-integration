@@ -182,6 +182,7 @@ test('one line after the answer, with the outcome and the tool', () => {
   const cases = [
     [{ state: 'allowed-once' }, 'Allowed once: web_fetch https://example.com', 'is-succeeded'],
     [{ state: 'allowed-session' }, 'Allowed for this session (example.com): web_fetch', 'is-succeeded'],
+    [{ state: 'allowed-by-session' }, 'Allowed by session approval (example.com): web_fetch', 'is-succeeded'],
     [{ state: 'denied-user', comment: 'use the note instead' }, 'Denied by you: web_fetch: “use the note instead”', 'is-denied'],
     [{ state: 'denied-user' }, 'Denied by you: web_fetch', 'is-denied'],
     [{ state: 'denied-stopped' }, 'Denied: the turn was stopped (web_fetch)', 'is-denied'],

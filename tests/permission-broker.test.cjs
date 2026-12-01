@@ -22,6 +22,7 @@ function makeBroker(options = {}) {
   const events = [];
   broker.subscribe('opened', (e) => events.push(['opened', e]));
   broker.subscribe('resolved', (e) => events.push(['resolved', e]));
+  broker.subscribe('covered', (e) => events.push(['covered', e]));
   return { broker, events, advance: (ms) => { now += ms; } };
 }
 
@@ -127,16 +128,20 @@ test('an answer after denyOpen is ignored', async () => {
   assert.equal(broker.openCount, 1);
 });
 
-test('after "allow for this session" the next matching request is allowed at once, without an event', async () => {
-  const { broker, events } = makeBroker();
+test('after "allow for this session" the next matching request is allowed at once and emits covered with the approval\'s label', async () => {
+  const { broker, events, advance } = makeBroker();
   const first = broker.handle(urlAsk('r1'));
   broker.answer('r1', { type: 'allow-session' });
   assert.deepEqual(await first, { type: 'allow', by: 'user' });
   assert.deepEqual(events[1][1], { requestId: 'r1', toolCallId: 'call-r1', outcome: 'allowed-session', scopeLabel: 'example.com' });
 
   const count = events.length;
-  assert.deepEqual(await broker.handle(urlAsk('r2', 'https://www.example.com/b')), { type: 'allow', by: 'session-approval' });
-  assert.equal(events.length, count);
+  advance(50);
+  const ask = urlAsk('r2', 'https://www.example.com/b');
+  assert.deepEqual(await broker.handle(ask), { type: 'allow', by: 'session-approval' });
+  assert.equal(events.length, count + 1);
+  // The label is the approved scope (example.com), not the call's own host.
+  assert.deepEqual(events[count], ['covered', { requestId: 'r2', toolCallId: 'call-r2', ask, scopeLabel: 'example.com', at: 1050 }]);
   assert.equal(broker.openCount, 0);
   // Another host still asks.
   broker.handle(urlAsk('r3', 'https://example.org/'));

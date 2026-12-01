@@ -41,9 +41,20 @@ export interface PermissionResolved {
   scopeLabel?: string;
 }
 
+/** A call an earlier "Allow for this session" covers: allowed without a card, shown as one line (task 5.5). */
+export interface PermissionCovered {
+  requestId: string;
+  toolCallId?: string;
+  ask: PermissionAsk;
+  /** The label of the approval that covers the call, e.g. "example.com". */
+  scopeLabel: string;
+  at: number;
+}
+
 export interface BrokerEvents {
   opened: PermissionOpened;
   resolved: PermissionResolved;
+  covered: PermissionCovered;
 }
 
 export interface PermissionBrokerOptions {
@@ -105,6 +116,7 @@ export class PermissionBroker {
     switch (outcome.type) {
       case 'allow':
         this.logDecision(ask, outcome.by === 'rule' ? 'allowed by rule' : 'allowed by session approval', openedAt);
+        if (outcome.by === 'session-approval') this.emitCovered(ask, openedAt);
         return Promise.resolve({ type: 'allow', by: outcome.by });
       case 'deny':
         if (outcome.reason === 'excluded') {
@@ -161,6 +173,15 @@ export class PermissionBroker {
       this.open.set(ask.requestId, { ...opened, resolve });
       this.emitter.emit('opened', opened);
     });
+  }
+
+  /** Shows a covered call as one line. A failure here never changes the decision. */
+  private emitCovered(ask: PermissionAsk, at: number): void {
+    const scope = this.approvals.match(ask);
+    if (!scope) return;
+    const event: PermissionCovered = { requestId: ask.requestId, ask, scopeLabel: scopeLabel(scope), at };
+    if (ask.toolCallId !== undefined) event.toolCallId = ask.toolCallId;
+    this.emitter.emit('covered', event);
   }
 
   private finishDenyOpen(request: OpenRequest, reason: DenyOpenReason): void {

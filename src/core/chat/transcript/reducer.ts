@@ -343,14 +343,16 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
       }
       break;
     }
-    case 'permission-request': {
+    case 'permission-request':
+    case 'permission-covered': {
       if (draft.get(event.requestId)) break;
       const { card } = event;
+      const isCovered = event.type === 'permission-covered';
       const item: PermissionItem = {
         kind: 'permission',
         id: event.requestId,
         ...(event.toolCallId !== undefined ? { toolCallId: event.toolCallId } : {}),
-        state: 'open',
+        state: isCovered ? 'allowed-by-session' : 'open',
         requestKind: card.requestKind,
         toolName: card.toolName,
         ...(card.toolTitle !== undefined ? { toolTitle: card.toolTitle } : {}),
@@ -359,8 +361,10 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
         ...(card.mainArg !== undefined ? { mainArg: card.mainArg } : {}),
         ...(card.argsText !== undefined ? { argsText: card.argsText } : {}),
         ...(card.reason !== undefined ? { reason: card.reason } : {}),
-        ...(event.sessionScope ? { sessionScopeLabel: event.sessionScope.label } : {}),
+        ...(isCovered ? { sessionScopeLabel: event.scopeLabel } : event.sessionScope ? { sessionScopeLabel: event.sessionScope.label } : {}),
         openedAt: event.at,
+        // A covered call is allowed when it shows (task 5.5).
+        ...(isCovered ? { resolvedAt: event.at } : {}),
       };
       // Right below its call's block, in whichever list that block is in (the
       // CLI's requests carry no agentId, design.md Decision 6); else at the end
