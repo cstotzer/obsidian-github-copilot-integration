@@ -69,3 +69,19 @@ test('chat styles: Copy and Insert show on hover and on focus-within', () => {
   assert.ok(revealed.some((s) => s.includes(':hover')), 'no :hover reveal');
   assert.ok(revealed.some((s) => s.includes(':focus-within')), 'no :focus-within reveal');
 });
+
+test('chat styles: the user\'s time is always shown (no rule hides a message time)', () => {
+  for (const { selector, body } of rules(css)) {
+    if (selector.split(',').some((s) => s.trim().endsWith('.copilot-message-time'))) {
+      assert.doesNotMatch(body, /opacity:\s*0\b/, selector);
+    }
+  }
+});
+
+test('chat styles: the reply\'s time ends where the user\'s time ends (footer padded like the user block)', () => {
+  const userBlock = rules(css).find(({ selector }) => selector === '.copilot-message.user');
+  assert.match(userBlock.body, /padding:\s*var\(--size-4-2\)\s+var\(--size-4-3\)/);
+  const replyFooter = rules(css).find(({ selector }) => selector === '.copilot-message.assistant .copilot-message-footer');
+  assert.ok(replyFooter, 'no rule for the reply footer');
+  assert.match(replyFooter.body, /padding-right:\s*var\(--size-4-3\)/);
+});

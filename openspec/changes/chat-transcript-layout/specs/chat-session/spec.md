@@ -24,7 +24,7 @@ The chat SHALL show the conversation as one column at the full width of the chat
 - **THEN** the paragraph and the cancel note each have a marker on the line, and the note's marker shows the reply was stopped
 
 ### Requirement: Each message shows its time
-Each reply SHALL show the time it started below it, in compact and in verbose, without the pointer over it. The user's message SHALL show the time it was sent while the pointer is over that message.
+Each reply SHALL show the time it started below it, in compact and in verbose, without the pointer over it. The user's message SHALL show the time it was sent below its text, inside the message, without the pointer over it. Both times SHALL end at the same right edge.
 
 #### Scenario: Reply time in verbose
 - **GIVEN** the chat shows a reply in verbose
@@ -32,8 +32,7 @@ Each reply SHALL show the time it started below it, in compact and in verbose, w
 
 #### Scenario: The user's message time
 - **GIVEN** the chat shows a message the user sent
-- **WHEN** the user moves the pointer over that message
-- **THEN** the time it was sent appears, and it disappears again when the pointer leaves
+- **THEN** the time it was sent shows below its text, inside the message, without the pointer over it
 
 ## MODIFIED Requirements
 
@@ -47,7 +46,7 @@ The chat SHALL show the transcript compact by default. A toolbar button and the 
 
 #### Scenario: Message times in compact
 - **GIVEN** the chat shows the transcript compact
-- **THEN** each reply shows the time it started below it, and the user's message shows its time while the pointer is over it
+- **THEN** each reply shows the time it started below it, and the user's message shows the time it was sent
 
 #### Scenario: Command
 - **WHEN** the user runs "Toggle verbose transcript" from the command palette

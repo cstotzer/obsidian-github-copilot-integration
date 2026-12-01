@@ -13,7 +13,7 @@ So a plain text reply looks exactly as it did before 1.5. The goal (Christoph, 2
 
 - **One column at full width.** No bubbles, no right alignment, no accent fill. A thin vertical line on the left runs through each reply. It breaks at each of the user's messages, so each turn gets its own segment, as in the Claude Code app (Christoph, 2026-12-01).
 - **A dot for every part of a reply.** Text gets a small neutral dot. Tool, sub-agent and reasoning blocks keep their status dots. Notices get a dot too: an error, a cancel, or a neutral one.
-- **The user's message** is a full-width block with a subtle background and rounded corners, and no dot. Its time shows only while the pointer is over it.
+- **The user's message** is a full-width block with a subtle background and rounded corners, and no dot. Its time shows below its text, inside the block, always.
 - **Assistant text** is set at the note's text size and line height, styled like a note, not in a box.
 - **The reply's footer** is one small, muted, right-aligned line. It always shows the time; in verbose it also shows the duration and tokens, as now.
 - **Copy and Insert** become small icon buttons:
@@ -41,7 +41,7 @@ None.
 
 - `chat-session`:
   - ADDED "The conversation shows as one column on a line of markers": the layout as visible behaviour (full width, a line per reply with a marker per part, broken at the user's message, which is set apart without a marker).
-  - ADDED "Each message shows its time": the reply's time is always shown; the user's message time only while the pointer is over it. Today both are visible only on hover (`opacity: 0` in `styles.css`), although the spec says both modes show them.
+  - ADDED "Each message shows its time": the reply's time is always shown; the user's message time always, inside its block, at the same right edge as the reply's. Today both are visible only on hover (`opacity: 0` in `styles.css`), although the spec says both modes show them.
   - MODIFIED "The user switches the transcript between compact and verbose": the sentence on message times moves to the new requirement; its scenario "Message times in compact" now expects the reply's time without hover.
 - `chat-controls`: MODIFIED "A completed reply offers Copy and Insert": they are icon buttons with an accessible name and a tooltip, visible while the pointer is over the reply or focus is inside it. The other requirements (what Copy and Insert put where, only the reply's own text) are unchanged.
 - `vault-context`: no delta. The context note in the toolbar and the selection chip are restyled, but they show the same text and behave the same. The chip's close button becomes an icon button with an accessible name, and it still removes the chip.

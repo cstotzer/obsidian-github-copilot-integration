@@ -431,14 +431,9 @@
   color: var(--text-faint);
 }
 
-/* A user message shows its time on hover; its space is kept. */
-.copilot-message.user .copilot-message-time {
-  opacity: 0;
-  transition: opacity var(--anim-duration-fast);
-}
-
-.copilot-message.user:hover .copilot-message-time {
-  opacity: 1;
+/* The reply's time ends where the user's time ends, inside the user block's padding. */
+.copilot-message.assistant .copilot-message-footer {
+  padding-right: var(--size-4-3);
 }
 
 /* Copy and Insert: quiet, until the reply is hovered or focused (ADR 0020). */
@@ -464,8 +459,7 @@
     animation: none;
   }
 
-  .copilot-message-actions,
-  .copilot-message.user .copilot-message-time {
+  .copilot-message-actions {
     transition: none;
   }
 }

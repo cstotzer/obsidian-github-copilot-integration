@@ -69,6 +69,7 @@ Messages:
   - the full width of the column, gutter included (no line runs there);
   - `--background-secondary`, `--radius-m`, padding `--size-4-2 --size-4-3`, `--text-normal`;
   - `white-space: pre-wrap`, so the line breaks the user typed with Shift+Enter show;
+  - its footer holds only the time, always visible, right-aligned inside the block (Christoph, 2026-12-01: as in the Claude Code app; a time hidden until hover left an empty line in the block);
   - no marker.
 - **A reply** (`.copilot-message.assistant`) is a column of rows. Rows are separated by `--size-4-2`. A turn starts after `--size-4-4` of space above the user's message.
 
@@ -104,7 +105,7 @@ Footer:
 - `--font-ui-smaller`, `--text-faint`.
 - Order: the actions, then `.copilot-message-time`, then `.copilot-message-meta` (verbose, when not empty).
 - On a reply the time is always visible.
-- On a user message the footer holds only the time, at `opacity: 0` until `.copilot-message.user:hover`. Its space is kept, so nothing moves on hover.
+- On a user message the footer holds only the time, always visible. A reply's footer has `padding-right: var(--size-4-3)`, the user block's padding, so the two times end at the same right edge.
 - In a narrow sidebar the meta wraps to a second line rather than cutting.
 
 Copy and Insert (Decision 3):
