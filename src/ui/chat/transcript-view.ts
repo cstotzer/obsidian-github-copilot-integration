@@ -40,7 +40,7 @@ export class TranscriptView {
   }
 
   private readonly renderList: ListRenderer = (container, initial, options = {}) => {
-    const list = new KeyedList<Value>(container, this.ctx.log);
+    const list = new KeyedList<Value>(container, this.ctx.log, undefined, this.ctx.setIcon);
     const fold = options.fold !== false;
     const update = (items: readonly TranscriptItem[]) => {
       const segments = fold ? foldItems(items) : items.map((item) => ({ kind: 'item' as const, item }));
@@ -62,7 +62,7 @@ export class TranscriptView {
       case 'reasoning': return new ReasoningView(el, item, this.ctx) as EntryView<Value>;
       case 'tool': return new ToolView(el, item, this.ctx) as EntryView<Value>;
       case 'subagent': return new SubagentView(el, item, this.ctx, this.renderList) as EntryView<Value>;
-      case 'notice': return new NoticeView(el, item) as EntryView<Value>;
+      case 'notice': return new NoticeView(el, item, this.ctx) as EntryView<Value>;
       case 'user': return new UserView(el, item) as EntryView<Value>;
       default: return new HiddenView(el) as EntryView<Value>;
     }

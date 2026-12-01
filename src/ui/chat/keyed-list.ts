@@ -36,6 +36,8 @@ export class KeyedList<T> {
     private readonly container: HTMLElement,
     private readonly log: Log,
     private readonly cls = 'copilot-transcript-entry',
+    /** Puts the error line's marker icon; without it the marker has no icon. */
+    private readonly setIcon?: (el: HTMLElement, icon: string) => void,
   ) {}
 
   sync(entries: readonly Entry<T>[], force = false): void {
@@ -96,7 +98,14 @@ export class KeyedList<T> {
       this.safeDestroy(m);
       m.view = null;
       m.el.empty();
-      m.el.createDiv({ cls: 'copilot-transcript-render-error', text: RENDER_ERROR_TEXT });
+      const line = m.el.createDiv({ cls: 'copilot-transcript-render-error' });
+      const dot = line.createSpan({ cls: 'copilot-transcript-dot is-failed' });
+      try {
+        this.setIcon?.(dot, 'x');
+      } catch {
+        // The icon set may be what failed; the marker stays without an icon.
+      }
+      line.createSpan({ text: RENDER_ERROR_TEXT });
       this.log.error('A part of the reply could not be shown', { part: entry.describe, id: entry.key }, error);
     }
   }

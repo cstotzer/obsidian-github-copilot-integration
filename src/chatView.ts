@@ -762,8 +762,11 @@ export class CopilotChatView extends ItemView {
       : this.pendingSelectionContext.text;
     label.setText(`\u{1F4CE} "${this.pendingSelectionContext.sourceFile}" — ${preview}`);
 
-    const dismissBtn = this.selectionContextChip.createSpan({ cls: 'copilot-chat-selection-dismiss' });
-    dismissBtn.setText('\u00D7');
+    const dismissBtn = this.selectionContextChip.createEl('button', {
+      cls: 'clickable-icon copilot-chat-selection-dismiss',
+      attr: { 'aria-label': 'Remove selection' },
+    });
+    setIcon(dismissBtn, 'x');
     dismissBtn.addEventListener('click', () => this.clearSelectionContext());
   }
 

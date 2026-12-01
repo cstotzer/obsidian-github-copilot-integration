@@ -23,10 +23,14 @@ export function replyItems(message: ChatMessage): TranscriptItem[] {
 export class MessageView {
   readonly el: HTMLElement;
   private readonly transcript: TranscriptView | null = null;
+  private readonly footer: HTMLElement;
+  private readonly meta: HTMLElement | null = null;
+  private starting: HTMLElement | null = null;
+  private actionsEl: HTMLElement | null = null;
 
   constructor(
     private message: ChatMessage,
-    ctx: RenderContext,
+    private readonly ctx: RenderContext,
     private readonly actions: MessageActions,
   ) {
     this.el = createDiv();
@@ -38,34 +42,37 @@ export class MessageView {
       const transcriptEl = this.el.createDiv({ cls: 'copilot-message-transcript' });
       this.transcript = new TranscriptView(transcriptEl, ctx);
       this.transcript.render(replyItems(message));
-      if (message.streaming) this.el.createDiv({ cls: 'copilot-message-starting' });
-      else if (message.content) this.addActions();
+      if (message.streaming) this.starting = this.el.createDiv({ cls: 'copilot-message-starting' });
     } else {
-      const contentEl = this.el.createDiv({ cls: 'copilot-message-content' });
-      contentEl.textContent = message.content;
+      // The user's text is plain, not Markdown (design.md Decision 2).
+      const promptEl = this.el.createDiv({ cls: 'copilot-message-prompt' });
+      promptEl.textContent = message.content;
     }
 
-    // The message's time, small and muted, in compact and verbose alike.
-    const footer = this.el.createDiv({ cls: 'copilot-message-timestamp' });
-    footer.createSpan({ text: formatTime(message.timestamp) });
-    // Verbose adds the reply's duration and tokens (shown by the view's verbose class).
-    footer.createSpan({ cls: 'copilot-message-meta', text: formatReplyMeta(message.turn) });
+    // One line: the actions, the time and, on a reply, the meta (design.md Decision 1).
+    this.footer = this.el.createDiv({ cls: 'copilot-message-footer' });
+    this.footer.createSpan({ cls: 'copilot-message-time', text: formatTime(message.timestamp) });
+    if (message.role === 'assistant') {
+      // Verbose shows the reply's duration and tokens (by the view's verbose class).
+      this.meta = this.footer.createSpan({ cls: 'copilot-message-meta', text: formatReplyMeta(message.turn) });
+      if (!message.streaming && message.content) this.addActions();
+    }
   }
 
   /** While the reply waits or streams: its status line ("Copilot is starting…"; empty clears it). */
   setStarting(text: string): void {
-    const starting = this.el.querySelector('.copilot-message-starting');
-    if (starting) starting.textContent = text;
+    if (this.starting) this.starting.textContent = text;
   }
 
   /** The reply is final: ends the streaming look, sets the meta, adds Copy and Insert when it has text. */
   finish(message: ChatMessage = this.message): void {
     this.message = message;
-    this.el.querySelector('.copilot-message-starting')?.remove();
+    this.starting?.remove();
+    this.starting = null;
     this.el.removeClass('copilot-message-streaming');
-    this.el.querySelector('.copilot-message-actions')?.remove();
-    const meta = this.el.querySelector('.copilot-message-meta');
-    if (meta) meta.textContent = formatReplyMeta(message.turn);
+    this.actionsEl?.remove();
+    this.actionsEl = null;
+    if (this.meta) this.meta.textContent = formatReplyMeta(message.turn);
     if (message.content) this.addActions();
   }
 
@@ -82,11 +89,18 @@ export class MessageView {
     this.transcript?.destroy();
   }
 
+  /** Copy and Insert as quiet icon buttons, first in the footer (design.md Decision 3). */
   private addActions(): void {
-    const actionsEl = this.el.createDiv({ cls: 'copilot-message-actions' });
-    const copyBtn = actionsEl.createEl('button', { cls: 'copilot-message-action-btn', text: 'Copy' });
-    copyBtn.addEventListener('click', () => this.actions.copy(this.message.content));
-    const insertBtn = actionsEl.createEl('button', { cls: 'copilot-message-action-btn mod-cta', text: 'Insert into document' });
-    insertBtn.addEventListener('click', () => this.actions.insert(this.message.content));
+    const actionsEl = createDiv({ cls: 'copilot-message-actions' });
+    this.footer.insertBefore(actionsEl, this.footer.firstChild);
+    this.actionsEl = actionsEl;
+    this.iconButton(actionsEl, 'copy', 'Copy', () => this.actions.copy(this.message.content));
+    this.iconButton(actionsEl, 'file-input', 'Insert into note', () => this.actions.insert(this.message.content));
+  }
+
+  private iconButton(parent: HTMLElement, icon: string, label: string, onClick: () => void): void {
+    const btn = parent.createEl('button', { cls: 'clickable-icon copilot-message-action-btn', attr: { 'aria-label': label } });
+    this.ctx.setIcon(btn, icon);
+    btn.addEventListener('click', onClick);
   }
 }

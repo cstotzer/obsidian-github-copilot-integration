@@ -23,7 +23,7 @@
 
 ## 2. Markers on every row; Copy and Insert as icon buttons (tests first)
 
-- [ ] 2.1 Write the failing tests first.
+- [x] 2.1 Write the failing tests first.
   - `tests/transcript-view.test.cjs`: every kind renders exactly one `copilot-transcript-dot` in its row with the modifier from design.md Decision 1. That covers text (`is-text`), tool, sub-agent, fold, reasoning, the notices (error and inactive: `is-failed`; cancelled and interrupted: `is-stopped`; compaction: `is-text`) and the render-error line (`is-failed`).
   - New `tests/message-view.test.cjs`:
     - icon buttons `copy` and `file-input` with `aria-label` "Copy" and "Insert into note", no text, no `mod-cta`;
@@ -33,7 +33,9 @@
     - a reply's footer holds `.copilot-message-time` and the meta.
 
   Verify: the new tests fail for the expected reason (missing dot, text buttons) and the old ones still pass.
-- [ ] 2.2 Implement:
+
+  Done 2026-12-01: 9 new tests failed (no dot, no `markdown-rendered`, text buttons, no `.copilot-message-footer`/`-prompt`), the 24 old ones in both files passed. "A reply with only a notice has no Copy or Insert" passed already, as before.
+- [x] 2.2 Implement:
   - `TextView` adds the `is-text` dot and `markdown-rendered` on `.copilot-message-content`;
   - `NoticeView` adds a dot by kind (using `STATUS_ICONS`);
   - the error line in `keyed-list.ts` gets a dot;
@@ -41,10 +43,14 @@
   - in `chatView.ts`, the selection chip's close button becomes a `clickable-icon` with `setIcon('x')` and `aria-label` "Remove selection".
 
   Verify: the tests of 2.1 pass. The Copy and Insert behaviour tests (clipboard text, insert position, only the reply's own text) pass unchanged.
-- [ ] 2.3 Add a row to `docs/known-gaps.md`: verbose shows no model step count, although chat-transcript's design.md (Decision 5) lists it, because `ReplyTurn` has no step count. Owner: chat-session; status open; found while proposing chat-transcript-layout.
+
+  Done 2026-12-01. `NoticeView` takes the `RenderContext` for `setIcon`; `not-saved` notices get the neutral `is-text` marker like compaction. `KeyedList` takes an optional `setIcon` for the error line's `x` and leaves the marker without an icon when `setIcon` itself throws. `MessageView` keeps its starting row and actions as fields (no `querySelector`). Retargeted, same assertions: the first test of `transcript-view.test.cjs` reads the tool row's dot (the first dot is now the text marker), and the note-only test in `chat-turns.test.cjs` finds `copilot-message-time` instead of `copilot-message-timestamp`.
+- [x] 2.3 Add a row to `docs/known-gaps.md`: verbose shows no model step count, although chat-transcript's design.md (Decision 5) lists it, because `ReplyTurn` has no step count. Owner: chat-session; status open; found while proposing chat-transcript-layout.
 
   Verify: the row is there.
-- [ ] 2.4 `npm test` and `npm run build:release` pass.
+- [x] 2.4 `npm test` and `npm run build:release` pass.
+
+  Done 2026-12-01: `npm test` 734/734, typecheck, lint and build:release clean.
 
 ## 3. The layout in `styles.css`
 

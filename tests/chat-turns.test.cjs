@@ -1008,7 +1008,7 @@ test('chat view: a reply with only a note shows no Copy or Insert; a reply with 
     assert.equal(noteEl.findAll('copilot-message-action-btn').length, 0);
     assert.equal(textEl.findAll('copilot-message-action-btn').length, 2);
     assert.match(noteEl.textContent, /Cancelled/);
-    assert.ok(noteEl.find('copilot-message-timestamp'), 'the message time shows in compact mode');
+    assert.ok(noteEl.find('copilot-message-time'), 'the message time shows in compact mode');
     assert.ok(new FakeElement() instanceof FakeElement);
   } finally {
     globalThis.createDiv = original;
