@@ -90,7 +90,6 @@ Audit rows refer to the archived `vault-write-tools` design.md, Decision 13.
 
 - A call while vault tools are off is *refused* on both routes: a read through its result, a write through the broker.
 - **The ending follows who decided** (Christoph, 2026-12-01). A sub-agent start asks through the hook, so a denied start normally has a card: *denied by you*. If the hook itself throws, the start is denied by the plugin: *failed*, "failed inside the plugin". *Denied by policy* is kept for a policy rule that denies without asking; for sub-agent starts no such rule exists today.
-- **The vault path stays as it is.** On a tool row the main argument (a vault path such as `VT/Plan.md`) is plain text today: note links exist only in rendered reply text (chat-session, "Links in a reply open their note"), and a click on the row expands the block. The reason is its own element after the path and the extra text; it never replaces, shortens or restyles the path element, and the row's ellipsis cuts the reason before the path. Making row paths into note links is not part of this change.
 - The short reason shows once, on the row, in the ending's colour. Expanding adds the full text. The row's reason and the expanded text are never the same string twice on the collapsed row.
 - **Inside a sub-agent block**, the same table applies to its tool blocks and cards. The sub-agent's own row shows its reason on the row (failed: the error's first line; cancelled: "cancelled"). The full error shows first in its expanded body.
 

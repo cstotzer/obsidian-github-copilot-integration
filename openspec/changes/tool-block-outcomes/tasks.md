@@ -45,7 +45,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 - [ ] 4.1 Tool row and body (`blocks.ts`, `styles.css`, Decisions 3, 5): `Row.set` shows the short reason for every ending other than succeeded, in the ending's colour (red for failed and refused, orange for denied, faint for cancelled). The expanded body uses the section ERROR, REFUSED, DENIED or CANCELLED with the detail, never the CLI's "The user rejected this tool call. User feedback:" text. Items without an ending keep today's look. Verify with renderer tests, one per ending:
   - icon class, row reason, and the expanded section and text;
-  - the row's reason shown once, in its own element after the path and the extra text; the path element's text and class are unchanged;
+  - the row's reason shown once;
   - an old item without an ending.
 - [ ] 4.2 Sub-agent row (`SubagentView`): its reason on the row; the full error first in its expanded body; no line below the row. Verify with tests that feed a simulated failed `subagent-end` (multi-line error) through the reducer and render the result: red ✕, the first line on the row, the whole error first when expanded. Also a cancelled sub-agent, and a refused call inside one.
 - [ ] 4.3 Card line (`permission.ts`, Decision 5): `outcomeText` uses the block's words. Update `tests/permission-card.test.cjs` with one line per state, including the sub-agent suffix, and a saved card line from an earlier version.
@@ -72,8 +72,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   5. Cancel with a card open: an edit, then Stop. Expected: muted marker, row "cancelled: turn stopped"; card line "Cancelled: vault_edit_note". Then open a card again and start a new conversation; back in the earlier conversation the block reads "cancelled: conversation switched".
   6. Vault tools off: turn "Vault tools in chat" off in the tab while the conversation stays open, then ask to read and to edit `VT/Plan.md`. Expected: both blocks red ✕, "refused: vault tools off". Turn it on again.
   7. A failed sub-agent: ask a general-purpose sub-agent to call a tool that does not exist, or to read a missing note and report failure. If the CLI does not end a sub-agent as failed on request, record that and check a failed tool call inside a sub-agent instead (accepted by Christoph, 2026-12-01; the failed sub-agent row is covered by the unit test of 4.2). Expected: the sub-agent's row carries its reason, with no line below it.
-  8. The path beside the reason: on the rows of checks 1–5, read the row's DOM. Expected: the path (`VT/Plan.md`, `.obsidian/app.json`) is the same element and text as on a successful call, followed by the reason element; nothing replaced the path. (Row paths are plain text today, not note links; a click on the row expands it, as before.)
-  9. A saved reply after reload: `obsidian plugin:reload id=copilot-agents`, reopen the conversation of checks 1–5. Expected: every block and card line looks as before the reload.
+  8. A saved reply after reload: `obsidian plugin:reload id=copilot-agents`, reopen the conversation of checks 1–5. Expected: every block and card line looks as before the reload.
 
   The look of the endings (colours, muted marker) is judged by the human. Verify: results and screenshot paths recorded here; delete `VT/Plan.md` afterwards.
 

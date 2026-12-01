@@ -42,10 +42,6 @@ A finished tool call or sub-agent SHALL show how it ended: succeeded, failed, re
 - **WHEN** the user denies the card for starting a sub-agent
 - **THEN** the call's block shows the denied icon and "denied by you"
 
-#### Scenario: The path stays beside the reason
-- **WHEN** a call on `VT/Plan.md` is refused
-- **THEN** its row shows `VT/Plan.md` as before, followed by "refused: <reason>"
-
 #### Scenario: Vault tools off
 - **GIVEN** "Vault tools in chat" was turned off while the conversation was open
 - **WHEN** the agent reads a note, and then edits a note

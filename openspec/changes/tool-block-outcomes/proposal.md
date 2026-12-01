@@ -17,7 +17,6 @@ Christoph, 2026-12-01 (as given in the request):
 - **A call while vault tools are off is a refusal by the plugin**, on both routes.
 - **Cancelled looks the same whatever the CLI's timing**, and names why on the row (follow-up answer, 2026-12-01).
 - **The ending follows who decided, not the route** (follow-up answer, 2026-12-01): a hook that throws is *failed*; *denied by policy* only for a rule that denies without asking.
-- **A tool row's vault path is left as it is;** the reason sits beside it.
 - **The card line uses the same words as the block.**
 
 ## What Changes
