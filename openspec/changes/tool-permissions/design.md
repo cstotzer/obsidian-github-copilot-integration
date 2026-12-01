@@ -197,6 +197,14 @@ Before the table applies, a request that a session approval covers is allowed by
 
 **Failure.** The broker wraps `decide` and the whole handler. Any exception gives `deny`, with feedback that the tool is not available, and an error log line (fail closed).
 
+**Feedback texts** (`feedback.ts`).
+
+- Action sessions keep the old text (`TOOL_DENIED_FEEDBACK`: "Tools are not available in this Obsidian plugin…").
+- Chat denials by rule (excluded, unknown) and a failed decision send `TOOL_NOT_AVAILABLE_FEEDBACK`: "This tool is not available in this Obsidian plugin. Answer without it, and tell the user if the request needs it."
+- A user's denial sends the user's comment as is, or, without one, "The user denied this tool call. Continue without it."
+- Each `denyOpen` reason has its own text (`DENY_OPEN_FEEDBACK`), e.g. "The user stopped the turn before answering. Do not run this tool."
+- A `hook` request for a tool other than `task` is denied with reason `unknown`.
+
 ### 4. The hook for unrequested tools
 
 `hooks.onPreToolUse(input)` in chat sessions:
@@ -242,13 +250,17 @@ Tests: the mapping is tested from recorded, redacted `permission.requested` fixt
 
 - `handle(ask) → Promise<BrokerResult>`: runs the policy. On `allow` or `deny` it resolves at once and logs. On `ask` it records an open request `{ ask, sessionScope, openedAt }` and emits `permission-request`.
 - `answer(requestId, PermissionAnswer)`: resolves the request, adds the scope to `SessionApprovals` for "allow for this session", emits `permission-resolved`, and logs. An answer for a request that is not open (already denied by a cancel or a close) is ignored with a warn: "card answered after its turn ended".
-- `denyOpen(reason: 'cancelled' | 'closed' | 'left' | 'render-failed' | 'turn-ended')`: denies every open request, with feedback such as "The user stopped the turn.", and emits `permission-resolved` for each.
-- `SdkSession` subscribes to the broker and passes its two events to the session's listeners, mixed with the mapped SDK events. The SDK's own `permission.requested` and `permission.completed` stay `activity`.
+- `denyOpen(reason: 'cancelled' | 'closed' | 'left' | 'render-failed' | 'turn-ended')`: denies every open request, with feedback such as "The user stopped the turn before answering.", and emits `permission-resolved` for each. Outcomes: `cancelled` and `turn-ended` → `denied-stopped`, `closed` → `denied-closed`, `left` → `denied-left`, `render-failed` → `denied-error`.
+- `noteHookDecision(toolName, 'allow' | 'deny')`: logs a decision the pre-tool hook made without a request (Decision 4). The adapter's hook calls it for `allow` and `deny`, not for `ask`: an `ask` arrives as a request and gets its own line.
+- `handle` never rejects. It resolves with a `BrokerResult`: `{ type: 'allow', by: 'user' | 'session-approval' | 'rule' }` or `{ type: 'deny', by: 'user' | 'rule' | 'plugin', feedback }`. `by: 'plugin'` marks denials on the user's behalf (cancel, close, leave, render failure) and a failed decision. The adapter attributes only `by: 'user'` (Decision 5).
+- The broker's own events are `opened` (`requestId`, `ask`, `sessionScope?`, `scopeLabel?`, `openedAt`) and `resolved` (`requestId`, `toolCallId?`, `outcome`, `comment?`, `scopeLabel?`). `opened` carries the whole `PermissionAsk`, arguments included: a subscriber never logs it.
+- Building the `PermissionAsk` from the SDK request happens in the adapter before `handle`, and can throw. The adapter's handler wraps it and denies (fail closed, Decision 3).
+- `SdkSession` subscribes to the broker and passes its two events to the session's listeners, mixed with the mapped SDK events. A core function next to the broker (`core/permissions/`) turns an `opened` event into `PermissionCardData` (display fields, arguments formatted), so the adapter does no formatting. The SDK's own `permission.requested` and `permission.completed` stay `activity`.
 
 **Turn events** (`src/core/turn/events.ts`):
 
 - `{ type: 'permission-request'; requestId; toolCallId?; agentId?; card: PermissionCardData; sessionScope?: { label } }`, where `PermissionCardData` is the display part of `PermissionAsk`, with the arguments already formatted.
-- `{ type: 'permission-resolved'; requestId; toolCallId?; outcome: 'allowed-once' | 'allowed-session' | 'denied-user' | 'denied-stopped' | 'denied-closed' | 'denied-error'; comment?; scopeLabel? }`
+- `{ type: 'permission-resolved'; requestId; toolCallId?; outcome: 'allowed-once' | 'allowed-session' | 'denied-user' | 'denied-stopped' | 'denied-closed' | 'denied-left' | 'denied-error'; comment?; scopeLabel? }`
 
 Calls allowed by a session approval or a rule emit neither event: they get no card, and the tool block shows them.
 
@@ -270,7 +282,7 @@ interface PermissionItem {
   kind: 'permission';
   id: string;                 // the request id
   toolCallId?: string;
-  state: 'open' | 'allowed-once' | 'allowed-session' | 'denied-user' | 'denied-stopped' | 'denied-closed' | 'denied-error';
+  state: 'open' | 'allowed-once' | 'allowed-session' | 'denied-user' | 'denied-stopped' | 'denied-closed' | 'denied-left' | 'denied-error';
   requestKind: 'url' | 'mcp' | 'custom-tool' | 'hook' | 'other';
   toolName: string; toolTitle?: string; mcpServer?: string; readOnlyHint?: boolean;
   mainArg?: string; argsText?: string; reason?: string;
@@ -319,6 +331,7 @@ interface PermissionItem {
   - "Denied by you: web_fetch: “use the note instead”"
   - "Denied: the turn was stopped"
   - "Denied: the chat was closed"
+  - "Denied: you left the conversation"
   - "Denied: the card could not be shown"
 
   The marker shows allowed or denied.
@@ -347,8 +360,8 @@ Source `tool-permissions` (new, ADR 0015).
 
 | Level | Where | What | Redaction |
 |---|---|---|---|
-| info | broker | Each decision: kind (`url`, `mcp`, `hook`, …), tool name, MCP server, outcome (`allowed once`, `allowed for session`, `denied`, `allowed by session approval`, `allowed by rule`, `denied by rule`), who decided (`user`, `session approval`, `rule`, `hook`), wait time in ms. Example: `Decision: url web_fetch → denied by user after 4012 ms`. A call covered by a session approval gets its own line. | No arguments, URL, comment or diff |
-| debug | broker | The request's arguments, redacted by the logger and cut to 500 characters | logger redaction (ADR 0015) |
+| info | broker | Each decision: kind (`url`, `mcp`, `hook`, …), tool name, MCP server, outcome and who decided (`user`, `session approval`, `rule`, `hook`, or `plugin` for denials on the user's behalf and a failed decision), wait time in ms. Format: `Decision: <kind> <tool>[ [server]] → <outcome> after <n> ms`, with the outcomes `allowed once by user`, `allowed for session by user`, `denied by user`, `allowed by session approval`, `allowed by rule`, `denied by rule (<reason>)` and `denied by plugin (<reason>)`. Example: `Decision: url web_fetch → denied by user after 4012 ms`. A call covered by a session approval gets its own line. Hook decisions (`noteHookDecision`) have no wait time: `Decision: hook sql → allowed by hook`. They stay at info, so every `sql` call writes a line; moving hook allows to debug is left for later if that proves noisy. | No arguments, URL, comment or diff |
+| debug | broker | The request's arguments, redacted (structural and text patterns) before they are cut to 500 characters, so a token cut short cannot slip past the patterns | broker and logger redaction (ADR 0015) |
 | debug | adapter | The tool filter applied when a session is created: kind and the `availableTools` list | — |
 | debug | adapter | Each hook decision: tool name and `allow`/`ask`/none. `ask` for `task` then shows up as a broker decision with `hook` as its source. | — |
 | warn | broker | A request of an unknown kind: denied (`rawKind` named) | — |

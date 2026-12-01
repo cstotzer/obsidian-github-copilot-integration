@@ -119,6 +119,15 @@ test('arguments are logged at debug, redacted and cut to 500 characters', async 
   assert.ok(json.length <= 500, `cut to 500, got ${json.length}`);
 });
 
+test('arguments are redacted before they are cut, so a cut token does not escape', () => {
+  const { broker, entries } = setup();
+  const token = `ghp_${'A'.repeat(40)}`;
+  // {"text":" is 9 characters; the token starts at 480, so a cut at 500 keeps 20 of its characters.
+  broker.handle({ ...mcpAsk('x'), args: { text: `${'y'.repeat(470)} ${token}` } });
+  const line = at(entries, 'debug')[0].text;
+  assert.doesNotMatch(line, /ghp_A/);
+});
+
 test('no debug line without arguments', async () => {
   const { broker, entries } = setup();
   await broker.handle({ requestId: 'b', kind: 'shell', rawKind: 'shell', toolName: 'bash' });

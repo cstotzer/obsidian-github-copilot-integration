@@ -93,7 +93,7 @@ test('a render failure denies on the user\'s behalf', async () => {
 
 test('denyOpen resolves all open requests with the matching feedback', async () => {
   const outcomes = {
-    cancelled: 'denied-stopped', 'turn-ended': 'denied-stopped', closed: 'denied-closed', left: 'denied-closed', 'render-failed': 'denied-error',
+    cancelled: 'denied-stopped', 'turn-ended': 'denied-stopped', closed: 'denied-closed', left: 'denied-left', 'render-failed': 'denied-error',
   };
   for (const [reason, outcome] of Object.entries(outcomes)) {
     const { broker, events } = makeBroker();

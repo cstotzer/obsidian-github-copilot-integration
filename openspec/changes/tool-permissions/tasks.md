@@ -121,8 +121,9 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   Group 2 done 2026-12-01: `npm test` 801 pass (54 new in `tests/permission-{approvals,policy,rules,broker,log}.test.cjs`), `npm run lint`, `npm run typecheck` and `npm run build:release` pass. Details the design left open, decided here (groups 3–5 build on them):
   - Feedback: chat denials by rule (excluded, unknown) and a failed decision send a new `TOOL_NOT_AVAILABLE_FEEDBACK` ("This tool is not available in this Obsidian plugin…"); action sessions keep `TOOL_DENIED_FEEDBACK`. A user's denial sends the comment as is, or "The user denied this tool call. Continue without it." `DENY_OPEN_FEEDBACK` has one text per `denyOpen` reason.
   - `BrokerResult`: `{ type: 'allow', by: 'user' | 'session-approval' | 'rule' }` or `{ type: 'deny', by: 'user' | 'rule' | 'plugin', feedback }`. 3.1 attributes only `by: 'user'`.
-  - Broker events are `opened` (`requestId`, `ask`, `sessionScope?`, `scopeLabel?`, `openedAt`) and `resolved` (`requestId`, `toolCallId?`, `outcome`, `comment?`, `scopeLabel?`). `denyOpen` outcomes: `cancelled`/`turn-ended` → `denied-stopped`, `closed`/`left` → `denied-closed`, `render-failed` → `denied-error`.
+  - Broker events are `opened` (`requestId`, `ask`, `sessionScope?`, `scopeLabel?`, `openedAt`) and `resolved` (`requestId`, `toolCallId?`, `outcome`, `comment?`, `scopeLabel?`). `denyOpen` outcomes: `cancelled`/`turn-ended` → `denied-stopped`, `closed` → `denied-closed`, `left` → `denied-left` (added in a follow-up, so the one line can say "you left the conversation" as the spec asks), `render-failed` → `denied-error`.
   - A `hook` request for a tool other than `task` is denied with reason `unknown` (warn).
+  - Follow-up (same day): the debug argument line is redacted with the text patterns before it is cut to 500 characters, so a token cut short cannot escape (test in `tests/permission-log.test.cjs`). Hook decisions stay at info, accepted by Christoph; move hook allows to debug later if `sql` lines prove noisy. These decisions are in design.md (Decisions 3, 6, 8 and 10).
   - Log lines: `Decision: <kind> <tool>[ [server]] → <outcome> after <n> ms`, with the outcomes `allowed once by user`, `allowed for session by user`, `denied by user`, `allowed by session approval`, `allowed by rule`, `denied by rule (<reason>)` and `denied by plugin (<reason>)` for denials on the user's behalf and a failed decision. Hook decisions have no request, so the broker has `noteHookDecision(tool, 'allow' | 'deny')` → `Decision: hook <tool> → allowed by hook`; the adapter's hook (3.1/3.2) calls it, besides its own debug line.
 
 ## 3. SDK adapter: mapping, filter and hook
@@ -141,6 +142,8 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - the hook returns `ask` for `task`, `allow` for `sql` and `update_todo`, and nothing for others;
   - a throwing hook denies `task`.
 
+  Notes from group 2: the hook calls `broker.noteHookDecision(tool, 'allow' | 'deny')` for allow and deny (also for the deny of a throwing hook on `task`), not for `ask`. `toDecision` attributes only `BrokerResult.by === 'user'`.
+
   Verify: `node --test tests/sdk-permissions.test.cjs`.
 - [ ] 3.2 Add `kind: 'chat' | 'action'` to `SessionOptions`. In `SdkCopilotRuntime.sessionConfig()`, set `tools.availableTools`, the hook (chat only) and `permissions.onRequest`, which calls the session's broker with fail-closed wrapping. `SdkSession` owns its broker and emits `permission-request`/`permission-resolved` to its listeners. Add `answerPermission` and `denyOpenPermissions` to the `CopilotSession` port and the adapter. Log the filter at debug and the hook decisions at debug.
 
@@ -151,6 +154,8 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - the debug log points are tested.
 
   The baseline test from 1.2 for action sessions is updated: no tools, deny-all.
+
+  Notes from group 2: `broker.handle` never rejects, but `toAsk` can throw; the `onRequest` wrapper catches that and rejects with `TOOL_NOT_AVAILABLE_FEEDBACK`. The broker's `opened` event carries the whole `PermissionAsk` with arguments: never log it. Turning it into `PermissionCardData` is a core function next to the broker (design.md Decision 6), which `SdkSession` calls before emitting `permission-request`.
 - [ ] 3.3 Set `kind: 'chat'` in `ChatSessionManager` and `kind: 'action'` for editor actions and inline edit in `src/main.ts`. Remove `denyAllTools` from `src/sessionPolicy.ts` (it is now the `action` policy). Also move `tests-integration/turn-lifecycle.test.cjs`, `tests-integration/turn-events.test.cjs` and `tests/model-catalog.test.cjs` off `denyAllTools` (notes under 1.4).
 
   Verify: `npm test`; `grep -rn denyAllTools src tests tests-integration` finds nothing; editor-actions tests for "An action runs in its own session" pass, including the new scenario "An action that asks for a tool" (stub: a request from an action session is denied and no event reaches the editor).
@@ -188,7 +193,8 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 - [ ] 5.1 Replace the reserved `PermissionItem` (Decision 8). Add:
   - the reducer cases: placement after the tool item, in the sub-agent's list, or at the end without a tool item; the resolved state; an anomaly for a resolved event without a request;
   - the fold rule: a resolved card joins its call's run, an open card ends it;
-  - the saved form: one-line fields only, and `open` loads as `denied-closed`.
+  - the saved form: one-line fields only, and `open` loads as `denied-closed`;
+  - the state `denied-left` ("Denied: you left the conversation") next to `denied-closed`.
 
   Verify:
   - reducer and fold tests from a fixture turn with two parallel MCP calls and one sub-agent call;

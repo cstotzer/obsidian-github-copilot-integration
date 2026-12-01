@@ -79,4 +79,5 @@ export type PermissionOutcome =
   | 'denied-user'
   | 'denied-stopped'
   | 'denied-closed'
+  | 'denied-left'
   | 'denied-error';

@@ -3,7 +3,7 @@
 // requests that wait for an approval card, and logs every decision. Any
 // failure while deciding denies the request (fail closed).
 
-import { redactValue } from '../diagnostics/redact';
+import { redactText, redactValue } from '../diagnostics/redact';
 import type { Log } from '../diagnostics/logger';
 import { Emitter } from '../events/emitter';
 import { SessionApprovals, scopeLabel } from './approvals';
@@ -65,7 +65,7 @@ const DENY_OPEN_OUTCOME: Readonly<Record<DenyOpenReason, PermissionOutcome>> = {
   cancelled: 'denied-stopped',
   'turn-ended': 'denied-stopped',
   closed: 'denied-closed',
-  left: 'denied-closed',
+  left: 'denied-left',
   'render-failed': 'denied-error',
 };
 
@@ -191,7 +191,8 @@ export class PermissionBroker {
     if (ask.args === undefined) return;
     let text: string;
     try {
-      text = JSON.stringify(redactValue(ask.args)) ?? String(ask.args);
+      // Redact before cutting: a token cut short no longer matches the logger's patterns.
+      text = redactText(JSON.stringify(redactValue(ask.args)) ?? String(ask.args));
     } catch {
       text = '[unformattable arguments]';
     }
