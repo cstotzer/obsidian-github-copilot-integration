@@ -1135,3 +1135,65 @@ test('chat view: a clicked [[link]] in a reply opens the note; Cmd/Ctrl or a mid
   chat.previewInternalLink(click(elsewhere));
   assert.deepEqual(triggered, [['hover-link', 'Meeting notes#Agenda', 'Notes/Active.md']]);
 });
+
+// ── Baseline for tool-permissions (task 1.2), against the code before the change ──
+
+test('baseline: destroyAllSessions disconnects every session of the view, also one whose turn still runs', async () => {
+  const timers = fakeTimers();
+  const client = fakeClient();
+  const manager = new ChatSessionManager(() => readyRuntime(client), chatLog, { timers });
+  const a = { ...thread(), id: 'a' };
+  const b = { ...thread(), id: 'b' };
+  const idle = manager.sendMessage(a, 'one', () => {});
+  await flush();
+  client.sessions[0].emit('session.idle');
+  await idle;
+  const controller = new AbortController();
+  const running = manager.sendMessage(b, 'two', () => {}, controller.signal);
+  await flush();
+  await manager.destroyAllSessions();
+  assert.deepEqual(client.sessions.map((s) => s.disconnected), [true, true]);
+  assert.equal(manager.hasSession('a'), false);
+  assert.equal(manager.hasSession('b'), false);
+  // The view aborts the running turn (onClose); the CLI confirms.
+  controller.abort();
+  assert.equal(client.sessions[1].aborts, 1);
+  client.sessions[1].emit('session.idle');
+  assert.equal((await running).status, 'cancelled');
+});
+
+test('baseline: closing the chat view closes its sessions and cancels the running turn', async () => {
+  const { chat } = createChat();
+  const order = [];
+  chat.sessionManager.destroyAllSessions = async () => { order.push('sessions closed'); };
+  chat.app = { workspace: {} };
+  const pending = chat.send('one');
+  await flush();
+  const { signal } = chat.turns[0];
+  signal.addEventListener('abort', () => order.push('turn cancelled'));
+  await chat.onClose();
+  assert.equal(signal.aborted, true);
+  assert.deepEqual(order, ['sessions closed', 'turn cancelled']);
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+});
+
+test('baseline: an action run creates a new session, sends one prompt with the selection, and closes the session; a second run gets its own', async () => {
+  const { plugin, client, editor } = createActionPlugin();
+  const options = [];
+  const create = client.createSession;
+  client.createSession = (o) => { options.push(o); return create(o); };
+  for (let run = 0; run < 2; run++) {
+    const pending = plugin.executeAction(editor, appendAction);
+    await flush();
+    const session = client.sessions[run];
+    session.emit('assistant.message_delta', { deltaContent: 'done' });
+    session.emit('session.idle');
+    await pending;
+    await flush();
+    assert.deepEqual(session.sent, ['Summarize\n\nselected text']);
+    assert.equal(session.disconnected, true);
+  }
+  assert.equal(client.sessions.length, 2);
+  assert.deepEqual(options.map((o) => o.systemMessage), ['sys', 'sys']);
+});

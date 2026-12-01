@@ -1,0 +1,31 @@
+{
+  "case": "custom-tool",
+  "cli": "1.0.117",
+  "request": {
+    "kind": "custom-tool",
+    "toolCallId": "call_35b4fc2c877a48d386d3d2dd745ed4a9",
+    "toolName": "note_lookup",
+    "toolDescription": "Looks up a note by its title in the user's vault.",
+    "args": {
+      "title": "<title>"
+    }
+  },
+  "invocation": {
+    "sessionId": "303d1222-da29-4aee-bbc1-f99dd7c5bbc3",
+    "requestId": "a7953dfa-88a8-48f4-a5a6-206448f8f778",
+    "managedSettingsEnabled": false,
+    "promptRequest": {
+      "kind": "custom-tool",
+      "toolName": "note_lookup",
+      "toolDescription": "Looks up a note by its title in the user's vault.",
+      "args": {
+        "title": "<title>"
+      },
+      "toolCallId": "call_35b4fc2c877a48d386d3d2dd745ed4a9"
+    },
+    "assistedApprovalAssessment": {
+      "status": "not-run",
+      "reason": "inactive"
+    }
+  }
+}

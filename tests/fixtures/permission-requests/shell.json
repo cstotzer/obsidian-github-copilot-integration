@@ -1,0 +1,55 @@
+{
+  "case": "shell",
+  "cli": "1.0.117",
+  "request": {
+    "kind": "shell",
+    "toolCallId": "call_82459652d0134129affb9aea5c4cf865",
+    "fullCommandText": "echo <text> > \"/path/to/file.txt\"",
+    "shellType": "bash",
+    "intention": "<intention>",
+    "commands": [
+      {
+        "identifier": "echo",
+        "readOnly": true,
+        "allowMatchIdentifier": null
+      }
+    ],
+    "hasParseErrors": false,
+    "commandSegments": [
+      {
+        "identifier": "echo",
+        "fullCommandText": "echo <text>",
+        "allowMatchIdentifier": null,
+        "staticTokens": [
+          "echo",
+          "<text>"
+        ],
+        "hasUnboundExecutableContent": false,
+        "workingDirectory": "/path/to/workspace"
+      }
+    ],
+    "possiblePaths": [
+      "/path/to/file.txt"
+    ],
+    "canOfferSessionApproval": true,
+    "hasWriteFileRedirection": true,
+    "possibleUrls": []
+  },
+  "invocation": {
+    "sessionId": "d1b53f78-1a19-4095-bc2a-f7c8a1f6da68",
+    "requestId": "5b35bf49-c97e-487a-83f8-fd3f39819a17",
+    "managedSettingsEnabled": false,
+    "promptRequest": {
+      "kind": "path",
+      "accessKind": "shell",
+      "paths": [
+        "/path/to/file.txt"
+      ],
+      "toolCallId": "call_82459652d0134129affb9aea5c4cf865"
+    },
+    "assistedApprovalAssessment": {
+      "status": "not-run",
+      "reason": "inactive"
+    }
+  }
+}

@@ -133,6 +133,25 @@ test('sessions deny tools, stream, and run in the plugin-owned working directory
   assert.equal(resumed.sdk.id, 's-1');
 });
 
+// Baseline (tool-permissions task 1.2): before the change, chat and action
+// sessions get the same deny-all handler, whose answer carries the feedback.
+test('baseline: chat and action sessions both get the deny-all handler, which rejects with the feedback', async () => {
+  clients.length = 0;
+  const { runtime } = runtimeOn('darwin');
+  await runtime.start(launch);
+  const chat = await runtime.createSession({ model: 'auto', systemMessage: 'You are a helpful AI assistant integrated into Obsidian.' });
+  const action = await runtime.createSession({ model: 'auto', systemMessage: 'Summarize the selection.' });
+  for (const [label, session] of [['chat', chat], ['action', action]]) {
+    const { onRequest } = session.sdk.config.permissions;
+    for (const request of [{ kind: 'url', url: 'https://example.com' }, { kind: 'mcp', toolName: 'x' }, { kind: 'shell', fullCommandText: 'ls' }]) {
+      const result = await onRequest(request, { sessionId: 's', requestId: 'r' });
+      assert.deepEqual(result, { kind: 'reject', feedback: sessionPolicy.TOOL_DENIED_FEEDBACK }, `${label} ${request.kind}`);
+    }
+    assert.equal(session.sdk.config.tools, undefined, `${label}: no tool filter yet`);
+    assert.equal(session.sdk.config.hooks, undefined, `${label}: no hooks yet`);
+  }
+});
+
 test('models: policy-disabled ones are marked, the others are not', async () => {
   const { runtime } = runtimeOn('darwin');
   await runtime.start(launch);

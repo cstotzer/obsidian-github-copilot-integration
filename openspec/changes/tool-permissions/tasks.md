@@ -4,13 +4,22 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## 1. Baseline tests, fixtures and the integration test
 
-- [ ] 1.1 List the existing tests for the requirements this change modifies or removes, run them green against the current code, and record them here with `file:line`:
+- [x] 1.1 List the existing tests for the requirements this change modifies or removes, run them green against the current code, and record them here with `file:line`:
   - tool-permissions: "Tool requests are denied while no approval dialog exists", "The model is told why a tool was denied";
   - chat-session: "A chat turn ends after 5 minutes without activity", "Cancel stops the chat turn on the CLI", "Closing the chat view ends its sessions", "A denied tool call shows as denied, with the reason";
   - editor-actions: "An action runs in its own session".
 
   Verify: `npm test`; the list recorded below this task.
-- [ ] 1.2 Add the missing baseline tests against the current code, before any code changes:
+
+  Recorded 2026-12-01, all green with `npm test` (747 pass, including the 1.2 additions):
+  - tool-permissions, "Tool requests are denied while no approval dialog exists": `tests/session-policy.test.cjs:7`, `tests/session-policy.test.cjs:22`, `tests/sdk-copilot-runtime.test.cjs:118`, `tests/sdk-copilot-runtime.test.cjs:138` (1.2).
+  - tool-permissions, "The model is told why a tool was denied": `tests/session-policy.test.cjs:7` (feedback text), `tests/sdk-session.test.cjs:26`, `tests/transcript-reducer.test.cjs:30`.
+  - chat-session, "A chat turn ends after 5 minutes without activity": `tests/turn-runner.test.cjs:52`, `tests/turn-runner.test.cjs:68`, `tests/chat-turns.test.cjs:411`, `tests/chat-turns.test.cjs:579` (action path).
+  - chat-session, "Cancel stops the chat turn on the CLI": `tests/turn-runner.test.cjs:81`, `tests/chat-turns.test.cjs:88`, `tests/chat-turns.test.cjs:193`, `tests/chat-turns.test.cjs:219`, `tests/chat-turns.test.cjs:1000`.
+  - chat-session, "Closing the chat view ends its sessions": no test before this change; added in 1.2 as `tests/chat-turns.test.cjs:1141`, `tests/chat-turns.test.cjs:1165`.
+  - chat-session, "A denied tool call shows as denied, with the reason": `tests/transcript-view.test.cjs:133`, `tests/transcript-view.test.cjs:340`, `tests/transcript-reducer.test.cjs:30`, `tests/chat-turns.test.cjs:981`, `tests/chat-session-manager.test.cjs:45`.
+  - editor-actions, "An action runs in its own session": `tests/chat-turns.test.cjs:506` (session closed), `tests/chat-turns.test.cjs:545`, and added in 1.2 `tests/chat-turns.test.cjs:1181`.
+- [x] 1.2 Add the missing baseline tests against the current code, before any code changes:
   - every session from `SdkCopilotRuntime.sessionConfig()` gets the deny-all handler with its feedback, for chat and for action options (SDK stub);
   - `runTurn` ends as `inactive` after 5 minutes without events and is not stopped by regular events (fake timers);
   - a cancel calls `abort()` and keeps the timeline;
@@ -18,10 +27,22 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - an action run creates a new session, sends one prompt and closes the session.
 
   Verify: `npm test` green on the unchanged code.
-- [ ] 1.3 Record redacted `permission.requested` fixtures with a recorder script kept outside the repo, as `tests/fixtures/permission-requests/<case>.json`: `url`, `mcp-readonly`, `mcp`, `custom-tool`, `hook-task`, `shell` and `write` (from an unfiltered session), each with the handler's `invocation` (`requestId`, `promptRequest`). Replace URLs, arguments, prompts, commands, file contents and paths with placeholders of the same shape, and keep kinds, ids, field names and order.
+
+  Done 2026-12-01 (`npm test`: 747 pass on the unchanged code):
+  - deny-all for chat and action options: added `tests/sdk-copilot-runtime.test.cjs:138` (also checks that no `tools` filter and no `hooks` are set yet).
+  - `runTurn` inactivity: already covered by `tests/turn-runner.test.cjs:52` (ends `inactive`) and `:68` (regular events re-arm); nothing added.
+  - cancel calls `abort()` and keeps the timeline: already covered by `tests/turn-runner.test.cjs:81` (abort, text kept) and `tests/chat-turns.test.cjs:1000` (blocks kept, running tool stopped); nothing added.
+  - `closeAll()`: the current code has no `closeAll()`. The view's `onClose()` calls `ChatSessionManager.destroyAllSessions()`, then aborts the running turn. Added `tests/chat-turns.test.cjs:1141` (every session disconnected, also one with a running turn) and `:1165` (the view closes its sessions and cancels the turn). Task 4.2 introduces or renames to `closeAll()`.
+  - action session: added `tests/chat-turns.test.cjs:1181` (a new session per run, one prompt with the selection, closed after the reply; a second run gets its own session).
+- [x] 1.3 Record redacted `permission.requested` fixtures with a recorder script kept outside the repo, as `tests/fixtures/permission-requests/<case>.json`: `url`, `mcp-readonly`, `mcp`, `custom-tool`, `hook-task`, `shell` and `write` (from an unfiltered session), each with the handler's `invocation` (`requestId`, `promptRequest`). Replace URLs, arguments, prompts, commands, file contents and paths with placeholders of the same shape, and keep kinds, ids, field names and order.
 
   Verify: `grep` for the user's home path, user name and the probe prompts in the fixtures finds nothing; the agent reads each file.
-- [ ] 1.4 Rewrite `tests-integration/tool-permissions.test.cjs` for the new policy. With the plugin's session config for `chat`, check against the installed CLI:
+
+  Done 2026-12-01 against CLI 1.0.117 (protocol 4, SDK 2.0.4): 7 files, each `{ case, cli, request, invocation }`. The recorder and the redaction script stayed in the agent's scratchpad. MCP cases used the session-level test server `tests-integration/fixtures/mcp-test-server.cjs` (server `probe`), the custom tool was a `defineTool` without `skipPermission`, and the hook case used an `onPreToolUse` that asks for `task`. `grep -rniE "chrigu|/Users/|/var/folders|perm-rec|probe-shell|Weekly plan|hello probe|example\.com|2\+2|arithmetic|Fetch content|shell probe"` finds nothing. The agent read each file. Kept as is: the ids, `toolDescription` and `hookMessage` (the probe's own texts), and the enum-like `task` arguments `agent_type` and `mode`. Notes for 3.1:
+  - `shell` and `write` have `promptRequest.kind: "path"` with `accessKind` and `paths`, not the request's kind. `toAsk` must read the kind from the request, not from `promptRequest`.
+  - `hook` requests also carry `workingDirectory`, and `url` requests' `promptRequest` carries `parentDomainPattern` (`https://*.<host>`).
+  - Every invocation has `assistedApprovalAssessment: { status: "not-run" }` (ignored, design.md Non-Goals).
+- [x] 1.4 Rewrite `tests-integration/tool-permissions.test.cjs` for the new policy. With the plugin's session config for `chat`, check against the installed CLI:
   - the offered tools (`session.rpc.tools.getCurrentMetadata()`) are exactly the allowlist plus MCP tools (fails on a difference);
   - asked to run a shell command, no command runs and no `shell` request arrives;
   - `task` raises a `hook` request, a rejected one starts no sub-agent, and after "allow for this session" a second `task` in the same session still reaches the handler, which allows it without a card;
@@ -31,6 +52,17 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   With the `action` config: no tools are offered. Mark the 6-minute case as opt-in (`COPILOT_IT_SLOW=1`).
 
   Verify: `npm run test:integration` on this Mac; the result and CLI version recorded here. The new checks fail against the current code (before group 3), and that failure is recorded.
+
+  Done 2026-12-01. The test starts the plugin's `SdkCopilotRuntime` and creates sessions with `{ kind: 'chat' | 'action', … }`. It answers cards through the port, `session.answerPermission(requestId, answer)` on each `permission-request` event, with the answers `{ type: 'allow-once' }`, `{ type: 'allow-session' }` and `{ type: 'deny', comment? }`. Task 2.1 defines `PermissionAnswer` with these shapes, or this test follows it. The test adds the MCP test server (`tests-integration/fixtures/mcp-test-server.cjs`, server `itprobe`, which logs its calls to `MCP_TEST_CALL_LOG`) by wrapping the client's `createSession`. It reads `permission.requested`/`permission.completed` from `session.sdk`.
+
+  Run `node --test tests-integration/tool-permissions.test.cjs` on this Mac (CLI 1.0.117, protocol 4, model `auto`), against the current code before group 3. Result: 5 failed, 1 skipped (the 6-minute case, opt-in), as expected:
+  - offered tools: failed, "the built-in tools differ from the chat allowlist". Unfiltered built-ins today: `apply_patch, bash, dynamic_workflows_manage, glob, list_agents, list_bash, read_agent, read_bash, rg, run_dynamic_workflow, search_code_subagent, semantic_code_search, skill, sql, stop_bash, task, view, web_fetch, write_agent`. With model `auto` this set differs from P0: it has `apply_patch` and `rg`, and lacks `create`, `edit` and `grep`. The set depends on the model, which supports the allowlist (Decision 2).
+  - shell: failed, "a shell request reached the handler" (requests `["shell"]`, tool `bash`; the deny-all handler rejected it, so nothing ran).
+  - sub-agent: failed, "task raised no hook request" (no hook yet; `task` ran without a request, the known gap).
+  - MCP: failed, "each first MCP request opens a card" (no broker yet).
+  - action: failed, "an action session was offered tools" (24 tools).
+
+  For group 3: `tests-integration/turn-lifecycle.test.cjs`, `tests-integration/turn-events.test.cjs` and `tests/model-catalog.test.cjs` still import `denyAllTools` from `src/sessionPolicy.ts`. Task 3.3 must move them to the new session config.
 
 ## 2. Core: policy, session approvals, rules and broker
 

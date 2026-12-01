@@ -1,0 +1,41 @@
+{
+  "case": "hook-task",
+  "cli": "1.0.117",
+  "request": {
+    "kind": "hook",
+    "toolCallId": "call_ec8794b47995491dbc565b108170a3fb",
+    "toolName": "task",
+    "toolArgs": {
+      "description": "<description>",
+      "prompt": "<prompt>",
+      "agent_type": "general-purpose",
+      "name": "<name>",
+      "mode": "sync"
+    },
+    "hookMessage": "Starting a sub-agent needs the user's approval.",
+    "workingDirectory": "/path/to/workspace"
+  },
+  "invocation": {
+    "sessionId": "03127184-4bbb-4a4f-9b6e-319102b540fb",
+    "requestId": "92c82b03-50e4-41ff-b612-612c2cf48429",
+    "managedSettingsEnabled": false,
+    "promptRequest": {
+      "kind": "hook",
+      "toolCallId": "call_ec8794b47995491dbc565b108170a3fb",
+      "toolName": "task",
+      "toolArgs": {
+        "description": "<description>",
+        "prompt": "<prompt>",
+        "agent_type": "general-purpose",
+        "name": "<name>",
+        "mode": "sync"
+      },
+      "hookMessage": "Starting a sub-agent needs the user's approval.",
+      "workingDirectory": "/path/to/workspace"
+    },
+    "assistedApprovalAssessment": {
+      "status": "not-run",
+      "reason": "inactive"
+    }
+  }
+}

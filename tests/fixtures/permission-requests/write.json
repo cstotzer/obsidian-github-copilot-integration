@@ -1,0 +1,38 @@
+{
+  "case": "write",
+  "cli": "1.0.117",
+  "request": {
+    "kind": "write",
+    "toolCallId": "custom_call_f917ab64db134c9e94c503ee32400b66",
+    "intention": "<intention>",
+    "fileName": "/path/to/file.txt",
+    "diff": "\ndiff --git a/path/to/file.txt b/path/to/file.txt\ncreate file mode 100644\nindex 0000000..0000000\n--- a/dev/null\n+++ b/path/to/file.txt\ncopilot:whole-file-v1\n@@ -1,0 +1,1 @@\n+<content>\n\n",
+    "newFileContents": "<content>\n",
+    "canOfferSessionApproval": true,
+    "fileEdits": [
+      {
+        "after": {
+          "path": "/path/to/file.txt",
+          "content": "<content>\n"
+        }
+      }
+    ]
+  },
+  "invocation": {
+    "sessionId": "16ee5d23-6800-4bd0-bc33-c12667ab4b67",
+    "requestId": "462f2e17-5547-4707-9e8f-47e10c86dfc4",
+    "managedSettingsEnabled": false,
+    "promptRequest": {
+      "kind": "path",
+      "accessKind": "write",
+      "paths": [
+        "/path/to/file.txt"
+      ],
+      "toolCallId": "custom_call_f917ab64db134c9e94c503ee32400b66"
+    },
+    "assistedApprovalAssessment": {
+      "status": "not-run",
+      "reason": "inactive"
+    }
+  }
+}

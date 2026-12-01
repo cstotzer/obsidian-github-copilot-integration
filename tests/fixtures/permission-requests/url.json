@@ -1,0 +1,27 @@
+{
+  "case": "url",
+  "cli": "1.0.117",
+  "request": {
+    "kind": "url",
+    "intention": "<intention>",
+    "url": "https://example.test",
+    "requestSandboxBypass": false,
+    "toolCallId": "call_1884d290378049d2aa7a90297143a4b0"
+  },
+  "invocation": {
+    "sessionId": "ae421ee4-c05c-40b6-97e1-dfb8d56d9f63",
+    "requestId": "c720f799-1b39-4728-bba5-1cc0da7fa3c9",
+    "managedSettingsEnabled": false,
+    "promptRequest": {
+      "url": "https://example.test",
+      "intention": "<intention>",
+      "toolCallId": "call_1884d290378049d2aa7a90297143a4b0",
+      "parentDomainPattern": "https://*.example.test",
+      "kind": "url"
+    },
+    "assistedApprovalAssessment": {
+      "status": "not-run",
+      "reason": "inactive"
+    }
+  }
+}
