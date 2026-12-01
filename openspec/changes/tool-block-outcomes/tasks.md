@@ -22,17 +22,17 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## 2. The ending model in core
 
-- [ ] 2.1 Add `src/core/chat/transcript/ending.ts` (Decisions 2, 3): `ToolEnding`, `EndingInfo`, `statusFor`, `endingFromCard`, `endingFromComplete`, `shortReason` (first line, 80 characters), and the six rows' reason and detail words. Add `ending`, `endingReason` and `endingDetail` to `ToolItem` and `SubagentItem`, and the `tool-ending` turn event. Verify with unit tests of `ending.ts`:
+- [x] 2.1 Add `src/core/chat/transcript/ending.ts` (Decisions 2, 3): `ToolEnding`, `EndingInfo`, `statusFor`, `endingFromCard`, `endingFromComplete`, `shortReason` (first line, 80 characters), and the six rows' reason and detail words. Add `ending`, `endingReason` and `endingDetail` to `ToolItem` and `SubagentItem`, and the `tool-ending` turn event. Verify with unit tests of `ending.ts`:
   - `statusFor` for each ending;
   - `endingFromCard` for every card state;
   - `endingFromComplete`: success, a failure code (first line), and `denied` (falls back to failed, flagged as unknown);
   - `shortReason` on a long multi-line message.
-- [ ] 2.2 Reducer (Decision 4): `tool-ending` sets the ending; `permission-resolved` sets its call's ending; `tool-complete` sets one only when the item has none; `finish()` cancels running items; `subagent-end` sets the sub-agent's ending; an unexplained `denied` adds the anomaly. Write the tests first, one per audit route:
+- [x] 2.2 Reducer (Decision 4): `tool-ending` sets the ending; `permission-resolved` sets its call's ending; `tool-complete` sets one only when the item has none; `finish()` cancels running items; `subagent-end` sets the sub-agent's ending; an unexplained `denied` adds the anomaly. Write the tests first, one per audit route:
   - success; tool failure result; plugin throw; refusal through a result; refusal through the broker; user denial with and without a comment; a denied sub-agent start (denied by you); note changed after approval; policy deny; a hook that throws (failed, "failed inside the plugin"); cancel with a card open, with the CLI's `denied` arriving before and after the card's resolution (same ending both ways, "cancelled: turn stopped"); cancel while preparing (its reason per `denyOpen`); left ("cancelled: conversation switched") and closed ("cancelled: chat closed"); render failure; a covered call; turn end while running;
   - the same route inside a sub-agent's list (refused, and cancelled);
   - a failed sub-agent, simulated by a `subagent-end` event with `outcome: 'failed'` and a multi-line error (the CLI may not produce one on request), and a cancelled sub-agent ("cancelled: sub-agent stopped");
   - a later `tool-ending` replacing a fallback.
-- [ ] 2.3 Saved form (Decision 6): save the three fields, cut `endingDetail` at 500 characters, drop malformed ones on read. Tests:
+- [x] 2.3 Saved form (Decision 6): save the three fields, cut `endingDetail` at 500 characters, drop malformed ones on read. Tests:
   - round trip of each ending;
   - an item saved without endings keeps its status and shows as before;
   - a malformed `ending` is dropped and the item kept.

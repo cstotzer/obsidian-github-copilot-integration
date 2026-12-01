@@ -79,6 +79,8 @@ export class ReplyTranscript {
         this.log.warn('Tool event without a matching start', { toolCallId: anomaly.toolCallId, event: anomaly.eventType });
       } else if (anomaly.kind === 'agent-without-start') {
         this.log.warn('Sub-agent event without a matching start', { agentId: anomaly.agentId, event: anomaly.eventType });
+      } else if (anomaly.kind === 'unknown-ending') {
+        this.log.warn('Tool ended without a known ending, shown as failed', { toolCallId: anomaly.toolCallId, code: anomaly.code });
       } else {
         this.log.warn('Approval card answer without a matching request', { requestId: anomaly.requestId });
       }

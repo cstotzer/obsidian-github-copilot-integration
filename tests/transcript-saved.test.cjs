@@ -108,3 +108,59 @@ test('baseline: a denied and a failed tool call keep status and error through sa
   assert.equal(f.status, 'failed');
   assert.equal(f.error, 'refused: config');
 });
+
+// ── Endings (tool-block-outcomes design.md, Decision 6) ──
+
+const roundTrip = (items) => S.readSavedItems(JSON.parse(JSON.stringify(S.toSavedItems(items))));
+
+test('each ending survives save and read with its reason and detail; the detail is cut at 500 characters', () => {
+  assert.equal(S.SAVED_ENDING_DETAIL_MAX, 500);
+  const endings = [
+    ['succeeded', 'succeeded', ''],
+    ['failed', 'failed', 'not found'],
+    ['refused', 'failed', 'refused: config'],
+    ['denied-user', 'denied', 'denied by you'],
+    ['denied-policy', 'denied', 'not allowed: excluded tool'],
+    ['cancelled', 'stopped', 'cancelled: turn stopped'],
+  ];
+  const items = endings.map(([ending, status, reason], i) => tool(`t${i}`, { status, ending, endingReason: reason, endingDetail: `detail ${ending}` }));
+  const back = roundTrip(items);
+  for (const [i, [ending, status, reason]] of endings.entries()) {
+    assert.equal(back[i].ending, ending);
+    assert.equal(back[i].status, status);
+    assert.equal(back[i].endingReason, reason);
+    assert.equal(back[i].endingDetail, `detail ${ending}`);
+  }
+  const [long] = roundTrip([tool('l', { status: 'failed', ending: 'failed', endingReason: 'x', endingDetail: 'd'.repeat(600) })]);
+  assert.equal(long.endingDetail.length, 500);
+});
+
+test('a sub-agent keeps its ending; its detail is cut too', () => {
+  const sub = { kind: 'subagent', id: 's', agentId: 'c', name: 'general', status: 'failed', items: [], startedAt: 0, ending: 'failed', endingReason: 'boom', endingDetail: 'e'.repeat(700) };
+  const [back] = roundTrip([sub]);
+  assert.equal(back.ending, 'failed');
+  assert.equal(back.endingReason, 'boom');
+  assert.equal(back.endingDetail.length, 500);
+});
+
+test('an item saved without endings keeps its status and has no ending fields', () => {
+  const [back] = roundTrip([tool('old', { status: 'denied', error: 'The user rejected this tool call.' })]);
+  assert.equal(back.status, 'denied');
+  assert.equal('ending' in back, false);
+  assert.equal('endingReason' in back, false);
+});
+
+test('a malformed ending, reason or detail is dropped on its own; the item is kept', () => {
+  const [a, b] = S.readSavedItems([
+    tool('a', { status: 'failed', ending: 'exploded', endingReason: 'refused: config', endingDetail: 'd' }),
+    tool('b', { status: 'denied', ending: 'denied-user', endingReason: 42, endingDetail: { x: 1 } }),
+  ]);
+  assert.equal(a.status, 'failed');
+  assert.equal('ending' in a, false);
+  assert.equal(a.endingReason, 'refused: config');
+  assert.equal(b.ending, 'denied-user');
+  assert.equal('endingReason' in b, false);
+  assert.equal('endingDetail' in b, false);
+  const [sub] = S.readSavedItems([{ kind: 'subagent', id: 's', agentId: 'c', name: 'g', status: 'failed', items: [], startedAt: 0, ending: 7 }]);
+  assert.equal('ending' in sub, false);
+});

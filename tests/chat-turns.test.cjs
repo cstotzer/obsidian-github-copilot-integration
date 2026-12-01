@@ -990,6 +990,8 @@ test('chat view: Copy and Insert use the reply text: two texts around a tool blo
   onEvent(ev('message-delta', { messageId: 'a', delta: 'First.' }));
   onEvent(ev('message', { messageId: 'a', content: 'First.' }));
   onEvent(ev('tool-start', { toolCallId: 't', toolName: 'view', title: 'Viewing file' }));
+  // The broker's denial (tool-block-outcomes), then the CLI's end.
+  onEvent(ev('tool-ending', { toolCallId: 't', kind: 'read', ending: 'denied-policy', reason: 'not allowed: excluded tool', reasonCode: 'excluded', detail: 'no tools' }));
   onEvent(ev('tool-complete', { toolCallId: 't', success: false, errorCode: 'denied', errorMessage: 'no tools' }));
   onEvent(ev('message-delta', { messageId: 'b', delta: 'Second.' }));
   chat.turns[0].finish({ status: 'completed', text: 'First.Second.' });
@@ -998,6 +1000,7 @@ test('chat view: Copy and Insert use the reply text: two texts around a tool blo
   assert.equal(reply.content, 'First.\n\nSecond.');
   assert.deepEqual(reply.items.map((i) => i.kind), ['text', 'tool', 'text']);
   assert.equal(reply.items[1].status, 'denied');
+  assert.equal(reply.items[1].ending, 'denied-policy');
   assert.equal(reply.turn.status, 'completed');
 });
 

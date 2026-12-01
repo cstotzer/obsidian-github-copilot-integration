@@ -370,7 +370,12 @@ test('the denied-tool fixture renders as reasoning, text, the denied block, text
   let state = R.emptyTranscript();
   for (const e of require('./fixtures/turn-events/denied-tool.json').events) {
     const m = mapSessionEvent(e);
-    if (m) state = R.reduce(state, m).state;
+    if (!m) continue;
+    // The broker's denial, which the live session sends before the CLI's end (tool-block-outcomes).
+    if (m.type === 'tool-complete') {
+      state = R.reduce(state, { type: 'tool-ending', at: m.at, toolCallId: m.toolCallId, kind: 'read', ending: 'denied-policy', reason: 'not allowed: excluded tool', reasonCode: 'excluded' }).state;
+    }
+    state = R.reduce(state, m).state;
   }
   const container = new FakeElement();
   new TranscriptView(container, ctx).render(R.transcriptTree(state));

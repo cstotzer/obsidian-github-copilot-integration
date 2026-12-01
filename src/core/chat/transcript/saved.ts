@@ -1,9 +1,11 @@
 // The saved form of a reply's timeline (conversation-history; chat-transcript
 // design.md Decision 7). Reasoning is not saved; a tool's output and arguments
 // are cut at fixed limits, an approval card keeps only its one line, sub-agents nest at most SAVED_MAX_DEPTH levels, and
-// a reply keeps at most SAVED_MAX_ITEMS items, nested ones included.
+// a reply keeps at most SAVED_MAX_ITEMS items, nested ones included. A block keeps
+// its ending, with the detail cut (tool-block-outcomes, Decision 6).
 
-import { ITEM_KINDS, type PermissionItem, type SavedItem, type ToolItem, type TranscriptItem } from './items';
+import { isToolEnding } from './ending';
+import { ITEM_KINDS, type PermissionItem, type SavedItem, type SubagentItem, type ToolItem, type TranscriptItem } from './items';
 import { omit } from './omit';
 
 export const SAVED_OUTPUT_MAX = 2_000;
@@ -12,11 +14,28 @@ export const SAVED_MAX_ITEMS = 200;
 export const SAVED_MAX_DEPTH = 3;
 /** An approval card's comment is cut here (tool-permissions, design.md Decision 8). */
 export const SAVED_COMMENT_MAX = 200;
+/** A block's ending detail is cut here; its reason is short by construction (tool-block-outcomes, Decision 6). */
+export const SAVED_ENDING_DETAIL_MAX = 500;
 
 /** Cuts `text` at `max` characters; returns the kept text and the number of characters dropped. */
 function cut(text: string | undefined, max: number): { text?: string; dropped: number } {
   if (text === undefined) return { dropped: 0 };
   return text.length > max ? { text: text.slice(0, max), dropped: text.length - max } : { text, dropped: 0 };
+}
+
+/** The item with its ending detail cut at SAVED_ENDING_DETAIL_MAX characters. */
+function cutEndingDetail<T extends ToolItem | SubagentItem>(item: T): T {
+  const detail = cut(item.endingDetail, SAVED_ENDING_DETAIL_MAX).text;
+  return detail === item.endingDetail ? item : { ...item, endingDetail: detail };
+}
+
+/** Optional ending fields of a later version or a broken file (ADR 0019): each kept when well-formed, dropped otherwise. */
+function readEnding<T extends ToolItem | SubagentItem>(item: T): T {
+  const bad: ('ending' | 'endingReason' | 'endingDetail')[] = [];
+  if (item.ending !== undefined && !isToolEnding(item.ending)) bad.push('ending');
+  if (item.endingReason !== undefined && typeof item.endingReason !== 'string') bad.push('endingReason');
+  if (item.endingDetail !== undefined && typeof item.endingDetail !== 'string') bad.push('endingDetail');
+  return bad.length ? (omit(item, bad) as T) : item;
 }
 
 function savedTool(item: ToolItem): ToolItem {
@@ -30,7 +49,7 @@ function savedTool(item: ToolItem): ToolItem {
     ...(args.dropped ? { args: args.dropped + (item.truncated?.args ?? 0) } : item.truncated?.args ? { args: item.truncated.args } : {}),
   };
   return {
-    ...rest,
+    ...cutEndingDetail(rest as ToolItem),
     ...(output.text !== undefined ? { output: output.text } : {}),
     ...(args.text !== undefined ? { argsText: args.text } : {}),
     ...(Object.keys(truncated).length ? { truncated } : {}),
@@ -79,9 +98,9 @@ export function toSavedItems(items: readonly TranscriptItem[]): SavedItem[] {
       } else if (item.kind === 'subagent') {
         if (depth >= SAVED_MAX_DEPTH) {
           const dropped = countItems(item.items) + (item.droppedItems ?? 0);
-          out.push({ ...item, items: [], ...(dropped ? { droppedItems: dropped } : {}) });
+          out.push({ ...cutEndingDetail(item), items: [], ...(dropped ? { droppedItems: dropped } : {}) });
         } else {
-          out.push({ ...item, items: walk(item.items, depth + 1) });
+          out.push({ ...cutEndingDetail(item), items: walk(item.items, depth + 1) });
         }
       } else {
         out.push(item);
@@ -135,7 +154,8 @@ export function isSavedItem(value: unknown): value is SavedItem {
 export function readSavedItems(value: unknown): SavedItem[] {
   if (!Array.isArray(value)) return [];
   return value.filter(isSavedItem).map((item) => {
-    if (item.kind === 'subagent') return { ...item, items: readSavedItems(item.items) };
+    if (item.kind === 'subagent') return { ...readEnding(item), items: readSavedItems(item.items) };
+    if (item.kind === 'tool') return { ...readEnding(item) };
     if (item.kind === 'permission') {
       // An optional field of a later version (ADR 0019): kept when well-formed, dropped otherwise.
       const card = typeof item.subagentLabel === 'string' || item.subagentLabel === undefined ? { ...item } : omit(item, ['subagentLabel']);

@@ -6,9 +6,12 @@
 
 import type { TurnEvent } from '../../turn/events';
 import type {
-  ItemStatus, NoticeItem, PermissionItem, ReasoningItem, ReplyStatus, SubagentItem, TextItem, ToolItem, TranscriptItem,
+  NoticeItem, PermissionItem, ReasoningItem, ReplyStatus, SubagentItem, TextItem, ToolItem, TranscriptItem,
 } from './items';
 import { toolSummary } from './summary';
+import {
+  TURN_ENDED_WHILE_RUNNING, endingFields, endingFromCard, endingFromComplete, endingFromSubagentEnd, type EndingInfo,
+} from './ending';
 import { stripAnsi } from './ansi';
 import { omit } from './omit';
 
@@ -43,7 +46,9 @@ export interface TranscriptState {
 export type Anomaly =
   | { kind: 'tool-without-start'; toolCallId: string; eventType: string }
   | { kind: 'agent-without-start'; agentId: string; eventType: string }
-  | { kind: 'permission-without-request'; requestId: string };
+  | { kind: 'permission-without-request'; requestId: string }
+  /** The CLI ended a call with `denied` (or no code) and no better source set its ending (tool-block-outcomes, Decision 8). */
+  | { kind: 'unknown-ending'; toolCallId: string; code: string };
 
 export interface ReduceResult {
   state: TranscriptState;
@@ -189,6 +194,11 @@ function toolItem(draft: Draft, event: TurnEvent, toolCallId: string): ToolItem 
   return item;
 }
 
+/** The item with `info` as its ending; `status` follows the ending (Decision 2). */
+function withEnding<T extends ToolItem | SubagentItem>(item: T, info: EndingInfo): T {
+  return { ...omit(item, ['ending', 'endingReason', 'endingDetail']), ...endingFields(info) } as T;
+}
+
 function appendCapped(current: string | undefined, text: string): string {
   const joined = (current ?? '') + text;
   if (joined.length <= LIVE_OUTPUT_MAX) return joined;
@@ -281,21 +291,29 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
     }
     case 'tool-complete': {
       const item = toolItem(draft, event, event.toolCallId);
+      // The CLI's code is the fallback: an ending set by a better source stays (Decision 4).
+      const fallback = item.ending === undefined ? endingFromComplete(event) : null;
       if (item.kind === 'subagent') {
         // The task call's own result arrives after the sub-agent's end; keep the block's status.
-        draft.put({ ...item, ...(item.status === 'running' ? { status: event.success ? 'succeeded' : 'failed' } : {}), endedAt: item.endedAt ?? event.at });
+        const ended = fallback && item.status === 'running' ? withEnding(item, fallback.info) : item;
+        draft.put({ ...ended, endedAt: item.endedAt ?? event.at });
         break;
       }
-      const status: ItemStatus = event.success ? 'succeeded' : event.errorCode === 'denied' ? 'denied' : 'failed';
+      if (fallback?.unknown) draft.anomalies.push({ kind: 'unknown-ending', toolCallId: item.id, code: event.errorCode ?? '' });
       const output = event.output !== undefined ? capped(stripAnsi(event.output)) : item.output;
       draft.put({
-        ...item,
-        status,
+        ...(fallback ? withEnding(item, fallback.info) : item),
         ...(output !== undefined ? { output } : {}),
         ...(event.detail !== undefined ? { detail: capped(stripAnsi(event.detail)) } : {}),
         ...(event.errorMessage !== undefined ? { error: event.errorMessage } : {}),
         endedAt: event.at,
       });
+      break;
+    }
+    case 'tool-ending': {
+      // A strong source (the broker, a plugin tool's result): it replaces a fallback.
+      const item = toolItem(draft, event, event.toolCallId);
+      draft.put(withEnding(item, { ending: event.ending, reason: event.reason, ...(event.detail !== undefined ? { detail: event.detail } : {}) }));
       break;
     }
     case 'subagent-start': {
@@ -325,10 +343,8 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
         draft.anomalies.push({ kind: 'tool-without-start', toolCallId: event.toolCallId, eventType: event.type });
         break;
       }
-      const status: ItemStatus = event.outcome === 'completed' ? 'succeeded' : event.outcome === 'failed' ? 'failed' : 'stopped';
       draft.put({
-        ...existing,
-        status,
+        ...withEnding(existing, endingFromSubagentEnd(event.outcome, event.error)),
         ...(event.error ? { error: event.error } : {}),
         ...(event.toolCalls !== undefined ? { toolCalls: event.toolCalls } : {}),
         endedAt: event.durationMs !== undefined ? existing.startedAt + event.durationMs : event.at,
@@ -406,6 +422,10 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
         ...(event.scopeLabel !== undefined ? { sessionScopeLabel: event.scopeLabel } : {}),
         resolvedAt: event.at,
       });
+      // The card's answer sets its call's ending (Decision 4); an allow leaves it to the tool.
+      const info = endingFromCard(event.outcome, event.comment);
+      const call = event.toolCallId ? draft.get(event.toolCallId) : undefined;
+      if (info && call && (call.kind === 'tool' || call.kind === 'subagent')) draft.put(withEnding(call, info));
       break;
     }
     case 'activity':
@@ -445,14 +465,15 @@ export function outcomeNotice(outcome: ReplyOutcome): { notice: NoticeItem['noti
 }
 
 /**
- * Ends the reply: running tools and sub-agents become stopped, streaming text
+ * Ends the reply: running tools and sub-agents become cancelled ("cancelled: turn stopped"), streaming text
  * and reasoning end, and the note for how the turn ended is appended.
  */
 export function finish(state: TranscriptState, outcome: ReplyOutcome, at: number): ReduceResult {
   const draft = new Draft(state);
   for (const item of Object.values(state.byId)) {
     if ((item.kind === 'tool' || item.kind === 'subagent') && item.status === 'running') {
-      draft.put({ ...item, status: 'stopped', endedAt: item.endedAt ?? at });
+      const ended = item.ending === undefined ? withEnding(item, TURN_ENDED_WHILE_RUNNING) : { ...item, status: 'stopped' as const };
+      draft.put({ ...ended, endedAt: item.endedAt ?? at });
     } else if (item.kind === 'text' && item.streaming) {
       draft.put({ ...item, streaming: false });
     } else if (item.kind === 'reasoning' && !item.done) {

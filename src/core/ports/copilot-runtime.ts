@@ -66,11 +66,12 @@ export interface PluginToolCall {
 /**
  * What a plugin tool returns (ADR 0022). Handlers never throw: a refusal or
  * failure is `ok: false` with the full text for the model and a short reason
- * that the transcript's block shows.
+ * that the transcript's block shows. `refused` marks a refusal by the plugin
+ * (shown as refused, not failed; tool-block-outcomes, ADR 0023).
  */
 export type PluginToolResult =
   | { ok: true; text: string }
-  | { ok: false; forModel: string; reason: string };
+  | { ok: false; forModel: string; reason: string; refused?: true };
 
 /** A tool the plugin defines in core and passes to chat sessions (ADR 0022). No SDK types. */
 export interface PluginTool {
