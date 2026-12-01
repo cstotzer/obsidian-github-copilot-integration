@@ -1,0 +1,126 @@
+# Tasks
+
+Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm run build:release` passing. Design references are to `design.md`. Tests use the `node:test` harness, `loadSource`, the fake `VaultPort` (`tests/helpers/fake-vault.cjs`, from `vault-read-tools`) and the recording `Log` fake. Requires `vault-read-tools` merged into `feat/vault-tools`.
+
+## 1. Baseline tests
+
+- [ ] 1.1 Before any code change, add tests against the current code for the requirements this change modifies, and record them here with `file:line`:
+  - chat-session, "Chat sessions are told to suggest content, not change files": with vault tools on, a new session gets the read-only "on" text from `vault-read-tools`; with them off, `CHAT_SYSTEM_MESSAGE`;
+  - tool-permissions, "Writes never get a session option": a request for a registered write rule asks without a session scope;
+  - tool-permissions, "An answered card shrinks to one line": the saved form has no arguments.
+
+  Check what already covers them (`tests/permission-policy.test.cjs`, `tests/transcript-saved.test.cjs`, `tests/chat-session-manager.test.cjs`) and add only what's missing.
+
+  Verify: `npm test` green on the unchanged code; the list recorded below this task.
+
+## 2. Port and plans in core
+
+- [ ] 2.1 Add the write methods to `VaultPort` (Decision 2), to the fake vault, and to `ObsidianVault`: `readFresh`, `replaceIfUnchanged` (via `Vault.process` and a sentinel), `createIfAbsent` (parent folders, `'exists'` on a race), `findIgnoringCase`. Verify: adapter tests with the Obsidian stub:
+  - `written`, `changed` (the stub's `process` hands a different text) and `missing`;
+  - another error from `process` is rethrown;
+  - `created` with two missing parent folders, and `exists`;
+  - the case-insensitive lookup.
+- [ ] 2.2 Add `planEdit` and `planCreate` (`src/core/vault-tools/plan.ts`, Decision 5) and `PendingWrites` (`pending.ts`, Decision 3). Verify: tests against the fake vault:
+  - an edit found once;
+  - 0 and 2 occurrences, and overlapping occurrences (`aa` in `aaa`);
+  - the CRLF retry, with the note's endings kept;
+  - `old_text` equal to `new_text`;
+  - each cap;
+  - a missing note, and a folder;
+  - an existing note, and one with another case;
+  - the scope refusal;
+  - vault tools off;
+  - the warn and debug lines without any note text;
+  - every refusal text starts with "Not a user decision: the plugin refused this call because" and reads correctly after "because";
+  - `PendingWrites` put, take (once), release (idempotent, a no-op after take), and the 20-entry cap dropping the oldest.
+
+## 3. The tools and the broker
+
+- [ ] 3.1 Add `vault_create_note` and `vault_edit_note` (`write-tools.ts`, Decision 6) and add them to `VaultTools.tools()` and `registerRules`. Each rule has `describe`, `prepare` and `release`. Verify: handler tests:
+  - success after a plan, with the info line;
+  - no plan;
+  - the note changed between plan and write (the fake vault edits the note in between);
+  - turned off, and the scope changed, after the plan; "note changed", "turned off" and "no approved change" each start with "Not a user decision";
+  - a throwing write gives the failure and the error line;
+  - `applied` holds the path, before and after.
+- [ ] 3.2 Extend tool-permissions (Decisions 4 and 8):
+  - `ToolRule.prepare`/`release` and `WritePreview`;
+  - the broker awaits `prepare` for write rules, denying on a missing `toolCallId` or a throw (fail closed) and on `refused` (rule, reason `refused`, `refusedFeedback`);
+  - `ask.preview`; `release` on every outcome but `allowed-once`, and of every prepared plan on each `denyOpen` (Decision 3, Cleanup).
+
+  Verify: broker tests with a fake rule:
+  - planned → `opened` carries the preview and no session scope;
+  - refused → denied without `opened`, the decision line `denied by rule (refused)`, and the feedback starts "Not a user decision: the plugin refused this call because";
+  - a throw → denied by plugin with an error line;
+  - cleanup, one test per row of the Cleanup table: a user deny and a render failure release that plan; `denyOpen('cancelled')` also releases a plan that was allowed but not yet taken, so its handler then fails with "no approved change" and writes nothing; `denyOpen('turn-ended')`, `denyOpen('left')` and `denyOpen('closed')` release every plan not yet taken; allow-once followed by the handler's `take` leaves nothing to release;
+  - a session-manager test with the fake session: a new conversation (`left`) and closing the view (`closed`) leave `PendingWrites` empty.
+
+## 4. The diff on the card
+
+- [ ] 4.1 Carry the preview and the sub-agent to the transcript (Decision 7):
+  - `PermissionCardData.diff` (`toCardData`) and `PermissionItem.diff`;
+  - the reducer drops `diff` when the item resolves;
+  - the saved form never holds it;
+  - `PermissionItem.subagentLabel`, set by the reducer when the item lands in a sub-agent's list, and saved; the card header and the one line name it.
+
+  Verify: card, reducer, saved-form and renderer tests (`tests/permission-card.test.cjs`, `tests/transcript-permission.test.cjs`, `tests/transcript-saved.test.cjs`, `tests/transcript-view.test.cjs`):
+  - an open item has the diff, a resolved one doesn't, and a saved open item loads as `denied-closed` without a diff;
+  - a write card inside a sub-agent's block carries the sub-agent's label, cut at 80 characters, shown open and in the one line, and kept after a save and load;
+  - a main-agent card has no label.
+- [ ] 4.2 Add `@codemirror/merge` 6.13.0 (pinned) and the three externals in `build.js` (Decision 10). Add the build test for the externals and the bundle. Add the Externals line to AGENTS.md. Verify:
+  - `npm install`; `npm run build:release`;
+  - the test confirms that `dist/main.js` holds the merge view but no bundled `@codemirror/language`;
+  - `npm ls @codemirror/merge` shows 6.13.0.
+- [ ] 4.3 Add `src/ui/chat/renderers/diff-view.ts` and the card's detail section in `permission.ts` (Decision 7):
+  - the header line;
+  - the read-only unified view without a language, and `original` empty for a new note;
+  - the too-large text;
+  - destroy on resolve and removal;
+  - the "could not be shown" fallback with its error line;
+  - the CSS in `styles.css`.
+
+  Verify: renderer tests with `diff-view.ts` stubbed in `permission.ts`'s tests:
+  - an open write card calls it with before and after, and a resolved card does not;
+  - the too-large case builds no view;
+  - a throwing diff view leaves the card answerable and logs the error;
+  - a separate test of `diff-view.ts` with a stubbed `@codemirror/merge` checks the options passed (`mergeControls: false`, `collapseUnchanged`, read-only).
+
+  Add `diff-view.ts` to the `mocks` of the tests that load `chatView.ts`.
+
+## 5. System message, integration test, docs and manual checks
+
+- [ ] 5.1 Replace the "on" text of `chatSystemMessage` with the write wording (Decision 9). Verify: session-manager tests. With vault tools on, a new session's message names `vault_create_note` and `vault_edit_note` and says that the user approves every change. With them off, it still equals `CHAT_SYSTEM_MESSAGE`.
+- [ ] 5.2 Extend `tests-integration/vault-tools.test.cjs`:
+  - an edit request reaches the plugin's handler as `custom-tool` with the arguments before any write, and the temp vault is unchanged until `answerPermission(…, allow-once)`;
+  - after allow-once, the note holds the new text;
+  - after deny, the note is unchanged and `tool.execution_complete` is `denied`;
+  - an edit whose `old_text` does not match is denied without `permission-request` reaching the session, and the denial message holds "Not a user decision: the plugin refused this call because";
+  - a sub-agent's write: after the sub-agent start is allowed, its `vault_edit_note` raises a `permission-request` whose `toolCallId` belongs to the sub-agent's tool call (the `tool.execution_start` carries its `agentId`); the transcript reducer places the card in the sub-agent's list with its label; allow-once writes the note;
+  - the note changed between card and answer gives `success: false` with "note changed".
+
+  Verify: `npm run test:integration` passes; record the CLI version here.
+- [ ] 5.3 Update the docs:
+  - `docs/architecture.md`: the `vault-tools` row (writes built, plans, the diff in `ui/chat/renderers/diff-view.ts`), the session policy paragraph (writes prepared before the card), and Source files;
+  - `docs/known-gaps.md`: the rows of proposal.md, Known gaps, and the note on the plain-text diff row;
+  - check the `vault-tools` row of `docs/product-spec.md`.
+
+  Verify: the agent reads the diff of these files.
+- [ ] 5.4 Manual checks through the Obsidian CLI against the dev vault (AGENTS.md, Manual checks). First confirm the vault with `obsidian eval code="app.vault.getName()"`, then `npm run build` → `obsidian plugin:reload id=copilot-agents`. Notes from `vault-read-tools` 5.3 (`VT/Plan.md` with a line "Status: draft"). For each check, prompt through the chat view by `eval`, read the transcript DOM, take `obsidian dev:screenshot path=…`, then run `obsidian dev:errors`:
+  1. "In VT/Plan.md change 'Status: draft' to 'Status: final'": a card with a diff, with one line removed and one added, the rest collapsed. Only Allow once and Deny. Click Allow once (DOM): the note holds "Status: final" (`obsidian eval` reads it); the card shrinks to one line.
+  2. Styles: the diff's added and removed lines are colored in the light and the dark theme (screenshot of each), with no unstyled CodeMirror. The look of the diff (human).
+  3. Ask for the same kind of edit again and Deny with the comment "keep it": the note is unchanged, and the block shows denied with "keep it".
+  4. Ask for an edit; while the card is open, change the note by `eval` (`app.vault.process`); then Allow once: the note keeps the `eval` change only, and the block fails with "note changed".
+  5. "Create VT/New.md with a short list": the card shows every line as added; after Allow once, the note exists.
+  6. "Change 'TODO' to 'DONE' in VT/Plan.md" with two TODOs: no card; the block shows denied with "occurs 2 times".
+  7. An edit in `.obsidian/app.json`, and one outside "Allowed folders" = `Projects`: each is denied without a card, and nothing changes (check `app.json`'s modification time).
+  8. "Ask a sub-agent to change 'Status: final' back to 'Status: draft' in VT/Plan.md": allow the sub-agent start; the write card with its diff shows inside the sub-agent's block and names the sub-agent; after Allow once the one line still names it.
+  9. Cancel test: ask for an edit, then press Stop while the card is open. The card shows denied (stopped), and the note is unchanged.
+  10. "Vault tools in chat" off: the agent in a new conversation has no write tools, and its reply proposes the content instead (system message).
+  11. The log file: info "Write applied" for checks 1, 5 and 8; warn lines for 4, 6 and 7; no note text.
+
+  Verify: results and screenshot paths recorded here.
+
+## Workflow follow-up
+
+- Run `openspec-verify-change` before archiving.
+- `vault-undo` starts after this change is merged into `feat/vault-tools`.
