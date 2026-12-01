@@ -18,6 +18,8 @@ function fakeSession({ sendError, todos } = {}) {
     /** answerPermission calls as [requestId, answer]; denyOpenPermissions reasons, in order. */
     permissionAnswers: [],
     deniedOpen: [],
+    /** abort, disconnect, deny and answer calls in the order they happened: 'abort', 'disconnect', 'deny:<reason>', 'answer:<requestId>'. */
+    calls: [],
     on(handler) {
       handlers.add(handler);
       return () => handlers.delete(handler);
@@ -29,15 +31,19 @@ function fakeSession({ sendError, todos } = {}) {
     },
     async abort() {
       session.aborts++;
+      session.calls.push('abort');
     },
     async disconnect() {
       session.disconnected = true;
+      session.calls.push('disconnect');
     },
     answerPermission(requestId, answer) {
       session.permissionAnswers.push([requestId, answer]);
+      session.calls.push(`answer:${requestId}`);
     },
     denyOpenPermissions(reason) {
       session.deniedOpen.push(reason);
+      session.calls.push(`deny:${reason}`);
     },
     async readTodos() {
       session.todoReads++;

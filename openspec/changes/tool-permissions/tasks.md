@@ -190,7 +190,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## 4. Turn rules and sessions
 
-- [ ] 4.1 Add the `permission-request` and `permission-resolved` turn events. In `runTurn`:
+- [x] 4.1 Add the `permission-request` and `permission-resolved` turn events. In `runTurn`:
   - pause the inactivity timer while requests are open, and re-arm it with the full limit when the last one resolves;
   - call `denyOpenPermissions('cancelled')` before `abort()` on cancel;
   - call `denyOpenPermissions('turn-ended')` when the turn ends otherwise.
@@ -208,7 +208,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - The two event types are already in `src/core/turn/events.ts` (3.2); this task adds only the handling in `runTurn`. Today every event re-arms the inactivity timer, `permission-request` included, so an open card is ended as `inactive` after 5 minutes (design.md, Migration Plan, interim state).
   - `SdkSession` emits `permission-request` (with `card`, `sessionScope?: { label }`) and `permission-resolved` (with `outcome`) from its broker, stamped with `at: now()`; the CLI's own `permission.requested`/`permission.completed` stay `activity`.
   - Tests: `fakeSession().emitEvent({ type: 'permission-request', requestId, … })` delivers a core event as is; the fake records `denyOpenPermissions` reasons in `deniedOpen` and answers in `permissionAnswers`. For "the deny comes before the abort", give `tests/helpers/fake-session.cjs` one ordered call log (it counts `aborts` and records `deniedOpen` separately today).
-- [ ] 4.2 In `ChatSessionManager`, deny open requests (`'closed'`, `'left'`) before a session is closed or replaced: close, new conversation, model change, Reconnect. `closeAll()` replaces `destroyAllSessions()`; the baseline tests `tests/chat-turns.test.cjs:1141` and `:1165` move with it.
+- [x] 4.2 In `ChatSessionManager`, deny open requests (`'closed'`, `'left'`) before a session is closed or replaced: close, new conversation, model change, Reconnect. `closeAll()` replaces `destroyAllSessions()`; the baseline tests `tests/chat-turns.test.cjs:1141` and `:1165` move with it.
 
   Verify:
   - unit tests for each path (the fake session records the deny before `disconnect`);
@@ -216,6 +216,12 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - a replaced session's approvals are gone: the new session's first matching request asks.
 
   Notes from group 3: "deny before `disconnect`" needs the same ordered call log in the fake session as 4.1. The approvals check can use the real `SdkCopilotRuntime` with the SDK stub, as `tests/sdk-copilot-runtime.test.cjs` "each session has its own broker: an approval in one session does not cover another" does (call `config.permissions.onRequest` with a fixture, answer `allow-session`, then check the new session's request stays open).
+
+  Done 2026-12-01 (4.1 and 4.2): `npm test` 852 pass, `npm run lint`, `npm run typecheck` and `npm run build:release` pass. `tests/helpers/fake-session.cjs` has one ordered call log, `calls` (`abort`, `disconnect`, `deny:<reason>`, `answer:<requestId>`).
+  - 4.1 tests in `tests/turn-runner.test.cjs:218` (a card open 6 minutes; events while it waits do not arm the timer), `:237` (5 minutes after the last answer → `inactive`), `:254` (two cards), `:272` (a resolved event without a request), `:284` (deny before abort, and the resolved event reaches `onEvent`), `:303` (a card that opens during a cancel is denied at once), `:317` (an error), `:329` (runtime lost), `:341` (rejected send). The baseline tests of 1.2 pass unchanged.
+  - 4.1 details: `TurnSession` now includes `denyOpenPermissions`. `runTurn` keeps the open request ids in a set; the timer is cleared while it is non-empty and armed with the full limit when it empties. The denial runs *before* the phase changes, so the broker's `permission-resolved` events still reach `onEvent` and the card can show how the turn ended (5.1). Cancel → `cancelled`; an `error` event denies `turn-ended` at once (not only at `finish`), because the CLI may wait for the answer before it sends `idle`; `finish` (idle, rejected send, runtime lost) always calls `denyOpenPermissions('turn-ended')`, a no-op when nothing is open. A `permission-request` that arrives while the turn is ending is denied at once and not forwarded.
+  - 4.2 tests in `tests/chat-turns.test.cjs:1141` (`closeAll`, moved from the baseline `:1141`), `:1167` (all sessions denied before any disconnect), `:1182` (`closeSession` with `left` and the default `closed`, model change), `:1195` (a session dropped after an unconfirmed cancel), `:1208` (the view closes: moved from the baseline `:1165`), `:1224` and `:1247` ("Starting another conversation denies open approval cards"), `:1260` (Reconnect), and `tests/sdk-copilot-runtime.test.cjs:223` (a replaced session's approvals are gone, with the real runtime and `ChatSessionManager`).
+  - 4.2 details: `destroySession` is renamed `closeSession(threadId, reason = 'closed')` and `destroyAllSessions` `closeAll()`; both deny before `disconnect`, and `closeAll` denies every session synchronously before it awaits anything, so `resetSessions` (Reconnect) calls it, then cancels the turn, then awaits it (deny `closed` → abort → disconnect). The manager also has `denyOpenPermissions(threadId, reason)`. A new conversation calls `denyOpenPermissions(previous, 'left')`, cancels the running turn, then `closeSession(previous, 'left')`: before this change the previous conversation's session stayed open until the view closed (there is no way back to an old conversation in the UI). The model change uses `closeSession` (`closed`). `forgetAllSessions` (runtime lost) denies nothing itself: the running turn's `finish` does (`turn-ended`).
 
 ## 5. Transcript item, approval card and docs
 

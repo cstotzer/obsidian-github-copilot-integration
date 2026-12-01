@@ -96,8 +96,8 @@ function createPlugin() {
   };
   chat.destroyedSessions = [];
   chat.sessionManager = {
-    destroySession: async (threadId) => { chat.destroyedSessions.push(threadId); },
-    destroyAllSessions: async () => { chat.destroyedSessions.push('*'); },
+    closeSession: async (threadId) => { chat.destroyedSessions.push(threadId); },
+    closeAll: async () => { chat.destroyedSessions.push('*'); },
   };
   chat.saveCount = 0;
   chat.saveSettings = async () => { chat.saveCount++; };
@@ -207,7 +207,7 @@ test('reconnecting closes chat sessions before stopping the old client', async (
   const { plugin, chat } = createPlugin();
   const order = [];
   const world = await readyRuntime(plugin);
-  chat.sessionManager.destroyAllSessions = async () => { order.push('sessions closed'); };
+  chat.sessionManager.closeAll = async () => { order.push('sessions closed'); };
   world.created[0].stop = async () => { order.push('client stopped'); };
   await plugin.createSettingTab().context.reconnect();
   assert.deepEqual(order, ['sessions closed', 'client stopped']);
@@ -362,7 +362,7 @@ test('unloading closes chat sessions before it stops the CLI', async () => {
   const { plugin, chat } = createPlugin();
   const order = [];
   const world = await readyRuntime(plugin);
-  chat.sessionManager.destroyAllSessions = async () => { order.push('sessions closed'); };
+  chat.sessionManager.closeAll = async () => { order.push('sessions closed'); };
   world.created[0].stop = async () => { order.push('cli stopped'); };
   plugin.abortControllers = [];
   plugin.onunload();

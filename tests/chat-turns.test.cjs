@@ -1138,7 +1138,7 @@ test('chat view: a clicked [[link]] in a reply opens the note; Cmd/Ctrl or a mid
 
 // ── Baseline for tool-permissions (task 1.2), against the code before the change ──
 
-test('baseline: destroyAllSessions disconnects every session of the view, also one whose turn still runs', async () => {
+test('closeAll denies open cards, then disconnects every session of the view, also one whose turn still runs (moved from the 1.2 baseline)', async () => {
   const timers = fakeTimers();
   const client = fakeClient();
   const manager = new ChatSessionManager(() => readyRuntime(client), chatLog, { timers });
@@ -1151,8 +1151,10 @@ test('baseline: destroyAllSessions disconnects every session of the view, also o
   const controller = new AbortController();
   const running = manager.sendMessage(b, 'two', () => {}, controller.signal);
   await flush();
-  await manager.destroyAllSessions();
-  assert.deepEqual(client.sessions.map((s) => s.disconnected), [true, true]);
+  client.sessions[1].emitEvent({ type: 'permission-request', requestId: 'r1', card: { requestKind: 'url', toolName: 'web_fetch' } });
+  await manager.closeAll();
+  assert.deepEqual(client.sessions[0].calls, ['deny:turn-ended', 'deny:closed', 'disconnect']);
+  assert.deepEqual(client.sessions[1].calls, ['deny:closed', 'disconnect']);
   assert.equal(manager.hasSession('a'), false);
   assert.equal(manager.hasSession('b'), false);
   // The view aborts the running turn (onClose); the CLI confirms.
@@ -1162,10 +1164,51 @@ test('baseline: destroyAllSessions disconnects every session of the view, also o
   assert.equal((await running).status, 'cancelled');
 });
 
-test('baseline: closing the chat view closes its sessions and cancels the running turn', async () => {
+test('closeAll denies the cards of every session before it waits for any disconnect', async () => {
+  const client = fakeClient();
+  const manager = new ChatSessionManager(() => readyRuntime(client), chatLog, { timers: fakeTimers() });
+  await manager.getOrCreateSession({ ...thread(), id: 'a' });
+  await manager.getOrCreateSession({ ...thread(), id: 'b' });
+  const order = [];
+  for (const [i, session] of client.sessions.entries()) {
+    session.denyOpenPermissions = (reason) => order.push(`deny ${i} ${reason}`);
+    session.disconnect = async () => { order.push(`disconnect ${i}`); };
+  }
+  const closing = manager.closeAll();
+  assert.deepEqual(order, ['deny 0 closed', 'deny 1 closed', 'disconnect 0', 'disconnect 1'], 'denied synchronously');
+  await closing;
+});
+
+test('closeSession denies open cards with its reason before it disconnects the session', async () => {
+  const client = fakeClient();
+  const manager = new ChatSessionManager(() => readyRuntime(client), chatLog, { timers: fakeTimers() });
+  await manager.getOrCreateSession({ ...thread(), id: 'a' });
+  await manager.getOrCreateSession({ ...thread(), id: 'b' });
+  await manager.closeSession('a', 'left');
+  await manager.closeSession('b');
+  assert.deepEqual(client.sessions[0].calls, ['deny:left', 'disconnect']);
+  assert.deepEqual(client.sessions[1].calls, ['deny:closed', 'disconnect'], 'closed by default (model change)');
+  assert.equal(manager.hasSession('a'), false);
+  await manager.closeSession('missing');
+});
+
+test('a session dropped after an unconfirmed cancel denies open cards before it disconnects', async () => {
+  const timers = fakeTimers();
+  const client = fakeClient();
+  const manager = new ChatSessionManager(() => readyRuntime(client), chatLog, { timers });
+  const controller = new AbortController();
+  const first = manager.sendMessage(thread(), 'one', () => {}, controller.signal);
+  await flush();
+  controller.abort();
+  timers.advance(turnRunner.ABORT_CONFIRM_MS);
+  await first;
+  assert.deepEqual(client.sessions[0].calls, ['deny:cancelled', 'abort', 'deny:turn-ended', 'deny:closed', 'disconnect']);
+});
+
+test('closing the chat view denies open cards, closes its sessions and cancels the running turn (moved from the 1.2 baseline)', async () => {
   const { chat } = createChat();
   const order = [];
-  chat.sessionManager.destroyAllSessions = async () => { order.push('sessions closed'); };
+  chat.sessionManager.closeAll = async () => { order.push('cards denied, sessions closed'); };
   chat.app = { workspace: {} };
   const pending = chat.send('one');
   await flush();
@@ -1173,7 +1216,60 @@ test('baseline: closing the chat view closes its sessions and cancels the runnin
   signal.addEventListener('abort', () => order.push('turn cancelled'));
   await chat.onClose();
   assert.equal(signal.aborted, true);
-  assert.deepEqual(order, ['sessions closed', 'turn cancelled']);
+  assert.deepEqual(order, ['cards denied, sessions closed', 'turn cancelled']);
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+});
+
+test('starting another conversation denies open cards, cancels the turn, closes the old session and starts empty', async () => {
+  const { chat, thread: t } = createChat();
+  const order = [];
+  chat.modelSelect = null;
+  chat.messagesContainer = { empty() {}, appendChild() {} };
+  chat.defaultChatModel = () => 'auto';
+  chat.sessionManager.denyOpenPermissions = (threadId, reason) => order.push(`deny ${threadId} ${reason}`);
+  chat.sessionManager.closeSession = async (threadId, reason) => { order.push(`close ${threadId} ${reason}`); };
+  chat.sessionManager.todos = () => [];
+  const pending = chat.send('one');
+  await flush();
+  const { signal } = chat.turns[0];
+  signal.addEventListener('abort', () => order.push('turn cancelled'));
+  chat.createNewThread();
+  assert.deepEqual(order, [`deny ${t.id} left`, 'turn cancelled', `close ${t.id} left`]);
+  assert.notEqual(chat.currentThreadId, t.id);
+  assert.deepEqual(chat.getCurrentThread().messages, []);
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+  assert.deepEqual(chat.getCurrentThread().messages, [], 'the old reply does not reach the new conversation');
+  assert.equal(t.messages.at(-1).turn.status, 'cancelled', 'the earlier turn is marked as cancelled');
+});
+
+test('starting another conversation while idle closes the old session', async () => {
+  const { chat, thread: t } = createChat();
+  const order = [];
+  chat.modelSelect = null;
+  chat.messagesContainer = { empty() {}, appendChild() {} };
+  chat.defaultChatModel = () => 'auto';
+  chat.sessionManager.denyOpenPermissions = (threadId, reason) => order.push(`deny ${threadId} ${reason}`);
+  chat.sessionManager.closeSession = async (threadId, reason) => { order.push(`close ${threadId} ${reason}`); };
+  chat.sessionManager.todos = () => [];
+  chat.createNewThread();
+  assert.deepEqual(order, [`deny ${t.id} left`, `close ${t.id} left`]);
+});
+
+test('Reconnect denies open cards before it cancels the turn, then waits for the sessions to close', async () => {
+  const { chat } = createChat();
+  const order = [];
+  chat.sessionManager.closeAll = () => {
+    order.push('cards denied');
+    return flush().then(() => { order.push('sessions closed'); });
+  };
+  const pending = chat.send('one');
+  await flush();
+  const { signal } = chat.turns[0];
+  signal.addEventListener('abort', () => order.push('turn cancelled'));
+  await chat.resetSessions();
+  assert.deepEqual(order, ['cards denied', 'turn cancelled', 'sessions closed']);
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
 });

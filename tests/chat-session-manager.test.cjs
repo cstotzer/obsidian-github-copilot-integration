@@ -185,7 +185,7 @@ test('a new session gets a new tracker: after a failure the next session reads a
   await manager.todosSettled('t1');
   assert.equal(sessions[0].todoReads, 1, 'disabled after the failure: no read at the end');
 
-  await manager.destroySession('t1');
+  await manager.closeSession('t1');
   fail = false;
   turn = manager.sendMessage(t, 'p', () => {});
   await flush();

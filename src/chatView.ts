@@ -137,8 +137,8 @@ export class CopilotChatView extends ItemView {
     // Save settings
     await this.saveSettings();
 
-    // Cleanup sessions
-    await this.sessionManager.destroyAllSessions();
+    // Deny open approval cards and close the sessions, then cancel the turn.
+    await this.sessionManager.closeAll();
 
     // Abort any in-flight requests
     if (this.abortController) {
@@ -241,7 +241,7 @@ export class CopilotChatView extends ItemView {
       const currentThread = this.getCurrentThread();
       if (currentThread && this.modelSelect) {
         currentThread.model = this.modelSelect.value;
-        void this.sessionManager.destroySession(currentThread.id);
+        void this.sessionManager.closeSession(currentThread.id);
         void this.saveSettings();
         this.updateIdleStatus();
       }
@@ -276,7 +276,7 @@ export class CopilotChatView extends ItemView {
       // created with the old model, so close it like a manual model change does.
       if (currentThread && currentThread.model !== this.modelSelect.value) {
         currentThread.model = this.modelSelect.value;
-        void this.sessionManager.destroySession(currentThread.id);
+        void this.sessionManager.closeSession(currentThread.id);
         void this.saveSettings();
       }
     }
@@ -284,11 +284,13 @@ export class CopilotChatView extends ItemView {
 
   /**
    * Abort any in-flight request and close all Copilot sessions, e.g. before
-   * the plugin replaces its Copilot client.
+   * the plugin replaces its Copilot client. closeAll() denies the open approval
+   * cards at once, before the turn is cancelled (tool-permissions).
    */
   async resetSessions(): Promise<void> {
+    const closing = this.sessionManager.closeAll();
     this.handleAbort();
-    await this.sessionManager.destroyAllSessions();
+    await closing;
   }
 
   private updateContextIndicator(container: HTMLElement): void {
@@ -354,6 +356,15 @@ export class CopilotChatView extends ItemView {
   }
 
   private createNewThread(): void {
+    // Leaving a conversation denies its open approval cards, cancels its turn
+    // and closes its session, which ends its session approvals (tool-permissions).
+    const previous = this.getCurrentThread();
+    if (previous) {
+      this.sessionManager.denyOpenPermissions(previous.id, 'left');
+      this.handleAbort();
+      void this.sessionManager.closeSession(previous.id, 'left');
+    }
+
     const thread: ChatThread = {
       id: Date.now().toString(),
       messages: [],

@@ -220,6 +220,43 @@ test('each session has its own broker: an approval in one session does not cover
   assert.equal((await other).kind, 'reject');
 });
 
+test('a replaced chat session loses its approvals: the new session\'s first matching request asks (task 4.2)', async () => {
+  const { ChatSessionManager } = loadSource('core/chat-session/session-manager.ts');
+  const { runtime } = await permissionRuntime();
+  const { logger } = recordingLogger();
+  const created = [];
+  const chatRuntime = {
+    beginActivity: () => () => {},
+    createSession: async (options) => {
+      const session = await runtime.createSession(options);
+      session.sdk.disconnect = async () => { session.disconnected = true; };
+      created.push(session);
+      return session;
+    },
+  };
+  const manager = new ChatSessionManager(() => chatRuntime, logger.forSource('chat-session'));
+  const conversation = { id: 't1', model: 'auto', messages: [], created: 0, updated: 0 };
+  const f = permFixture('url');
+  const first = await manager.getOrCreateSession(conversation);
+  const pending = first.sdk.config.permissions.onRequest(f.request, f.invocation);
+  first.answerPermission(f.invocation.requestId, { type: 'allow-session' });
+  await pending;
+  const covered = await first.sdk.config.permissions.onRequest(f.request, { ...f.invocation, requestId: 'r-2' });
+  assert.deepEqual(covered, { kind: 'approve-once' }, 'covered by the session approval');
+
+  await manager.closeSession(conversation.id, 'left');
+  assert.equal(first.disconnected, true);
+  const second = await manager.getOrCreateSession(conversation);
+  assert.notEqual(second, first);
+  let settled = false;
+  const asked = second.sdk.config.permissions.onRequest(f.request, { ...f.invocation, requestId: 'r-3' }).then((r) => { settled = true; return r; });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(settled, false, 'the new session asks');
+  await manager.closeAll();
+  assert.equal((await asked).kind, 'reject', 'closing the view denies it');
+});
+
 test('an action session denies every request with the old feedback, without a card', async () => {
   const { runtime } = await permissionRuntime();
   const session = await runtime.createSession({ kind: 'action', model: 'auto', systemMessage: 'Summarize the selection.' });

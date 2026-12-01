@@ -75,6 +75,9 @@ async function openChat(plugin) {
       const onDelta = (delta) => onEvent({ type: 'message-delta', messageId: 'm1', delta, at: 0 });
       return new Promise((resolve) => chat.turns.push({ thread, prompt, onEvent, onDelta, finish: resolve }));
     },
+    denyOpenPermissions() {},
+    closeSession: async () => {},
+    todos: () => [],
   };
   await chat.loadSettings();
   return chat;

@@ -3,12 +3,14 @@
 // it never has a fixed total time limit. See fix-turn-timeout-and-cancel.
 // Moved from src/turnRunner.ts by chat-transcript: it now takes the
 // CopilotSession port and core TurnEvents, and passes every event on.
+// tool-permissions (design.md Decision 7): the inactivity limit pauses while an
+// approval card waits, and a turn that ends denies the cards still open.
 
 import type { CopilotSession } from '../ports/copilot-session';
 import type { TurnEvent } from './events';
 
 /** The part of a CopilotSession a turn needs; tests pass a fake. */
-export type TurnSession = Pick<CopilotSession, 'send' | 'on' | 'abort'>;
+export type TurnSession = Pick<CopilotSession, 'send' | 'on' | 'abort' | 'denyOpenPermissions'>;
 
 export type TurnStatus = 'completed' | 'cancelled' | 'failed' | 'inactive';
 
@@ -91,6 +93,8 @@ export function runTurn(session: TurnSession, prompt: string, options: RunTurnOp
     let inactivityTimer: unknown = null;
     let confirmTimer: unknown = null;
     let unsubscribe: () => void = () => {};
+    // Approval cards of this turn that wait for the user, by request id.
+    const openRequests = new Set<string>();
 
     const clearTimers = () => {
       if (inactivityTimer !== null) timers.clearTimeout(inactivityTimer);
@@ -98,8 +102,19 @@ export function runTurn(session: TurnSession, prompt: string, options: RunTurnOp
       inactivityTimer = confirmTimer = null;
     };
 
+    // Denies the cards still open; called while the phase still forwards the
+    // resolved events, so each card learns how the turn ended.
+    const denyOpen = (reason: 'cancelled' | 'turn-ended') => {
+      try {
+        session.denyOpenPermissions(reason);
+      } catch {
+        /* the turn ends anyway; the session is dropped or closed after it */
+      }
+    };
+
     const finish = (result: TurnResult) => {
       if (phase === 'done') return;
+      denyOpen('turn-ended');
       phase = 'done';
       clearTimers();
       unsubscribe();
@@ -118,6 +133,8 @@ export function runTurn(session: TurnSession, prompt: string, options: RunTurnOp
     // to report idle (or give up after abortConfirmMs).
     const startEnding = (status: Exclude<TurnStatus, 'completed'>, error: string | undefined, abortOnCli: boolean) => {
       if (phase !== 'running') return;
+      // On cancel the CLI sees the denials first, then the abort.
+      denyOpen(status === 'cancelled' ? 'cancelled' : 'turn-ended');
       phase = 'ending';
       endStatus = status;
       endError = error;
@@ -131,6 +148,9 @@ export function runTurn(session: TurnSession, prompt: string, options: RunTurnOp
 
     const armInactivity = () => {
       if (inactivityTimer !== null) timers.clearTimeout(inactivityTimer);
+      inactivityTimer = null;
+      // No limit while a card waits: the CLI sends nothing meanwhile (probe P7).
+      if (openRequests.size > 0) return;
       inactivityTimer = timers.setTimeout(() => startEnding('inactive', INACTIVITY_MESSAGE, true), inactivityMs);
     };
 
@@ -147,6 +167,16 @@ export function runTurn(session: TurnSession, prompt: string, options: RunTurnOp
     // Subscribe before sending so no early event is missed.
     unsubscribe = session.on((event) => {
       if (phase === 'done') return;
+      if (event.type === 'permission-request') {
+        if (phase !== 'running') {
+          // A card that opens while the turn ends is denied at once.
+          denyOpen(endStatus === 'cancelled' ? 'cancelled' : 'turn-ended');
+          return;
+        }
+        openRequests.add(event.requestId);
+      } else if (event.type === 'permission-resolved') {
+        openRequests.delete(event.requestId);
+      }
       if (phase === 'running') {
         armInactivity();
         onEvent?.(event);
