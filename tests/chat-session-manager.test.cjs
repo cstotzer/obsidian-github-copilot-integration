@@ -368,3 +368,48 @@ test('log: task and write_agent arguments keep their labels; the prompt, the des
   assert.deepEqual(started('read_agent'), { agent_id: 'agent-7' }, 'read_agent sends no text; its arguments stay');
   assert.ok(!entries.some((e) => /salary|Salary/.test(e.text)), 'no prompt or description text');
 });
+
+// ── Pending write plans end with the conversation and the view (vault-write-tools, task 3.2) ──
+
+test('a new conversation (left) and closing the view (closed) leave no pending write plan', async () => {
+  const { PermissionBroker } = loadSource('core/permissions/broker.ts');
+  const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
+  const { VaultTools } = loadSource('core/vault-tools/service.ts');
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const { logger } = recordingLogger();
+  const vaultTools = new VaultTools({
+    port: fakeVault({ notes: { 'VT/Plan.md': 'Status: draft\n' } }),
+    log: logger.forSource('vault-tools'),
+    settings: () => ({ vaultToolsEnabled: true, vaultToolsFolders: [] }),
+  });
+  const rules = new ToolRuleRegistry();
+  vaultTools.registerRules(rules);
+
+  const { manager, sessions } = setup();
+  const brokers = [];
+  const prepareIn = async (threadId, callId) => {
+    await manager.getOrCreateSession(thread(threadId));
+    const session = sessions[sessions.length - 1];
+    if (!session.broker) {
+      session.broker = new PermissionBroker({ kind: 'chat', rules, log: logger.forSource('tool-permissions'), now: () => 0 });
+      session.denyOpenPermissions = (reason) => session.broker.denyOpen(reason);
+      brokers.push(session.broker);
+    }
+    session.broker.handle({
+      requestId: `r-${callId}`, kind: 'custom-tool', rawKind: 'custom-tool', toolName: 'vault_edit_note', toolCallId: callId,
+      args: { path: 'VT/Plan.md', old_text: 'Status: draft', new_text: 'Status: final' },
+    });
+    await flush();
+  };
+
+  await prepareIn('a', 'c1');
+  assert.equal(vaultTools.pendingWrites, 1);
+  await manager.closeSession('a', 'left');
+  assert.equal(vaultTools.pendingWrites, 0, 'left');
+
+  await prepareIn('b', 'c2');
+  await prepareIn('c', 'c3');
+  assert.equal(vaultTools.pendingWrites, 2);
+  await manager.closeAll();
+  assert.equal(vaultTools.pendingWrites, 0, 'closed');
+});

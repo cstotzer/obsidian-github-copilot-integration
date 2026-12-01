@@ -134,12 +134,13 @@ test('without a default log file (no diagnostics yet) no PID file is used', () =
 
 // ── vault-tools: the service, its rules and its log are wired (vault-read-tools, task 4.3) ──
 
-test('onload creates the vault tools on the settings store, registers their read rules and gives the SDK factory the vault-tools log', async () => {
+test('onload creates the vault tools on the settings store, registers their read and write rules and gives the SDK factory the vault-tools log', async () => {
   const { plugin, gate } = createPlugin();
   await plugin.onload();
   assert.ok(plugin.vaultTools, 'plugin.vaultTools exists');
-  assert.deepEqual(plugin.vaultTools.tools().map((t) => t.name), ['vault_read_note', 'vault_list_folder', 'vault_search_notes']);
+  assert.deepEqual(plugin.vaultTools.tools().map((t) => t.name), ['vault_read_note', 'vault_list_folder', 'vault_search_notes', 'vault_create_note', 'vault_edit_note']);
   for (const name of ['vault_read_note', 'vault_list_folder', 'vault_search_notes']) assert.equal(plugin.toolRules.lookup(name).access, 'read');
+  for (const name of ['vault_create_note', 'vault_edit_note']) assert.equal(plugin.toolRules.lookup(name).access, 'write');
   await plugin.settingsStore.update('vaultTools', (v) => { v.vaultToolsEnabled = false; });
   assert.deepEqual(plugin.vaultTools.tools(), [], 'the setting is read live');
   gate.resolve();

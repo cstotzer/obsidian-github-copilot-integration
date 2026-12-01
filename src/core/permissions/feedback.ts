@@ -43,3 +43,8 @@ export const REFUSAL_PREFIX = 'Not a user decision: the plugin refused this call
 export function refusedFeedback(feedback: string): string {
   return feedback.startsWith(REFUSAL_PREFIX) ? feedback : `${REFUSAL_PREFIX}${feedback}`;
 }
+
+/** A write whose change could not be prepared (prepare threw, or the request had no tool call id). */
+export const PREPARE_FAILED_FEEDBACK = refusedFeedback(
+  'the change could not be prepared inside the plugin, so nothing was written. Tell the user; do not retry.',
+);

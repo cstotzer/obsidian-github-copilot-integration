@@ -1,5 +1,6 @@
-// VaultTools (vault-tools; design.md of vault-read-tools, Decisions 3 and 8):
-// the read tools on one port, log and live settings. New sessions get the
+// VaultTools (vault-tools; design.md of vault-read-tools, Decisions 3 and 8,
+// and of vault-write-tools, Decisions 3 and 6): the read and write tools on
+// one port, log and live settings, and the one store of pending write plans. New sessions get the
 // tools only while "Vault tools in chat" is on; each handler checks the
 // setting on every call, so open sessions stop using them when it is off.
 
@@ -8,9 +9,11 @@ import type { ToolRule } from '../permissions/types';
 import type { PluginTool } from '../ports/copilot-runtime';
 import type { VaultPort } from '../ports/vault';
 import type { VaultToolContext } from './context';
+import { PendingWrites } from './pending';
 import { LIST_FOLDER, READ_NOTE, listFolderTool, readNoteTool } from './read-tools';
 import { SEARCH_NOTES, searchNotesTool } from './search';
 import type { VaultToolsSettings } from './settings';
+import { createNoteTool, editNoteTool, writeRules } from './write-tools';
 
 export interface VaultToolsOptions {
   port: VaultPort;
@@ -40,16 +43,27 @@ export function describeSearch(args: unknown): { mainArg?: string } {
 
 export class VaultTools {
   private readonly all: readonly PluginTool[];
+  private readonly ctx: VaultToolContext;
+  /** Plans waiting for their approved write; one per plugin (tool call ids are unique across sessions). */
+  private readonly pending = new PendingWrites();
 
   constructor(private readonly options: VaultToolsOptions) {
-    const ctx: VaultToolContext = {
+    const ctx: VaultToolContext = (this.ctx = {
       port: options.port,
       log: options.log,
       settings: options.settings,
       now: options.now ?? (() => Date.now()),
       yieldNow: options.yieldNow ?? (() => new Promise((resolve) => setTimeout(resolve, 0))),
-    };
-    this.all = Object.freeze([readNoteTool(ctx), listFolderTool(ctx), searchNotesTool(ctx)]);
+    });
+    this.all = Object.freeze([
+      readNoteTool(ctx), listFolderTool(ctx), searchNotesTool(ctx),
+      createNoteTool(ctx, this.pending), editNoteTool(ctx, this.pending),
+    ]);
+  }
+
+  /** How many write plans wait for their handler (tests and diagnostics). */
+  get pendingWrites(): number {
+    return this.pending.size;
   }
 
   /** "Vault tools in chat", read live. */
@@ -62,11 +76,12 @@ export class VaultTools {
     return this.enabled ? this.all : [];
   }
 
-  /** Registers one read rule per tool, whatever the setting; a second call throws (one owner per name). */
+  /** Registers one rule per tool (read rules, and write rules with prepare and release), whatever the setting; a second call throws (one owner per name). */
   registerRules(registry: ToolRuleSink): void {
     for (const name of [READ_NOTE, LIST_FOLDER]) {
       registry.register({ name, access: 'read', describe: (args) => { const path = pathOf(args); return path === undefined ? {} : { mainArg: path }; } });
     }
     registry.register({ name: SEARCH_NOTES, access: 'read', describe: describeSearch });
+    for (const rule of writeRules(this.ctx, this.pending)) registry.register(rule);
   }
 }

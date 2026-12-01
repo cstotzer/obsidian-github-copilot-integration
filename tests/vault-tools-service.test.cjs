@@ -19,16 +19,17 @@ function setup(enabled = true) {
 }
 
 const NAMES = ['vault_read_note', 'vault_list_folder', 'vault_search_notes'];
+const WRITE_NAMES = ['vault_create_note', 'vault_edit_note'];
 
-test('tools(): the three read tools when on, none when off, read live', () => {
+test('tools(): the three read and two write tools when on, none when off, read live', () => {
   const { service, settings } = setup();
-  assert.deepEqual(service.tools().map((t) => [t.name, t.access]), NAMES.map((n) => [n, 'read']));
+  assert.deepEqual(service.tools().map((t) => [t.name, t.access]), [...NAMES.map((n) => [n, 'read']), ...WRITE_NAMES.map((n) => [n, 'write'])]);
   assert.equal(service.enabled, true);
   settings.vaultToolsEnabled = false;
   assert.deepEqual(service.tools(), []);
   assert.equal(service.enabled, false);
   settings.vaultToolsEnabled = true;
-  assert.equal(service.tools().length, 3);
+  assert.equal(service.tools().length, 5);
 });
 
 test('a tool taken while on fails with "turned off" once the setting is off, with a warn line', async () => {
@@ -42,11 +43,12 @@ test('a tool taken while on fails with "turned off" once the setting is off, wit
   assert.deepEqual(entries.filter((e) => e.level === 'warn').map((e) => e.text), ['Called while vault tools are off: vault_read_note']);
 });
 
-test('registerRules: one read rule per name, whatever the setting; a second call throws', () => {
+test('registerRules: one rule per name (read, and write for the write tools), whatever the setting; a second call throws', () => {
   const { service } = setup(false);
   const registry = new ToolRuleRegistry();
   service.registerRules(registry);
   for (const name of NAMES) assert.equal(registry.lookup(name).access, 'read');
+  for (const name of WRITE_NAMES) assert.equal(registry.lookup(name).access, 'write');
   assert.throws(() => service.registerRules(registry), /registered already/);
 });
 
