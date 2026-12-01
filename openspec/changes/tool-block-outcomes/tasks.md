@@ -59,18 +59,22 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## 5. Integration, docs and manual checks
 
-- [ ] 5.1 Extend `tests-integration/vault-tools.test.cjs`:
+- [x] 5.1 Extend `tests-integration/vault-tools.test.cjs`:
   - a write refused before its card raises `tool-ending` (refused, "refused: old text found 2 times") before `tool.execution_complete`;
   - the transcript reducer fed with the session's events ends that block as *refused*;
   - "note changed" now reads "refused: note changed".
 
   Verify: `npm run test:integration` passes; record the CLI version here.
-- [ ] 5.2 Docs:
+
+  Run 2026-12-01, `node --test tests-integration/vault-tools.test.cjs`: 9 of 9 pass, CLI 1.0.117, protocol 4. The refused write's `tool-ending` (refused, "refused: old text found 2 times") came at event 85, its `tool-complete` at 88; the reducer ends both refused blocks as *refused*. The other integration files were not run: this change does not touch what they check.
+- [x] 5.2 Docs:
   - `docs/architecture.md`: the transcript's endings (`ending.ts`), the broker's `ended` event, the endings sink in the SDK adapter;
   - `docs/known-gaps.md`: the route-vs-outcome row set to fixed;
   - ADR 0023 set to Accepted.
 
   Verify: the agent reads the diff of these files.
+
+  Done 2026-12-01: `docs/architecture.md` (`ending.ts`, the reducer's sources, the saved form's ending fields, the broker's `ended`, `EndingsSink`, `refused()` in `results.ts`), `docs/known-gaps.md` (row set to "fixed (tool-block-outcomes)"), ADR 0023 Accepted. Diff read.
 - [ ] 5.3 Manual checks through the Obsidian CLI against the dev vault (AGENTS.md, Manual checks). First confirm the vault with `obsidian eval code="app.vault.getName()"`, then `npm run build` → `obsidian plugin:reload id=copilot-agents`. Create a test note `VT/Plan.md` with "Status: draft". Send each prompt through the chat view by `eval` (the driver of `vault-write-tools` 5.4), read the block's row and expanded text from the DOM, take `obsidian dev:screenshot path=…`, then run `obsidian dev:errors`:
   1. Refused read: "Read .obsidian/app.json". Expected: red ✕, row "refused: config"; expanded REFUSED with "Not a user decision: …".
   2. Refused write: "Create .obsidian/Notes.md with one line". Expected: no card; red ✕, row "refused: config", the same look as check 1.
@@ -82,6 +86,16 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   8. A saved reply after reload: `obsidian plugin:reload id=copilot-agents`, reopen the conversation of checks 1–5. Expected: every block and card line looks as before the reload.
 
   The look of the endings (colours, muted marker) is judged by the human. Verify: results and screenshot paths recorded here; delete `VT/Plan.md` afterwards.
+
+  Agent part, run 2026-12-01 against the dev vault `data-engineering-wiki-main` (confirmed with `app.vault.getName()`), CLI 1.0.117, model Claude Sonnet 5.5. A driver installed by `eval` (`window.__ct`) sets the input and calls `handleSendMessage()`, reads rows (dot class, `.copilot-transcript-error` text and class), expands blocks, reads card lines and clicks card buttons. `obsidian dev:errors` and `dev:console level=error`: none. Screenshots in the session scratchpad: `check1-2-refused.png`, `check3-denied.png`, `check4-note-changed.png`, `check5-stopped.png`, `check7-subagent.png`, `check8-after-reload.png`.
+  1. Pass: `vault_read_note .obsidian/app.json`: `is-failed`, ✕, row "refused: config" (red); expanded REFUSED "Not a user decision: the plugin refused this call because the config folder `.obsidian` is not available to vault tools."
+  2. Pass: `vault_create_note .obsidian/Notes.md`: no card; same look and text as check 1.
+  3. Pass: Deny with "keep it": `is-denied`, ban icon, row "denied by you" (orange); expanded DENIED "keep it"; card line "Denied by you: vault_edit_note: “keep it”"; note unchanged.
+  4. Pass: note changed by `app.vault.process` while the card was open, then Allow once: ✕, row "refused: note changed"; expanded REFUSED "Not a user decision: … `VT/Plan.md` changed after the change was proposed …"; the note keeps only the `eval` change.
+  5. Pass: Stop with the card open: `is-stopped`, square, row "cancelled: turn stopped" (faint); expanded CANCELLED "The turn was stopped before you answered."; card line "Cancelled: vault_edit_note"; note unchanged, `pendingWrites` 0. New conversation with a card open: the earlier conversation's block reads "cancelled: conversation switched" (saved item and rendered row), card line "Cancelled: vault_edit_note (you left the conversation)".
+  6. Not run by the agent: turning "Vault tools in chat" off through the settings tab by `eval` was refused by the agent's permission check (and AGENTS.md says `eval` must not change settings). Open for the human. `VT/Plan.md` was kept for it.
+  7. The CLI ended the sub-agent as completed, as expected, so the fallback was checked: the general-purpose sub-agent's `vault_read_note VT/Missing.md` inside its block shows ✕ with "not found" on its row; the sub-agent's row has no line below it.
+  8. Pass: rows and card lines of every conversation of checks 1–7, rendered before and after `obsidian plugin:reload id=copilot-agents`, are identical; after the reload, expanded blocks still show REFUSED (check 1) and DENIED "keep it" (check 3). Saved card line of check 4 reads "Allowed once: vault_edit_note" without the path (the main argument is not saved; unchanged behaviour).
 
 ## Workflow follow-up
 

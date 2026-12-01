@@ -377,7 +377,7 @@ test('write: a denied edit changes nothing and ends as denied', { skip: skipReas
 test('write: an edit whose old_text occurs twice is denied without a card, as not a user decision', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
   const world = await startWorld(t);
   if (!world) return;
-  const { session, raw, cards } = await openSession(world, () => ({ type: 'allow-once' }));
+  const { session, raw, cards, events } = await openSession(world, () => ({ type: 'allow-once' }));
   try {
     await turn(session, 'Call vault_edit_note exactly once with path "Projects/EditTwice.md", old_text "TODO" and new_text "DONE". '
       + 'Do not read the note first and do not retry; then tell me what the tool returned.');
@@ -388,6 +388,22 @@ test('write: an edit whose old_text occurs twice is denied without a card, as no
     assert.ok((end.error?.message ?? '').includes(REFUSAL), end.error?.message);
     assert.match(end.error.message, /occurs 2 times/);
     assert.equal(noteText(world, 'EditTwice'), '# Tasks\n\nTODO one\nTODO two\n');
+    // tool-block-outcomes 5.1: the broker's tool-ending arrives before the CLI's end, and the block ends as refused.
+    const id = editStarts(raw)[0].data.toolCallId;
+    const endingAt = events.findIndex((e) => e.type === 'tool-ending' && e.toolCallId === id);
+    const completeAt = events.findIndex((e) => e.type === 'tool-complete' && e.toolCallId === id);
+    t.diagnostic(`tool-ending at ${endingAt}, tool-complete at ${completeAt}`);
+    assert.ok(endingAt >= 0, 'a tool-ending for the call');
+    assert.deepEqual(
+      { ending: events[endingAt].ending, reason: events[endingAt].reason, reasonCode: events[endingAt].reasonCode },
+      { ending: 'refused', reason: 'refused: old text found 2 times', reasonCode: 'refused' },
+    );
+    assert.ok(completeAt > endingAt, 'tool-ending before tool.execution_complete');
+    let state = R.emptyTranscript();
+    for (const event of events) state = R.reduce(state, event).state;
+    assert.equal(state.byId[id].ending, 'refused');
+    assert.equal(state.byId[id].status, 'failed');
+    assert.equal(state.byId[id].endingReason, 'refused: old text found 2 times');
   } finally {
     await session.disconnect().catch(() => {});
   }
@@ -421,7 +437,7 @@ test('write: the note changed between card and answer: nothing written, "note ch
   const world = await startWorld(t);
   if (!world) return;
   const typed = '# Notes\n\nStatus: draft\n\nEnd.\ntyped by the user\n';
-  const { session, raw } = await openSession(world, (event) => {
+  const { session, raw, events } = await openSession(world, (event) => {
     if (event.card.toolName !== 'vault_edit_note') return null;
     fs.writeFileSync(path.join(world.vaultRoot, 'Projects', 'EditChanged.md'), typed);
     return { type: 'allow-once' };
@@ -434,6 +450,12 @@ test('write: the note changed between card and answer: nothing written, "note ch
     assert.equal(end.error?.message, 'refused: note changed');
     assert.ok(String(end.result?.content ?? '').startsWith(REFUSAL));
     assert.equal(noteText(world, 'EditChanged'), typed);
+    // tool-block-outcomes 5.1: the block reads "refused: note changed".
+    let state = R.emptyTranscript();
+    for (const event of events) state = R.reduce(state, event).state;
+    const id = editStarts(raw)[0].data.toolCallId;
+    assert.equal(state.byId[id].ending, 'refused');
+    assert.equal(state.byId[id].endingReason, 'refused: note changed');
   } finally {
     await session.disconnect().catch(() => {});
   }

@@ -1,6 +1,6 @@
 # 0023. A tool block's ending is set where it is known, not inferred from the CLI's error code
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-01
 - Capabilities: chat-session, tool-permissions, vault-tools, conversation-history
 
