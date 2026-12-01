@@ -6,7 +6,7 @@
 
 import type { TurnEvent } from '../../turn/events';
 import type {
-  ItemStatus, NoticeItem, ReasoningItem, ReplyStatus, SubagentItem, TextItem, ToolItem, TranscriptItem,
+  ItemStatus, NoticeItem, PermissionItem, ReasoningItem, ReplyStatus, SubagentItem, TextItem, ToolItem, TranscriptItem,
 } from './items';
 import { toolSummary } from './summary';
 import { stripAnsi } from './ansi';
@@ -42,7 +42,8 @@ export interface TranscriptState {
 
 export type Anomaly =
   | { kind: 'tool-without-start'; toolCallId: string; eventType: string }
-  | { kind: 'agent-without-start'; agentId: string; eventType: string };
+  | { kind: 'agent-without-start'; agentId: string; eventType: string }
+  | { kind: 'permission-without-request'; requestId: string };
 
 export interface ReduceResult {
   state: TranscriptState;
@@ -98,6 +99,21 @@ class Draft {
     this.put(item);
     if (!this.copiedLists) { this.lists = { ...this.lists }; this.copiedLists = true; }
     this.lists[list] = [...(this.lists[list] ?? []), item.id];
+    if (!this.copiedListOf) { this.listOf = { ...this.listOf }; this.copiedListOf = true; }
+    this.listOf[item.id] = list;
+  }
+
+  /** Adds a new item to `list` right after the item `afterId` (at the end when it is not in the list). */
+  insertAfter(item: TranscriptItem, list: string, afterId: string): void {
+    const current = this.lists[list] ?? [];
+    const at = current.indexOf(afterId);
+    if (at < 0) {
+      this.add(item, list);
+      return;
+    }
+    this.put(item);
+    if (!this.copiedLists) { this.lists = { ...this.lists }; this.copiedLists = true; }
+    this.lists[list] = [...current.slice(0, at + 1), item.id, ...current.slice(at + 1)];
     if (!this.copiedListOf) { this.listOf = { ...this.listOf }; this.copiedListOf = true; }
     this.listOf[item.id] = list;
   }
@@ -325,6 +341,55 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
         }
         draft.rest = omit(draft.rest, ['compactionId']);
       }
+      break;
+    }
+    case 'permission-request':
+    case 'permission-covered': {
+      if (draft.get(event.requestId)) break;
+      const { card } = event;
+      const isCovered = event.type === 'permission-covered';
+      const item: PermissionItem = {
+        kind: 'permission',
+        id: event.requestId,
+        ...(event.toolCallId !== undefined ? { toolCallId: event.toolCallId } : {}),
+        state: isCovered ? 'allowed-by-session' : 'open',
+        requestKind: card.requestKind,
+        toolName: card.toolName,
+        ...(card.toolTitle !== undefined ? { toolTitle: card.toolTitle } : {}),
+        ...(card.mcpServer !== undefined ? { mcpServer: card.mcpServer } : {}),
+        ...(card.readOnlyHint !== undefined ? { readOnlyHint: card.readOnlyHint } : {}),
+        ...(card.mainArg !== undefined ? { mainArg: card.mainArg } : {}),
+        ...(card.argsText !== undefined ? { argsText: card.argsText } : {}),
+        ...(card.reason !== undefined ? { reason: card.reason } : {}),
+        ...(isCovered ? { sessionScopeLabel: event.scopeLabel } : event.sessionScope ? { sessionScopeLabel: event.sessionScope.label } : {}),
+        openedAt: event.at,
+        // A covered call is allowed when it shows (task 5.5).
+        ...(isCovered ? { resolvedAt: event.at } : {}),
+      };
+      // Right below its call's block, in whichever list that block is in (the
+      // CLI's requests carry no agentId, design.md Decision 6); else at the end
+      // of the event's list.
+      const call = event.toolCallId ? draft.get(event.toolCallId) : undefined;
+      if (call && (call.kind === 'tool' || call.kind === 'subagent')) {
+        draft.insertAfter(item, draft.listOf[call.id] ?? ROOT, call.id);
+      } else {
+        draft.add(item, listFor(draft, event));
+      }
+      break;
+    }
+    case 'permission-resolved': {
+      const item = draft.get(event.requestId);
+      if (item?.kind !== 'permission') {
+        draft.anomalies.push({ kind: 'permission-without-request', requestId: event.requestId });
+        break;
+      }
+      draft.put({
+        ...item,
+        state: event.outcome,
+        ...(event.comment !== undefined ? { comment: event.comment } : {}),
+        ...(event.scopeLabel !== undefined ? { sessionScopeLabel: event.scopeLabel } : {}),
+        resolvedAt: event.at,
+      });
       break;
     }
     case 'activity':

@@ -1,6 +1,7 @@
 // The CopilotRuntime port on the SDK (src/adapters/sdk/copilot-runtime.ts):
 // the per-OS transport, an explicit path and environment, coding-agent mode,
-// the ADR 0009 session policy, the model mapping and the log lines.
+// the working directory (ADR 0009), the tool filter, hook and permission
+// broker per session kind (tool-permissions), the model mapping and the log lines.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
@@ -69,8 +70,7 @@ const mocks = {
     },
   },
 };
-const sessionPolicy = loadSource('sessionPolicy.ts', mocks);
-mocks['../../sessionPolicy'] = sessionPolicy;
+const { TOOL_DENIED_FEEDBACK, TOOL_NOT_AVAILABLE_FEEDBACK } = loadSource('core/permissions/feedback.ts');
 const { SdkCopilotRuntime, SdkCopilotRuntimeFactory } = loadSource('adapters/sdk/copilot-runtime.ts', mocks);
 
 const launch = { cliPath: '/bin/copilot', env: { PATH: '/bin' }, workingDirectory: '/state/copilot-agents/workspace', logLevel: 'debug' };
@@ -115,22 +115,193 @@ test('a failed start rejects with the error and the status is failed', async () 
   }
 });
 
-test('sessions deny tools, stream, and run in the plugin-owned working directory (create and resume)', async () => {
+test('sessions stream and run in the plugin-owned working directory (create and resume)', async () => {
   clients.length = 0;
   const { runtime } = runtimeOn('darwin');
   await runtime.start(launch);
-  const created = await runtime.createSession({ model: 'auto', systemMessage: 'sys' });
-  const resumed = await runtime.resumeSession('s-1', { model: 'gpt', systemMessage: 'sys2' });
+  const created = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys' });
+  const resumed = await runtime.resumeSession('s-1', { kind: 'action', model: 'gpt', systemMessage: 'sys2' });
   // Sessions come behind the CopilotSession port (chat-transcript); the SDK session is `sdk`.
   assert.equal(typeof created.readTodos, 'function');
   for (const [config, model, content] of [[created.sdk.config, 'auto', 'sys'], [resumed.sdk.config, 'gpt', 'sys2']]) {
     assert.equal(config.model, model);
-    assert.equal(config.permissions.onRequest, sessionPolicy.denyAllTools);
+    assert.equal(typeof config.permissions.onRequest, 'function');
     assert.equal(config.workingDirectory, '/state/copilot-agents/workspace');
     assert.deepEqual(config.events, { streaming: true, includeSubAgentStreamingEvents: false });
     assert.deepEqual(config.systemMessage, { content });
   }
   assert.equal(resumed.sdk.id, 's-1');
+});
+
+// ── Tool permissions (tool-permissions, task 3.2; design.md Decisions 2–6) ──
+
+const CHAT_TOOLS = ['builtin:web_fetch', 'builtin:task', 'builtin:read_agent', 'builtin:list_agents', 'builtin:write_agent', 'builtin:sql', 'mcp:*', 'custom:*'];
+const permFixture = (name) => require(`./fixtures/permission-requests/${name}.json`);
+const HUMAN = { source: 'human_response', responseCapability: 'interactive', surface: 'sdk', outcome: 'prompted_user' };
+
+/** A started runtime with recorded `runtime-connection` and `tool-permissions` logs. */
+async function permissionRuntime() {
+  clients.length = 0;
+  const { logger, entries } = recordingLogger();
+  const runtime = new SdkCopilotRuntime(logger.forSource('runtime-connection'), 'darwin', {
+    permissionLog: logger.forSource('tool-permissions'),
+    now: () => 1000,
+  });
+  await runtime.start(launch);
+  return { runtime, entries };
+}
+
+test('a chat config has the allowlist (without update_todo) and the hook; an action config has [] and no hook', async () => {
+  const { runtime } = await permissionRuntime();
+  const chat = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys' });
+  const action = await runtime.createSession({ kind: 'action', model: 'auto', systemMessage: 'sys' });
+  assert.deepEqual(chat.sdk.config.tools, { availableTools: CHAT_TOOLS });
+  assert.ok(!chat.sdk.config.tools.availableTools.includes('builtin:update_todo'));
+  assert.equal(typeof chat.sdk.config.hooks.handlers.onPreToolUse, 'function');
+  assert.deepEqual(action.sdk.config.tools, { availableTools: [] });
+  assert.equal(action.sdk.config.hooks, undefined);
+  const resumed = await runtime.resumeSession('s-2', { kind: 'chat', model: 'auto', systemMessage: 'sys' });
+  assert.deepEqual(resumed.sdk.config.tools, { availableTools: CHAT_TOOLS });
+});
+
+test('a chat request reaches the broker: a card event opens, and its answer returns the mapped decision', async () => {
+  const { runtime } = await permissionRuntime();
+  const session = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys' });
+  // The SDK session stub has no `on`; the broker's events still reach the port's listeners.
+  session.sdk.on = () => () => {};
+  const events = [];
+  session.on((event) => events.push(event));
+  const f = permFixture('url');
+  const pending = session.sdk.config.permissions.onRequest(f.request, f.invocation);
+  await Promise.resolve();
+  assert.equal(events.length, 1);
+  const [request] = events;
+  assert.equal(request.type, 'permission-request');
+  assert.equal(request.requestId, f.invocation.requestId);
+  assert.equal(request.toolCallId, f.request.toolCallId);
+  assert.deepEqual(request.card, { requestKind: 'url', toolName: 'web_fetch', mainArg: 'https://example.test', reason: '<intention>' });
+  assert.deepEqual(request.sessionScope, { label: 'example.test' });
+  session.answerPermission(f.invocation.requestId, { type: 'allow-session' });
+  assert.deepEqual(await pending, { kind: 'attributed', result: { kind: 'approve-once' }, decisionContext: HUMAN });
+  assert.equal(events[1].type, 'permission-resolved');
+  assert.equal(events[1].outcome, 'allowed-session');
+  assert.equal(events[1].scopeLabel, 'example.test');
+  // The next fetch from the same host is allowed by the session approval, without a card and unattributed.
+  const again = await session.sdk.config.permissions.onRequest(f.request, { ...f.invocation, requestId: 'r-2' });
+  assert.deepEqual(again, { kind: 'approve-once' });
+  // ... and shows as one line: a permission-covered event with the card data and the approval's label.
+  assert.equal(events.length, 3);
+  assert.equal(events[2].type, 'permission-covered');
+  assert.equal(events[2].requestId, 'r-2');
+  assert.equal(events[2].toolCallId, f.request.toolCallId);
+  assert.deepEqual(events[2].card, request.card);
+  assert.equal(events[2].scopeLabel, 'example.test');
+  assert.equal(typeof events[2].at, 'number');
+});
+
+test('denyOpenPermissions rejects open requests through the port', async () => {
+  const { runtime } = await permissionRuntime();
+  const session = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys' });
+  const f = permFixture('mcp');
+  const pending = session.sdk.config.permissions.onRequest(f.request, f.invocation);
+  session.denyOpenPermissions('cancelled');
+  const result = await pending;
+  assert.equal(result.kind, 'reject');
+  assert.match(result.feedback, /stopped the turn/);
+});
+
+test('each session has its own broker: an approval in one session does not cover another', async () => {
+  const { runtime } = await permissionRuntime();
+  const first = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys' });
+  const second = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys' });
+  const f = permFixture('url');
+  const pending = first.sdk.config.permissions.onRequest(f.request, f.invocation);
+  first.answerPermission(f.invocation.requestId, { type: 'allow-session' });
+  await pending;
+  let settled = false;
+  const other = second.sdk.config.permissions.onRequest(f.request, { ...f.invocation, requestId: 'r-9' }).then((r) => { settled = true; return r; });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(settled, false, 'the second session asks');
+  second.denyOpenPermissions('closed');
+  assert.equal((await other).kind, 'reject');
+});
+
+test('a replaced chat session loses its approvals: the new session\'s first matching request asks (task 4.2)', async () => {
+  const { ChatSessionManager } = loadSource('core/chat-session/session-manager.ts');
+  const { runtime } = await permissionRuntime();
+  const { logger } = recordingLogger();
+  const created = [];
+  const chatRuntime = {
+    beginActivity: () => () => {},
+    createSession: async (options) => {
+      const session = await runtime.createSession(options);
+      session.sdk.disconnect = async () => { session.disconnected = true; };
+      created.push(session);
+      return session;
+    },
+  };
+  const manager = new ChatSessionManager(() => chatRuntime, logger.forSource('chat-session'));
+  const conversation = { id: 't1', model: 'auto', messages: [], created: 0, updated: 0 };
+  const f = permFixture('url');
+  const first = await manager.getOrCreateSession(conversation);
+  const pending = first.sdk.config.permissions.onRequest(f.request, f.invocation);
+  first.answerPermission(f.invocation.requestId, { type: 'allow-session' });
+  await pending;
+  const covered = await first.sdk.config.permissions.onRequest(f.request, { ...f.invocation, requestId: 'r-2' });
+  assert.deepEqual(covered, { kind: 'approve-once' }, 'covered by the session approval');
+
+  await manager.closeSession(conversation.id, 'left');
+  assert.equal(first.disconnected, true);
+  const second = await manager.getOrCreateSession(conversation);
+  assert.notEqual(second, first);
+  let settled = false;
+  const asked = second.sdk.config.permissions.onRequest(f.request, { ...f.invocation, requestId: 'r-3' }).then((r) => { settled = true; return r; });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(settled, false, 'the new session asks');
+  await manager.closeAll();
+  assert.equal((await asked).kind, 'reject', 'closing the view denies it');
+});
+
+test('an action session denies every request with the old feedback, without a card', async () => {
+  const { runtime } = await permissionRuntime();
+  const session = await runtime.createSession({ kind: 'action', model: 'auto', systemMessage: 'Summarize the selection.' });
+  session.sdk.on = () => () => {};
+  const events = [];
+  session.on((event) => events.push(event));
+  for (const name of ['url', 'mcp', 'shell', 'hook-task', 'custom-tool', 'write']) {
+    const f = permFixture(name);
+    assert.deepEqual(await session.sdk.config.permissions.onRequest(f.request, f.invocation),
+      { kind: 'reject', feedback: TOOL_DENIED_FEEDBACK }, name);
+  }
+  assert.deepEqual(events, []);
+});
+
+test('a throwing broker returns a reject (fail closed)', async () => {
+  const { runtime, entries } = await permissionRuntime();
+  const session = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys' });
+  // A request without a request id makes the mapping throw before the broker; the broker path itself
+  // is covered in tests/sdk-permissions.test.cjs.
+  const result = await session.sdk.config.permissions.onRequest({ kind: 'url', url: 'https://example.test' }, { sessionId: 's' });
+  assert.deepEqual(result, { kind: 'reject', feedback: TOOL_NOT_AVAILABLE_FEEDBACK });
+  assert.ok(entries.some((e) => e.level === 'error' && e.source === 'tool-permissions'));
+});
+
+test('log: the tool filter at debug per session, and the hook decisions at debug', async () => {
+  const { runtime, entries } = await permissionRuntime();
+  const chat = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys' });
+  await runtime.createSession({ kind: 'action', model: 'auto', systemMessage: 'sys' });
+  const debug = entries.filter((e) => e.level === 'debug' && e.source === 'tool-permissions').map((e) => e.text);
+  assert.ok(debug.includes(`Tool filter (chat session): [${CHAT_TOOLS.join(', ')}]`));
+  assert.ok(debug.includes('Tool filter (action session): []'));
+  const hook = chat.sdk.config.hooks.handlers.onPreToolUse;
+  assert.equal((await hook({ toolName: 'task', toolArgs: {} }, { sessionId: 's' })).permissionDecision, 'ask');
+  assert.equal((await hook({ toolName: 'sql', toolArgs: {} }, { sessionId: 's' })).permissionDecision, 'allow');
+  const after = entries.filter((e) => e.source === 'tool-permissions').map((e) => `${e.level} ${e.text}`);
+  assert.ok(after.includes('debug Hook: task → ask'));
+  assert.ok(after.includes('debug Hook: sql → allow'));
+  assert.ok(after.includes('info Decision: hook sql → allowed by hook'));
 });
 
 test('models: policy-disabled ones are marked, the others are not', async () => {

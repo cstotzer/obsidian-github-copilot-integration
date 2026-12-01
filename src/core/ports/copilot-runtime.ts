@@ -6,6 +6,7 @@
 import type { CliLogLevel } from '../diagnostics/levels';
 import type { EnvironmentSourceKind } from './environment';
 import type { AuthStatus } from '../runtime/auth';
+import type { SessionKind } from '../permissions/types';
 
 /** The CLI's version and protocol (status.get). */
 export interface CliStatus {
@@ -49,6 +50,8 @@ export interface CliLauncher {
 }
 
 export interface SessionOptions {
+  /** Chat, or an editor action / inline edit: sets the tool filter and the permission policy (tool-permissions). */
+  kind: SessionKind;
   model: string;
   systemMessage: string;
 }

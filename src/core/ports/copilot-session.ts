@@ -3,6 +3,7 @@
 // Implemented on the SDK in src/adapters/sdk/session.ts, which maps the SDK's
 // events; core never names the SDK's session type.
 
+import type { DenyOpenReason, PermissionAnswer } from '../permissions/types';
 import type { TurnEvent } from '../turn/events';
 
 /** One item of the agent's todo list. Unknown statuses are read as pending. */
@@ -27,6 +28,13 @@ export interface CopilotSession {
    * plugin does not know.
    */
   readTodos(): Promise<TodoItem[]>;
+  /**
+   * The approval card's answer for an open permission request (tool-permissions).
+   * An answer for a request that is no longer open is ignored.
+   */
+  answerPermission(requestId: string, answer: PermissionAnswer): void;
+  /** Denies every open permission request on the user's behalf (turn stopped, chat closed, …). */
+  denyOpenPermissions(reason: DenyOpenReason): void;
 }
 
 /** The todo list cannot be read in this session (chat-transcript, Decision 8). */

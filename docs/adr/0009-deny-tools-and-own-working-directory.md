@@ -1,6 +1,6 @@
 # 0009. Deny all tool requests until approval exists, and run sessions in a plugin-owned directory
 
-- Status: Accepted
+- Status: Accepted; deny-by-default superseded by [0021](0021-tool-permission-policy-filter-and-approval-card.md), the working directory stays
 - Date: 2026-11-28
 - Capabilities: tool-permissions, chat-session, editor-actions, runtime-connection, vault-tools, custom-agents, mcp-servers
 

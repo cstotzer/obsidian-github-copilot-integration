@@ -67,6 +67,8 @@ const mocks = {
 const sessionPolicy = loadSource('sessionPolicy.ts', mocks);
 mocks['./sessionPolicy'] = sessionPolicy;
 mocks['../../sessionPolicy'] = sessionPolicy;
+const { TOOL_DENIED_FEEDBACK } = loadSource('core/permissions/feedback.ts');
+const CHAT_TOOLS = ['builtin:web_fetch', 'builtin:task', 'builtin:read_agent', 'builtin:list_agents', 'builtin:write_agent', 'builtin:sql', 'mcp:*', 'custom:*'];
 const { ChatSessionManager } = loadSource('core/chat-session/session-manager.ts', mocks);
 mocks['./core/chat-session/session-manager'] = { ChatSessionManager };
 const { CopilotChatView } = loadSource('chatView.ts', mocks);
@@ -94,8 +96,8 @@ function createPlugin() {
   };
   chat.destroyedSessions = [];
   chat.sessionManager = {
-    destroySession: async (threadId) => { chat.destroyedSessions.push(threadId); },
-    destroyAllSessions: async () => { chat.destroyedSessions.push('*'); },
+    closeSession: async (threadId) => { chat.destroyedSessions.push(threadId); },
+    closeAll: async () => { chat.destroyedSessions.push('*'); },
   };
   chat.saveCount = 0;
   chat.saveSettings = async () => { chat.saveCount++; };
@@ -205,7 +207,7 @@ test('reconnecting closes chat sessions before stopping the old client', async (
   const { plugin, chat } = createPlugin();
   const order = [];
   const world = await readyRuntime(plugin);
-  chat.sessionManager.destroyAllSessions = async () => { order.push('sessions closed'); };
+  chat.sessionManager.closeAll = async () => { order.push('sessions closed'); };
   world.created[0].stop = async () => { order.push('client stopped'); };
   await plugin.createSettingTab().context.reconnect();
   assert.deepEqual(order, ['sessions closed', 'client stopped']);
@@ -243,7 +245,7 @@ test('a working directory that cannot be created stops the start', async () => {
     message.includes('copilot-agents') && message.includes('EACCES') && !message.startsWith('Copilot failed to initialize')));
 });
 
-test('chat sessions deny tools and run in the plugin-owned working directory', async () => {
+test('chat sessions get the chat tool filter, the hook and a handler, in the plugin-owned working directory', async () => {
   createdDirectories.length = 0;
   const createdWith = [];
   nextClient = sdkClient({
@@ -257,12 +259,15 @@ test('chat sessions deny tools and run in the plugin-owned working directory', a
   const manager = new ChatSessionManager(() => plugin.runtime, { error() {}, warn() {}, info() {}, debug() {} });
   await manager.getOrCreateSession({ id: 't1', model: 'auto', messages: [] });
   assert.equal(createdWith.length, 1);
-  assert.equal(createdWith[0].permissions.onRequest, sessionPolicy.denyAllTools);
+  assert.deepEqual(createdWith[0].tools, { availableTools: CHAT_TOOLS });
+  assert.equal(typeof createdWith[0].hooks.handlers.onPreToolUse, 'function');
+  assert.equal(typeof createdWith[0].permissions.onRequest, 'function');
   assert.equal(createdWith[0].workingDirectory, createdDirectories[0].dir);
   assert.equal(createdWith[0].model, 'auto');
 });
 
-test('editor-action sessions deny tools and run in the plugin-owned working directory', async () => {
+// editor-actions, "An action runs in its own session" and "An action that asks for a tool".
+test('editor-action sessions are offered no tools and deny every request without a card, in the plugin-owned working directory', async () => {
   createdDirectories.length = 0;
   const createdWith = [];
   nextClient = sdkClient({
@@ -284,9 +289,17 @@ test('editor-action sessions deny tools and run in the plugin-owned working dire
   };
   await plugin.executeAction(editor, { name: 'Generate code', icon: '', system: 'sys', prompt: 'p', replaceSelection: false });
   assert.equal(createdWith.length, 1);
-  assert.equal(createdWith[0].permissions.onRequest, sessionPolicy.denyAllTools);
+  assert.deepEqual(createdWith[0].tools, { availableTools: [] });
+  assert.equal(createdWith[0].hooks, undefined);
   assert.equal(createdWith[0].workingDirectory, createdDirectories[0].dir);
   assert.deepEqual(createdWith[0].systemMessage, { content: 'sys' });
+  // A request that arrives anyway (fetch a page, run a command) is denied with the old feedback;
+  // nothing reaches the editor (replaceRange throws if called).
+  for (const name of ['url', 'shell']) {
+    const f = require(`./fixtures/permission-requests/${name}.json`);
+    assert.deepEqual(await createdWith[0].permissions.onRequest(f.request, f.invocation),
+      { kind: 'reject', feedback: TOOL_DENIED_FEEDBACK }, name);
+  }
 });
 
 // ── Baseline next to the replaced console calls (diagnostics-logging, task 1.2) ──
@@ -349,7 +362,7 @@ test('unloading closes chat sessions before it stops the CLI', async () => {
   const { plugin, chat } = createPlugin();
   const order = [];
   const world = await readyRuntime(plugin);
-  chat.sessionManager.destroyAllSessions = async () => { order.push('sessions closed'); };
+  chat.sessionManager.closeAll = async () => { order.push('sessions closed'); };
   world.created[0].stop = async () => { order.push('cli stopped'); };
   plugin.abortControllers = [];
   plugin.onunload();

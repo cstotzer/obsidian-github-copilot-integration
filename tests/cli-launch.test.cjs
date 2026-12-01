@@ -358,3 +358,24 @@ test('sweep: an end that fails is logged at warn; the entry is still removed', a
   assert.deepEqual(pidFile.entries, []);
   assert.ok(lines('warn').some((t) => t.startsWith('Could not end pid 900')), lines('warn').join(' | '));
 });
+
+// ── Approvals the standalone CLI saved (tool-permissions, task 3.4) ─────────
+
+test('a launch warns on the tool-permissions log about CLI-saved approvals for the working directory', async () => {
+  const workdir = '/Users/me/Library/Application Support/copilot-agents/workspace';
+  const { logger, entries } = recordingLogger();
+  const deps = fakeLauncherDeps({
+    ensureDirectory: () => {},
+    files: ['/opt/homebrew/bin/copilot'],
+    cliFiles: { '/Users/me/.copilot/permissions-config.json': JSON.stringify({ locations: { [workdir]: { tool_approvals: [{ kind: 'shell' }, { kind: 'url' }] } } }) },
+  });
+  const l = new NodeCliLauncher({
+    runtimeSettings: () => defaults, logLevel: () => 'debug',
+    log: logger.forSource('runtime-connection'), permissionLog: logger.forSource('tool-permissions'), ...deps.options,
+  });
+  const plan = await l.prepare();
+  assert.equal(plan.kind, 'launch');
+  const warn = entries.find((e) => e.level === 'warn' && e.source === 'tool-permissions');
+  assert.ok(warn, 'a tool-permissions warn');
+  assert.match(warn.text, /saved 2 approvals/);
+});

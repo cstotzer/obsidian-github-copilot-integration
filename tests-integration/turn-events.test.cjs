@@ -30,7 +30,19 @@ function findCli() {
   }
 }
 
-const { denyAllTools, getWorkspaceDirectory } = loadSource('sessionPolicy.ts');
+const { getWorkspaceDirectory } = loadSource('sessionPolicy.ts');
+const { PermissionBroker } = loadSource('core/permissions/broker.ts');
+const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
+const { createPermissionHandler } = loadSource('adapters/sdk/permissions.ts');
+/**
+ * The plugin's action-session handler (tool-permissions): every request is
+ * denied with "Tools are not available in this Obsidian plugin…". Used without
+ * the action filter, so the model still sees tools and a call is denied.
+ */
+const denyAll = () => {
+  const log = { error() {}, warn() {}, info() {}, debug() {} };
+  return createPermissionHandler(new PermissionBroker({ kind: 'action', rules: new ToolRuleRegistry(), log, now: Date.now }), log);
+};
 
 let sdk;
 try {
@@ -84,11 +96,11 @@ test('the CLI events the chat transcript relies on', { skip: skipReason || false
   const status = await client.getStatus();
   t.diagnostic(`CLI ${status.version}, protocol ${status.protocolVersion}`);
 
-  // The plugin's session policy (ADR 0009); no user-input handler, as in the plugin.
+  // The working directory (ADR 0009) and the action policy's handler; no user-input handler, as in the plugin.
   const newSession = () => client.createSession({
     model: process.env.COPILOT_TEST_MODEL || 'claude-sonnet-5.5',
     events: { streaming: true, includeSubAgentStreamingEvents: false },
-    permissions: { onRequest: denyAllTools },
+    permissions: { onRequest: denyAll() },
     workingDirectory: workspaceDirectory,
   });
 

@@ -1,15 +1,17 @@
 // The saved form of a reply's timeline (conversation-history; chat-transcript
 // design.md Decision 7). Reasoning is not saved; a tool's output and arguments
-// are cut at fixed limits, sub-agents nest at most SAVED_MAX_DEPTH levels, and
+// are cut at fixed limits, an approval card keeps only its one line, sub-agents nest at most SAVED_MAX_DEPTH levels, and
 // a reply keeps at most SAVED_MAX_ITEMS items, nested ones included.
 
-import { ITEM_KINDS, type SavedItem, type ToolItem, type TranscriptItem } from './items';
+import { ITEM_KINDS, type PermissionItem, type SavedItem, type ToolItem, type TranscriptItem } from './items';
 import { omit } from './omit';
 
 export const SAVED_OUTPUT_MAX = 2_000;
 export const SAVED_ARGS_MAX = 1_000;
 export const SAVED_MAX_ITEMS = 200;
 export const SAVED_MAX_DEPTH = 3;
+/** An approval card's comment is cut here (tool-permissions, design.md Decision 8). */
+export const SAVED_COMMENT_MAX = 200;
 
 /** Cuts `text` at `max` characters; returns the kept text and the number of characters dropped. */
 function cut(text: string | undefined, max: number): { text?: string; dropped: number } {
@@ -35,6 +37,26 @@ function savedTool(item: ToolItem): ToolItem {
   };
 }
 
+/** An approval card's one line: no arguments, main argument or reason (tool-permissions, design.md Decision 8). */
+function savedPermission(item: PermissionItem): PermissionItem {
+  const saved: PermissionItem = {
+    kind: 'permission',
+    id: item.id,
+    ...(item.toolCallId !== undefined ? { toolCallId: item.toolCallId } : {}),
+    state: item.state,
+    requestKind: item.requestKind,
+    toolName: item.toolName,
+    ...(item.toolTitle !== undefined ? { toolTitle: item.toolTitle } : {}),
+    ...(item.mcpServer !== undefined ? { mcpServer: item.mcpServer } : {}),
+    ...(item.sessionScopeLabel !== undefined ? { sessionScopeLabel: item.sessionScopeLabel } : {}),
+    openedAt: item.openedAt,
+  };
+  const comment = cut(item.comment, SAVED_COMMENT_MAX).text;
+  if (comment !== undefined) saved.comment = comment;
+  if (item.resolvedAt !== undefined) saved.resolvedAt = item.resolvedAt;
+  return saved;
+}
+
 /** The compact form of a reply's items (the tree from transcriptTree, or saved items). */
 export function toSavedItems(items: readonly TranscriptItem[]): SavedItem[] {
   let budget = SAVED_MAX_ITEMS;
@@ -51,6 +73,8 @@ export function toSavedItems(items: readonly TranscriptItem[]): SavedItem[] {
       budget--;
       if (item.kind === 'tool') {
         out.push(savedTool(item));
+      } else if (item.kind === 'permission') {
+        out.push(savedPermission(item));
       } else if (item.kind === 'subagent') {
         if (depth >= SAVED_MAX_DEPTH) {
           const dropped = countItems(item.items) + (item.droppedItems ?? 0);
@@ -97,6 +121,8 @@ export function isSavedItem(value: unknown): value is SavedItem {
       return typeof value.notice === 'string' && typeof value.text === 'string';
     case 'user':
       return typeof value.text === 'string';
+    case 'permission':
+      return typeof value.state === 'string' && typeof value.requestKind === 'string' && typeof value.toolName === 'string';
     case 'reasoning':
       return false;
     default:
@@ -107,7 +133,10 @@ export function isSavedItem(value: unknown): value is SavedItem {
 /** Saved items with every malformed item dropped on its own, also inside sub-agents. */
 export function readSavedItems(value: unknown): SavedItem[] {
   if (!Array.isArray(value)) return [];
-  return value.filter(isSavedItem).map((item) =>
-    item.kind === 'subagent' ? { ...item, items: readSavedItems(item.items) } : { ...item },
-  );
+  return value.filter(isSavedItem).map((item) => {
+    if (item.kind === 'subagent') return { ...item, items: readSavedItems(item.items) };
+    // A card saved while open (a save during the turn) can no longer be answered.
+    if (item.kind === 'permission' && item.state === 'open') return { ...item, state: 'denied-closed' as const };
+    return { ...item };
+  });
 }

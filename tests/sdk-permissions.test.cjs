@@ -1,0 +1,252 @@
+// The SDK adapter's permission mapping (tool-permissions, design.md Decisions
+// 2, 4 and 5): recorded, redacted `permission.requested` fixtures (task 1.3)
+// → PermissionAsk, BrokerResult → the SDK decision, the tool filter per
+// session kind, the pre-tool hook, and the fail-closed request handler.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+const { recordingLogger } = require('./helpers/recording-log.cjs');
+
+const permissions = loadSource('adapters/sdk/permissions.ts');
+const { toAsk, toDecision, availableToolsFor, CHAT_AVAILABLE_TOOLS, createPreToolUseHook, createPermissionHandler } = permissions;
+const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
+const { TOOL_NOT_AVAILABLE_FEEDBACK } = loadSource('core/permissions/feedback.ts');
+
+const fixture = (name) => require(`./fixtures/permission-requests/${name}.json`);
+const askFor = (name, rules) => {
+  const f = fixture(name);
+  return toAsk(f.request, f.invocation, rules);
+};
+
+const HUMAN = { source: 'human_response', responseCapability: 'interactive', surface: 'sdk', outcome: 'prompted_user' };
+
+// ── toAsk ──────────────────────────────────────────────────────────────────
+
+test('url: web_fetch with the URL as main argument and the intention as reason', () => {
+  const f = fixture('url');
+  assert.deepEqual(askFor('url'), {
+    requestId: f.invocation.requestId,
+    kind: 'url',
+    rawKind: 'url',
+    toolCallId: f.request.toolCallId,
+    toolName: 'web_fetch',
+    url: 'https://example.test',
+    mainArg: 'https://example.test',
+    reason: '<intention>',
+  });
+});
+
+test('mcp (read-only): namespaced name, raw tool from promptRequest, server, read-only hint', () => {
+  const f = fixture('mcp-readonly');
+  assert.deepEqual(askFor('mcp-readonly'), {
+    requestId: f.invocation.requestId,
+    kind: 'mcp',
+    rawKind: 'mcp',
+    toolCallId: f.request.toolCallId,
+    toolName: 'probe-clock_now',
+    toolTitle: 'clock_now',
+    mcpServer: 'probe',
+    mcpTool: 'clock_now',
+    readOnlyHint: true,
+    args: {},
+  });
+});
+
+test('mcp: the first string argument is the main argument', () => {
+  const ask = askFor('mcp');
+  assert.equal(ask.kind, 'mcp');
+  assert.equal(ask.toolName, 'probe-echo_text');
+  assert.equal(ask.mcpTool, 'echo_text');
+  assert.equal(ask.readOnlyHint, false);
+  assert.equal(ask.mainArg, '<text>');
+  assert.deepEqual(ask.args, { text: '<text>' });
+});
+
+test('mcp: without promptRequest the raw tool comes from toolTitle, then from the name without the server prefix', () => {
+  const f = fixture('mcp');
+  const invocation = { ...f.invocation };
+  delete invocation.promptRequest;
+  assert.equal(toAsk(f.request, invocation).mcpTool, 'echo_text');
+  const noTitle = { ...f.request };
+  delete noTitle.toolTitle;
+  assert.equal(toAsk(noTitle, invocation).mcpTool, 'echo_text');
+  assert.equal(toAsk(noTitle, invocation).toolTitle, undefined);
+});
+
+test('custom-tool: name, description as reason, args; the rule describes the main argument', () => {
+  const rules = new ToolRuleRegistry();
+  rules.register({ name: 'note_lookup', access: 'write', describe: (args) => ({ mainArg: args.title }) });
+  const ask = askFor('custom-tool', rules);
+  assert.equal(ask.kind, 'custom-tool');
+  assert.equal(ask.toolName, 'note_lookup');
+  assert.equal(ask.reason, "Looks up a note by its title in the user's vault.");
+  assert.deepEqual(ask.args, { title: '<title>' });
+  assert.equal(ask.mainArg, '<title>');
+  assert.equal(askFor('custom-tool').mainArg, undefined, 'no rule: no main argument');
+});
+
+test('hook (task): the description is the main argument, the prompt is in args, the hook message is the reason', () => {
+  const ask = askFor('hook-task');
+  assert.equal(ask.kind, 'hook');
+  assert.equal(ask.toolName, 'task');
+  assert.equal(ask.mainArg, '<description>');
+  assert.equal(ask.args.prompt, '<prompt>');
+  assert.equal(ask.reason, "Starting a sub-agent needs the user's approval.");
+});
+
+test('hook: "No reason provided" is not a reason', () => {
+  const f = fixture('hook-task');
+  assert.equal(toAsk({ ...f.request, hookMessage: 'No reason provided' }, f.invocation).reason, undefined);
+});
+
+test('shell and write: the kind comes from the request, not from promptRequest (kind "path")', () => {
+  const shell = askFor('shell');
+  assert.equal(fixture('shell').invocation.promptRequest.kind, 'path');
+  assert.equal(shell.kind, 'shell');
+  assert.equal(shell.mainArg, 'echo <text> > "/path/to/file.txt"');
+  const write = askFor('write');
+  assert.equal(write.kind, 'write');
+  assert.equal(write.mainArg, '/path/to/file.txt');
+});
+
+test('read: the path is the main argument', () => {
+  const ask = toAsk({ kind: 'read', path: '/x/y.md', intention: 'look', toolCallId: 'c' }, { sessionId: 's', requestId: 'r' });
+  assert.equal(ask.kind, 'read');
+  assert.equal(ask.mainArg, '/x/y.md');
+});
+
+test('an unknown kind is `other` with the raw kind kept', () => {
+  const ask = toAsk({ kind: 'teleport', toolCallId: 'c' }, { sessionId: 's', requestId: 'r' });
+  assert.equal(ask.kind, 'other');
+  assert.equal(ask.rawKind, 'teleport');
+  assert.equal(ask.toolName, 'teleport');
+  for (const rawKind of ['workflow', 'extension-launch']) {
+    assert.equal(toAsk({ kind: rawKind }, { sessionId: 's', requestId: 'r' }).kind, 'other', rawKind);
+  }
+  assert.equal(toAsk({ kind: 'memory' }, { sessionId: 's', requestId: 'r' }).kind, 'memory');
+});
+
+test('a request without a request id throws (the handler then denies)', () => {
+  assert.throws(() => toAsk({ kind: 'url', url: 'https://a.test' }, { sessionId: 's' }), /request id/);
+});
+
+// ── toDecision ─────────────────────────────────────────────────────────────
+
+test("the user's allow (once or for the session) is an attributed approve-once", () => {
+  assert.deepEqual(toDecision({ type: 'allow', by: 'user' }), {
+    kind: 'attributed', result: { kind: 'approve-once' }, decisionContext: HUMAN,
+  });
+});
+
+test("the user's deny is an attributed reject with the feedback", () => {
+  assert.deepEqual(toDecision({ type: 'deny', by: 'user', feedback: 'use the note instead' }), {
+    kind: 'attributed', result: { kind: 'reject', feedback: 'use the note instead' }, decisionContext: HUMAN,
+  });
+});
+
+test('allows by session approval and by rule are plain approve-once, not attributed', () => {
+  assert.deepEqual(toDecision({ type: 'allow', by: 'session-approval' }), { kind: 'approve-once' });
+  assert.deepEqual(toDecision({ type: 'allow', by: 'rule' }), { kind: 'approve-once' });
+});
+
+test('denials by rule or by the plugin are plain rejects, not attributed', () => {
+  assert.deepEqual(toDecision({ type: 'deny', by: 'rule', feedback: 'f' }), { kind: 'reject', feedback: 'f' });
+  assert.deepEqual(toDecision({ type: 'deny', by: 'plugin', feedback: 'g' }), { kind: 'reject', feedback: 'g' });
+});
+
+test('no result is ever approve-for-session, approve-for-location or approve-permanently', () => {
+  const results = [
+    { type: 'allow', by: 'user' }, { type: 'allow', by: 'session-approval' }, { type: 'allow', by: 'rule' },
+    { type: 'deny', by: 'user', feedback: 'x' }, { type: 'deny', by: 'rule', feedback: 'x' }, { type: 'deny', by: 'plugin', feedback: 'x' },
+  ];
+  for (const result of results) {
+    const decision = toDecision(result);
+    const inner = decision.kind === 'attributed' ? decision.result : decision;
+    assert.ok(['approve-once', 'reject'].includes(inner.kind), JSON.stringify(result));
+  }
+});
+
+// ── Filter ─────────────────────────────────────────────────────────────────
+
+test('chat sessions get the allowlist (without update_todo); action sessions get none', () => {
+  assert.deepEqual([...availableToolsFor('chat')], [
+    'builtin:web_fetch', 'builtin:task', 'builtin:read_agent', 'builtin:list_agents', 'builtin:write_agent', 'builtin:sql', 'mcp:*', 'custom:*',
+  ]);
+  assert.equal(availableToolsFor('chat'), CHAT_AVAILABLE_TOOLS);
+  assert.ok(!CHAT_AVAILABLE_TOOLS.some((t) => t.includes('update_todo')));
+  assert.deepEqual([...availableToolsFor('action')], []);
+});
+
+// ── Hook ───────────────────────────────────────────────────────────────────
+
+function hookSetup({ noteThrows = false, debugThrows = false } = {}) {
+  const { logger, entries } = recordingLogger('debug');
+  const log = logger.forSource('tool-permissions');
+  if (debugThrows) log.debug = () => { throw new Error('log broken'); };
+  const notes = [];
+  const broker = { noteHookDecision: (tool, decision) => { notes.push([tool, decision]); if (noteThrows) throw new Error('note broken'); } };
+  return { hook: createPreToolUseHook(broker, log), notes, entries };
+}
+const input = (toolName) => ({ toolName, toolArgs: {}, sessionId: 's', timestamp: new Date(0), workingDirectory: '/w' });
+
+test('the hook asks for task, allows sql and update_todo, and has no opinion on others', async () => {
+  const { hook, notes } = hookSetup();
+  assert.deepEqual(await hook(input('task'), { sessionId: 's' }), {
+    permissionDecision: 'ask', permissionDecisionReason: "Starting a sub-agent needs the user's approval.",
+  });
+  assert.deepEqual(await hook(input('sql'), { sessionId: 's' }), { permissionDecision: 'allow' });
+  assert.deepEqual(await hook(input('update_todo'), { sessionId: 's' }), { permissionDecision: 'allow' });
+  assert.equal(await hook(input('web_fetch'), { sessionId: 's' }), undefined);
+  assert.deepEqual(notes, [['sql', 'allow'], ['update_todo', 'allow']], 'allow is noted, ask and none are not');
+});
+
+test('the hook logs each decision at debug', async () => {
+  const { hook, entries } = hookSetup();
+  await hook(input('task'), { sessionId: 's' });
+  await hook(input('sql'), { sessionId: 's' });
+  await hook(input('web_fetch'), { sessionId: 's' });
+  const debug = entries.filter((e) => e.level === 'debug' && e.source === 'tool-permissions').map((e) => e.text);
+  assert.deepEqual(debug, ['Hook: task → ask', 'Hook: sql → allow', 'Hook: web_fetch → none']);
+});
+
+test('a throwing hook denies task, notes the deny and logs an error; other tools get no opinion', async () => {
+  const { hook, notes, entries } = hookSetup({ debugThrows: true });
+  assert.deepEqual(await hook(input('task'), { sessionId: 's' }), { permissionDecision: 'deny' });
+  assert.deepEqual(notes, [['task', 'deny']]);
+  assert.ok(entries.some((e) => e.level === 'error' && /hook failed/i.test(e.text) && e.text.includes('task')));
+  assert.equal(await hook(input('web_fetch'), { sessionId: 's' }), undefined);
+});
+
+test('a hook whose note throws still answers', async () => {
+  const { hook } = hookSetup({ noteThrows: true });
+  // sql: the note throws inside the try → the catch path: no opinion for a tool other than task.
+  assert.equal(await hook(input('sql'), { sessionId: 's' }), undefined);
+});
+
+// ── Handler ────────────────────────────────────────────────────────────────
+
+test('the handler maps the request, asks the broker and maps its answer', async () => {
+  const { logger } = recordingLogger('debug');
+  const seen = [];
+  const broker = { handle: async (ask) => { seen.push(ask); return { type: 'allow', by: 'user' }; } };
+  const handler = createPermissionHandler(broker, logger.forSource('tool-permissions'));
+  const f = fixture('url');
+  assert.deepEqual(await handler(f.request, f.invocation), { kind: 'attributed', result: { kind: 'approve-once' }, decisionContext: HUMAN });
+  assert.equal(seen[0].kind, 'url');
+  assert.equal(seen[0].requestId, f.invocation.requestId);
+});
+
+test('the handler fails closed: a throwing mapping or broker rejects with the not-available feedback and logs an error', async () => {
+  const { logger, entries } = recordingLogger('debug');
+  const throwing = { handle: () => { throw new Error('broker broken'); } };
+  const handler = createPermissionHandler(throwing, logger.forSource('tool-permissions'));
+  const f = fixture('url');
+  assert.deepEqual(await handler(f.request, f.invocation), { kind: 'reject', feedback: TOOL_NOT_AVAILABLE_FEEDBACK });
+  const rejecting = createPermissionHandler({ handle: async () => { throw new Error('async broken'); } }, logger.forSource('tool-permissions'));
+  assert.deepEqual(await rejecting(f.request, f.invocation), { kind: 'reject', feedback: TOOL_NOT_AVAILABLE_FEEDBACK });
+  const ok = createPermissionHandler({ handle: async () => ({ type: 'allow', by: 'rule' }) }, logger.forSource('tool-permissions'));
+  assert.deepEqual(await ok({ kind: 'url' }, { sessionId: 's' }), { kind: 'reject', feedback: TOOL_NOT_AVAILABLE_FEEDBACK }, 'no request id');
+  const errors = entries.filter((e) => e.level === 'error');
+  assert.equal(errors.length, 3);
+  assert.ok(errors.every((e) => !e.text.includes('example.test')), 'no URL in the error line');
+});

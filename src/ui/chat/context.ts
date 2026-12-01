@@ -3,10 +3,21 @@
 // MarkdownRenderer and setIcon; tests pass fakes.
 
 import type { Log } from '../../core/diagnostics/logger';
+import type { PermissionAnswer } from '../../core/permissions/types';
 
 export interface UiTimers {
   setTimeout(callback: () => void, ms: number): unknown;
   clearTimeout(handle: unknown): void;
+}
+
+/** What an approval card needs from the chat view (tool-permissions, design.md Decision 8). */
+export interface PermissionHost {
+  /** Sends the card's answer to the session of the running turn. */
+  answer(requestId: string, answer: PermissionAnswer): void;
+  /** Whether the chat input is focused and holds text: a new card then takes no focus. */
+  chatInputBusy(): boolean;
+  /** The tool-permissions log. */
+  log: Log;
 }
 
 export interface RenderContext {
@@ -20,6 +31,8 @@ export interface RenderContext {
   now(): number;
   /** Verbose transcript (per chat view, not saved). */
   verbose: boolean;
+  /** Answers approval cards; absent where no turn can run (cards then only show). */
+  permissions?: PermissionHost;
 }
 
 export const browserTimers: UiTimers = {

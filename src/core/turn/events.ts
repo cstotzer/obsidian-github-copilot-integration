@@ -3,6 +3,9 @@
 // event is dropped, so the core never sees SDK types. `at` is the event's time
 // in ms since the epoch; `agentId` is set for events of a sub-agent.
 
+import type { PermissionCardData } from '../permissions/card';
+import type { PermissionOutcome } from '../permissions/types';
+
 interface TurnEventBase {
   at: number;
   /** The sub-agent that sent the event; absent for the main agent and session-level events. */
@@ -63,6 +66,32 @@ export type TurnEventBody =
       error?: string;
       durationMs?: number;
       toolCalls?: number;
+    }
+  | {
+      /** A tool call waits for the user's answer on an approval card (tool-permissions). */
+      type: 'permission-request';
+      requestId: string;
+      toolCallId?: string;
+      card: PermissionCardData;
+      /** The "Allow for this session" option; absent when the card offers none. */
+      sessionScope?: { label: string };
+    }
+  | {
+      type: 'permission-resolved';
+      requestId: string;
+      toolCallId?: string;
+      outcome: PermissionOutcome;
+      comment?: string;
+      scopeLabel?: string;
+    }
+  | {
+      /** A call an earlier "Allow for this session" covers: no card, one line (tool-permissions, task 5.5). */
+      type: 'permission-covered';
+      requestId: string;
+      toolCallId?: string;
+      card: PermissionCardData;
+      /** The label of the approval that covers the call, e.g. "example.com". */
+      scopeLabel: string;
     }
   | { type: 'compaction'; phase: 'start' | 'end'; success?: boolean }
   | { type: 'todos-changed' }

@@ -43,6 +43,7 @@ import { RuntimeManager, type RuntimeManagerOptions } from './core/runtime/manag
 import { describeRuntimeState, isRuntimeNotRunning, type RuntimeStateChanged } from './core/runtime/state';
 import { NodeCliLauncher, type NodeCliLauncherOptions } from './adapters/node/cli-launch';
 import { SdkCopilotRuntimeFactory } from './adapters/sdk/copilot-runtime';
+import { ToolRuleRegistry } from './core/permissions/rules';
 import { ObsidianSecretStore } from './adapters/obsidian/secret-store';
 import type { SecretStore } from './core/ports/environment';
 import { parseEnvironmentLines } from './core/runtime/environment';
@@ -122,6 +123,8 @@ export default class CopilotPlugin extends Plugin {
   private stopWatchingSecrets: (() => void) | null = null;
   /** The Copilot runtime (runtime-connection); null before onload() and after onunload(). */
   runtime: RuntimeManager<CopilotSession> | null = null;
+  /** Rules for the plugin's own tools (tool-permissions); vault-tools and semantic-context register theirs. */
+  readonly toolRules = new ToolRuleRegistry();
   availableModels: { id: string; name: string }[] = [];
   private abortControllers: AbortController[] = [];
   private escapeHandler: (event: KeyboardEvent) => void;
@@ -272,10 +275,11 @@ export default class CopilotPlugin extends Plugin {
         logLevel: () => this.settingsStore.get('diagnostics').logLevel,
         log,
         environmentVariables: () => this.environmentVariablesText(),
+        permissionLog: this.logger.forSource('tool-permissions'),
         ...(processes ? { pidFile: processes.pidFile, processTable: processes.processTable } : {}),
         ...ports.launcherOptions,
       }),
-      factory: ports.factory ?? new SdkCopilotRuntimeFactory(log, process.platform, { sessionLog: this.logger.forSource('chat-session'), ...(processes ? { pidFile: processes.pidFile, vaultId: processes.vaultId } : {}) }),
+      factory: ports.factory ?? new SdkCopilotRuntimeFactory(log, process.platform, { sessionLog: this.logger.forSource('chat-session'), permissionLog: this.logger.forSource('tool-permissions'), toolRules: this.toolRules, ...(processes ? { pidFile: processes.pidFile, vaultId: processes.vaultId } : {}) }),
       store: this.settingsStore,
       log,
       platform: process.platform,
@@ -626,9 +630,10 @@ export default class CopilotPlugin extends Plugin {
       // The request waits: starting, a start queued, or a Reconnect not yet past its stop.
       if (runtime.waiting) new Notice('Copilot is starting…');
       // A new session for every action; it waits while Copilot is starting
-      // (Escape cancels the wait). Streaming, the denied tools and the working
-      // directory (ADR 0009) are set by the runtime.
+      // (Escape cancels the wait). Streaming, the working directory (ADR 0009)
+      // and the action policy (no tools, every request denied) are set by the runtime.
       session = await runtime.createSession({
+        kind: 'action',
         model: action.model || this.settingsStore.get('actions').defaultModel,
         systemMessage: action.system,
       }, abortController.signal);

@@ -822,6 +822,118 @@
   color: var(--text-error);
 }
 
+/*
+ * The approval card (tool-permissions, design.md Decision 8): a row on the
+ * reply's line, below its tool call's block. Its header sits on the first line
+ * like any row, so the marker lines up; the rest stacks below it.
+ */
+.copilot-transcript-dot.is-attention {
+  color: var(--text-accent);
+}
+
+.copilot-permission-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-2-3);
+  padding-bottom: var(--size-2-3);
+  font-size: var(--font-ui-small);
+  border-radius: var(--radius-s);
+}
+
+.copilot-permission-card:focus-visible {
+  outline: 2px solid var(--background-modifier-border-focus);
+  outline-offset: 2px;
+}
+
+.copilot-permission-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-2-3);
+  min-height: var(--copilot-first-line);
+}
+
+.copilot-permission-title {
+  font-weight: var(--font-semibold);
+  color: var(--text-normal);
+}
+
+.copilot-permission-name {
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.copilot-permission-readonly {
+  color: var(--text-muted);
+}
+
+.copilot-permission-main,
+.copilot-permission-args-text {
+  margin: 0;
+  padding: var(--size-2-3);
+  max-height: 16em;
+  overflow: auto;
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--background-primary-alt);
+  border-radius: var(--radius-s);
+}
+
+.copilot-permission-reason {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.copilot-permission-args {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-2-2);
+}
+
+.copilot-permission-args-toggle {
+  align-self: flex-start;
+  width: auto;
+  height: auto;
+  padding: 0 var(--size-2-2);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.copilot-permission-args-toggle::before {
+  content: '▸ ';
+}
+
+.copilot-permission-args.is-expanded .copilot-permission-args-toggle::before {
+  content: '▾ ';
+}
+
+/* Kept empty in this change; the vault write change shows its diff here. */
+.copilot-permission-detail:empty {
+  display: none;
+}
+
+.copilot-permission-comment {
+  width: 100%;
+  font-size: var(--font-ui-small);
+}
+
+.copilot-permission-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-2-3);
+}
+
+/* The answered card: one line with its marker, like a notice. */
+.copilot-permission-outcome {
+  font-size: var(--font-ui-small);
+  line-height: var(--copilot-first-line);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
 .copilot-md-plain {
   white-space: pre-wrap;
 }

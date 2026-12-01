@@ -2,10 +2,13 @@
 // (chat-session). Moved from src/chatSession.ts by chat-transcript: it now
 // works on the CopilotSession port, passes every turn event on, logs each
 // turn's start and end without content (design.md Decision 12), and reads the
-// agent's todo list when it changes (Decision 8).
+// agent's todo list when it changes (Decision 8). tool-permissions (design.md
+// Decision 7): a session's open approval cards are denied before the session
+// is closed or replaced, and its session approvals end with it.
 
 import type { ChatThread } from '../chat/types';
 import type { Log } from '../diagnostics/logger';
+import type { DenyOpenReason, PermissionAnswer } from '../permissions/types';
 import type { CopilotSession, TodoItem } from '../ports/copilot-session';
 import type { SessionOptions } from '../ports/copilot-runtime';
 import { RuntimeNotRunning, isRuntimeNotRunning } from '../runtime/state';
@@ -65,7 +68,7 @@ export class ChatSessionManager {
 
     try {
       // Streaming, the denied tools and the working directory (ADR 0009) are set by the runtime.
-      const session = await runtime.createSession({ model: thread.model, systemMessage: CHAT_SYSTEM_MESSAGE }, signal);
+      const session = await runtime.createSession({ kind: 'chat', model: thread.model, systemMessage: CHAT_SYSTEM_MESSAGE }, signal);
       this.activeSessions.set(thread.id, session);
       this.todoTrackers.set(thread.id, new TodoTracker(session, this.log, (items) => this.options.onTodos?.(thread.id, items), this.now));
       return session;
@@ -170,35 +173,63 @@ export class ChatSessionManager {
     const session = this.activeSessions.get(threadId);
     if (!session) return;
     this.forget(threadId);
+    denyOpen(session, 'closed', this.log);
     session.disconnect().catch((error: unknown) => {
       this.log.error('Error disconnecting session:', error);
     });
   }
 
   /**
-   * Destroy a specific session
+   * Denies the open approval cards of a thread's session on the user's behalf
+   * (`left`: the user started another conversation). The session stays open.
    */
-  async destroySession(threadId: string): Promise<void> {
+  denyOpenPermissions(threadId: string, reason: DenyOpenReason): void {
     const session = this.activeSessions.get(threadId);
-    if (session) {
-      try {
-        await session.disconnect();
-      } catch (error) {
-        this.log.error('Error destroying session:', error);
-      }
-      this.forget(threadId);
+    if (session) denyOpen(session, reason, this.log);
+  }
+
+  /** Sends an approval card's answer to the thread's session (tool-permissions, design.md Decision 8). */
+  answerPermission(threadId: string, requestId: string, answer: PermissionAnswer): void {
+    const session = this.activeSessions.get(threadId);
+    if (!session) {
+      this.log.warn('Approval card answered, but its conversation has no session', { requestId });
+      return;
     }
+    session.answerPermission(requestId, answer);
   }
 
   /**
-   * Destroy all active sessions
+   * Closes a thread's session: denies its open cards with `reason` first, then
+   * disconnects it. Its session approvals end with it. Used for a model change
+   * (`closed`) and a new conversation (`left`).
    */
-  async destroyAllSessions(): Promise<void> {
-    const destroyPromises = Array.from(this.activeSessions.keys()).map((threadId) =>
-      this.destroySession(threadId)
-    );
-    await Promise.all(destroyPromises);
+  async closeSession(threadId: string, reason: DenyOpenReason = 'closed'): Promise<void> {
+    const session = this.activeSessions.get(threadId);
+    if (!session) return;
+    this.forget(threadId);
+    denyOpen(session, reason, this.log);
+    await this.disconnect(session);
+  }
+
+  /**
+   * Closes every session of the view (view closed, unload, Reconnect). The open
+   * cards of all sessions are denied before this returns its promise and before
+   * any disconnect, so a caller that cancels the turn right after sees the
+   * cards denied as closed.
+   */
+  async closeAll(): Promise<void> {
+    const sessions = Array.from(this.activeSessions.values());
     this.forgetAllSessions();
+    for (const session of sessions) denyOpen(session, 'closed', this.log);
+    await Promise.all(sessions.map((session) => this.disconnect(session)));
+  }
+
+  private async disconnect(session: CopilotSession): Promise<void> {
+    try {
+      await session.disconnect();
+    } catch (error) {
+      this.log.error('Error closing session:', error);
+    }
   }
 
   /**
@@ -206,6 +237,15 @@ export class ChatSessionManager {
    */
   hasSession(threadId: string): boolean {
     return this.activeSessions.has(threadId);
+  }
+}
+
+/** Denies a session's open cards; a failure is logged and never stops a close. */
+function denyOpen(session: CopilotSession, reason: DenyOpenReason, log: Log): void {
+  try {
+    session.denyOpenPermissions(reason);
+  } catch (error) {
+    log.error('Denying open approval cards failed:', error);
   }
 }
 

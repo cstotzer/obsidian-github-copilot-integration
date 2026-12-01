@@ -84,11 +84,44 @@ export interface NoticeItem {
   at: number;
 }
 
-/** Reserved for tool-permissions (ADR 0019); not created yet. */
+/** How an approval card stands: open, or how it was answered (tool-permissions, design.md Decision 8). */
+export type PermissionState =
+  | 'open'
+  | 'allowed-once'
+  | 'allowed-session'
+  /** A call an earlier "Allow for this session" covers; never a card (task 5.5). */
+  | 'allowed-by-session'
+  | 'denied-user'
+  | 'denied-stopped'
+  | 'denied-closed'
+  | 'denied-left'
+  | 'denied-error';
+
+/** An approval card (tool-permissions, design.md Decision 8): below its tool call's block. */
 export interface PermissionItem {
   kind: 'permission';
+  /** The permission request id. */
   id: string;
-  toolCallId: string;
+  toolCallId?: string;
+  state: PermissionState;
+  requestKind: 'url' | 'mcp' | 'custom-tool' | 'hook' | 'other';
+  toolName: string;
+  toolTitle?: string;
+  mcpServer?: string;
+  /** The MCP server's own read-only flag; shown, never trusted. */
+  readOnlyHint?: boolean;
+  /** Not saved. */
+  mainArg?: string;
+  /** All arguments as formatted JSON. Not saved. */
+  argsText?: string;
+  /** The agent's stated reason. Not saved. */
+  reason?: string;
+  /** The "Allow for this session" scope, e.g. "example.com"; absent = no session option. For `allowed-by-session`, the approval that covers the call. */
+  sessionScopeLabel?: string;
+  /** The user's comment sent with a denial. */
+  comment?: string;
+  openedAt: number;
+  resolvedAt?: number;
 }
 
 /** Reserved for question cards (ADR 0019); not created yet. */
