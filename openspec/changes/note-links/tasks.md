@@ -78,10 +78,10 @@ Reusable pieces of the first attempt are in the stash "note-links first attempt"
 
 ## 6. System message and docs
 
-- [ ] 6.1 Add `CHAT_NOTE_LINKS_INSTRUCTION` (design.md Decision 7) and end `CHAT_SYSTEM_MESSAGE` with it. Test in `tests/chat-session-manager.test.cjs` (the first attempt's): a created session's `systemMessage` contains the sentence, ends with it, and still contains "provide the modified content".
+- [x] 6.1 Add `CHAT_NOTE_LINKS_INSTRUCTION` (design.md Decision 7) and end `CHAT_SYSTEM_MESSAGE` with it. Test in `tests/chat-session-manager.test.cjs` (the first attempt's): a created session's `systemMessage` contains the sentence, ends with it, and still contains "provide the modified content".
 
   Verify: fails first, then passes; `npm test` passes.
-- [ ] 6.2 Docs:
+- [x] 6.2 Docs:
   - `docs/architecture.md`: `src/core/chat/note-links.ts`, `src/ui/chat/note-links.ts`, `RenderContext.notes`, `mainArgIsPath`, and the chat view's one link handler resolving from the vault root.
   - `docs/known-gaps.md`: the note-links row → `fixed (note-links)`; the other two rows stay `open`.
 
