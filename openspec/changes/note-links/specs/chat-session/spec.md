@@ -110,6 +110,17 @@ The user's message SHALL stay plain text, without Markdown formatting. Each link
 - **WHEN** the user sends "Type `[[Plan]]` to link"
 - **THEN** "`[[Plan]]`" shows as typed and is not a link
 
+#### Scenario: A vault path in backticks in the user's message
+- **GIVEN** the vault has "Projects/Plan.md"
+- **WHEN** the user sends "Open `Projects/Plan.md` please"
+- **THEN** the message shows the text as typed, backticks included
+- **AND** only "Projects/Plan.md" inside the backticks is a link to that note
+
+#### Scenario: An embed in the user's message
+- **GIVEN** the vault has the note "Plan"
+- **WHEN** the user sends "![[Plan]]"
+- **THEN** the message shows "Plan" as a link to the note, not the note's content
+
 ### Requirement: Vault paths in a message link to their note
 A path in a message, from the user or the agent, SHALL link to its note when it names an existing file in the vault. This covers inline code whose whole content is the path, and a path in the text, with or without `.md`. An absolute path SHALL link only when it lies inside the vault folder. A path in a code block, and a path that names no existing file, SHALL stay as it is.
 

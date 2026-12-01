@@ -41,7 +41,8 @@
     - `See [[Plan]] and *this*` gives one `a.internal-link[data-href=Plan]` and the literal `*this*`;
     - an alias shows its alias;
     - `` `[[Plan]]` `` stays text with backticks;
-    - `` `Projects/Plan.md` `` links around a `code`;
+    - `` `Projects/Plan.md` `` keeps both backticks as text, and only the path between them is the link (no `code` element);
+    - `![[Plan]]` is a link to `Plan`, with no embed;
     - `Projects/Plan.` links without the period;
     - a missing note gives `span.copilot-note-link-missing[title="Note not found"]`;
     - without `ctx.notes` the prompt is plain `textContent` as before;
@@ -126,12 +127,12 @@ Setup for all checks:
   - a click with `metaKey: true` adds a leaf (`app.workspace.getLeavesOfType('markdown').length` + 1);
   - the heading link opens at the heading;
   - the `https:` link has `external-link` and opens no note;
-  - the user message shows `*`/`#` literally.
+  - the user message shows `*`/`#` literally, and its `![[Note]]` is a link without embedded content.
 
   Screenshot of both messages.
 - [ ] 7.2 Missing notes and bare paths:
   - `[[Nope]]` shows the missing span, a click on it creates no file (`app.vault.getFileByPath('Nope.md') === null`), and an existing link to a note deleted after render shows the Notice;
-  - a reply and a user message with `` `Folder/Note.md` `` (existing), `Projects/Plan`, a bare path in prose followed by a period, the absolute path of `Projects/Plan.md` inside the vault (`app.vault.adapter.getBasePath()`), and `/tmp/outside.md`: only the existing vault ones link.
+  - a reply and a user message with `` `Folder/Note.md` `` (existing), `Projects/Plan`, a bare path in prose followed by a period, the absolute path of `Projects/Plan.md` inside the vault (`app.vault.adapter.getBasePath()`), and `/tmp/outside.md`: only the existing vault ones link. In the user message the backticks around `Folder/Note.md` stay visible and only the path is the link; in the reply the code-styled path is the link, without backticks.
 
   Screenshot.
 - [ ] 7.3 A tool row and a reopened conversation:

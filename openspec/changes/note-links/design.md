@@ -44,7 +44,7 @@ See proposal.md, Why. Current state in the code (`release/1.5` at `d9f07b1`):
 | Alias | `[[Note\|alias]]` | `Note` | `alias` |
 | Heading | `[[Note#Heading]]` | `Note#Heading` (path part `Note`) | `Note > Heading` (Obsidian's own rendering in replies). User text shows the raw `Note#Heading` |
 | Block | `[[Note#^block]]` | `Note#^block` (path part `Note`) | as heading |
-| Embed | `![[Note]]` | `Note` | replies: Obsidian's embed. User text: `Note` as a link (no embedded content: user text stays plain) |
+| Embed | `![[Note]]` | `Note` | replies: Obsidian's embed. User text: `Note` as a link, not an embed: user text stays plain (decided by Christoph, 2026-12-01) |
 | Markdown link | `[text](Folder/My%20Note.md)` | `decodeURI(target)`, falling back to the raw target if decoding throws | `text` |
 | Inline code path | `` `Folder/Note.md` `` | the code's whole trimmed content, through `vaultPathOf` | the code, kept as `code` |
 | Prose path | `Folder/Note`, `Note.md`, `/abs/vault/Folder/Note.md` | the token, through `vaultPathOf` | the token |
@@ -121,7 +121,7 @@ interface NoteResolver {
 | `text` | a text node |
 | `link` that resolves | `a.internal-link` with `data-href` = link text, `href` = link text, the display text, and `data-link-kind` set to the form |
 | `link` that does not resolve | `span.copilot-note-link-missing` with `title="Note not found"` and the display text |
-| `code` whose content resolves through `vaultPathOf` | `a.internal-link[data-href=<vault path>][data-link-kind=bare-path]` around a `code` with the content. The backticks are not shown, as in a reply |
+| `code` whose content resolves through `vaultPathOf` | the opening backticks as a text node, then `a.internal-link[data-href=<vault path>][data-link-kind=bare-path]` with the content as text (no `code` element), then the closing backticks as a text node. The user's text stays exactly as typed; only the path inside the backticks is a link (Christoph, 2026-12-01). Replies differ: there Obsidian renders the code without backticks, and the link wraps the `code` element (Decision 5) |
 | `code` that does not resolve | a text node with `raw`, the backticks as typed |
 | `path` that resolves | `a.internal-link[data-href=<vault path>][data-link-kind=bare-path]` with `raw` as text |
 | `path` that does not resolve | a text node |
@@ -134,7 +134,7 @@ interface NoteResolver {
 - **`decorateNoteLinks` runs on the element that was just rendered** (each closed block, the open block, the final render, the diff preview):
   1. Each `a.internal-link`: the link text is `data-href` (else `href`), URL-decoded per Decision 1 for Markdown links. When `resolveNote` returns null, it is replaced with `span.copilot-note-link-missing[title="Note not found"]` holding its text. Otherwise `data-href` is set to the decoded link text, and `data-link-kind` to `markdown` when the raw `data-href` was URL-encoded or ends in `.md`, else `wikilink`. `MarkdownRenderer` does not mark which syntax a link came from; the kind is only used in the debug log, so this guess is enough.
   2. Each `.internal-embed[src]` whose `src` does not resolve is replaced the same way. A resolved one keeps Obsidian's embed and gets `data-link-kind=embed`.
-  3. Each `code` not inside `pre` and not inside `a`: when its trimmed text resolves through `vaultPathOf`, it is wrapped in `a.internal-link[data-href=<vault path>][data-link-kind=bare-path]`.
+  3. Each `code` not inside `pre` and not inside `a`: when its trimmed text resolves through `vaultPathOf`, it is wrapped in `a.internal-link[data-href=<vault path>][data-link-kind=bare-path]`. It keeps its code look; Obsidian shows no backticks.
   4. Text nodes not inside `code`, `pre`, `a`, `.internal-embed`, `.math` or `.copilot-note-link-missing` are split by `pathTokens`. Candidates that resolve become `a.internal-link[data-link-kind=bare-path]`.
 - **Streaming.** While a reply streams, the open block is re-rendered every 100 ms and decorated each time. Decoration is linear in the block's text nodes. The cost is one `getFirstLinkpathDest` or `getFileByPath` per candidate, which are both map lookups in Obsidian.
 - **Rejected alternative:** a `registerMarkdownPostProcessor`. It runs for every note view, not only the chat, and cannot tell chat renders apart cleanly.
@@ -211,7 +211,7 @@ All log points have source `chat-session`. Note content is never logged. Link te
 ### 12. Platform differences
 
 - **Windows.** `vaultPathCandidates` treats `X:\…`, `X:/…` and `\\server\…` as absolute. It compares the base path prefix without regard to case and accepts `\` as a separator.
-- **macOS and Linux.** The prefix compare is exact. A path differing in case from the vault folder on macOS (case-insensitive by default) does not link. That is accepted, since there is no fuzzy matching.
+- **macOS and Linux.** The prefix compare is exact. A path differing in case from the vault folder on macOS (case-insensitive by default) does not link. That is accepted (Christoph, 2026-12-01), since there is no fuzzy matching. It is noted in `docs/known-gaps.md`.
 - **Transport.** Nothing here touches the CLI, the transport or discovery.
 
 ## Risks / Trade-offs
@@ -221,13 +221,14 @@ All log points have source `chat-session`. Note content is never logged. Link te
 - [Re-decorating the open block every 100 ms while streaming] → It is cheap (lookups in maps). The final render replaces it anyway.
 - [Clicks inside an embedded note's content] → A link inside the embed opens its own target, resolved from the vault root rather than from the embedded note. Relative links inside embeds may then miss. Accepted: it is rare in chat replies.
 - [Tool paths of CLI built-ins are usually in the plugin's working directory, not the vault (ADR 0009)] → They stay text, which is correct. MCP and vault tools with vault-relative paths link.
-- [Merge with `feat/vault-tools`] → That branch renames the system-message requirement and adds `CHAT_SYSTEM_MESSAGE_VAULT_TOOLS`. The separate `CHAT_NOTE_LINKS_INSTRUCTION` constant makes the merge an append to both messages. The delta here then needs its MODIFIED header renamed to the merged name.
+- [Merge with `feat/vault-tools`] → See Migration Plan, Merge order.
+- [Tool rows of replies saved before this change stay text] → Accepted (Christoph, 2026-12-01). The saved arguments text is no basis for guessing the path: it can be cut, and a guess would differ from live rows. Recorded in `docs/known-gaps.md`.
 
 ## Migration Plan
 
 - **No data migration.** `mainArgIsPath` is optional, and older saved items render as before.
 - **Rollback.** Reverting the change restores the active-note resolution. No stored data depends on it.
-
-## Open Questions
-
-- Whether the user message should render an embed `![[Note]]` as Obsidian's embed (with content) rather than as a link. Plain text was chosen (decision 2). This can be revisited without changing the link rules.
+- **Merge order (Christoph, 2026-12-01).** `note-links` merges into `release/1.5` **first**. Its delta therefore modifies the system-message requirement under its current name on `release/1.5`, "Chat sessions are told to suggest content, not change files", and `CHAT_NOTE_LINKS_INSTRUCTION` is appended to the one `CHAT_SYSTEM_MESSAGE` there. `feat/vault-tools` then merges `release/1.5` and resolves the conflict on its side:
+  - **Requirement:** it keeps its renamed requirement, "Chat sessions are told how they may change notes", with both of its messages. It adds the wikilink sentence to that requirement's text and a scenario for it, in `openspec/specs/chat-session/spec.md` (and in its open change's delta, if it still has one for that requirement).
+  - **Code:** it keeps `CHAT_SYSTEM_MESSAGE`, `CHAT_SYSTEM_MESSAGE_VAULT_TOOLS` and `chatSystemMessage()`, and appends `CHAT_NOTE_LINKS_INSTRUCTION` to both messages. Its system-message tests check the sentence in both.
+  - **Everything else:** the other overlapping files (`chatView.ts`, `items.ts`, `blocks.ts`, the chat tests, `docs/known-gaps.md`) are merged by hand there. `mainArgIsPath` and vault tools' `path` arguments together make vault tool rows link to their note.
