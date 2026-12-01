@@ -7,13 +7,16 @@ import type { RenderContext } from '../context';
 import type { EntryView } from '../keyed-list';
 import { formatTime } from '../format';
 import { MarkdownStream } from '../markdown-stream';
+import { STATUS_ICONS } from './blocks';
 
 export class TextView implements EntryView<TextItem> {
   private readonly stream: MarkdownStream;
 
   constructor(el: HTMLElement, item: TextItem, ctx: RenderContext) {
     el.addClass('copilot-transcript-text');
-    this.stream = new MarkdownStream(el.createDiv({ cls: 'copilot-message-content' }), ctx, item.id);
+    // The neutral marker on the reply's line (chat-transcript-layout, design.md Decision 1).
+    el.createSpan({ cls: 'copilot-transcript-dot is-text' });
+    this.stream = new MarkdownStream(el.createDiv({ cls: 'copilot-message-content markdown-rendered' }), ctx, item.id);
     this.update(item);
   }
 
@@ -75,8 +78,15 @@ export class ReasoningView implements EntryView<ReasoningItem> {
   }
 }
 
+/** A notice's marker: failed (x), stopped (square) or neutral (chat-transcript-layout, design.md Decision 1). */
+function noticeMarker(notice: NoticeItem['notice']): { cls: 'is-failed' | 'is-stopped' | 'is-text'; icon?: string } {
+  if (notice === 'error' || notice === 'inactive' || notice === 'stopped-unexpectedly') return { cls: 'is-failed', icon: STATUS_ICONS.failed };
+  if (notice === 'cancelled' || notice === 'interrupted') return { cls: 'is-stopped', icon: STATUS_ICONS.stopped };
+  return { cls: 'is-text' };
+}
+
 export class NoticeView implements EntryView<NoticeItem> {
-  constructor(private readonly el: HTMLElement, item: NoticeItem) {
+  constructor(private readonly el: HTMLElement, item: NoticeItem, private readonly ctx: RenderContext) {
     el.addClass('copilot-transcript-notice');
     this.update(item);
   }
@@ -87,6 +97,9 @@ export class NoticeView implements EntryView<NoticeItem> {
     this.el.addClass(item.notice === 'error' || item.notice === 'inactive' || item.notice === 'stopped-unexpectedly'
       ? 'is-error'
       : item.notice === 'cancelled' || item.notice === 'interrupted' ? 'is-cancelled' : 'is-info');
+    const marker = noticeMarker(item.notice);
+    const dot = this.el.createSpan({ cls: `copilot-transcript-dot ${marker.cls}` });
+    if (marker.icon) this.ctx.setIcon(dot, marker.icon);
     this.el.createSpan({ text: item.text });
   }
 }

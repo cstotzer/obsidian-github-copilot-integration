@@ -1,5 +1,7 @@
 // Small display formats of the chat transcript.
 
+import type { ReplyTurn } from '../../core/chat/types';
+
 /** "0.4 s", "12 s", "2m 05s". */
 export function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '';
@@ -31,4 +33,14 @@ export function formatTime(at: number): string {
 /** Share of the context window in whole percent. */
 export function contextPercent(currentTokens: number, tokenLimit: number): number {
   return tokenLimit > 0 ? Math.round((currentTokens / tokenLimit) * 100) : 0;
+}
+
+/** A reply's footer meta: "12.3 s · in 23k · out 280", from how its turn went; empty when unknown. */
+export function formatReplyMeta(turn: ReplyTurn | undefined): string {
+  if (!turn) return '';
+  const parts: string[] = [];
+  if (turn.durationMs !== undefined) parts.push(formatDuration(turn.durationMs));
+  if (turn.inputTokens) parts.push(`in ${formatTokens(turn.inputTokens)}`);
+  if (turn.outputTokens) parts.push(`out ${formatTokens(turn.outputTokens)}`);
+  return parts.join(' · ');
 }

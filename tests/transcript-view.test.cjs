@@ -54,7 +54,7 @@ test('view: items show in order, one element per id; an update touches only the 
   view.render([a, { ...t, status: 'succeeded', endedAt: 1400 }]);
   assert.equal(container.children[0], before, 'the text element is kept');
   assert.equal(renders.length, rendersBefore, 'the unchanged text is not rendered again');
-  assert.equal(container.find('copilot-transcript-dot').icon, 'check');
+  assert.equal(container.find('copilot-transcript-tool').find('copilot-transcript-dot').icon, 'check');
   view.render([a, { ...t, status: 'succeeded' }, text('b', 'Then')]);
   assert.deepEqual(container.children.map((c) => c.classes.has('copilot-transcript-text') ? 'text' : 'tool'), ['text', 'tool', 'text']);
 });
@@ -364,4 +364,89 @@ test('view: the task call\'s tool block that becomes a sub-agent block (same id)
   assert.equal(container.find('copilot-transcript-tool'), null);
   assert.ok(container.find('copilot-transcript-subagent'));
   assert.match(container.find('copilot-transcript-nested').textContent, /inside/);
+});
+
+// ── Markers (chat-transcript-layout, design.md Decision 1) ───────────────────
+
+/** The dots of an entry's own row: those not inside a nested list. */
+function ownDots(entry) {
+  const out = [];
+  const walk = (el) => {
+    for (const c of el.children) {
+      if (c.classes.has('copilot-transcript-nested')) continue;
+      if (c.classes.has('copilot-transcript-dot')) out.push(c);
+      walk(c);
+    }
+  };
+  walk(entry);
+  return out;
+}
+
+test('markers: every kind renders exactly one dot in its row, with the modifier of its kind', () => {
+  const { ctx } = context();
+  const container = new FakeElement();
+  const notice = (id, kind) => ({ kind: 'notice', id, notice: kind, text: kind, at: 0 });
+  const sub = { kind: 'subagent', id: 's', agentId: 'c', name: 'helper', status: 'running', startedAt: 1000, items: [text('in', 'inside')] };
+  const search = (id) => tool(id, { name: 'search', mcpServer: 'kb', summary: 'q' });
+  new TranscriptView(container, ctx).render([
+    text('a', 'Para'),
+    tool('t', { status: 'denied' }),
+    sub,
+    search('f1'), search('f2'),
+    { kind: 'reasoning', id: 'r', text: 'Hmm', firstAt: 0, lastAt: 2000, done: true },
+    notice('n1', 'error'), notice('n2', 'inactive'), notice('n3', 'stopped-unexpectedly'),
+    notice('n4', 'cancelled'), notice('n5', 'interrupted'), notice('n6', 'compaction'),
+  ]);
+  const expected = [
+    ['text', 'is-text', null],
+    ['tool', 'is-denied', 'ban'],
+    ['subagent', 'is-running', 'loader-circle'],
+    ['fold', 'is-succeeded', 'check'],
+    ['reasoning', null, 'brain'],
+    ['error', 'is-failed', 'x'], ['inactive', 'is-failed', 'x'], ['stopped-unexpectedly', 'is-failed', 'x'],
+    ['cancelled', 'is-stopped', 'square'], ['interrupted', 'is-stopped', 'square'], ['compaction', 'is-text', null],
+  ];
+  assert.equal(container.children.length, expected.length);
+  container.children.forEach((entry, i) => {
+    const [name, modifier, icon] = expected[i];
+    const dots = ownDots(entry);
+    assert.equal(dots.length, 1, `${name}: one dot`);
+    if (modifier) assert.ok(dots[0].classes.has(modifier), `${name}: ${modifier}`);
+    assert.equal(dots[0].icon, icon, `${name}: icon`);
+  });
+  // The sub-agent's nested text has its own dot on its own line.
+  assert.equal(container.find('copilot-transcript-nested').findAll('copilot-transcript-dot').length, 1);
+});
+
+test('markers: a notice changing kind keeps one dot and takes the new modifier', () => {
+  const { ctx } = context();
+  const container = new FakeElement();
+  const view = new TranscriptView(container, ctx);
+  const n = { kind: 'notice', id: 'n', notice: 'cancelled', text: 'Cancelled', at: 0 };
+  view.render([n]);
+  view.render([{ ...n, notice: 'error', text: 'Error' }]);
+  const dots = ownDots(container.children[0]);
+  assert.equal(dots.length, 1);
+  assert.ok(dots[0].classes.has('is-failed'));
+  assert.equal(dots[0].classes.has('is-stopped'), false);
+});
+
+test('markers: the text body carries markdown-rendered', () => {
+  const { ctx } = context();
+  const container = new FakeElement();
+  new TranscriptView(container, ctx).render([text('a', 'Para')]);
+  assert.ok(container.find('copilot-message-content').classes.has('markdown-rendered'));
+});
+
+test('markers: the render-error line has one is-failed dot', () => {
+  let calls = 0;
+  const { ctx } = context({ setIcon: (el, icon) => { if (++calls === 1) throw new Error('icon set broken'); setIcon(el, icon); } });
+  const container = new FakeElement();
+  new TranscriptView(container, ctx).render([tool('t')]);
+  const line = container.find('copilot-transcript-render-error');
+  assert.ok(line);
+  const dots = ownDots(container.children[0]);
+  assert.equal(dots.length, 1);
+  assert.ok(dots[0].classes.has('is-failed'));
+  assert.equal(dots[0].icon, 'x');
 });

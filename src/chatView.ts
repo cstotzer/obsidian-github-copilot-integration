@@ -15,10 +15,9 @@ import type { TranscriptItem } from './core/chat/transcript/items';
 import type { ReplyOutcome } from './core/chat/transcript/reducer';
 import { ReplyTranscript } from './core/chat/transcript/reply-transcript';
 import { browserTimers, type RenderContext } from './ui/chat/context';
-import { formatDuration, formatTime, formatTokens } from './ui/chat/format';
+import { MessageView } from './ui/chat/message-view';
 import { StatusLine, type ContextUse } from './ui/chat/status-line';
 import { TodoList } from './ui/chat/todo-list';
-import { TranscriptView } from './ui/chat/transcript-view';
 
 /** Shown in the reply while a message waits for Copilot to start. */
 export const STARTING_TEXT = 'Copilot is starting…';
@@ -37,12 +36,6 @@ export function replyOutcome(result: TurnResult): ReplyOutcome {
   return { status: result.status, ...(result.error !== undefined ? { error: result.error } : {}) };
 }
 
-/** A reply's items to show: its saved timeline, or its text for a reply without one. */
-export function replyItems(message: ChatMessage): TranscriptItem[] {
-  if (message.items) return message.items;
-  return message.content ? [{ kind: 'text', id: `${message.id}-0`, markdown: message.content, streaming: false, at: message.timestamp }] : [];
-}
-
 // ── Copilot Chat View ──────────────────────────────────────────────────────────
 
 export class CopilotChatView extends ItemView {
@@ -56,13 +49,12 @@ export class CopilotChatView extends ItemView {
   private messagesContainer: HTMLElement | null = null;
   private inputElement: HTMLTextAreaElement | null = null;
   private sendButton: HTMLButtonElement | null = null;
-  private messageElements: Map<string, HTMLElement> = new Map();
+  /** Each shown message, by message id. */
+  private messageViews: Map<string, MessageView> = new Map();
   private abortController: AbortController | null = null;
   private pendingSelectionContext: { text: string; sourceFile: string } | null = null;
   private selectionContextChip: HTMLElement | null = null;
   private modelSelect: HTMLSelectElement | null = null;
-  /** The transcript of each shown reply, by message id. */
-  private replyViews: Map<string, TranscriptView> = new Map();
   /** Verbose transcript in this view (not saved). */
   private verbose = false;
   private statusLine: StatusLine | null = null;
@@ -153,8 +145,8 @@ export class CopilotChatView extends ItemView {
       this.abortController.abort();
     }
 
-    for (const view of this.replyViews.values()) view.destroy();
-    this.replyViews.clear();
+    for (const view of this.messageViews.values()) view.destroy();
+    this.messageViews.clear();
     this.statusLine?.destroy();
   }
 
@@ -374,7 +366,6 @@ export class CopilotChatView extends ItemView {
     this.currentThreadId = thread.id;
     this.settings.currentThreadId = thread.id;
 
-    this.messageElements.clear();
     this.renderMessages();
     this.updateModelSelectValue();
     this.todoList?.render(this.sessionManager.todos(thread.id));
@@ -388,100 +379,57 @@ export class CopilotChatView extends ItemView {
     if (!this.messagesContainer) return;
 
     this.messagesContainer.empty();
-    this.messageElements.clear();
-    for (const view of this.replyViews.values()) view.destroy();
-    this.replyViews.clear();
+    for (const view of this.messageViews.values()) view.destroy();
+    this.messageViews.clear();
 
     const currentThread = this.getCurrentThread();
     if (!currentThread) return;
 
-    for (const message of currentThread.messages) {
-      const messageEl = this.renderMessage(message);
-      this.messagesContainer.appendChild(messageEl);
-      this.messageElements.set(message.id, messageEl);
-    }
+    for (const message of currentThread.messages) this.showMessage(message);
 
     this.scrollToBottom(true);
   }
 
-  private renderMessage(message: ChatMessage): HTMLElement {
-    const messageEl = createDiv();
-    messageEl.addClass('copilot-message', message.role);
-
-    if (message.streaming) {
-      messageEl.addClass('copilot-message-streaming');
-    }
-
-    if (message.role === 'assistant') {
-      // The reply's timeline (chat-transcript): text, tool and sub-agent blocks, notes.
-      const transcriptEl = messageEl.createDiv({ cls: 'copilot-message-transcript' });
-      const view = new TranscriptView(transcriptEl, this.renderContext());
-      this.replyViews.get(message.id)?.destroy();
-      this.replyViews.set(message.id, view);
-      view.render(replyItems(message));
-      if (message.streaming) messageEl.createDiv({ cls: 'copilot-message-starting' });
-      else if (message.content) this.addMessageActions(messageEl, message);
-    } else {
-      const contentEl = messageEl.createDiv({ cls: 'copilot-message-content' });
-      contentEl.textContent = message.content;
-    }
-
-    // The message's time, small and muted, in compact and verbose alike.
-    const footer = messageEl.createDiv({ cls: 'copilot-message-timestamp' });
-    footer.createSpan({ text: formatTime(message.timestamp) });
-    // Verbose adds the reply's duration and tokens (shown by the view's verbose class).
-    footer.createSpan({ cls: 'copilot-message-meta', text: this.replyMeta(message) });
-
-    return messageEl;
+  /** Builds a message's view (src/ui/chat/message-view.ts); Copy and Insert act through this view. */
+  private renderMessage(message: ChatMessage): MessageView {
+    return new MessageView(message, this.renderContext(), {
+      copy: (text) => {
+        void navigator.clipboard.writeText(text).then(() => {
+          new Notice('Copied to clipboard');
+        });
+      },
+      insert: (text) => this.insertIntoDocument(text),
+    });
   }
 
-  /** "12.3 s · in 23k · out 280", from how the reply's turn went; empty when unknown. */
-  private replyMeta(message: ChatMessage): string {
-    const turn = message.turn;
-    if (!turn) return '';
-    const parts: string[] = [];
-    if (turn.durationMs !== undefined) parts.push(formatDuration(turn.durationMs));
-    if (turn.inputTokens) parts.push(`in ${formatTokens(turn.inputTokens)}`);
-    if (turn.outputTokens) parts.push(`out ${formatTokens(turn.outputTokens)}`);
-    return parts.join(' · ');
+  /** Adds a message to the end of the shown conversation. */
+  private showMessage(message: ChatMessage): void {
+    if (!this.messagesContainer) return;
+    const view = this.renderMessage(message);
+    this.messageViews.get(message.id)?.destroy();
+    this.messageViews.set(message.id, view);
+    this.messagesContainer.appendChild(view.el);
   }
 
-  private addMessageActions(messageEl: HTMLElement, message: ChatMessage): void {
-    const actionsEl = messageEl.createDiv({ cls: 'copilot-message-actions' });
-
-    // Copy button
-    const copyBtn = actionsEl.createEl('button', {
-      cls: 'copilot-message-action-btn',
-      text: 'Copy',
-    });
-    copyBtn.addEventListener('click', () => {
-      void navigator.clipboard.writeText(message.content).then(() => {
-        new Notice('Copied to clipboard');
-      });
-    });
-
-    // Insert into document button
-    const insertBtn = actionsEl.createEl('button', {
-      cls: 'copilot-message-action-btn mod-cta',
-      text: 'Insert into document',
-    });
-    insertBtn.addEventListener('click', () => {
-      this.insertIntoDocument(message.content);
-    });
+  /**
+   * The note Insert writes into: the active one; while the chat has focus, the
+   * note last active in the main area; else any loaded note. A tab Obsidian
+   * has not loaded yet (a deferred view) has no editor and is skipped.
+   */
+  private insertTarget(): MarkdownView | null {
+    const workspace = this.app.workspace;
+    const active = workspace.getActiveViewOfType(MarkdownView);
+    if (active) return active;
+    const recent = workspace.getMostRecentLeaf(workspace.rootSplit)?.view;
+    if (recent instanceof MarkdownView) return recent;
+    for (const leaf of workspace.getLeavesOfType('markdown')) {
+      if (leaf.view instanceof MarkdownView) return leaf.view;
+    }
+    return null;
   }
 
   private insertIntoDocument(content: string): void {
-    // Try to get active markdown view first
-    let markdownView = this.app.workspace.getActiveViewOfType(MarkdownView);
-
-    // If chat is active, find any open markdown view
-    if (!markdownView) {
-      const leaves = this.app.workspace.getLeavesOfType('markdown');
-      if (leaves.length > 0) {
-        markdownView = leaves[0].view as MarkdownView;
-      }
-    }
-
+    const markdownView = this.insertTarget();
     if (!markdownView) {
       new Notice('No document open. Please open a markdown file.');
       return;
@@ -503,21 +451,11 @@ export class CopilotChatView extends ItemView {
    * when the reply has text of its own.
    */
   private updateMessageContent(messageId: string, content: string, isStreaming = true): void {
-    const messageEl = this.messageElements.get(messageId);
-    if (!messageEl) return;
+    const view = this.messageViews.get(messageId);
+    if (!view) return;
 
-    const starting = messageEl.querySelector('.copilot-message-starting');
-    if (isStreaming) {
-      if (starting) starting.textContent = content;
-    } else {
-      starting?.remove();
-      messageEl.removeClass('copilot-message-streaming');
-      messageEl.querySelector('.copilot-message-actions')?.remove();
-      const message = this.getCurrentThread()?.messages.find((m) => m.id === messageId);
-      const meta = messageEl.querySelector('.copilot-message-meta');
-      if (message && meta) meta.textContent = this.replyMeta(message);
-      if (message && message.content) this.addMessageActions(messageEl, message);
-    }
+    if (isStreaming) view.setStarting(content);
+    else view.finish(this.getCurrentThread()?.messages.find((m) => m.id === messageId));
 
     this.scrollToBottom();
   }
@@ -560,7 +498,7 @@ export class CopilotChatView extends ItemView {
 
   /** Shows a reply's current items in its transcript view. */
   private renderReply(messageId: string, items: readonly TranscriptItem[]): void {
-    this.replyViews.get(messageId)?.render(items);
+    this.messageViews.get(messageId)?.render(items);
     this.scrollToBottom();
   }
 
@@ -598,9 +536,7 @@ export class CopilotChatView extends ItemView {
     };
 
     currentThread.messages.push(userMessage);
-    const userMessageEl = this.renderMessage(userMessage);
-    this.messagesContainer.appendChild(userMessageEl);
-    this.messageElements.set(userMessage.id, userMessageEl);
+    this.showMessage(userMessage);
 
     // Create assistant message placeholder
     const assistantMessage: ChatMessage = {
@@ -612,9 +548,7 @@ export class CopilotChatView extends ItemView {
     };
 
     currentThread.messages.push(assistantMessage);
-    const assistantMessageEl = this.renderMessage(assistantMessage);
-    this.messagesContainer.appendChild(assistantMessageEl);
-    this.messageElements.set(assistantMessage.id, assistantMessageEl);
+    this.showMessage(assistantMessage);
 
     this.scrollToBottom(true);
 
@@ -835,8 +769,11 @@ export class CopilotChatView extends ItemView {
       : this.pendingSelectionContext.text;
     label.setText(`\u{1F4CE} "${this.pendingSelectionContext.sourceFile}" — ${preview}`);
 
-    const dismissBtn = this.selectionContextChip.createSpan({ cls: 'copilot-chat-selection-dismiss' });
-    dismissBtn.setText('\u00D7');
+    const dismissBtn = this.selectionContextChip.createEl('button', {
+      cls: 'clickable-icon copilot-chat-selection-dismiss',
+      attr: { 'aria-label': 'Remove selection' },
+    });
+    setIcon(dismissBtn, 'x');
     dismissBtn.addEventListener('click', () => this.clearSelectionContext());
   }
 
@@ -867,7 +804,7 @@ export class CopilotChatView extends ItemView {
     this.verbose = !this.verbose;
     this.renderContext().verbose = this.verbose;
     this.containerEl.toggleClass('is-verbose', this.verbose);
-    for (const view of this.replyViews.values()) view.setVerbose(this.verbose);
+    for (const view of this.messageViews.values()) view.setVerbose(this.verbose);
     this.log.debug(`Verbose transcript ${this.verbose ? 'on' : 'off'}`);
   }
 
