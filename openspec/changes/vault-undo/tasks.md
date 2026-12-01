@@ -39,7 +39,9 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - undo works with vault tools off and outside the allowed folders.
 - [x] 2.3 Record applied writes: the write handlers call `journal.record` after `written`/`created`, never after a failure; `VaultTools.journal`. Verify: handler tests. An applied edit and create each add one entry with path, before (or null) and after. A "note changed" failure adds none.
 
-## 3. UI and command
+## 3. UI and command; the agent's note and the trigger
+
+Tasks 3.3–3.6 come from the amendment after the first dev-vault try (proposal.md, Decisions; design.md Decisions 2, 5, 6 and 7). They run before the manual checks in 4.2.
 
 - [x] 3.1 Add the undo host to `RenderContext` and the Undo button / "Undone" text on the one line (Decision 4). `PermissionView` subscribes through the undo host for its `toolCallId`, re-renders its line on a change and unsubscribes in `destroy()`; the chat view passes `plugin.vaultTools.journal` as `undo` in `renderContext()`. Add the notices helper. Verify: renderer tests with a fake undo host:
   - no entry → no button;
@@ -60,6 +62,16 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - with two entries, two runs undo the newer first.
 
   Done: `tests/plugin-load.test.cjs` (the command list test now includes `undo-last-agent-edit`, and the command's own test).
+- [ ] 3.3 Tests first, against the code before 3.4 and 3.5 (they fail until then):
+  - journal (`tests/vault-undo-journal.test.cjs`): `undo(id, 'button')` and `undoLast('command')` log the trigger in the applied and the refused line (and the error line); `onUndone` is called once per applied undo with the undone entry, never for a refused or failed one;
+  - undo notes (`tests/vault-undo-notes.test.cjs`, recording `Log`): a bound write's undo is queued for its conversation; two undos give one block with two lines in undo order; `take` returns the block once and clears it; an edit's and a create's line have the exact wording of Decision 7; no binding, or a conversation that is gone, drops the note with the debug line; queued and sent debug lines carry the conversation id, the path or the count, and no note text; the bindings keep the last 1,000;
+  - send path (`tests/chat-session-manager.test.cjs`, fake session): a `permission-request` with a `toolCallId` binds it to the thread; the next `sendMessage` sends the block before the prompt, once; the message after that has none; a thread with no notes sends the prompt unchanged; a note for another thread is not sent here; a note queued while a turn runs is not in that turn's prompt and goes with the next `sendMessage`;
+  - the button and the command pass their trigger: the card's undo host (chat view) and the command (`tests/plugin-load.test.cjs`, log lines with `button` and `command`).
+
+  Verify: the new tests fail on the current code for the missing behaviour only; the rest of `npm test` stays green.
+- [ ] 3.4 The trigger (Decisions 2, 5 and 6): `undo(id, trigger)`, `undoLast(trigger)`, the log lines of Decision 6; the chat view's undo host passes `button`, the command `command`. Verify: the 3.3 trigger tests pass.
+- [ ] 3.5 Tell the agent (Decision 7): `src/core/vault-tools/undo-notes.ts` (`UndoNotes`, `undoNoteText`), the journal's `onUndone`, `VaultTools.undoNotes` with `conversationExists` from `main.ts` (the chat data's threads); `ChatSessionManager` option `undoNotes` (`ConversationNotes`), binding on `permission-request` and the block before the prompt; the chat view passes `plugin.vaultTools.undoNotes`. Verify: the 3.3 undo-note and send-path tests pass; `npm run lint` (core imports only core).
+- [ ] 3.6 Docs: `docs/architecture.md` (`src/core/vault-tools/` with `undo-notes.ts`, the session manager's `undoNotes`, the trigger), `docs/known-gaps.md` (the two gaps from the dev-vault try as rows fixed by `vault-undo`). Verify: the agent reads the diff.
 
 ## 4. Docs and manual checks
 
@@ -78,6 +90,9 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   4. Two edits (`VT/Plan.md`, `VT/Other.md`), then run the command "Undo last agent edit" twice (`obsidian command id=copilot-agents:undo-last-agent-edit` or `eval` of `app.commands.executeCommandById`): `VT/Other.md` is restored first, then `VT/Plan.md`. A third run shows "No agent edit to undo in this Obsidian session."
   5. `obsidian plugin:reload id=copilot-agents`: the earlier card lines show no Undo button.
   6. The log file: info lines "Undo applied" and "Undo refused (note changed)"; no note text.
+
+  7. After 3.3–3.6: edit `VT/Plan.md` through the agent (Allow once), click Undo, then send "What did you change in VT/Plan.md?" in the same conversation: the agent's answer says the edit was undone (or reads the note again and reports "Status: draft"), and the user's message in the chat shows only the question. Log: `DEBUG [vault-tools] Undo note queued` and `Undo notes sent` with the conversation id and count 1.
+  8. After 3.3–3.6: one undo by the button and one by "Undo last agent edit": the log has `Undo applied by button: …` and `Undo applied by command: …`; a refused one `Undo refused by button (note changed): …`.
 
   The button's look and tooltip (human). Verify: results and screenshot paths recorded here.
 

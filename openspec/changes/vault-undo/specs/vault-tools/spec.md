@@ -60,9 +60,44 @@ Agent writes SHALL be undoable until Obsidian restarts or the plugin reloads, an
 - **WHEN** the user opens that conversation
 - **THEN** the card's line shows no Undo button, and "Undo last agent edit" says there is nothing to undo
 
+### Requirement: The agent is told about an undo with the next message
+After an undo is applied, the plugin SHALL tell the agent of the conversation the write came from, with that conversation's next user message, before the user's text and not shown as part of the user's message in the chat. The note SHALL name the note and the tool, say that the user undid the agent's edit or creation and that the note is back to its earlier text or in the trash, and ask the agent to read it again before relying on it. It SHALL hold no note text.
+
+#### Scenario: Undo from the button
+- **GIVEN** the agent's edit of `Animals/Sloths.md` in a conversation was applied, and the user clicked Undo on its card's line
+- **WHEN** the user sends "What did you change in Sloths?" in that conversation
+- **THEN** the agent gets, before that text, a note that the user undid its vault_edit_note of `Animals/Sloths.md`, that the note is back to its earlier text, and that it should read it again; the chat shows the user's message without the note
+
+#### Scenario: Undo from the command
+- **GIVEN** the agent created `Projects/Ideas.md` in a conversation, and the user ran "Undo last agent edit"
+- **WHEN** the user sends the next message in that conversation
+- **THEN** the agent gets a note that the user undid its vault_create_note of `Projects/Ideas.md` and that the note is in the trash
+
+### Requirement: Undo notes are sent once, in order, for applied undos only
+There SHALL be one note per applied undo, sent once, in the order the undos happened. A refused or failed undo SHALL send nothing. An undo while a reply of that conversation is running SHALL be sent with the next message, not to the running reply. When the conversation no longer exists, its note SHALL be dropped.
+
+#### Scenario: A refused undo sends nothing
+- **GIVEN** the user's Undo was refused because the note changed since the agent's edit
+- **WHEN** the user sends the next message in that conversation
+- **THEN** the agent gets the user's message with no note
+
+#### Scenario: Two undos in a row
+- **GIVEN** the user undid the agent's edit of `B.md`, then the one of `A.md`, both from one conversation
+- **WHEN** the user sends the next message in that conversation
+- **THEN** the agent gets one note with two lines, `B.md` first, then `A.md`, and the message after that gets no note
+
+#### Scenario: An undo while a reply runs
+- **GIVEN** a reply of a conversation is running, and the user undoes an earlier edit of that conversation
+- **WHEN** the reply ends and the user sends the next message
+- **THEN** the note goes with that message, and the running reply got none
+
 ### Requirement: Undo is logged without note content
-Each undo SHALL be logged from `vault-tools`: at info when it is applied (the path and whether the note was restored or moved to the trash), and at info when it is refused (the path and the reason). A restore or trash that fails in the vault SHALL be logged at error and shown in a notice. No log line SHALL contain note text.
+Each undo SHALL be logged from `vault-tools`: at info when it is applied (the path, whether the note was restored or moved to the trash, and the trigger: `button` or `command`), and at info when it is refused (the path, the reason and the trigger). A restore or trash that fails in the vault SHALL be logged at error and shown in a notice. No log line SHALL contain note text.
 
 #### Scenario: A refused undo
-- **WHEN** an undo is refused because the note changed
-- **THEN** the log has a `vault-tools` info line naming the path and "note changed", and no text of the note
+- **WHEN** an undo from the Undo button is refused because the note changed
+- **THEN** the log has a `vault-tools` info line naming the path, "note changed" and `button`, and no text of the note
+
+#### Scenario: An undo from the command
+- **WHEN** "Undo last agent edit" restores a note
+- **THEN** the log has a `vault-tools` info line naming the path, "restored" and `command`
