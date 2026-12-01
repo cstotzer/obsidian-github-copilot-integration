@@ -203,12 +203,19 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - an error ends open cards.
 
   The baseline tests from 1.2 still pass.
+
+  Notes from group 3:
+  - The two event types are already in `src/core/turn/events.ts` (3.2); this task adds only the handling in `runTurn`. Today every event re-arms the inactivity timer, `permission-request` included, so an open card is ended as `inactive` after 5 minutes (design.md, Migration Plan, interim state).
+  - `SdkSession` emits `permission-request` (with `card`, `sessionScope?: { label }`) and `permission-resolved` (with `outcome`) from its broker, stamped with `at: now()`; the CLI's own `permission.requested`/`permission.completed` stay `activity`.
+  - Tests: `fakeSession().emitEvent({ type: 'permission-request', requestId, … })` delivers a core event as is; the fake records `denyOpenPermissions` reasons in `deniedOpen` and answers in `permissionAnswers`. For "the deny comes before the abort", give `tests/helpers/fake-session.cjs` one ordered call log (it counts `aborts` and records `deniedOpen` separately today).
 - [ ] 4.2 In `ChatSessionManager`, deny open requests (`'closed'`, `'left'`) before a session is closed or replaced: close, new conversation, model change, Reconnect. `closeAll()` replaces `destroyAllSessions()`; the baseline tests `tests/chat-turns.test.cjs:1141` and `:1165` move with it.
 
   Verify:
   - unit tests for each path (the fake session records the deny before `disconnect`);
   - chat-session "Closing the chat view ends its sessions" and the new "Starting another conversation denies open approval cards" are covered;
   - a replaced session's approvals are gone: the new session's first matching request asks.
+
+  Notes from group 3: "deny before `disconnect`" needs the same ordered call log in the fake session as 4.1. The approvals check can use the real `SdkCopilotRuntime` with the SDK stub, as `tests/sdk-copilot-runtime.test.cjs` "each session has its own broker: an approval in one session does not cover another" does (call `config.permissions.onRequest` with a fixture, answer `allow-session`, then check the new session's request stays open).
 
 ## 5. Transcript item, approval card and docs
 
@@ -222,6 +229,11 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - reducer and fold tests from a fixture turn with two parallel MCP calls and one sub-agent call;
   - saved-form tests showing that arguments and reason are dropped and the comment is cut at 200 characters;
   - `npm test`.
+
+  Notes from group 3:
+  - The reducer has no case for `permission-request`/`permission-resolved` yet and ignores them silently.
+  - The CLI's permission requests carry no `agentId` (design.md Decision 6): find the tool item by `toolCallId` across the main list and every sub-agent's list; the "end of the `agentId` list" fallback means the main list in practice.
+  - The item's display fields come from the event's `card` (`PermissionCardData`, `src/core/permissions/card.ts`): `requestKind` is already reduced to `url | mcp | custom-tool | hook | other`; `argsText` is the formatted arguments (not saved). `sessionScopeLabel` comes from `sessionScope.label`.
 - [ ] 5.2 Add `src/ui/chat/renderers/permission.ts`:
   - the open card, built from sections: header (title, name, server tag, read-only label), main argument, reason, collapsed arguments, an empty detail section reserved for the diff, comment field, and the buttons (Allow once as `mod-cta`; the session button only with a scope label);
   - the one-line outcome.
@@ -234,6 +246,8 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - Escape in a card does not cancel the turn;
   - the detail section exists and is empty;
   - a throwing render denies and shows the error line, and the error log point is tested.
+
+  Notes from group 3: the session button shows only when the item has a `sessionScopeLabel` (from the event's `sessionScope.label`): `url` (the host), `mcp` (`<tool> on <server>`), `hook`/`task` (`sub-agents`). A plugin write tool arrives as `requestKind: 'custom-tool'` without a label. Answers go to `session.answerPermission(requestId, answer)` with the `PermissionAnswer` shapes of design.md Decision 3; the render failure answer is `{ type: 'deny', reason: 'render-failed' }`.
 - [ ] 5.3 Add the card's styles to `styles.css`, with Obsidian CSS variables only: the open card, the attention marker, the one-line outcome.
 
   Verify: `npm run build:release`; the look is checked in 6.2.
@@ -241,12 +255,15 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - `docs/architecture.md`: the modules table (`tool-permissions`: `core/permissions/`, `adapters/sdk/permissions.ts`, `adapters/node/cli-approvals.ts`, `ui/chat/renderers/permission.ts`; no `PermissionPrompt` port, design.md Decision 1), the session policy section, the migration line for `src/sessionPolicy.ts`, and the integration test description;
   - `AGENTS.md` pitfalls: the chat allowlist and the hook are re-checked on every CLI update; session approvals live in core and the plugin never sends `approve-for-session`;
   - `docs/product-spec.md` FR-10: drop "Until the approval dialog exists…".
+  - From group 3: `docs/architecture.md` also names `core/permissions/card.ts`, the runtime options `permissionLog`/`toolRules`, `plugin.toolRules`, and the launcher's call to `warnOnCliApprovals`; ADR 0021 says `hooks.onPreToolUse`, which in SDK 2.0.4 is `hooks.handlers.onPreToolUse`; the AGENTS.md tests pitfall notes that the fake launcher reads CLI config files only from `cliFiles` (never the real `~/.copilot`) and that `tests/helpers/fake-session.cjs` implements `answerPermission`/`denyOpenPermissions`.
 
   Verify: a reviewer reads the diff; `npm run lint`.
 
 ## 6. Manual checks in Obsidian
 
 Run against the dev vault only (AGENTS.md). Each check: `npm run build` → `obsidian plugin:reload id=copilot-agents` → confirm the vault with `obsidian eval code="app.vault.getName()"` → act through `obsidian eval` (fill the chat input and send, click buttons through DOM queries) → verify with DOM queries, `obsidian dev:errors`, `obsidian dev:console level=error` and `obsidian dev:screenshot path=…`. Record the command, the result and the screenshot path under each task.
+
+Log lines to look for (`tool-permissions`, design.md Decision 10): `Decision: <kind> <tool>[ [server]] → <outcome> after <n> ms` (info), `Hook: task → ask` and `Tool filter (chat session): […]` (debug, with "Log level" debug), and at CLI start either nothing at info or the CLI-saved approvals warn.
 
 - [ ] 6.1 Web fetch, allowed once. Prompt "Fetch https://example.com and tell me its title".
 

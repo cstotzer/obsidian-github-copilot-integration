@@ -92,18 +92,19 @@ None of the probes contradicts the decisions (proposal.md, Decisions). Decisions
 
 | Folder | New or changed |
 |---|---|
-| `src/core/permissions/` (new) | `types.ts`: `PermissionAsk`, `PermissionAnswer`, `PolicyOutcome`, `SessionScope`, `ToolRule`. `policy.ts`: `decide(ask, context) → PolicyOutcome`, pure. `approvals.ts`: `SessionApprovals`, the session approvals of one session. `rules.ts`: `ToolRuleRegistry` for plugin tools. `broker.ts`: `PermissionBroker`, one per session; it runs the policy, holds the session's approvals, opens and closes requests, and logs. `feedback.ts`: the texts sent to the agent. |
+| `src/core/permissions/` (new) | `types.ts`: `PermissionAsk`, `PermissionAnswer`, `PolicyOutcome`, `SessionScope`, `ToolRule`. `policy.ts`: `decide(ask, context) → PolicyOutcome`, pure. `approvals.ts`: `SessionApprovals`, the session approvals of one session. `rules.ts`: `ToolRuleRegistry` for plugin tools. `broker.ts`: `PermissionBroker`, one per session; it runs the policy, holds the session's approvals, opens and closes requests, and logs. `feedback.ts`: the texts sent to the agent. `card.ts`: `PermissionCardData` and `toCardData(opened)` (Decision 6). |
 | `src/core/ports/copilot-runtime.ts` | `SessionOptions.kind: 'chat' \| 'action'` |
 | `src/core/ports/copilot-session.ts` | `answerPermission(requestId, answer)`, `denyOpenPermissions(reason)` |
-| `src/core/turn/events.ts`, `run-turn.ts` | `permission-request` and `permission-resolved` turn events; the inactivity pause; cancel denies open requests |
+| `src/core/turn/events.ts`, `run-turn.ts` | `permission-request` and `permission-resolved` turn events (the types are added with the adapter, task 3.2, because `SdkSession` emits them); the inactivity pause; cancel denies open requests (task 4.1) |
 | `src/core/chat/transcript/` | `PermissionItem` filled in, a reducer case, the fold, the saved form |
 | `src/core/chat-session/session-manager.ts` | `kind: 'chat'`; denies open requests before it closes or replaces a session |
-| `src/adapters/sdk/permissions.ts` (new) | SDK request → `PermissionAsk`; `BrokerResult` → `PermissionDecision`; attribution; the filter per kind; the `onPreToolUse` hook |
-| `src/adapters/sdk/copilot-runtime.ts`, `session.ts` | `sessionConfig(options)` uses the kind; `SdkSession` owns its broker and emits its events |
+| `src/adapters/sdk/permissions.ts` (new) | SDK request → `PermissionAsk` (`toAsk`); `BrokerResult` → SDK decision (`toDecision`); attribution; the filter per kind; the `onPreToolUse` hook (`createPreToolUseHook`); the fail-closed `onRequest` (`createPermissionHandler`) |
+| `src/adapters/sdk/copilot-runtime.ts`, `session.ts` | one broker per session, for create and resume; `sessionConfig(options, broker)` uses the kind; `SdkSession` owns its broker and emits its events. New runtime options `permissionLog` (the `tool-permissions` log) and `toolRules` (default: an empty registry) |
 | `src/adapters/node/cli-approvals.ts` (new) | reads the number of CLI-saved approvals for the working directory (Decision 11) |
+| `src/adapters/node/cli-launch.ts` | `NodeCliLauncher.prepare()` calls `warnOnCliApprovals`; new options `permissionLog` and `readTextFile` |
 | `src/ui/chat/renderers/permission.ts` (new) | the card and the one-line outcome |
-| `src/main.ts` | `kind: 'action'` for actions and inline edit; creates the rule registry and the `tool-permissions` log |
-| `src/sessionPolicy.ts` | loses `denyAllTools` and `TOOL_DENIED_FEEDBACK` (to `core/permissions/`); `getWorkspaceDirectory` stays until a change touches it |
+| `src/main.ts` | `kind: 'action'` for actions and inline edit (inline edit runs through `executeAction`); `plugin.toolRules`, a `ToolRuleRegistry`; passes the `tool-permissions` log to the runtime factory and the launcher |
+| `src/sessionPolicy.ts` | loses `denyAllTools` and `TOOL_DENIED_FEEDBACK` (to `core/permissions/`); `getWorkspaceDirectory` and `PLUGIN_ID` stay until a change touches them |
 
 **The port is the session, not a new `PermissionPrompt`.** The architecture table names `PermissionPrompt` (ui). A separate prompt port would duplicate what ADR 0019 already gives: requests reach the UI as turn events through the transcript, and answers go back through the session (`answerPermission`). The table gets updated (task 5.4).
 
@@ -122,7 +123,7 @@ None of the probes contradicts the decisions (proposal.md, Decisions). Decisions
   - `bash`/`*_bash`, `view`, `create`, `edit`, `apply_patch`, `glob`, `grep`, `rg`: shell and file tools (which ones a session gets depends on the model, P0). File access belongs to `vault-tools`.
   - `skill`, `dynamic_workflows_manage`, `run_dynamic_workflow`, `search_code_subagent`, `semantic_code_search`: built-ins outside proposal Decision 1.
 - **Second layer.** The handler stays as a second layer for both kinds: the `action` broker denies everything, and the `chat` policy denies `shell`, `read`, `write` and the other kinds no chat tool should raise (Decision 3), with a warn (Decision 10).
-- The filter lists are exported constants in `adapters/sdk/permissions.ts` and are logged at debug when a session is created. The integration test checks them with `getCurrentMetadata()` (task 1.4).
+- The filter lists are exported constants in `adapters/sdk/permissions.ts` (`CHAT_AVAILABLE_TOOLS`, `ACTION_AVAILABLE_TOOLS`, `availableToolsFor(kind)`) and are logged at debug when a session is created: `Tool filter (<kind> session): [<list>]`. The integration test checks them with `getCurrentMetadata()` (task 1.4).
 - **Updating the CLI** re-checks them. That's an AGENTS.md pitfall, next to the SDK patch checks.
 - The CLI's permission mode stays `manual`. The plugin never sets `allow-all`, and nothing in the chat input reaches the CLI's `/allow-all` (the plugin sends prompts, not CLI slash commands).
 
@@ -207,7 +208,7 @@ Before the table applies, a request that a session approval covers is allowed by
 
 ### 4. The hook for unrequested tools
 
-`hooks.onPreToolUse(input)` in chat sessions:
+`hooks.onPreToolUse(input)` in chat sessions. In SDK 2.0.4 the session option is `hooks.handlers.onPreToolUse` (`SessionHookOptions`); this file writes `hooks.onPreToolUse` for short.
 
 | `toolName` | Returns | Why |
 |---|---|---|
@@ -216,8 +217,8 @@ Before the table applies, a request that a session approval covers is allowed by
 | anything else | `undefined` (no opinion) | the normal permission path decides |
 
 - The hook runs for sub-agents' calls too (P3), so a nested `task` asks as well, or is covered by the same session approval.
-- Each hook decision is logged at debug.
-- If the hook throws, it returns `{ permissionDecision: 'deny' }` for `task` and logs an error; for other tools it returns `undefined`.
+- Each hook decision is logged at debug: `Hook: <tool> → ask | allow | none`. An `allow` is also noted with the broker (`noteHookDecision`, Decision 6); an `ask` is not, because it arrives as a request.
+- If the hook throws, it returns `{ permissionDecision: 'deny' }` for `task`, notes the deny with the broker and logs an error; for other tools it returns `undefined`. If the note itself throws, the deny stands without its log line.
 
 *Alternative:* exclude `task` and drop sub-agents from chat. Rejected: sub-agents are part of FR-4 and of proposal Decision 1.
 
@@ -234,13 +235,18 @@ Before the table applies, a request that a session approval covers is allowed by
   - `write`: `fileName`.
   - `read`: `path`.
   - anything else: `kind: 'other'`, `rawKind` kept.
+  - `toolName`: the request's `toolName`; `url` requests carry none, so `web_fetch`; other kinds without one use the raw kind (`shell`, `write`, …).
+  - `shell`, `write` and `read` also take `intention` as `reason` (they are denied without a card, but the log describes them).
+  - `requestId` comes from `invocation.requestId`. Without one, `toAsk` throws and the handler denies (below).
 - The kind always comes from `request.kind`, never from `invocation.promptRequest`. For `shell` and `write`, `promptRequest` has `kind: "path"` with `accessKind` and `paths` (fixtures, task 1.3). `promptRequest` is read only for the raw MCP tool name. `parentDomainPattern` (url), `workingDirectory` (hook) and `assistedApprovalAssessment` are not used.
 - `toDecision(result) → PermissionRequestResult | AttributedPermissionResult`:
   - user allow once, user allow for this session → `{ kind: 'approve-once' }`, wrapped in `createAttributedPermissionResult(result, { source: 'human_response', responseCapability: 'interactive', surface: 'sdk', outcome: 'prompted_user' })` (P1);
   - user deny → `{ kind: 'reject', feedback }`, attributed the same way;
   - allowed by a session approval or a rule → `{ kind: 'approve-once' }`, not attributed: the CLI must not count it as a fresh human answer;
   - denied by a rule, or by the plugin on the user's behalf (cancel, close, leaving the conversation, render failure) → `{ kind: 'reject', feedback }`, not attributed.
+- The attributed result is built as a literal of the shape `createAttributedPermissionResult` returns (`{ kind: 'attributed', result, decisionContext }`), so the module imports SDK types only and its tests need no SDK stub.
 - The plugin never sends `approve-for-session`, `approve-for-location`, `approve-permanently` or `approve-read-only-for-session`.
+- `createPermissionHandler(broker, log, rules)` is the session's `onRequest`: `toDecision(await broker.handle(toAsk(…)))`. Any exception (a request without an id, a mapping or broker error) rejects with `TOOL_NOT_AVAILABLE_FEEDBACK` and logs an error that names the kind only.
 
 Tests: the mapping is tested from recorded, redacted `permission.requested` fixtures (`tests/fixtures/permission-requests/<kind>.json`, saved in task 1.3): url, mcp (read-only and not), custom-tool, hook/task, a `shell` and a `write` from an unfiltered session, and an invented unknown kind.
 
@@ -255,7 +261,9 @@ Tests: the mapping is tested from recorded, redacted `permission.requested` fixt
 - `handle` never rejects. It resolves with a `BrokerResult`: `{ type: 'allow', by: 'user' | 'session-approval' | 'rule' }` or `{ type: 'deny', by: 'user' | 'rule' | 'plugin', feedback }`. `by: 'plugin'` marks denials on the user's behalf (cancel, close, leave, render failure) and a failed decision. The adapter attributes only `by: 'user'` (Decision 5).
 - The broker's own events are `opened` (`requestId`, `ask`, `sessionScope?`, `scopeLabel?`, `openedAt`) and `resolved` (`requestId`, `toolCallId?`, `outcome`, `comment?`, `scopeLabel?`). `opened` carries the whole `PermissionAsk`, arguments included: a subscriber never logs it.
 - Building the `PermissionAsk` from the SDK request happens in the adapter before `handle`, and can throw. The adapter's handler wraps it and denies (fail closed, Decision 3).
-- `SdkSession` subscribes to the broker and passes its two events to the session's listeners, mixed with the mapped SDK events. A core function next to the broker (`core/permissions/`) turns an `opened` event into `PermissionCardData` (display fields, arguments formatted), so the adapter does no formatting. The SDK's own `permission.requested` and `permission.completed` stay `activity`.
+- `SdkSession` subscribes to the broker and passes its two events to the session's listeners, mixed with the mapped SDK events; each `on()` listener gets its own broker subscription, removed with it. `toCardData(opened)` in `core/permissions/card.ts` turns an `opened` event into `PermissionCardData` (display fields, arguments formatted), so the adapter does no formatting. The SDK's own `permission.requested` and `permission.completed` stay `activity`.
+- `PermissionCardData`: `requestKind` (`url | mcp | custom-tool | hook | other`), `toolName`, `toolTitle?`, `mcpServer?`, `readOnlyHint?`, `mainArg?`, `argsText?` (`JSON.stringify(args, null, 2)`, unredacted: shown to the user, never logged), `reason?`.
+- **No `agentId` from the CLI.** Permission requests carry no agent id (fixtures, task 1.3), so `permission-request` has `agentId` only if a future request supplies one. A sub-agent's card is placed by its `toolCallId` (Decision 8, Reducer).
 
 **Turn events** (`src/core/turn/events.ts`):
 
@@ -294,7 +302,7 @@ interface PermissionItem {
 
 **Reducer.**
 
-- `permission-request` inserts the item right after the tool item with the same `toolCallId`, in the list the tool item is in (the main list or its sub-agent's). Without a tool item, the card goes at the end of the list for `agentId` (main if absent).
+- `permission-request` inserts the item right after the tool item with the same `toolCallId`, in the list the tool item is in (the main list or its sub-agent's), found by `toolCallId` across all lists. Without a tool item, the card goes at the end of the list for `agentId` (main if absent; the CLI sends none today, Decision 6).
 - `permission-resolved` sets the state, the comment and `resolvedAt`.
 - A `permission-resolved` without a request is an anomaly, logged by the caller as chat-session does today.
 
@@ -362,13 +370,14 @@ Source `tool-permissions` (new, ADR 0015).
 |---|---|---|---|
 | info | broker | Each decision: kind (`url`, `mcp`, `hook`, …), tool name, MCP server, outcome and who decided (`user`, `session approval`, `rule`, `hook`, or `plugin` for denials on the user's behalf and a failed decision), wait time in ms. Format: `Decision: <kind> <tool>[ [server]] → <outcome> after <n> ms`, with the outcomes `allowed once by user`, `allowed for session by user`, `denied by user`, `allowed by session approval`, `allowed by rule`, `denied by rule (<reason>)` and `denied by plugin (<reason>)`. Example: `Decision: url web_fetch → denied by user after 4012 ms`. A call covered by a session approval gets its own line. Hook decisions (`noteHookDecision`) have no wait time: `Decision: hook sql → allowed by hook`. They stay at info, so every `sql` call writes a line; moving hook allows to debug is left for later if that proves noisy. | No arguments, URL, comment or diff |
 | debug | broker | The request's arguments, redacted (structural and text patterns) before they are cut to 500 characters, so a token cut short cannot slip past the patterns | broker and logger redaction (ADR 0015) |
-| debug | adapter | The tool filter applied when a session is created: kind and the `availableTools` list | — |
-| debug | adapter | Each hook decision: tool name and `allow`/`ask`/none. `ask` for `task` then shows up as a broker decision with `hook` as its source. | — |
+| debug | adapter | The tool filter applied when a session is created: `Tool filter (<kind> session): [<list>]` | — |
+| debug | adapter | Each hook decision: `Hook: <tool> → ask \| allow \| none`. `ask` for `task` then shows up as a broker decision for the `hook` request. | — |
+| debug | adapter (node) | CLI-saved approvals not found: the file does not exist, could not be read (with the error code), is not valid JSON, or has no entry for the working directory | path only |
 | warn | broker | A request of an unknown kind: denied (`rawKind` named) | — |
 | warn | broker | A request for an excluded tool (`shell`, `read`, `write`, …): should not happen with the filter | — |
 | warn | broker | A card answered after its turn ended (the request is no longer open) | — |
 | warn | adapter (node) | At CLI start: the number of approvals the standalone CLI saved for the plugin's working directory, which apply without a card (Decision 11). Their contents are not logged. | count and path only |
-| error | broker, adapter | The policy, the handler or the hook threw: denied, fail closed | error passed as a detail |
+| error | broker, adapter | The policy, the handler or the hook threw: denied, fail closed. Adapter lines: `Handling a permission request failed, denied (kind <kind>)`, `The pre-tool hook failed for <tool>` | error passed as a detail |
 | error | renderer | The card failed to render: denied, the transcript keeps working | error passed as a detail |
 
 "Diff size in lines" from the task's debug list goes with the diff to the vault write change.
@@ -379,7 +388,11 @@ P6 shows that a location approval saved by the standalone CLI for the plugin's w
 
 - At each CLI start, `adapters/node/cli-approvals.ts` reads `<COPILOT_HOME or ~/.copilot>/permissions-config.json`.
 - When `locations` has an entry for the working directory, the plugin logs a warn with the path and the number of approvals in it.
-- A missing or unreadable file is logged at debug.
+- A missing or unreadable file, invalid JSON and a file without an entry are logged at debug.
+- It runs from `NodeCliLauncher.prepare()` after the working directory is created, so at each CLI start, and never fails the launch.
+- `COPILOT_HOME` is read from the CLI's own environment (the one it is launched with) and used only when absolute; else `<home>/.copilot`.
+- The entry must match the working directory exactly (P6), ignoring a trailing separator, and case-insensitively on Windows. The count is the length of its `tool_approvals`.
+- The warn names the count, the working directory and the file, and tells the user to remove that entry to be asked again.
 - The plugin does not edit the file: it is the user's configuration (ADR 0010).
 
 *Possible fix, not in this change:* a working directory per session (a fresh folder each time), so no location can match. It changes ADR 0009's working-directory decision, so it is left to a later change if the warn is ever seen (known gaps).
@@ -393,6 +406,8 @@ P6 shows that a location approval saved by the standalone CLI for the plugin's w
 - **Focus stealing** → the card takes the focus only when the chat input is not focused or is empty.
 
 ## Migration Plan
+
+- **Interim state between task groups.** From group 3 on, chat sessions decide requests with the broker, but until groups 4 and 5 land, nothing shows a card or answers it: a request that asks stays open, and the turn ends as `inactive` after 5 minutes with the request still open (the CLI waits forever, P7). The branch is not released between groups.
 
 - No settings migration (Decision 8, Saved form).
 - Existing conversations keep working. Their sessions are new after a reload anyway, and session approvals are never saved.
