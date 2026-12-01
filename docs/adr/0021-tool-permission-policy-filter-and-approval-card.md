@@ -1,6 +1,6 @@
 # 0021. Tool requests go through a policy in core, a tool filter per session kind and an approval card
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-01
 - Capabilities: tool-permissions, chat-session, editor-actions; later vault-tools, semantic-context, mcp-servers, custom-agents
 - Supersedes: the deny-by-default part of [ADR 0009](0009-deny-tools-and-own-working-directory.md). Its working-directory part stays.
