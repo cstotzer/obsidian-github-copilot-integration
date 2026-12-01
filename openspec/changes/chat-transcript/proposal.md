@@ -17,6 +17,7 @@ The probe of 2026-12-01 against CLI 1.0.117 (design.md, Probe results) confirms 
 - **Compact and verbose.** Compact by default. A toolbar button and a command (no default hotkey) switch the view to verbose: the time of each block, tokens and duration per reply, all arguments, reasoning expanded. Compact keeps the message times shown today, small and muted on the user's message and on the reply. Each chat view remembers its own choice until it closes. It is not a setting.
 - **Saved history.** A saved reply keeps its timeline in compact form: tool blocks with name, title, status, summary and output cut at 2,000 characters. Reasoning is not saved. Replies saved by earlier versions are shown as text, and their "Cancelled" or "Error" note becomes a notice. This needs settings version 3 and a migration step (ADR 0013). A reply saved while it was still running shows as interrupted after a restart (fixes the F14 row "save while a reply streams").
 - **Copy and Insert** use the reply's own text only, without tool blocks, reasoning or the cancel or error note.
+- **Links in replies.** `[[links]]` in a reply open their note on click (a new tab with Cmd/Ctrl or a middle click) and show a page preview on hover. Found while testing: rendered links were not clickable.
 - **Code moves** (docs/architecture.md, Migration of existing code):
   - `src/turnRunner.ts` → `src/core/turn/`. Its session interface becomes the `CopilotSession` port, which delivers core `TurnEvent`s.
   - The SDK's session is wrapped in `src/adapters/sdk/`.
@@ -43,6 +44,7 @@ None.
     - The chat shows the agent's todo list
     - The user switches the transcript between compact and verbose
     - A part of the transcript that fails to render does not break the chat
+    - Links in a reply open their note (added during apply, found while testing)
     - Chat turns are logged without their content
   - MODIFIED:
     - The reply streams into the chat (live Markdown instead of plain text)

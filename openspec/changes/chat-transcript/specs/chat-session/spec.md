@@ -161,6 +161,24 @@ For each chat turn the plugin SHALL log, from `chat-session` at info, that it st
 - **WHEN** the CLI reports progress for a tool call the chat has not seen start
 - **THEN** the log has a `chat-session` warning naming the tool call id
 
+### Requirement: Links in a reply open their note
+A link to a note in a reply SHALL open that note when the user clicks it, resolved from the active note. A click with Cmd/Ctrl, or with the middle mouse button, SHALL open the note in a new tab. When Obsidian's page preview is on, hovering a note link SHALL show its preview under the same rule as in Obsidian's own views (with Cmd/Ctrl by default).
+
+#### Scenario: Click a note link
+- **GIVEN** a reply contains a link to the note "SQL Guide"
+- **WHEN** the user clicks the link
+- **THEN** the note "SQL Guide" opens
+
+#### Scenario: Open in a new tab
+- **GIVEN** a reply contains a link to a note
+- **WHEN** the user clicks it with Cmd/Ctrl held, or with the middle mouse button
+- **THEN** the note opens in a new tab
+
+#### Scenario: Preview on hover
+- **GIVEN** page preview is on and a reply contains a link to a note
+- **WHEN** the user hovers the link with Cmd/Ctrl held
+- **THEN** the note's preview is shown
+
 ## MODIFIED Requirements
 
 ### Requirement: The reply streams into the chat

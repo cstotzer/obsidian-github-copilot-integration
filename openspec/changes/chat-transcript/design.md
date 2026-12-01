@@ -130,7 +130,7 @@ One redacted event log per case is saved as a fixture during apply (task 1.4). T
 | `src/chatSession.ts` | `src/core/chat-session/session-manager.ts` | Only the session type changes. It gains `onEvent`, the turn log lines and the todo reads. |
 | — | `src/core/chat/transcript/` | `items.ts`, `reducer.ts`, `fold.ts`, `summary.ts`, `saved.ts`, `markdown-blocks.ts`, `reply-text.ts`, `ansi.ts` |
 | — | `src/core/chat-session/todos.ts` | `TodoTracker`: coalesced reads, fail soft |
-| message rendering in `src/chatView.ts` | `src/ui/chat/` | `transcript-view.ts`, `renderers/{user,text,reasoning,tool,subagent,notice,fold}.ts`, `markdown-stream.ts`, `status-line.ts`, `todo-list.ts` |
+| message rendering in `src/chatView.ts` | `src/ui/chat/` | `transcript-view.ts`, `keyed-list.ts`, `renderers/simple.ts` (text, reasoning, notice, user, hidden kinds), `renderers/blocks.ts` (tool, sub-agent, fold), `markdown-stream.ts`, `status-line.ts`, `todo-list.ts`, `format.ts`, `context.ts` (`RenderContext`) |
 | `src/chatView.ts` | stays in `src/` | Keeps the toolbar, input, context chip, send and abort, and the model picker. It hosts the transcript view, the status line and the todo list. Its move to `ui/chat/` finishes with `chat-commands` (the new input). |
 
 - `main.ts`:
@@ -162,12 +162,12 @@ Each `TurnEvent` carries `at` (ms since epoch, from the SDK event's `timestamp`,
 | `subagent.started` | `subagent-start` | `toolCallId`, `agentId`, `agentName`, `agentDisplayName`, `agentDescription` | turns the tool item with that `toolCallId` into a `subagent` item (same id, same place) |
 | `subagent.completed` / `subagent.failed` | `subagent-end` | `toolCallId`, `cancelled`, `error`, `durationMs`, `totalToolCalls` | status succeeded, failed or stopped |
 | `session.compaction_start` / `session.compaction_complete` | `compaction` | `phase: start \| end`, `success` | a `notice` (compaction) that updates in place |
-| `session.todos_changed` | `todos-changed` | — | none. The session manager reads the todos (Decision 9). |
+| `session.todos_changed` | `todos-changed` | — | none. The session manager reads the todos (Decision 8). |
 | `session.error` | `error` | `message` | ends the turn (`runTurn`) |
 | `session.idle` | `idle` | — | ends the turn (`runTurn`) |
 | everything else, including `permission.*`, `user_input.*`, `assistant.streaming_delta`, `assistant.tool_call_delta`, `assistant.turn_end`, `model.*`, `session.mcp_*`, `user.message`, `system.message` | dropped → `activity` | — | none |
 
-`permission.*` and `user_input.*` stay dropped until tool-permissions and the question change map them into their reserved kinds.
+`permission.*` and `user_input.*` stay dropped until tool-permissions and the question change map them into their reserved kinds. A sub-agent's own `session.idle`, `session.error` and `session.todos_changed` (with `agentId`) are dropped too: the turn's end and the todo list belong to the main agent.
 
 ### 3. The item model
 
@@ -178,18 +178,20 @@ type TranscriptItem =
   | { kind: 'text'; id: string; markdown: string; streaming: boolean; at: number }
   | { kind: 'reasoning'; id: string; text: string; firstAt: number; lastAt: number; done: boolean }
   | { kind: 'tool'; id: string /* toolCallId */; name: string; title?: string; mcpServer?: string;
-      status: ItemStatus; summary: string; args?: unknown; mainArg?: string; progress?: string;
+      status: ItemStatus; summary: string; mainArg?: string; argsText?: string /* all arguments as formatted JSON */; progress?: string;
       output?: string; detail?: string; error?: string; startedAt: number; endedAt?: number;
       truncated?: { args?: number; output?: number } }
   | { kind: 'subagent'; id: string /* toolCallId */; agentId: string; name: string; description?: string;
-      status: ItemStatus; items: TranscriptItem[]; error?: string; startedAt: number; endedAt?: number; toolCalls?: number }
-  | { kind: 'notice'; id: string; notice: 'error' | 'cancelled' | 'inactive' | 'stopped-unexpectedly' | 'compaction' | 'interrupted';
+      status: ItemStatus; items: TranscriptItem[]; error?: string; startedAt: number; endedAt?: number; toolCalls?: number;
+      droppedItems?: number /* nested items left out of a saved reply */ }
+  | { kind: 'notice'; id: string; notice: 'error' | 'cancelled' | 'inactive' | 'stopped-unexpectedly' | 'compaction' | 'interrupted' | 'not-saved';
       text: string; at: number }
   | { kind: 'permission'; id: string; toolCallId: string }   // reserved, not created yet
   | { kind: 'question'; id: string; requestId: string };      // reserved, not created yet
 ```
 
-- The user's message stays a `ChatMessage` with role `user`. The `user` kind is used for the prompt shown inside a sub-agent block (verbose) and is reserved for chat-controls.
+- The user's message stays a `ChatMessage` with role `user`. The `user` kind is reserved (for chat-controls, and possibly a sub-agent's prompt later); no event creates it in this change, and the adapter drops `user.message`.
+- Tool items keep their arguments as `argsText` (formatted JSON, one string), so the saved limit cuts one field and the renderer shows it as it is.
 - `summary` is computed once, at `tool-start` (`summary.ts`):
   - `toolTitle` when present;
   - else the main argument shortened to 80 characters;
@@ -221,15 +223,15 @@ type TranscriptItem =
   - `onEvent` gets every `TurnEvent` while the turn is running, never after it ended. The rule is the same as for `onDelta` today.
   - Inactivity, the cancel confirm (10 s), `RuntimeLost` and the statuses are unchanged.
   - The existing tests in `tests/turn-runner.test.cjs` move to `TurnEvent`s and must stay green unchanged in meaning.
-- `ChatSessionManager.sendMessage(thread, prompt, { onEvent, signal })`:
+- `ChatSessionManager.sendMessage(thread, prompt, onEvent, signal)` (the positional form of the old `onDelta` signature, so callers change only the callback):
   - logs the turn start and end (Log points);
   - counts events by type and tool calls, and counts denied calls from `tool-complete`;
   - feeds `todos-changed` to the thread's `TodoTracker`.
-- The chat view owns a `ReplyTranscript` (core) per running reply: the reducer state, the anomalies logged at warn, `finish()`. It hands the changed ids to the transcript view.
+- The chat view owns a `ReplyTranscript` (core) per running reply: the reducer state, the anomalies logged at warn, `finish()`. After each event it gives the transcript view the reply's tree (`transcriptTree`); the view updates only the items whose object changed.
 
 ### 5. Rendering
 
-- **Keyed by id.** `TranscriptView` keeps one element per item id and a renderer per kind.
+- **Keyed by kind and id.** `TranscriptView` keeps one element per item and a renderer per kind. The key is `kind:id`, because the `task` call's tool block becomes a sub-agent block with the same id and needs a new renderer (found in manual check 9.4).
   - On `changed`, it calls `update(el, item)` on the changed items only. A new id is mounted in order.
   - Each renderer call runs in a try/catch. A throw replaces that item's element with an error line ("This part of the reply could not be shown"), logs at error, and the next update tries again.
 - **Layout.** Like the Claude Code transcript:
@@ -329,11 +331,11 @@ interface ChatMessage {
 ### 9. Sub-agents
 
 - `includeSubAgentStreamingEvents` stays `false`. Sub-agent text arrives per whole message, and the status line does not show sub-agent intents.
-- A sub-agent block is collapsed by default in compact mode. Its row shows the display name, the description as summary, and the number of tool calls. Expanded, it shows its nested items with the same renderers.
+- A sub-agent block is open while it runs, so its answer shows inside it as it arrives (spec: "Sub-agent work is grouped under its sub-agent"), and closes when it ends, in compact and verbose alike. Once the user opens or closes it, that choice holds. Its row shows the display name, the description as summary, and the number of tool calls. Open, it shows its nested items with the same renderers.
 
 ### 10. Throttle and performance
 
-- Reducer: O(1) per event for the root list, using id → index maps that the state carries.
+- Reducer: the state is normalized (items by id, one ordered id list per agent, an id → list map). An event touches one item and at most one list; the shallow copy of the id map on a change is O(n) in items, which stays small (a reply has at most a few hundred items).
 - Rendering:
   - per event, only the changed items;
   - text at most every 100 ms per open block;
@@ -365,6 +367,7 @@ All from source `chat-session` (ADR 0015). Details are passed as objects, so the
 | debug | "Todos read" with the number of rows and the time taken | `TodoTracker` | no titles |
 | debug | tool start and end with name, arguments and output (output cut at 2 KB) | session manager | logger redaction (structural and pattern) |
 | warn | "Tool event without a matching start" with `toolCallId` and the event type | `ReplyTranscript` (the reducer's anomalies) | — |
+| warn | "Sub-agent event without a matching start" with `agentId` and the event type | `ReplyTranscript` (the reducer's anomalies) | — |
 | warn | "Todo list unavailable for this session" with the error or the unexpected shape (keys only) | `TodoTracker` | no row content |
 | warn | "Markdown could not be rendered, showing plain text" with the item id and the error | `markdown-stream.ts` | no text |
 | error | "A part of the reply could not be shown" with the item kind and id and the error | transcript view | no content |
@@ -377,6 +380,16 @@ The existing lines stay: "Error sending message" at error, and "Reply ended" at 
 - `ReplyTranscript`;
 - `TodoTracker`;
 - the save-error path through the existing chat view harness.
+
+### 13. Links in replies
+
+Found by the human while testing (tasks.md 9.9). `MarkdownRenderer` draws `[[links]]` as `a.internal-link`; Obsidian's own views open them, a plugin view has to do it itself.
+
+- The chat view listens for `click` and `auxclick` (middle button) on the messages container. A click on an `a.internal-link` opens its `data-href` with `workspace.openLinkText(link, sourcePath, Keymap.isModEvent(event))`. Cmd/Ctrl or a middle click gives a new tab, as elsewhere in Obsidian.
+- `sourcePath` is the active note's path, so a link resolves as it would in the note the reply was about.
+- `mouseover` on an internal link triggers `hover-link` with the chat view as source. `main.ts` registers the view with `registerHoverLinkSource` (`defaultMod: true`), so the Page preview core plugin shows the note on hover with Cmd/Ctrl, and its settings decide.
+- External links need nothing: Obsidian opens them in the browser.
+- No log points.
 
 ## Risks / Trade-offs
 
