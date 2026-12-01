@@ -291,12 +291,21 @@ Expected one-line texts (design.md Decision 8, updated in group 5): the plugin's
 
 A card's answer goes to the session of the running turn's thread. Once the turn has ended, the chat view drops a click without a log line. Each card answers once: its buttons are disabled after the first click.
 
-- [ ] 6.1 Web fetch, allowed once. Prompt "Fetch https://example.com and tell me its title".
+- [x] 6.1 Web fetch, allowed once. Prompt "Fetch https://example.com and tell me its title".
 
   Expect:
   - a card below the `web_fetch` block with `https://example.com` first;
   - after clicking Allow once, the card shows "Allowed once: web_fetch https://example.com", and the reply gives the title;
   - a `tool-permissions` info line in the log with `allowed once`, `user` and a wait time, but no URL.
+
+  Done 2026-12-01, dev vault `data-engineering-wiki-main` (`obsidian eval code="app.vault.getName()"`), after `npm run build` and `obsidian plugin:reload id=copilot-agents`. How: `obsidian eval` with `v = app.workspace.getLeavesOfType('copilot-chat')[0].view; v.createNewThread(); v.inputElement.value = '…'; v.handleSendMessage()`, then poll `.copilot-permission.is-open`, and click `[...document.querySelectorAll('.copilot-permission.is-open .copilot-permission-button')].find(b => b.textContent === 'Allow once')`. Log: `~/Library/Logs/copilot-agents/data-engineering-wiki-main-bef1e6.log`.
+  - The card's previous sibling is the `web_fetch` tool entry. Card text: "Allow web_fetch?", then `https://example.com`, then "Fetch content from this URL.". Buttons: "Allow once" (`mod-cta`), "Allow for this session · example.com", "Deny". `.copilot-permission-detail` is empty, the `is-attention` marker is there, and the card has the focus (`document.activeElement`) with the chat input empty. No "Arguments" toggle: a `url` request has no arguments beyond the URL, so `argsText` is unset. The toggle shows up on an MCP card (6.5).
+  - The model fetched twice in both runs (plain, then `raw: true`), so there were two cards in sequence. Each one showed "Allowed once: web_fetch https://example.com" after its click, and the reply reads "The title of https://example.com is Example Domain." Turn ended `completed, 2 tool calls, 0 denied`.
+  - Log: `INFO [tool-permissions] Decision: url web_fetch → allowed once by user after 37205 ms` (and `… 42218 ms` for the second card). No `tool-permissions` line contains `example.com`. Debug: `Tool filter (chat session): [builtin:web_fetch, builtin:task, builtin:read_agent, builtin:list_agents, builtin:write_agent, builtin:sql, mcp:*, custom:*]` and `Hook: web_fetch → none`. None of the "must not appear" lines.
+  - `obsidian dev:console level=error`: empty. `obsidian dev:errors` holds only an older error from 10:17, before this build: `TypeError … reading 'getCursor'` in `CopilotChatView.insertIntoDocument`, from an insert button. It is not from this change.
+  - First run: the second card was answered ("allowed once by user after 6915 ms") without a click from the agent. The screenshot shows the real mouse pointer over "Allow once". In the card renderer, only a click or a keydown sends an answer. In the repeat run, both cards stayed open for 30 s untouched, so the answer came from a real click or key press in Obsidian, not from the plugin. Recorded here so it is not read as an auto-approval.
+  - Observation for 6.2: the tool block's duration includes the wait for the card (37 s, 42 s).
+  - Screenshots: `/private/tmp/claude-501/-Users-chrigu-Projects-obsidian-github-copilot-integration/c68d4bfd-84ab-424a-9163-51c191a62bb1/scratchpad/6.1-open.png` (open card, first run) and `/private/tmp/claude-501/-Users-chrigu-Projects-obsidian-github-copilot-integration/c68d4bfd-84ab-424a-9163-51c191a62bb1/scratchpad/6.1-answered.png` (both cards answered, repeat run). These are session scratchpad paths: copy them before a reboot if 6.2 needs them.
 - [ ] 6.2 (human) The card's look in light and dark theme, from the screenshots of 6.1, 6.6 and 6.12: layout, marker and buttons. From group 5, also look at:
   - the open marker in the accent colour (`--text-accent`), and that it sits on the reply's line like the other markers (the header is the card's first line);
   - the focus outline of the card;
@@ -304,6 +313,8 @@ A card's answer goes to the session of the running turn's thread. Once the turn 
   - the comment field's width;
   - the button row wrapping in a narrow sidebar;
   - the answered line's marker: check for allowed, ban for denied, x for a render failure.
+
+  Note 2026-12-01 (Christoph, dark theme, prompt "Find out what years YB won the championship using https://en.wikipedia.org/wiki/BSC_Young_Boys"): the layout is approved in the dark theme. Christoph also sent a light-theme screenshot of the same run (answered lines with the check marker), and the open card in the light theme is in the 6.1 screenshot `6.1-open.png`. Still to look at: the focus outline, the "▸ Arguments" toggle (needs an MCP card, 6.5), the comment field width, the button row in a narrow sidebar, and the ban and x markers (6.4, 6.8). In that run the model fetched four times (the page, the same page again, then two `api.php` calls), so there were three cards. Decided: keep "Allow once" for exactly one call (option 1); repeated fetches from one site are what "Allow for this session" is for. No change to the spec or design.md Decision 3.
 - [ ] 6.3 Web fetch, allowed for the session. Same prompt twice in one conversation; click "Allow for this session · example.com" on the first card.
 
   Expect: no card for the second fetch, the second block succeeds, and the log has a line for the second call with `allowed by session approval`. The first card's line reads "Allowed for this session (example.com): web_fetch".
