@@ -287,6 +287,58 @@ Never note text, `old_text`, `new_text` or `content`, at any level.
 - **Case-insensitive file systems** (macOS, Windows): `findIgnoringCase` keeps `notes/x.md` from landing in the folder `Notes` as a second, differently cased path (Decision 5, create step 3).
 - **Path separators:** the scope check of `vault-read-tools`.
 
+### 13. How a tool block ends (audit, 2026-12-01)
+
+Asked by Christoph after comparing a refused `vault_read_note` (red ✕, "refused: config" on the row) with a refused `vault_create_note` (the orange "denied" icon, no reason on the row) in the dev vault. The audit confirms it: the block's look follows the route, not the outcome. The reducer has only the CLI's `tool.execution_complete` to go on, and maps `error.code === 'denied'` to `denied` for **every** rejected permission request, whoever rejected it and why. The broker knows (`BrokerResult.by` and the deny reason), but only a card's ending reaches the transcript (`permission-resolved`). A denial without a card sends no event at all.
+
+How it looks today. Icons: `check` green, `x` red, `ban` orange, `square` faint. The row's short reason shows only for `failed` (`Row.set`). A `denied` block's expanded body shows `item.error` under DENIED, which is the CLI's text "The user rejected this tool call. User feedback: …" for every route.
+
+| # | Outcome | Route | Icon, colour | Short reason on the row | Expanded | Card line |
+|---|---|---|---|---|---|---|
+| 1 | Success | tool result | ✓ green | — | IN, OUT | "Allowed once: …" if it had a card |
+| 2 | Tool failure (plugin `ok: false`, MCP `isError`, built-in error) | tool result | ✕ red | `error` (a plugin tool's short reason; for MCP and built-ins the CLI's whole message, cut by ellipsis) | ERROR: full text | — |
+| 3 | Plugin handler threw | tool result (adapter guard) | ✕ red | "failed inside the plugin" | ERROR | — |
+| 4 | Plugin refusal (scope, vault tools off) of a read | tool result | ✕ red | "refused: config", "vault tools off" | ERROR: "Not a user decision: …" | — |
+| 5 | **Plugin refusal of a write** (scope, no match, note exists, vault tools off) | permission path, no card (`by: 'rule'`, reason `refused`) | **ban orange** | **none** | DENIED: "The user rejected this tool call. User feedback: Not a user decision: …" | — |
+| 6 | User denial, without / with comment | card → `deny` | ban orange | none | DENIED: "The user rejected … User feedback: The user denied this tool call. Continue without it." / "… User feedback: <comment>" | "Denied by you: <tool>" / "… “<comment>”" |
+| 7 | Write fails after approval (note changed, no approved change, turned off or scope changed meanwhile) | tool result | ✕ red | "note changed", "no approved change", "vault tools off", "refused: <rule>" | ERROR: "Not a user decision: …" | "Allowed once: …" |
+| 8 | Write throws after approval | tool result | ✕ red | "write failed" | ERROR | "Allowed once: …" |
+| 9 | **Policy deny** (unknown kind, excluded tool, custom tool without a rule, action session) | permission path, no card (`by: 'rule'`) | **ban orange** | **none** | DENIED: "The user rejected … User feedback: This tool is not available in this Obsidian plugin. …" | — |
+| 10 | **Broker failure** (deciding threw, prepare threw, no tool call id) | permission path, no card (`by: 'plugin'`) | **ban orange** | **none** | DENIED: "The user rejected … User feedback: <failure text>" | — |
+| 11 | Hook denies a sub-agent start (only when the hook throws) | hook | ban orange (CLI reports `denied`); not reproduced | none | DENIED: the CLI's text | — |
+| 12 | **Cancel with a card open** (Stop, Escape) | card → `denyOpen('cancelled')` | **ban orange** if the CLI reports the rejection before the turn ends; else ■ faint (`finish()` sets `stopped`). Which one, or both, depends on the CLI's timing (not recorded) | none | DENIED: "… The user stopped the turn …", or nothing | "Denied: the turn was stopped (…)" |
+| 13 | **Cancel while a write is being prepared** | permission path, no card (`by: 'plugin'`) | ban orange, or ■ faint, as 12 | none | as 12 | — |
+| 14 | New conversation / view closed with a card open | card → `denyOpen('left' / 'closed')` | as 12 | none | DENIED: "… left the conversation …" / "… closed the chat …" | "Denied: you left the conversation (…)" / "Denied: the chat was closed (…)" |
+| 15 | Card could not be shown | card → `deny render-failed` | ban orange | none | DENIED: "… could not be shown …" | "Denied: the card could not be shown (…)" |
+| 16 | Covered by a session approval | allowed without a card | as 1 or 2 | as 1 or 2 | as 1 or 2 | "Allowed by session approval (…): …" |
+| 17 | Turn ends while the tool runs | `finish()` | ■ faint | none | IN only | — |
+
+**Inside a sub-agent block** the same rows apply to its tool blocks and cards (same items, same reducer and renderer; cards also name the sub-agent). The sub-agent's own block differs: a failed sub-agent shows ✕ red with `error` on a **separate line below the row**, not on the row; a cancelled one shows ■ faint without a reason; a `task` call denied before the sub-agent started is a plain tool block (rows 6, 9, 11, 12).
+
+**Wrong today:** rows 5, 9, 10, 12–15 and 17 carry no short reason; row 5 (a plugin refusal) and row 10 (a plugin failure) look like a user's denial; row 6 does not say who denied; rows 12–14 may show either of two looks; the sub-agent block puts its reason off the row.
+
+**Proposed mapping** (Christoph's, checked against the audit):
+
+| Outcome | Rows | Icon, colour | Short reason on the row | Expanded |
+|---|---|---|---|---|
+| succeeded | 1, 16 | ✓ green | — | IN, OUT |
+| failed | 2, 3, 8, 10, 15 | ✕ red | the short error ("failed inside the plugin", "write failed", "card could not be shown"); a long CLI message cut to its first line | ERROR: full text |
+| refused by the plugin | 4, 5, 7 | ✕ red | "refused: <reason>" ("refused: config", "refused: old text found 2 times", "refused: note changed", "refused: vault tools off") | ERROR: "Not a user decision: …", without the CLI's "The user rejected this tool call. User feedback:" prefix |
+| denied by the user | 6 | ban orange | "denied by you" | DENIED: the comment, or "No comment" |
+| denied by policy | 9, 11 | ban orange | "not allowed: <reason>" ("excluded tool", "unknown request", "action session") | DENIED: the feedback, without the CLI prefix |
+| cancelled | 12, 13, 14, 17 | ■ faint | "cancelled" (or "cancelled: you left the conversation", "cancelled: chat closed") | the same |
+| sub-agent block | — | as above | the reason on the row, as for tool blocks | — |
+
+"A call while vault tools are off" (listed under policy in the request) is a plugin refusal by its own wording ("Not a user decision: …") on both routes, so it maps to *refused*.
+
+**What the fix needs** (more than renderer fixes, so it was raised before implementing):
+- core: the broker emits an event for every decision without a card that denies (`by: 'rule' | 'plugin'`), with the tool call id and an *ending* (`refused`, `not-allowed`, `failed`, `cancelled`) and a short reason;
+- the SDK session adapter maps it to a new turn event; `permission-resolved` already carries a card's ending;
+- the reducer keeps the ending and the short reason on the tool item (and on the sub-agent block), so that `tool-complete` with `denied` and `finish()` no longer decide the look; the saved form keeps both (short, so a saved reply looks the same after a restart);
+- the renderer maps endings to icon, colour, row reason and expanded text, the sub-agent row included; CSS for the orange and faint reasons;
+- the vault refusal reasons get the "refused: " prefix ("vault tools off", "note changed", "no approved change"), which touches the vault-read-tools tests and the integration test;
+- a requirement such as "A tool block shows how the call ended and why, whatever the route" in `chat-session`.
+
 ## Risks / Trade-offs
 
 - **The model fails to match `old_text`** (whitespace, a stale read) → a clear refusal without a card, which says to read again. The model may then loop. One refusal costs no user time, and the turn's own limits apply.
