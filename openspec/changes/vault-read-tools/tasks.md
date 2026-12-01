@@ -78,14 +78,16 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## 5. Integration test, docs and manual checks
 
-- [ ] 5.1 Add `tests-integration/vault-tools.test.cjs` (opt-in, `npm run test:integration`), against the plugin's `SdkCopilotRuntime` with a temporary folder vault behind a node-fs `VaultPort` test double (in the test file, not in `src/`). It checks:
+- [x] 5.1 Add `tests-integration/vault-tools.test.cjs` (opt-in, `npm run test:integration`), against the plugin's `SdkCopilotRuntime` with a temporary folder vault behind a node-fs `VaultPort` test double (in the test file, not in `src/`). It checks:
   - a chat session offers `vault_read_note`, `vault_list_folder` and `vault_search_notes` (`getCurrentMetadata()`), and the names clash with no built-in;
   - asked to read a note, the agent calls `vault_read_note` and no `permission.requested` is raised;
   - a read of `.obsidian/app.json` ends with `success: false` and the scope's reason as `error.message`;
   - a sub-agent started with `task` (its `hook` request answered allow-once through `answerPermission`) reads a note with `vault_read_note`: the call's `tool.execution_start` carries the sub-agent's `agentId`, it ends with `success: true`, and no `permission.requested` is raised for it.
 
   Verify: `npm run test:integration` passes with a signed-in CLI; record the CLI version here.
-- [ ] 5.2 Update `docs/architecture.md`:
+
+  Recorded (2026-12-01, CLI 1.0.117, protocol 4, macOS, model `auto`): `node --test tests-integration/vault-tools.test.cjs`, 4 of 4 pass. Offered: the three `vault_*` tools once each, none of `view`, `create`, `edit`, `apply_patch`, `glob`, `grep`, `rg`. A read of `Projects/Plan.md`: one `vault_read_note`, `success: true`, no `permission.requested`, the reply holds the note's word. `.obsidian/app.json`: `success: false`, `error.message` "refused: config", the result text starts with "Not a user decision: the plugin refused this call because the config folder". Sub-agent: one `hook:task` request (answered allow-once), the `vault_read_note` start carries the sub-agent's `agentId`, `success: true`, no request for it. The rest of `tests-integration/` was not rerun (unchanged by this change).
+- [x] 5.2 Update `docs/architecture.md`:
   - the `VaultPort` row replaces `VaultAccess`, built;
   - the `vault-tools` module row, built for reads;
   - the session policy paragraph: plugin tools in `SessionOptions.tools`, ADR 0022;
