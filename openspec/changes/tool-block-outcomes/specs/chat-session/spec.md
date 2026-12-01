@@ -59,7 +59,7 @@ A finished tool call or sub-agent SHALL show how it ended: succeeded, failed, re
 ## MODIFIED Requirements
 
 ### Requirement: Tool calls show as compact blocks that expand
-Each tool call SHALL show as one row with its state (running, or how it ended), its name, its title or a short summary of its arguments, the MCP server for an MCP tool, its short reason when it did not succeed, and its duration once it ends. Clicking the row SHALL expand it to show the arguments, with the main argument first, and the output or the full reason. Output longer than the display limit SHALL be cut and offer "Show all". Output that is a diff SHALL show as a diff.
+Each tool call SHALL show as one row with its state (running, or how it ended), its name, its title or an argument summary, the MCP server for an MCP tool, its short reason when it did not succeed, and its duration once it ends. Clicking the row, outside a link in it, SHALL expand it to show the arguments, main argument first, and the output or the full reason. Output longer than the display limit SHALL be cut and offer "Show all"; a diff SHALL show as a diff.
 
 #### Scenario: A running tool
 - **WHEN** the agent starts a tool call
@@ -79,6 +79,11 @@ Each tool call SHALL show as one row with its state (running, or how it ended), 
 #### Scenario: An MCP tool
 - **WHEN** the agent calls a tool of an MCP server
 - **THEN** the row names the MCP server next to the tool
+
+#### Scenario: A click on a link in the row
+- **GIVEN** a collapsed tool row whose path links to a file
+- **WHEN** the user clicks the link
+- **THEN** the file opens and the row stays collapsed
 
 ### Requirement: A denied tool call shows as denied, with the reason
 A tool call that the user or the policy did not allow to run SHALL show as denied, not as failed, with who denied it on its row and the reason when expanded. A call the plugin refused SHALL show as refused, not as denied.

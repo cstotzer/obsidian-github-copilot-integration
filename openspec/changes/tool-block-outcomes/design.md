@@ -36,7 +36,7 @@ Relies on ADR 0011 (layers), 0019 (transcript items and their saved form), 0021 
 | `src/core/chat/transcript/items.ts` | `ToolItem` and `SubagentItem` gain `ending?`, `endingReason?`, `endingDetail?` |
 | `src/core/chat/transcript/reducer.ts` | the `tool-ending` case; `tool-complete`, `permission-resolved`, `subagent-end` and `finish()` set the ending (Decision 4) |
 | `src/core/chat/transcript/saved.ts` | cuts `endingDetail`; reads the three fields leniently (Decision 6) |
-| `src/core/turn/events.ts` | `{ type: 'tool-ending'; toolCallId; ending; reason; reasonCode; detail? }` |
+| `src/core/turn/events.ts` | `{ type: 'tool-ending'; toolCallId; kind; ending; reason; reasonCode; detail? }`; `kind` is the request kind (`custom-tool` for a plugin tool's result, the ask's kind for the broker's), for the log line of Decision 8 |
 | `src/core/permissions/types.ts`, `broker.ts` | `BrokerEvents.ended`: every denial without a card; `noteHookDecision` takes the tool call id (Decision 4) |
 | `src/core/ports/copilot-runtime.ts` | `PluginToolResult` failure gains `refused?: true` |
 | `src/core/vault-tools/results.ts`, `write-tools.ts` | refusal results carry `refused: true` and "refused: <reason>" (Decision 7) |
@@ -44,7 +44,7 @@ Relies on ADR 0011 (layers), 0019 (transcript items and their saved form), 0021 
 | `src/adapters/sdk/plugin-tools.ts` | `toSdkTool(tool, log, onEnding?)`: reports a failure's ending to the session |
 | `src/adapters/sdk/copilot-runtime.ts`, `session.ts` | a per-session endings sink, created next to the broker; `SdkSession` maps the broker's `ended` event and the sink to `tool-ending`; the pre-tool hook passes `input.toolCallId` |
 | `src/ui/chat/renderers/blocks.ts` | `Row.set` shows the reason for every non-success ending in its colour; the expanded body's section per ending; `SubagentView` puts its reason on the row (Decision 5) |
-| `src/ui/chat/renderers/permission.ts` | `outcomeText` uses the block's words (Decision 5) |
+| `src/ui/chat/renderers/permission.ts` | `outcomeText` uses the block's words; the line's marker follows the call's ending (Decision 5) |
 | `styles.css` | reason colours per ending |
 
 `eslint.config.mjs` needs no new block: every file sits in `src/core/`, `src/adapters/` or `src/ui/`.
@@ -107,7 +107,8 @@ Audit rows refer to the archived `vault-write-tools` design.md, Decision 13.
 
 - **The broker's `ended` event** carries `{ requestId, toolCallId?, kind, ending, reasonCode, reason, detail? }`. Without a tool call id it still logs, but the session drops it: there is no item to attach it to.
 - **The order** (probe 2 of `vault-write-tools`): the permission request, and so the broker's decision, comes after `tool.execution_start` and before `tool.execution_complete`. A plugin tool's handler returns before the CLI emits `tool.execution_complete`. So the ending is normally there when the CLI's event arrives. A `tool-ending` for an unknown call creates the item as other early events do (an anomaly).
-- **`reasonCode`** is a fixed token (`excluded`, `unknown`, `action-session`, `refused`, `plugin-error`, `hook-error`, `cancelled`, `turn-ended`, `closed`, `left`) for the log line. `reason` and `detail` are display text.
+- **`reasonCode`** is a fixed token (`excluded`, `unknown`, `action-session`, `refused`, `plugin-error`, `hook-error`, `tool-failed`, `cancelled`, `turn-ended`, `closed`, `left`, `render-failed`) for the log line. `tool-failed` is a plugin tool's plain failure ("not found", "is a folder", "write failed"): neither a refusal nor a failure inside the plugin. `reason` and `detail` are display text.
+- **The CLI's `denied` without the broker's event:** a CLI denial the broker did not make (none is known today) ends as *failed*, "ended without a known reason", with the warn line of Decision 8; this is the intended fallback. A recorded fixture of raw SDK events (`denied-tool`) holds no broker event, so the tests that expect its call to show as denied by policy add the broker's `tool-ending` before the CLI's end, as a live session sends it.
 
 *Alternative:* map the ending in the SDK adapter from `BrokerResult` and the CLI event. Rejected: the cancel race and the card answers live in core, and core tests could not cover the routes.
 
@@ -128,7 +129,7 @@ The card line uses the block's words. `outcomeText(item)`:
 | denied-left | "Cancelled: <tool> (you left the conversation)" | "cancelled: conversation switched" |
 | denied-error | "Failed: <tool> (card could not be shown)" | "card could not be shown" |
 
-The card line keeps this wording (Christoph, 2026-12-01); the reason on the row is the shorter form. The sub-agent suffix ("· from sub-agent <label>") stays. The card's saved states are unchanged, so saved card lines from earlier versions show with the new words.
+The card line keeps this wording (Christoph, 2026-12-01); the reason on the row is the shorter form. **The line's marker follows the call's ending** as the block's does: allowed → green ✓; denied-user → orange `ban`; denied-stopped, denied-closed and denied-left → the muted `square` (cancelled); denied-error → red ✕. The sub-agent suffix ("· from sub-agent <label>") stays. The card's saved states are unchanged, so saved card lines from earlier versions show with the new words.
 
 ### 6. The saved form
 
@@ -153,6 +154,8 @@ Every vault refusal sets `refused: true` and a reason of the form "refused: <rea
 
 - Plain failures keep their reasons and are not refusals: "not found", "is a folder", "invalid arguments", "failed inside the plugin", "write failed".
 - The plan's own reasons stay without the prefix, because they also feed the warn line `Write refused (<reason>)`. The broker adds the prefix (Decision 4).
+- **Exception: a plan refusal built from a shared result** (`refuseWhenOff`, `checkScoped`) takes that result's reason, which already carries the prefix: "refused: config", "refused: allowed", and "refused: vault tools off" when vault tools are off while a write is planned. The broker does not double it.
+- Every refusal result is built by one helper, `refused(reason, message)` in `results.ts`, which sets `refused: true` and the prefix.
 - Tests that assert the old reasons change with them: `tests/vault-*.test.cjs`, `tests/sdk-plugin-tools.test.cjs`, and `tests-integration/vault-tools.test.cjs` ("note changed").
 
 ### 8. Log points

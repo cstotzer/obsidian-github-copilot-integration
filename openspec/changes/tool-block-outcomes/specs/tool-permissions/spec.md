@@ -3,7 +3,11 @@
 ## MODIFIED Requirements
 
 ### Requirement: An answered card shrinks to one line
-Once a card is answered, or denied because the turn ended, it SHALL shrink to one line that names the tool and the outcome in the words its call's block uses: allowed once, allowed for this session (with its scope), denied by you (with the comment), cancelled (with why: the turn was stopped, the chat was closed, or the conversation was left), or failed because the card could not be shown. A saved reply SHALL keep only that line, without the call's arguments.
+Once a card is answered, or denied because the turn ended, it SHALL shrink to one line that names the tool and the outcome in the words its call's block uses. Its marker SHALL follow the call's ending, as the block's does. A saved reply SHALL keep only that line, without the call's arguments.
+
+#### Scenario: The outcomes a line names
+- **WHEN** a card is answered or denied on the user's behalf
+- **THEN** its line reads allowed once, allowed for this session (with its scope), denied by you (with the comment), cancelled (with why: the turn was stopped, the chat was closed, or the conversation was left), or failed because the card could not be shown
 
 #### Scenario: After Allow once
 - **WHEN** the user allows a card once
@@ -13,6 +17,7 @@ Once a card is answered, or denied because the turn ended, it SHALL shrink to on
 - **GIVEN** a card is open
 - **WHEN** the user presses Stop
 - **THEN** the card becomes the line "Cancelled: <tool>", and the call's block reads "cancelled: turn stopped"
+- **AND** the line shows the muted marker, not the denied icon
 
 #### Scenario: After a restart
 - **GIVEN** a reply with an answered card was saved

@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: A saved reply keeps its timeline in compact form
-A saved reply SHALL keep its text, its notes, and its tool and sub-agent blocks with name, title, status, how each ended and its short reason, summary, arguments and output. Arguments, output and the full reason longer than the saved limit SHALL be cut, and the block SHALL say that the rest was not saved. Reasoning SHALL NOT be saved. A block saved by an earlier version, without how it ended, SHALL show as it did before.
+A saved reply SHALL keep its text, its notes, and its tool and sub-agent blocks with name, title, status, how each ended and its short reason, summary, arguments and output. Arguments, output and the full reason longer than the saved limit SHALL be cut, and the block SHALL say that the rest was not saved. Reasoning SHALL NOT be saved. A block saved without how it ended SHALL keep its look, except a sub-agent's error, which moves onto its row.
 
 #### Scenario: Long tool output
 - **GIVEN** a reply's tool call returned output longer than the saved limit
@@ -24,3 +24,9 @@ A saved reply SHALL keep its text, its notes, and its tool and sub-agent blocks 
 - **GIVEN** a reply was saved by a version without endings, with a denied and a failed tool call
 - **WHEN** the user opens the chat
 - **THEN** the denied call shows the denied icon and the failed call a red cross, as before
+
+#### Scenario: A failed sub-agent saved by an earlier version
+- **GIVEN** a reply was saved by a version without endings, with a sub-agent that failed with a multi-line error
+- **WHEN** the user opens the chat
+- **THEN** the sub-agent's block shows a red cross and the error's first line on its row, with no line below the row
+- **AND** expanding it shows the whole error

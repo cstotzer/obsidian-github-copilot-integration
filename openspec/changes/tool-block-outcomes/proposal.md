@@ -75,7 +75,7 @@ From `docs/known-gaps.md`:
 
 - **Fixes:** "A tool block's look follows the route its ending took, not the outcome" (found in `vault-write-tools`). Its status becomes "in progress (tool-block-outcomes)".
 - **Touches:** "A failed tool block showed the full message for the model … and not the short reason" (fixed in `vault-read-tools`). The same rule now holds for every ending, not only *failed*.
-- **Adds:** none expected.
+- **Adds:** the `chat-session` info line "Turn ended: …, N denied" counts the CLI's `denied` code, so plugin refusals count as denied; left for the next change that touches turn logging (Christoph, 2026-12-01).
 
 ## Libraries
 
