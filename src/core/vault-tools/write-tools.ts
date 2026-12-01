@@ -2,16 +2,18 @@
 // vault-write-tools, Decision 6, ADR 0022). Each call is planned by its rule's
 // prepare before the approval card; after Allow once the handler takes that
 // plan and writes it only if the note is still as the card showed it.
-// Handlers never throw and log without note text.
+// Handlers never throw and log without note text. An applied write goes into
+// the undo journal (vault-undo design.md, Decision 1).
 
 import type { PrepareResult, ToolRule } from '../permissions/types';
 import type { PluginTool, PluginToolCall, PluginToolResult } from '../ports/copilot-runtime';
 import { checkScoped, refuseWhenOff, scopeOf, type VaultToolContext } from './context';
+import type { UndoJournal } from './journal';
 import type { PendingWrites, WritePlan } from './pending';
 import { CONTENT_MAX_CHARS, CREATE_NOTE, EDIT_NOTE, NEW_TEXT_MAX_CHARS, OLD_TEXT_MAX_CHARS, planCreate, planEdit, type PlanResult, type WriteToolName } from './plan';
 import { NO_APPROVED_CHANGE, noteChanged, writeFailed } from './results';
 
-/** A write's result; `applied` is what `vault-undo` records. The SDK mapping ignores it. */
+/** A write's result; `applied` is what the undo journal records. The SDK mapping ignores it. */
 export type WriteToolResult = PluginToolResult & { applied?: { path: string; before: string | null; after: string } };
 
 const CREATE_DESCRIPTION =
@@ -49,7 +51,7 @@ export function writeRules(ctx: VaultToolContext, pending: PendingWrites): ToolR
   return [rule(CREATE_NOTE, planCreate), rule(EDIT_NOTE, planEdit)];
 }
 
-export function createNoteTool(ctx: VaultToolContext, pending: PendingWrites): PluginTool {
+export function createNoteTool(ctx: VaultToolContext, pending: PendingWrites, journal: UndoJournal): PluginTool {
   return {
     name: CREATE_NOTE,
     description: CREATE_DESCRIPTION,
@@ -63,11 +65,11 @@ export function createNoteTool(ctx: VaultToolContext, pending: PendingWrites): P
       required: ['path', 'content'],
       additionalProperties: false,
     },
-    handler: (_args, call) => applyPlan(ctx, pending, CREATE_NOTE, call),
+    handler: (_args, call) => applyPlan(ctx, pending, journal, CREATE_NOTE, call),
   };
 }
 
-export function editNoteTool(ctx: VaultToolContext, pending: PendingWrites): PluginTool {
+export function editNoteTool(ctx: VaultToolContext, pending: PendingWrites, journal: UndoJournal): PluginTool {
   return {
     name: EDIT_NOTE,
     description: EDIT_DESCRIPTION,
@@ -82,7 +84,7 @@ export function editNoteTool(ctx: VaultToolContext, pending: PendingWrites): Plu
       required: ['path', 'old_text', 'new_text'],
       additionalProperties: false,
     },
-    handler: (_args, call) => applyPlan(ctx, pending, EDIT_NOTE, call),
+    handler: (_args, call) => applyPlan(ctx, pending, journal, EDIT_NOTE, call),
   };
 }
 
@@ -90,7 +92,7 @@ export function editNoteTool(ctx: VaultToolContext, pending: PendingWrites): Plu
  * Writes the plan approved for this call, never one rebuilt from the
  * arguments. The plan is taken first, so a refused call leaves none behind.
  */
-async function applyPlan(ctx: VaultToolContext, pending: PendingWrites, tool: WriteToolName, call: PluginToolCall): Promise<WriteToolResult> {
+async function applyPlan(ctx: VaultToolContext, pending: PendingWrites, journal: UndoJournal, tool: WriteToolName, call: PluginToolCall): Promise<WriteToolResult> {
   const plan = pending.take(call.toolCallId);
   if (!plan || plan.tool !== tool) {
     ctx.log.warn(`No approved change for ${call.toolCallId}`);
@@ -117,6 +119,7 @@ async function applyPlan(ctx: VaultToolContext, pending: PendingWrites, tool: Wr
   }
 
   const applied = { path: plan.path, before: plan.before, after: plan.after };
+  journal.record({ id: call.toolCallId, tool, ...applied });
   if (plan.before === null) {
     ctx.log.info(`Write applied: ${tool} ${plan.path} (new, ${fmt(plan.after.length)} characters)`);
     return { ok: true, text: `Created ${plan.path} (${fmt(plan.after.length)} characters).`, applied };

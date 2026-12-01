@@ -84,3 +84,15 @@ test('fake vault: findIgnoringCase finds a note or folder in another case', () =
   assert.equal(vault.findIgnoringCase('vt'), 'VT');
   assert.equal(vault.findIgnoringCase('VT/Other.md'), null);
 });
+
+test('fake vault: trashIfUnchanged removes the note only over the expected text; failWrite throws', async () => {
+  const vault = fakeVault({ notes: { 'VT/A.md': 'a' } });
+  assert.equal(await vault.trashIfUnchanged('VT/A.md', 'b'), 'changed');
+  assert.equal(await vault.trashIfUnchanged('VT/B.md', 'a'), 'missing');
+  assert.equal(await vault.trashIfUnchanged('VT/A.md', 'a'), 'trashed');
+  assert.equal(vault.stat('VT/A.md'), null);
+  assert.deepEqual(vault.writes, [['trash', 'VT/A.md']]);
+  vault.setText('VT/C.md', 'c');
+  vault.failWrite = new Error('x');
+  await assert.rejects(vault.trashIfUnchanged('VT/C.md', 'c'), /x/);
+});

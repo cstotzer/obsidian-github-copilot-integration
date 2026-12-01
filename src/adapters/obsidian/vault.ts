@@ -3,7 +3,8 @@
 // prepareSimpleSearch and getAllTags. It sees only what Obsidian indexes, so
 // dot folders (and the config folder) are invisible here too. The writes
 // (vault-write-tools design.md, Decision 2) go through vault.process,
-// vault.create and vault.createFolder.
+// vault.create and vault.createFolder; the undo of a created note
+// (vault-undo design.md, Decision 3) through fileManager.trashFile.
 
 import { TFile, TFolder, getAllTags, normalizePath, prepareSimpleSearch, type App } from 'obsidian';
 import type { PreparedSearch, VaultEntryType, VaultPort } from '../../core/ports/vault';
@@ -17,7 +18,7 @@ const CHANGED = Symbol('note changed');
 const isAlreadyExists = (error: unknown) => error instanceof Error && /already exists/i.test(error.message);
 
 export class ObsidianVault implements VaultPort {
-  constructor(private readonly app: Pick<App, 'vault' | 'metadataCache'>) {}
+  constructor(private readonly app: Pick<App, 'vault' | 'metadataCache' | 'fileManager'>) {}
 
   /** Read when used, so the port can exist before the vault is ready. */
   get configDir(): string {
@@ -114,6 +115,15 @@ export class ObsidianVault implements VaultPort {
       if (isAlreadyExists(error)) return 'exists';
       throw error;
     }
+  }
+
+  async trashIfUnchanged(path: string, expected: string): Promise<'trashed' | 'changed' | 'missing'> {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile) || !isNote(file)) return 'missing';
+    // Two calls: an edit between the read and the trash is possible (one read's window; design.md, Risks).
+    if (await this.app.vault.read(file) !== expected) return 'changed';
+    await this.app.fileManager.trashFile(file);
+    return 'trashed';
   }
 
   findIgnoringCase(path: string): string | null {

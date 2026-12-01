@@ -1045,6 +1045,20 @@
   overflow-wrap: anywhere;
 }
 
+/* Undo on an applied write's line (vault-undo): a quiet icon button that sits in the text line. */
+.copilot-permission-undo {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-left: var(--size-4-1);
+  padding: 0 var(--size-2-1);
+  height: auto;
+}
+
+.copilot-permission-undo svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
 .copilot-md-plain {
   white-space: pre-wrap;
 }

@@ -14,7 +14,7 @@ import type { TodoItem } from './core/ports/copilot-session';
 import type { TranscriptItem } from './core/chat/transcript/items';
 import type { ReplyOutcome } from './core/chat/transcript/reducer';
 import { ReplyTranscript } from './core/chat/transcript/reply-transcript';
-import { browserTimers, type NoteResolver, type RenderContext } from './ui/chat/context';
+import { browserTimers, type NoteResolver, type RenderContext, type UndoHost } from './ui/chat/context';
 import { vaultPathCandidates, type NoteLinkKind } from './core/chat/note-links';
 import { MessageView } from './ui/chat/message-view';
 import { StatusLine, type ContextUse } from './ui/chat/status-line';
@@ -104,9 +104,22 @@ export class CopilotChatView extends ItemView {
           log: this.plugin.logger.forSource('tool-permissions'),
         },
         notes: this.noteResolver(),
+        undo: this.undoHost(),
       };
     }
     return this.renderCtx;
+  }
+
+  /** The plugin's undo journal for the cards' Undo (vault-undo, design.md Decision 4); none before the vault tools exist. */
+  private undoHost(): UndoHost | undefined {
+    const journal = this.plugin.vaultTools?.journal;
+    if (!journal) return undefined;
+    return {
+      entryFor: (id) => journal.entryFor(id),
+      undo: (id) => journal.undo(id),
+      subscribe: (listener) => journal.subscribe(listener),
+      notify: (text) => { new Notice(text); },
+    };
   }
 
   /**

@@ -170,3 +170,53 @@ test('no log line holds note text, old_text, new_text or content', async () => {
   const text = logText();
   for (const secret of ['secret', 'alpha', 'hidden', 'beta', 'gamma', 'delta']) assert.ok(!text.includes(secret), secret);
 });
+
+// ── vault-undo baseline (task 1.1): only an applied write carries `applied` ──
+
+test('baseline: a refused or failed write carries no applied', async () => {
+  const changed = setup();
+  await changed.rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'c1' });
+  changed.vault.setText('VT/Plan.md', 'typed\n');
+  assert.equal('applied' in await changed.tool('vault_edit_note').handler(editArgs, { toolCallId: 'c1' }), false, 'note changed');
+
+  const failed = setup();
+  await failed.rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'c1' });
+  failed.vault.failWrite = new Error('disk full');
+  assert.equal('applied' in await failed.tool('vault_edit_note').handler(editArgs, { toolCallId: 'c1' }), false, 'write failed');
+
+  const none = setup();
+  assert.equal('applied' in await none.tool('vault_edit_note').handler(editArgs, { toolCallId: 'x' }), false, 'no plan');
+});
+
+// ── vault-undo (task 2.3): applied writes go into the journal ──
+
+test('journal: an applied edit and create each add one entry with path, before (or null) and after', async () => {
+  const { rules, tool, tools } = setup();
+  await rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'c1' });
+  await tool('vault_edit_note').handler(editArgs, { toolCallId: 'c1' });
+  const args = { path: 'VT/New.md', content: 'hello\n' };
+  await rules.lookup('vault_create_note').prepare(args, { toolCallId: 'c2' });
+  await tool('vault_create_note').handler(args, { toolCallId: 'c2' });
+  assert.equal(tools.journal.size, 2);
+  const edit = tools.journal.entryFor('c1');
+  assert.deepEqual([edit.tool, edit.path, edit.before, edit.after, edit.state], ['vault_edit_note', 'VT/Plan.md', PLAN, '# Plan\nStatus: final\n', 'applied']);
+  const created = tools.journal.entryFor('c2');
+  assert.deepEqual([created.tool, created.path, created.before, created.after], ['vault_create_note', 'VT/New.md', null, 'hello\n']);
+});
+
+test('journal: a "note changed", a failed write, a refusal and a call without a plan add none', async () => {
+  const { rules, tool, tools, vault, settings } = setup();
+  await rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'c1' });
+  vault.setText('VT/Plan.md', 'typed\n');
+  await tool('vault_edit_note').handler(editArgs, { toolCallId: 'c1' });
+  vault.setText('VT/Plan.md', PLAN);
+  await rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'c2' });
+  vault.failWrite = new Error('disk full');
+  await tool('vault_edit_note').handler(editArgs, { toolCallId: 'c2' });
+  vault.failWrite = null;
+  await rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'c3' });
+  settings.vaultToolsFolders = ['Projects'];
+  await tool('vault_edit_note').handler(editArgs, { toolCallId: 'c3' });
+  await tool('vault_edit_note').handler(editArgs, { toolCallId: 'none' });
+  assert.equal(tools.journal.size, 0);
+});

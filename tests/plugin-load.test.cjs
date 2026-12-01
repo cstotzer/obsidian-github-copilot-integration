@@ -45,7 +45,7 @@ function createPlugin() {
   useRecordingLogger(plugin);
   // Field initializers do not run without the constructor.
   Object.defineProperty(plugin, 'toolRules', { value: new ToolRuleRegistry() });
-  const registered = { commands: [], tabs: 0, views: [], ribbon: 0, order: [] };
+  const registered = { commands: [], commandObjects: [], tabs: 0, views: [], ribbon: 0, order: [] };
   plugin.manifest = { id: 'copilot-agents' };
   plugin.app = {
     vault: { getName: () => 'Vault', adapter: {} },
@@ -58,7 +58,7 @@ function createPlugin() {
   plugin.addRibbonIcon = () => { registered.ribbon++; };
   plugin.registerDomEvent = () => {};
   plugin.registerEvent = () => {};
-  plugin.addCommand = (command) => { registered.commands.push(command.id); };
+  plugin.addCommand = (command) => { registered.commands.push(command.id); registered.commandObjects.push(command); };
 
   const world = fakeRuntimeWorld();
   const gate = deferred();
@@ -89,6 +89,18 @@ test('commands, the chat view and the settings tab exist while the CLI is still 
   gate.resolve();
   await settle();
   assert.equal(plugin.runtime.state.status, 'ready');
+  await plugin.runtime.shutdown();
+});
+
+test('the fixed commands, besides one per action, none with a default hotkey (baseline, plus undo-last-agent-edit)', async () => {
+  const { plugin, registered, gate } = createPlugin();
+  await plugin.onload();
+  const actionIds = new Set(plugin.settingsStore.get('actions').actions.map((a) => 'copilot-' + a.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')));
+  assert.deepEqual(registered.commands.filter((id) => !actionIds.has(id)),
+    ['open-copilot-chat', 'toggle-copilot-chat', 'toggle-verbose-transcript', 'copilot-action-palette', 'copilot-inline-edit', 'undo-last-agent-edit']);
+  assert.ok(registered.commandObjects.every((c) => c.hotkeys === undefined));
+  gate.resolve();
+  await settle();
   await plugin.runtime.shutdown();
 });
 
@@ -156,4 +168,39 @@ test('onload creates the vault tools on the settings store, registers their read
   runtime.options.factory.options.pluginToolLog.error('probe');
   assert.ok(entries.some((e) => e.source === 'vault-tools' && e.text === 'probe'));
   runtime.shutdown();
+});
+
+// ── vault-undo: the command "Undo last agent edit" (task 3.2) ──
+
+test('undo-last-agent-edit: registered without a hotkey; nothing to undo, then two edits undone newest first', async () => {
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const { plugin, registered, gate } = createPlugin();
+  const vault = fakeVault({ notes: { 'VT/Plan.md': 'plan after', 'VT/Other.md': 'other after' } });
+  Object.defineProperty(plugin, 'vaultPort', { value: vault });
+  await plugin.onload();
+  const command = registered.commandObjects.find((c) => c.id === 'undo-last-agent-edit');
+  assert.equal(command.name, 'Undo last agent edit');
+  assert.equal(command.hotkeys, undefined);
+  assert.equal(typeof command.callback, 'function');
+
+  notices.length = 0;
+  command.callback();
+  await settle();
+  assert.deepEqual(notices, ['No agent edit to undo in this Obsidian session.']);
+
+  const journal = plugin.vaultTools.journal;
+  journal.record({ id: 'a', tool: 'vault_edit_note', path: 'VT/Plan.md', before: 'plan before', after: 'plan after' });
+  journal.record({ id: 'b', tool: 'vault_edit_note', path: 'VT/Other.md', before: 'other before', after: 'other after' });
+  command.callback();
+  await settle();
+  assert.equal(vault.textOf('VT/Other.md'), 'other before');
+  assert.equal(vault.textOf('VT/Plan.md'), 'plan after');
+  command.callback();
+  await settle();
+  assert.equal(vault.textOf('VT/Plan.md'), 'plan before');
+  assert.deepEqual(notices.slice(1), ["Undid the agent's edit of VT/Other.md.", "Undid the agent's edit of VT/Plan.md."]);
+
+  gate.resolve();
+  await settle();
+  await plugin.runtime.shutdown();
 });

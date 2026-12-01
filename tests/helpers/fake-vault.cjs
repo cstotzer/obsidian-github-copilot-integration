@@ -5,6 +5,7 @@
 // `failRead` makes readNote and readFresh throw; `reads` counts reads per path.
 // Write methods (vault-write-tools): `writes` records them, `failWrite` makes
 // them throw, `setText` edits a note as the user would, `textOf` reads it.
+// trashIfUnchanged (vault-undo) removes the note and records ['trash', path].
 
 /** Obsidian's normalizePath (obsidian.d.ts / app.js, 1.12). */
 function normalizePath(path) {
@@ -92,7 +93,7 @@ function fakeVault({ notes = {}, files = [], folders = [], tags = {}, configDir 
       };
     },
     freshReads: 0,
-    /** ['replace' | 'create', path] per write that changed the vault. */
+    /** ['replace' | 'create' | 'trash', path] per write that changed the vault. */
     writes: [],
     /** Set to an Error to make the write methods throw. */
     failWrite: null,
@@ -117,6 +118,20 @@ function fakeVault({ notes = {}, files = [], folders = [], tags = {}, configDir 
       texts.set(path, text);
       vault.writes.push(['create', path]);
       return 'created';
+    },
+    async trashIfUnchanged(path, expected) {
+      if (vault.failWrite) throw vault.failWrite;
+      if (entries.get(path) !== 'note') return 'missing';
+      if (texts.get(path) !== expected) return 'changed';
+      entries.delete(path);
+      texts.delete(path);
+      vault.writes.push(['trash', path]);
+      return 'trashed';
+    },
+    /** Test helper: remove a note (the user renamed or deleted it). */
+    remove(path) {
+      entries.delete(path);
+      texts.delete(path);
     },
     findIgnoringCase(path) {
       if (path === '') return null;

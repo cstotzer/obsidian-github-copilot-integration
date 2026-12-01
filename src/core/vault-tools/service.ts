@@ -1,6 +1,7 @@
 // VaultTools (vault-tools; design.md of vault-read-tools, Decisions 3 and 8,
-// and of vault-write-tools, Decisions 3 and 6): the read and write tools on
-// one port, log and live settings, and the one store of pending write plans. New sessions get the
+// and of vault-write-tools, Decisions 3 and 6, and of vault-undo, Decision 1):
+// the read and write tools on one port, log and live settings, the one store
+// of pending write plans and the undo journal of applied writes. New sessions get the
 // tools only while "Vault tools in chat" is on; each handler checks the
 // setting on every call, so open sessions stop using them when it is off.
 
@@ -9,6 +10,7 @@ import type { ToolRule } from '../permissions/types';
 import type { PluginTool } from '../ports/copilot-runtime';
 import type { VaultPort } from '../ports/vault';
 import type { VaultToolContext } from './context';
+import { UndoJournal } from './journal';
 import { PendingWrites } from './pending';
 import { LIST_FOLDER, READ_NOTE, listFolderTool, readNoteTool } from './read-tools';
 import { SEARCH_NOTES, searchNotesTool } from './search';
@@ -46,6 +48,8 @@ export class VaultTools {
   private readonly ctx: VaultToolContext;
   /** Plans waiting for their approved write; one per plugin (tool call ids are unique across sessions). */
   private readonly pending = new PendingWrites();
+  /** Applied writes of this plugin instance, for undo (vault-undo); empty after a reload. */
+  readonly journal: UndoJournal;
 
   constructor(private readonly options: VaultToolsOptions) {
     const ctx: VaultToolContext = (this.ctx = {
@@ -55,9 +59,10 @@ export class VaultTools {
       now: options.now ?? (() => Date.now()),
       yieldNow: options.yieldNow ?? (() => new Promise((resolve) => setTimeout(resolve, 0))),
     });
+    this.journal = new UndoJournal({ port: options.port, log: options.log, now: ctx.now });
     this.all = Object.freeze([
       readNoteTool(ctx), listFolderTool(ctx), searchNotesTool(ctx),
-      createNoteTool(ctx, this.pending), editNoteTool(ctx, this.pending),
+      createNoteTool(ctx, this.pending, this.journal), editNoteTool(ctx, this.pending, this.journal),
     ]);
   }
 

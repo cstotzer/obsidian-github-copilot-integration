@@ -289,3 +289,12 @@ test('a saved card line from an earlier version shows with the new words (its sa
   assert.equal(el.find('copilot-permission-outcome').textContent, 'Cancelled: vault_edit_note');
   assert.ok(el.find('copilot-transcript-dot').classes.has('is-stopped'));
 });
+
+// ── vault-undo baseline (task 1.1): an applied write's line is text only ──
+
+test('baseline: the line of an allowed-once vault write has its text and no buttons', () => {
+  const write = { requestKind: 'custom-tool', toolName: 'vault_edit_note', mainArg: 'VT/Plan.md', sessionScopeLabel: undefined, state: 'allowed-once' };
+  const { el } = mount(item(write));
+  assert.equal(el.find('copilot-permission-outcome').textContent, 'Allowed once: vault_edit_note VT/Plan.md');
+  assert.equal(el.all().filter((e) => e.tagName === 'BUTTON').length, 0);
+});

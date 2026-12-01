@@ -45,4 +45,13 @@ export interface VaultPort {
   createIfAbsent(path: string, text: string): Promise<'created' | 'exists'>;
   /** An existing note or folder whose path equals `path` ignoring case; null when there is none. */
   findIgnoringCase(path: string): string | null;
+
+  // ── Undo (vault-undo, design.md Decision 3). ──
+
+  /**
+   * Moves the note to the trash (Obsidian's "Deleted files" setting) only if
+   * its text read from disk equals `expected`: `changed` when it differs,
+   * `missing` when no note is at the path. Rejects on any other error.
+   */
+  trashIfUnchanged(path: string, expected: string): Promise<'trashed' | 'changed' | 'missing'>;
 }

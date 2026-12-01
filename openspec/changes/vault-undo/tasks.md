@@ -4,7 +4,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## 1. Baseline tests
 
-- [ ] 1.1 Before any code change, add tests against the current code for what this change touches, and record them here with `file:line`:
+- [x] 1.1 Before any code change, add tests against the current code for what this change touches, and record them here with `file:line`:
   - the one-line form of an `allowed-once` card (its text, no buttons);
   - the `applied` result of the write handlers;
   - the command list in `main.ts`.
@@ -13,10 +13,20 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
   Verify: `npm test` green on the unchanged code; the list recorded below this task.
 
+  Already covered:
+  - the line's text: `tests/permission-card.test.cjs:181` (every state), `:207` (open → line), `:266` (sub-agent);
+  - `applied` of an applied edit and create: `tests/vault-write-tools.test.cjs:43`, `:61`;
+  - some command ids: `tests/plugin-load.test.cjs:76` (present, not the exact list).
+
+  Added (green on the unchanged code):
+  - `tests/permission-card.test.cjs:295`: an `allowed-once` vault write's line has its text and no buttons;
+  - `tests/vault-write-tools.test.cjs:176`: a "note changed", a failed write and a call without a plan carry no `applied`;
+  - `tests/plugin-load.test.cjs:95`: the exact fixed command ids (besides one per action), none with a default hotkey.
+
 ## 2. Journal and trash in core and the adapter
 
-- [ ] 2.1 Add `trashIfUnchanged` to `VaultPort`, the fake vault and `ObsidianVault` (Decision 3). Verify: adapter tests with the Obsidian stub. `trashed` calls `fileManager.trashFile` once; `changed` and `missing` call it never.
-- [ ] 2.2 Add `UndoJournal` (`journal.ts`, Decision 2) with its log lines (Decision 6). Verify: tests against the fake vault:
+- [x] 2.1 Add `trashIfUnchanged` to `VaultPort`, the fake vault and `ObsidianVault` (Decision 3). Verify: adapter tests with the Obsidian stub. `trashed` calls `fileManager.trashFile` once; `changed` and `missing` call it never.
+- [x] 2.2 Add `UndoJournal` (`journal.ts`, Decision 2) with its log lines (Decision 6). Verify: tests against the fake vault:
   - undo an edit (restored), and a create (trashed);
   - refused when the note changed, and when it is missing; the entry stays `applied`;
   - already undone;
@@ -27,11 +37,11 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - `changed` events after record and undo;
   - no note text in any log line;
   - undo works with vault tools off and outside the allowed folders.
-- [ ] 2.3 Record applied writes: the write handlers call `journal.record` after `written`/`created`, never after a failure; `VaultTools.journal`. Verify: handler tests. An applied edit and create each add one entry with path, before (or null) and after. A "note changed" failure adds none.
+- [x] 2.3 Record applied writes: the write handlers call `journal.record` after `written`/`created`, never after a failure; `VaultTools.journal`. Verify: handler tests. An applied edit and create each add one entry with path, before (or null) and after. A "note changed" failure adds none.
 
 ## 3. UI and command
 
-- [ ] 3.1 Add the undo host to `RenderContext` and the Undo button / "Undone" text on the one line (Decision 4). `PermissionView` subscribes through the undo host for its `toolCallId`, re-renders its line on a change and unsubscribes in `destroy()`; the chat view passes `plugin.vaultTools.journal` as `undo` in `renderContext()`. Add the notices helper. Verify: renderer tests with a fake undo host:
+- [x] 3.1 Add the undo host to `RenderContext` and the Undo button / "Undone" text on the one line (Decision 4). `PermissionView` subscribes through the undo host for its `toolCallId`, re-renders its line on a change and unsubscribes in `destroy()`; the chat view passes `plugin.vaultTools.journal` as `undo` in `renderContext()`. Add the notices helper. Verify: renderer tests with a fake undo host:
   - no entry → no button;
   - `applied` → a button with the tooltip "Available until Obsidian restarts";
   - a click calls `undo` and shows the notice text;
@@ -39,19 +49,28 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - a denied card has no button;
   - a journal event re-renders only the line of that entry's card, also for a card inside a sub-agent block;
   - `destroy()` unsubscribes.
-- [ ] 3.2 Add the command "Undo last agent edit" (`undo-last-agent-edit`, Decision 5), using `undoLast` and the notices. Verify: a `main.ts` test with the Obsidian stub:
+
+  Done: `tests/vault-undo-card.test.cjs`. Deviations from design.md, Decision 4 (for the verify step):
+  - The notices helper is `undoNoticeText` in `src/core/vault-tools/journal.ts` (pure text, shared by the button and the command), not in `main.ts`; the renderer never imports Obsidian, so `UndoHost` has `notify(text)` and the chat view implements it with `Notice`.
+  - The button's `aria-label` is the whole tooltip, "Undo this edit. Available until Obsidian restarts.": Obsidian shows `aria-label` as the tooltip (as for Copy and Insert), so a separate shorter accessible name would hide the "until restart" hint.
+  - A double click while an undo runs returns the running undo's outcome (the journal keeps one undo per entry in flight).
+- [x] 3.2 Add the command "Undo last agent edit" (`undo-last-agent-edit`, Decision 5), using `undoLast` and the notices. Verify: a `main.ts` test with the Obsidian stub:
   - the command is registered without a hotkey;
   - with no entry, the notice is "No agent edit to undo in this Obsidian session.";
   - with two entries, two runs undo the newer first.
 
+  Done: `tests/plugin-load.test.cjs` (the command list test now includes `undo-last-agent-edit`, and the command's own test).
+
 ## 4. Docs and manual checks
 
-- [ ] 4.1 Update the docs:
+- [x] 4.1 Update the docs:
   - `docs/architecture.md`: the `vault-tools` row (undo journal built), and Source files;
   - `docs/known-gaps.md`: the undo rows `vault-write-tools` already added (proposal.md, Known gaps) still match what is built; add a row only for a new gap;
   - check the `vault-tools` row of `docs/product-spec.md` (FR-11 now complete for the first slice).
 
   Verify: the agent reads the diff of these files.
+
+  Done: `docs/architecture.md` (main.ts, chatView.ts, `src/ui/chat/`, `VaultPort`, `src/core/vault-tools/`, `ObsidianVault`, and the `VaultPort` and `vault-tools` rows); `docs/product-spec.md` `vault-tools` row (undo built, FR-11 complete for the first slice; "First slice in progress" is left for the M3 gate check after archiving). `docs/known-gaps.md`: the three undo rows (in memory and cap 100, trash per "Deleted files" and folders stay, no editor Ctrl+Z) match what is built; no new gap.
 - [ ] 4.2 Manual checks through the Obsidian CLI against the dev vault (AGENTS.md, Manual checks). First confirm the vault with `obsidian eval code="app.vault.getName()"`, then `npm run build` → `obsidian plugin:reload id=copilot-agents`. For each check, take `obsidian dev:screenshot path=…` and run `obsidian dev:errors`:
   1. Edit `VT/Plan.md` through the agent, then Allow once: the one line shows Undo. Click it (DOM): the note holds the old text (`eval` reads it), and the line says "Undone".
   2. Create `VT/New.md`, then Allow once, then Undo: the note is gone from the vault. With "Deleted files" set to `.trash`, it is in `.trash` (`obsidian eval` lists it).
@@ -61,6 +80,16 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   6. The log file: info lines "Undo applied" and "Undo refused (note changed)"; no note text.
 
   The button's look and tooltip (human). Verify: results and screenshot paths recorded here.
+
+  Results (2026-12-01, agent, dev vault `data-engineering-wiki-main`, real Copilot turns sent through the chat view's input; cards answered by clicking "Allow once" in the DOM; notices read from `.notice` elements; screenshots in the session scratchpad, not kept in the repo). `obsidian dev:errors`: no errors after every check.
+  1. Passed. Line "Allowed once: vault_edit_note VT/Plan.md" with the Undo button (`aria-label` "Undo this edit. Available until Obsidian restarts."); the click restored "Status: draft", the notice "Undid the agent's edit of VT/Plan.md.", the line "… · Undone". (`check1-applied.png`, `check1-undone.png`)
+  2. Passed, in part. Undo of the created `VT/New.md`: notice "Moved VT/New.md to the trash.", gone from the vault (`getFileByPath` null, `adapter.exists` false), line "Undone". "Deleted files" is "system" in the dev vault; the `.trash` variant was not checked, because AGENTS.md forbids changing settings through `eval`. (`check2-trashed.png`)
+  3. Passed. After the edit, a line appended by `eval`, then Undo: notice "VT/Plan.md changed since the agent's edit; not undone.", the note kept the appended line, the Undo button stayed. (`check3-refused.png`)
+  4. Passed. After a reload (to empty the journal of check 3's refused entry), two edits in one turn (Plan, then Other); `executeCommandById('copilot-agents:undo-last-agent-edit')` three times: Other restored first, then Plan, then "No agent edit to undo in this Obsidian session."; both lines "Undone". (`check4-command.png`)
+  5. Passed. After `obsidian plugin:reload id=copilot-agents` the earlier card lines show neither Undo nor "Undone". (`check5-reload.png`)
+  6. Passed. Log file `~/Library/Logs/copilot-agents/data-engineering-wiki-main-bef1e6.log`: `INFO [vault-tools] Undo applied: VT/Plan.md (restored)`, `… VT/New.md (moved to trash)`, `INFO [vault-tools] Undo refused (note changed): VT/Plan.md`, `DEBUG [vault-tools] Journal: recorded …`. No note text in this session's lines (the one match for "Status:" is an older `tool-permissions` line from 17:54, from a build before sub-agent prompts were logged as lengths).
+
+  Open for the human: the button's look and tooltip in the line, and check 2 with "Deleted files" set to `.trash`.
 
 ## Workflow follow-up
 

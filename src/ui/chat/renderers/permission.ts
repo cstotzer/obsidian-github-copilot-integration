@@ -3,15 +3,20 @@
 // sections (header, main argument, reason, arguments, a detail section with a
 // vault write's diff, comment, buttons). Answered, it is one line. A card that
 // fails to render denies its request; a diff that fails to render does not.
+// An applied vault write's line offers Undo while the journal has it (vault-undo, Decision 4).
 
 import type { PermissionItem } from '../../../core/chat/transcript/items';
 import { cardLineLabel, endingFromCard, statusFor } from '../../../core/chat/transcript/ending';
 import type { PermissionAnswer } from '../../../core/permissions/types';
+import { undoNoticeText } from '../../../core/vault-tools/journal';
 import { lineCounts } from '../../../core/vault-tools/plan';
 import type { RenderContext } from '../context';
 import { RENDER_ERROR_TEXT, type EntryView } from '../keyed-list';
 import { STATUS_ICONS } from './blocks';
 import { mountDiffView, type DiffViewHandle } from './diff-view';
+
+/** The Undo button's accessible name and tooltip (Obsidian shows `aria-label` as the tooltip). */
+export const UNDO_LABEL = 'Undo this edit. Available until Obsidian restarts.';
 
 /** Above this many characters before or after, the card describes the change by its size instead (vault-write-tools Decision 7). */
 export const DIFF_MAX_CHARS = 200_000;
@@ -88,10 +93,19 @@ export class PermissionView implements EntryView<PermissionItem> {
   private diffView: DiffViewHandle | null = null;
   /** The diff's element: keys inside it are not the card's (except Escape). */
   private diffEl: HTMLElement | null = null;
+  /** Stops listening to the undo journal; set while subscribed. */
+  private unsubscribeUndo: (() => void) | null = null;
 
   constructor(private readonly el: HTMLElement, item: PermissionItem, private readonly ctx: RenderContext) {
     this.item = item;
     el.addClass('copilot-permission');
+    // The keyed list updates only changed items, so the line follows its journal entry itself (also inside a sub-agent block).
+    const undo = ctx.undo;
+    if (undo) {
+      this.unsubscribeUndo = undo.subscribe((id) => {
+        if (id === this.item.toolCallId && this.item.state !== 'open') this.render(false);
+      });
+    }
     this.render(true);
   }
 
@@ -103,6 +117,8 @@ export class PermissionView implements EntryView<PermissionItem> {
   /** The keyed list removes this card. */
   destroy(): void {
     this.destroyDiff();
+    this.unsubscribeUndo?.();
+    this.unsubscribeUndo = null;
   }
 
   private destroyDiff(): void {
@@ -139,6 +155,33 @@ export class PermissionView implements EntryView<PermissionItem> {
     const line = this.el.createDiv({ cls: 'copilot-permission-outcome' });
     this.dot(line);
     line.createSpan({ text: outcomeText(this.item) });
+    this.renderUndo(line);
+  }
+
+  /** Undo on an applied write's line, or "Undone" after it; nothing without a journal entry. */
+  private renderUndo(line: HTMLElement): void {
+    const undo = this.ctx.undo;
+    const id = this.item.toolCallId;
+    if (!undo || !id || this.item.state !== 'allowed-once') return;
+    const entry = undo.entryFor(id);
+    if (!entry) return;
+    if (entry.state === 'undone') {
+      line.createSpan({ cls: 'copilot-permission-undone', text: ' · Undone' });
+      return;
+    }
+    const button = line.createEl('button', { cls: 'clickable-icon copilot-permission-undo', attr: { 'aria-label': UNDO_LABEL } });
+    this.ctx.setIcon(button, 'undo-2');
+    button.addEventListener('click', () => {
+      button.disabled = true;
+      // The journal's event re-renders this line; a refusal leaves the button for another try.
+      void undo.undo(id).then(
+        (outcome) => undo.notify(undoNoticeText(outcome)),
+        (error) => {
+          button.disabled = false;
+          this.ctx.log.error('Undo failed', error);
+        },
+      );
+    });
   }
 
   private renderCard(opening: boolean): void {

@@ -19,6 +19,7 @@ import { actionsSection, type ActionSettings } from './core/actions/settings';
 import { chatSection } from './core/chat/settings';
 import { chatSessionSection, type ChatSessionSettings } from './core/chat-session/settings';
 import { vaultToolsSection, type VaultToolsSettings } from './core/vault-tools/settings';
+import { undoNoticeText } from './core/vault-tools/journal';
 import { effectiveFolders } from './core/vault-tools/scope';
 import { VaultTools } from './core/vault-tools/service';
 import { ObsidianVault } from './adapters/obsidian/vault';
@@ -246,6 +247,15 @@ export default class CopilotPlugin extends Plugin {
       name: 'Inline edit',
       editorCallback: (editor: Editor) => {
         this.showInlineEditPopup(editor);
+      },
+    });
+
+    // Undo of agent writes for this Obsidian run (vault-undo, design.md Decision 5); no default hotkey (Ctrl+Z is the editor's).
+    this.addCommand({
+      id: 'undo-last-agent-edit',
+      name: 'Undo last agent edit',
+      callback: () => {
+        void this.undoLastAgentEdit();
       },
     });
 
@@ -774,6 +784,12 @@ export default class CopilotPlugin extends Plugin {
     });
     if (this.settingsStore.issue) this.reportSettingsIssue(this.settingsStore.issue);
     this.settingsStore.onIssue((issue) => this.reportSettingsIssue(issue));
+  }
+
+  /** Undoes the newest applied agent write not undone yet, and says how it went (vault-undo). */
+  async undoLastAgentEdit(): Promise<void> {
+    const outcome = (await this.vaultTools?.journal.undoLast()) ?? null;
+    new Notice(undoNoticeText(outcome));
   }
 
   /** The vault tools on the settings store; their read rules go into toolRules (vault-tools, ADR 0022). */

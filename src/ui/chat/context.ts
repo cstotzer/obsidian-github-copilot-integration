@@ -4,6 +4,7 @@
 
 import type { Log } from '../../core/diagnostics/logger';
 import type { PermissionAnswer } from '../../core/permissions/types';
+import type { UndoEntry, UndoOutcome } from '../../core/vault-tools/journal';
 
 export interface UiTimers {
   setTimeout(callback: () => void, ms: number): unknown;
@@ -18,6 +19,18 @@ export interface PermissionHost {
   chatInputBusy(): boolean;
   /** The tool-permissions log. */
   log: Log;
+}
+
+/** The undo journal of agent writes, as an applied write's card line needs it (vault-undo, design.md Decision 4). */
+export interface UndoHost {
+  /** The journal's entry for a write's tool call; none after a reload, beyond the cap, or when the write was not applied. */
+  entryFor(toolCallId: string): UndoEntry | undefined;
+  /** Undoes that write; never rejects. */
+  undo(id: string): Promise<UndoOutcome>;
+  /** Calls `listener` with the id of each entry that changed; returns the unsubscribe. */
+  subscribe(listener: (id: string) => void): () => void;
+  /** Shows a notice (Obsidian's Notice). */
+  notify(text: string): void;
 }
 
 /** Finds notes from the vault root (note-links, design.md Decision 2); only existing files resolve. */
@@ -43,6 +56,8 @@ export interface RenderContext {
   permissions?: PermissionHost;
   /** Resolves note links and tool paths; absent where messages render as before (e.g. previews): no unresolved look, user text plain. */
   notes?: NoteResolver;
+  /** Undo of applied vault writes; absent where cards only show (e.g. previews): no Undo button. */
+  undo?: UndoHost;
 }
 
 export const browserTimers: UiTimers = {

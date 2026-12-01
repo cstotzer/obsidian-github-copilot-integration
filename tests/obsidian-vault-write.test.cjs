@@ -1,6 +1,7 @@
 // The write methods of ObsidianVault (src/adapters/obsidian/vault.ts;
 // vault-write-tools design.md, Decision 2) on a stub of Obsidian's vault:
-// read, process, create, createFolder and getAllLoadedFiles.
+// read, process, create, createFolder and getAllLoadedFiles; and
+// trashIfUnchanged (vault-undo design.md, Decision 3) on fileManager.trashFile.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
@@ -57,7 +58,15 @@ function stubApp({ notes = { 'VT/Plan.md': 'Status: draft\n' }, folders = ['VT']
     },
     getMarkdownFiles: () => [],
   };
-  return { app: { vault, metadataCache: { getFileCache: () => null } }, texts, calls, stub, files };
+  const fileManager = {
+    trashFile: async (file) => {
+      calls.push(['trashFile', file.path]);
+      if (stub.trashError) throw stub.trashError;
+      files.delete(file.path);
+      texts.delete(file.path);
+    },
+  };
+  return { app: { vault, metadataCache: { getFileCache: () => null }, fileManager }, texts, calls, stub, files };
 }
 
 test('readFresh reads with vault.read, not the cache; a missing note or a folder rejects', async () => {
@@ -133,4 +142,37 @@ test('findIgnoringCase: an existing note or folder whose path equals the given o
   assert.equal(vault.findIgnoringCase('VT/Plan.md'), 'VT/Plan.md');
   assert.equal(vault.findIgnoringCase('VT/Other.md'), null);
   assert.equal(vault.findIgnoringCase(''), null);
+});
+
+// ── vault-undo: trashIfUnchanged (task 2.1) ──
+
+test('trashIfUnchanged: trashed when the text read from disk is as expected; fileManager.trashFile once', async () => {
+  const { app, calls, files } = stubApp();
+  const vault = new ObsidianVault(app);
+  assert.equal(await vault.trashIfUnchanged('VT/Plan.md', 'Status: draft\n'), 'trashed');
+  assert.deepEqual(calls, [['read', 'VT/Plan.md'], ['trashFile', 'VT/Plan.md']]);
+  assert.equal(files.has('VT/Plan.md'), false);
+});
+
+test('trashIfUnchanged: changed when the text differs; trashFile is not called', async () => {
+  const { app, calls, texts } = stubApp();
+  const vault = new ObsidianVault(app);
+  assert.equal(await vault.trashIfUnchanged('VT/Plan.md', 'Status: final\n'), 'changed');
+  assert.ok(!calls.some(([name]) => name === 'trashFile'));
+  assert.equal(texts.get('VT/Plan.md'), 'Status: draft\n');
+});
+
+test('trashIfUnchanged: missing for no note, or a folder, at the path; trashFile is not called', async () => {
+  const { app, calls } = stubApp();
+  const vault = new ObsidianVault(app);
+  assert.equal(await vault.trashIfUnchanged('VT/Missing.md', 'x'), 'missing');
+  assert.equal(await vault.trashIfUnchanged('VT', 'x'), 'missing');
+  assert.deepEqual(calls, []);
+});
+
+test('trashIfUnchanged: an error from trashFile is rethrown', async () => {
+  const { app, stub } = stubApp();
+  stub.trashError = new Error('EPERM');
+  const vault = new ObsidianVault(app);
+  await assert.rejects(vault.trashIfUnchanged('VT/Plan.md', 'Status: draft\n'), /EPERM/);
 });
