@@ -10,6 +10,7 @@ import { foldedCalls, type FoldedItem } from '../../../core/chat/transcript/fold
 import type { RenderContext } from '../context';
 import type { EntryView } from '../keyed-list';
 import { formatDuration, formatTime } from '../format';
+import { markUnresolved, toolPathLinkEl } from '../note-links';
 
 export const OUTPUT_PREVIEW_LINES = 40;
 export const OUTPUT_PREVIEW_CHARS = 4_000;
@@ -77,10 +78,18 @@ class Row {
     this.tag = this.el.createSpan({ cls: 'copilot-transcript-tag' });
     this.duration = this.el.createSpan({ cls: 'copilot-transcript-duration' });
     this.time = this.el.createSpan({ cls: 'copilot-transcript-time' });
-    this.el.addEventListener('click', onClick);
+    // A click on a link in the row opens it (the chat view's handler) and leaves the row as it is.
+    this.el.addEventListener('click', (event: MouseEvent) => {
+      if ((event.target as HTMLElement | null)?.closest?.('a.internal-link')) return;
+      onClick();
+    });
   }
 
-  set(status: ItemStatus, name: string, summary: string, opts: { extra?: string; tag?: string; startedAt: number; endedAt?: number }): void {
+  /**
+   * `link`: the vault path the shown path links to (note-links, design.md
+   * Decision 6), in the summary, or in the extra span when there is a title.
+   */
+  set(status: ItemStatus, name: string, summary: string, opts: { extra?: string; tag?: string; startedAt: number; endedAt?: number; link?: { target: string; in: 'summary' | 'extra' } }): void {
     const icon = STATUS_ICONS[status];
     if (icon !== this.icon) {
       this.dot.empty();
@@ -93,6 +102,14 @@ class Row {
     this.name.setText(name);
     this.summary.setText(summary === name ? '' : summary);
     this.extra.setText(opts.extra ?? '');
+    if (opts.link) {
+      const el = opts.link.in === 'summary' ? this.summary : this.extra;
+      const text = el.textContent ?? '';
+      if (text) {
+        el.empty();
+        el.appendChild(toolPathLinkEl(opts.link.target, text));
+      }
+    }
     this.tag.setText(opts.tag ?? '');
     this.tag.toggleClass('is-hidden', !opts.tag);
     this.duration.setText(opts.endedAt !== undefined ? formatDuration(opts.endedAt - opts.startedAt) : '');
@@ -126,10 +143,19 @@ export class ToolView implements EntryView<ToolItem> {
     this.item = item;
     // With a title, the shortened main argument goes next to it.
     const extra = item.title && item.mainArg && item.mainArg !== item.summary ? shortArg(item.mainArg) : undefined;
-    this.row.set(item.status, item.name, item.summary, { extra, tag: item.mcpServer, startedAt: item.startedAt, endedAt: item.endedAt });
+    // Resolved on each update, so a file the tool itself creates links once the call ends.
+    const target = this.pathTarget(item);
+    const link = target ? { target, in: item.title ? 'extra' as const : 'summary' as const } : undefined;
+    this.row.set(item.status, item.name, item.summary, { extra, tag: item.mcpServer, startedAt: item.startedAt, endedAt: item.endedAt, link });
     this.el.toggleClass('is-denied', item.status === 'denied');
     this.progress.setText(item.status === 'running' && item.progress ? item.progress : '');
     if (this.expanded) this.renderBody();
+  }
+
+  /** The existing vault file the call's path argument names (note-links, design.md Decision 6), else null. */
+  private pathTarget(item: ToolItem): string | null {
+    if (!item.mainArgIsPath || !item.mainArg || !this.ctx.notes) return null;
+    return this.ctx.notes.vaultPathOf(item.mainArg);
   }
 
   private toggle(): void {
@@ -152,7 +178,12 @@ export class ToolView implements EntryView<ToolItem> {
     const input = item.mainArg ?? (this.ctx.verbose ? undefined : item.argsText);
     if (input || (this.ctx.verbose && item.argsText)) {
       const inEl = section(body, 'IN');
-      if (input) inEl.createEl('pre', { cls: 'copilot-transcript-code', text: input });
+      if (input) {
+        const pre = inEl.createEl('pre', { cls: 'copilot-transcript-code' });
+        const target = input === item.mainArg ? this.pathTarget(item) : null;
+        if (target) pre.appendChild(toolPathLinkEl(target, input));
+        else pre.setText(input);
+      }
       if (this.ctx.verbose && item.argsText && item.argsText !== input) inEl.createEl('pre', { cls: 'copilot-transcript-code is-args', text: item.argsText });
       if (item.truncated?.args) inEl.createDiv({ cls: 'copilot-transcript-truncated', text: `${item.truncated.args} more characters not saved` });
     }
@@ -171,7 +202,7 @@ export class ToolView implements EntryView<ToolItem> {
     if (looksLikeDiff(preview.text)) {
       const diffEl = outEl.createDiv({ cls: 'copilot-transcript-diff' });
       const f = fence(preview.text);
-      void this.ctx.renderMarkdown(`${f}diff\n${preview.text}\n${f}`, diffEl).catch(() => {
+      void this.ctx.renderMarkdown(`${f}diff\n${preview.text}\n${f}`, diffEl).then(() => markUnresolved(diffEl, this.ctx, item.id), () => {
         diffEl.empty();
         diffEl.createEl('pre', { cls: 'copilot-transcript-code', text: preview.text });
       });

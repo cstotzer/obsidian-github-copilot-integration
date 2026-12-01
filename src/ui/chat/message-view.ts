@@ -6,6 +6,7 @@ import type { ChatMessage } from '../../core/chat/types';
 import type { TranscriptItem } from '../../core/chat/transcript/items';
 import type { RenderContext } from './context';
 import { formatReplyMeta, formatTime } from './format';
+import { appendPlainWithLinks } from './note-links';
 import { TranscriptView } from './transcript-view';
 
 /** What Copy and Insert do with a reply's text; the chat view supplies them. */
@@ -44,9 +45,9 @@ export class MessageView {
       this.transcript.render(replyItems(message));
       if (message.streaming) this.starting = this.el.createDiv({ cls: 'copilot-message-starting' });
     } else {
-      // The user's text is plain, not Markdown (design.md Decision 2).
+      // The user's text is plain, not Markdown (design.md Decision 2); its wikilinks are note links (note-links).
       const promptEl = this.el.createDiv({ cls: 'copilot-message-prompt' });
-      promptEl.textContent = message.content;
+      appendPlainWithLinks(promptEl, message.content, ctx, message.id);
     }
 
     // One line: the actions, the time and, on a reply, the meta (design.md Decision 1).

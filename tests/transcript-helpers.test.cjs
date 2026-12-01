@@ -98,3 +98,12 @@ test('blocks: a fenced code block keeps its blank lines; an unclosed fence stays
   const longer = splitBlocks('````\n```\nnot closed\n````\n\nx');
   assert.deepEqual(longer.closed, ['````\n```\nnot closed\n````']);
 });
+
+test('summary: mainArgIsPath when the main argument came from a path key (note-links)', () => {
+  for (const key of ['path', 'file_path', 'filePath']) {
+    assert.equal(toolSummary({ toolName: 't', arguments: { [key]: 'notes/today.md' } }).mainArgIsPath, true, key);
+  }
+  assert.equal(toolSummary({ toolName: 'bash', arguments: { command: 'cat a/b.md' } }).mainArgIsPath, undefined);
+  assert.equal(toolSummary({ toolName: 'web_fetch', arguments: { url: 'https://x/y.md' } }).mainArgIsPath, undefined);
+  assert.equal(toolSummary({ toolName: 'grep', arguments: { pattern: 'x', path: 'notes' } }).mainArgIsPath, undefined, 'the main argument is the pattern');
+});

@@ -1,4 +1,4 @@
-import { ItemView, WorkspaceLeaf, MarkdownRenderer, Notice, MarkdownView, setIcon, Keymap } from 'obsidian';
+import { ItemView, WorkspaceLeaf, MarkdownRenderer, Notice, MarkdownView, setIcon, Keymap, Platform, getLinkpath } from 'obsidian';
 import type CopilotPlugin from './main';
 import { ChatSessionManager } from './core/chat-session/session-manager';
 import {
@@ -14,7 +14,8 @@ import type { TodoItem } from './core/ports/copilot-session';
 import type { TranscriptItem } from './core/chat/transcript/items';
 import type { ReplyOutcome } from './core/chat/transcript/reducer';
 import { ReplyTranscript } from './core/chat/transcript/reply-transcript';
-import { browserTimers, type RenderContext } from './ui/chat/context';
+import { browserTimers, type NoteResolver, type RenderContext } from './ui/chat/context';
+import { vaultPathCandidates, type NoteLinkKind } from './core/chat/note-links';
 import { MessageView } from './ui/chat/message-view';
 import { StatusLine, type ContextUse } from './ui/chat/status-line';
 import { TodoList } from './ui/chat/todo-list';
@@ -99,9 +100,30 @@ export class CopilotChatView extends ItemView {
           },
           log: this.plugin.logger.forSource('tool-permissions'),
         },
+        notes: this.noteResolver(),
       };
     }
     return this.renderCtx;
+  }
+
+  /**
+   * Finds notes from the vault root (note-links, design.md Decision 2): link
+   * text through the metadata cache, tool paths through the vault's files.
+   * Reads `this.app` on each call, so it follows renames and deletions.
+   */
+  private noteResolver(): NoteResolver {
+    return {
+      resolveNote: (linktext) => this.app.metadataCache.getFirstLinkpathDest(getLinkpath(linktext), '')?.path ?? null,
+      vaultPathOf: (path) => {
+        const adapter = this.app.vault.adapter as { getBasePath?: () => string };
+        const basePath = typeof adapter.getBasePath === 'function' ? adapter.getBasePath() : null;
+        for (const candidate of vaultPathCandidates(path, basePath, Platform.isWin ? 'win32' : 'other')) {
+          const file = this.app.vault.getFileByPath(candidate);
+          if (file) return file.path;
+        }
+        return null;
+      },
+    };
   }
 
   getViewType(): string {
@@ -193,12 +215,12 @@ export class CopilotChatView extends ItemView {
 
     // Messages container
     this.messagesContainer = container.createDiv({ cls: 'copilot-chat-messages' });
-    // MarkdownRenderer draws [[links]] as a.internal-link; a custom view opens them itself.
-    this.registerDomEvent(this.messagesContainer, 'click', (event) => this.openInternalLink(event));
+    // MarkdownRenderer draws [[links]] as a.internal-link; a custom view opens them itself (note-links, design.md Decision 5).
+    this.registerDomEvent(this.messagesContainer, 'click', (event) => this.openNoteLink(event));
     this.registerDomEvent(this.messagesContainer, 'auxclick', (event) => {
-      if (event.button === 1) this.openInternalLink(event);
+      if (event.button === 1) this.openNoteLink(event);
     });
-    this.registerDomEvent(this.messagesContainer, 'mouseover', (event) => this.previewInternalLink(event));
+    this.registerDomEvent(this.messagesContainer, 'mouseover', (event) => this.previewNoteLink(event));
 
     // The agent's todo list and the status line, between the messages and the input
     this.todoList = new TodoList(container.createDiv(), this.renderContext());
@@ -484,31 +506,53 @@ export class CopilotChatView extends ItemView {
     this.scrollToBottom();
   }
 
-  /** The internal link (a rendered [[wikilink]]) an event happened on, with its link text. */
-  private internalLinkOf(event: MouseEvent): { el: HTMLElement; linktext: string } | null {
+  /**
+   * The note link an event happened on (note-links, design.md Decision 5): a
+   * link first (a link inside an embed wins), else an embed. A link with
+   * `data-tool-path` is a tool row's path.
+   */
+  private noteLinkOf(event: MouseEvent): { el: HTMLElement; linktext: string; kind: NoteLinkKind } | null {
     const target = event.target as HTMLElement | null;
-    const el = target?.closest?.('a.internal-link') as HTMLElement | null;
-    if (!el) return null;
-    const linktext = el.getAttribute('data-href') ?? el.getAttribute('href');
-    return linktext ? { el, linktext } : null;
+    const link = target?.closest?.('a.internal-link') as HTMLElement | null;
+    if (link) {
+      const linktext = link.getAttribute('data-href') ?? link.getAttribute('href');
+      return linktext ? { el: link, linktext, kind: link.hasAttribute('data-tool-path') ? 'tool-path' : 'wikilink' } : null;
+    }
+    const embed = target?.closest?.('.internal-embed[src]') as HTMLElement | null;
+    const src = embed?.getAttribute('src');
+    return embed && src ? { el: embed, linktext: src, kind: 'embed' } : null;
   }
 
-  /** Links resolve from the active note, as the reply was usually about it. */
-  private linkSourcePath(): string {
-    return this.app.workspace.getActiveFile()?.path ?? '';
-  }
-
-  /** Opens a clicked [[link]] of a reply; Ctrl/Cmd or a middle click opens it in a new tab. */
-  private openInternalLink(event: MouseEvent): void {
-    const link = this.internalLinkOf(event);
+  /**
+   * Opens a clicked note link from the vault root, as reading view does: a
+   * missing note is created by `openLinkText`. Ctrl/Cmd or a middle click
+   * opens a new tab. A tool path opens only an existing file; when it is gone
+   * a notice says so.
+   */
+  private openNoteLink(event: MouseEvent): void {
+    const link = this.noteLinkOf(event);
     if (!link) return;
     event.preventDefault();
-    void this.app.workspace.openLinkText(link.linktext, this.linkSourcePath(), Keymap.isModEvent(event));
+    let linktext = link.linktext;
+    if (link.kind === 'tool-path') {
+      const path = this.renderContext().notes?.vaultPathOf(link.linktext);
+      if (!path) {
+        new Notice(`File not found: ${link.linktext}`);
+        this.log.debug('Tool path not found', { path: link.linktext });
+        return;
+      }
+      linktext = path;
+    }
+    const newTab = Keymap.isModEvent(event);
+    this.log.debug('Note link opened', { kind: link.kind, newTab: !!newTab, linktext });
+    this.app.workspace.openLinkText(linktext, '', newTab).catch((error: unknown) => {
+      this.log.error('Could not open note', { linktext }, error);
+    });
   }
 
-  /** Page preview for a hovered [[link]] (the 'Page preview' core plugin decides whether to show it). */
-  private previewInternalLink(event: MouseEvent): void {
-    const link = this.internalLinkOf(event);
+  /** Page preview for a hovered note link, from the vault root (the 'Page preview' core plugin decides whether to show it). */
+  private previewNoteLink(event: MouseEvent): void {
+    const link = this.noteLinkOf(event);
     if (!link) return;
     this.app.workspace.trigger('hover-link', {
       event,
@@ -516,7 +560,7 @@ export class CopilotChatView extends ItemView {
       hoverParent: this,
       targetEl: link.el,
       linktext: link.linktext,
-      sourcePath: this.linkSourcePath(),
+      sourcePath: '',
     });
   }
 

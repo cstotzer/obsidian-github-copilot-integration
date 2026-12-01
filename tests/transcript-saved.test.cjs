@@ -84,3 +84,14 @@ test('validation: malformed items are dropped one by one; unknown kinds are kept
   assert.deepEqual(read[3], { kind: 'chart', id: 'future', data: [1, 2] });
   assert.deepEqual(S.readSavedItems('nope'), []);
 });
+
+test('the tool path flag survives save and read; a saved tool item without it still reads (note-links)', () => {
+  const [saved] = S.toSavedItems([tool('t', { mainArg: 'notes/today.md', mainArgIsPath: true })]);
+  assert.equal(saved.mainArgIsPath, true);
+  const [read] = S.readSavedItems(JSON.parse(JSON.stringify([saved])));
+  assert.equal(read.mainArgIsPath, true);
+  assert.equal(read.mainArg, 'notes/today.md');
+  const [old] = S.readSavedItems([tool('o', { mainArg: 'notes/today.md' })]);
+  assert.equal(old.mainArg, 'notes/today.md');
+  assert.equal('mainArgIsPath' in old, false);
+});

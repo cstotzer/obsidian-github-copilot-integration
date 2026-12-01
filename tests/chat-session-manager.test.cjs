@@ -214,3 +214,19 @@ test('answerPermission without a session for the thread does nothing and logs a 
   const warn = entries.find((e) => e.level === 'warn');
   assert.match(warn.text, /Approval card answered, but its conversation has no session/);
 });
+
+test('system message: a created session is told to link the notes it mentions as wikilinks, and still to provide changed content (note-links)', async () => {
+  const { logger } = recordingLogger();
+  const options = [];
+  const runtime = {
+    beginActivity: () => () => {},
+    createSession: async (o) => { options.push(o); return fakeSession(); },
+  };
+  const manager = new ChatSessionManager(() => runtime, logger.forSource('chat-session'), { timers: fakeTimers() });
+  void manager.sendMessage(thread(), 'hi', () => {});
+  await flush();
+  const { systemMessage } = options[0];
+  assert.ok(systemMessage.includes("When you mention a note in the vault, link it as a [[wikilink]] with the note's vault path, for example [[Projects/Plan]]."));
+  assert.match(systemMessage, /provide the modified content/);
+  assert.ok(systemMessage.endsWith('[[Projects/Plan]].'));
+});

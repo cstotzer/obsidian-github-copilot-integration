@@ -20,6 +20,8 @@ export interface ToolSummaryInput {
 export interface ToolSummary {
   summary: string;
   mainArg?: string;
+  /** The main argument came from a path key (note-links: the row may link it to its vault file). */
+  mainArgIsPath?: true;
   /** All arguments as formatted JSON; absent when there are none. */
   argsText?: string;
 }
@@ -66,11 +68,13 @@ function formatArguments(args: unknown): string | undefined {
 export function toolSummary(input: ToolSummaryInput): ToolSummary {
   const main = mainArgument(input.arguments, input.command);
   const argsText = formatArguments(input.arguments);
-  const shown = main ? (main.key && PATH_KEYS.has(main.key) ? shortenPath(main.value) : main.value) : undefined;
+  const isPath = !!main?.key && PATH_KEYS.has(main.key);
+  const shown = main ? (isPath ? shortenPath(main.value) : main.value) : undefined;
   const summary = input.title ? oneLine(input.title) : shown ? oneLine(shown) : input.toolName;
   return {
     summary,
     ...(main ? { mainArg: main.value } : {}),
+    ...(isPath ? { mainArgIsPath: true as const } : {}),
     ...(argsText !== undefined ? { argsText } : {}),
   };
 }

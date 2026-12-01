@@ -1,0 +1,98 @@
+// Note links in the chat's DOM (note-links, design.md Decisions 3 and 4): the
+// user's plain text built with Obsidian's link element for its wikilinks, and
+// the unresolved look on a rendered reply's links.
+// What counts as a wikilink comes from core (src/core/chat/note-links.ts);
+// the resolver decides whether its note exists.
+
+import { findWikilinks, isExternalHref } from '../../core/chat/note-links';
+import type { NoteResolver, RenderContext } from './context';
+
+export const UNRESOLVED_CLASS = 'is-unresolved';
+
+/**
+ * A link to a note as `MarkdownRenderer` draws one (design.md, finding 1):
+ * `a.internal-link` with the link text in `data-href` and `href`, opened by
+ * the chat view's handler.
+ */
+export function noteLinkEl(linktext: string, display: string): HTMLElement {
+  return createEl('a', {
+    cls: 'internal-link',
+    text: display,
+    attr: { 'data-href': linktext, href: linktext, target: '_blank', rel: 'noopener nofollow' },
+  });
+}
+
+/**
+ * A tool row's path as a link to its vault file (Decision 6): the same element,
+ * marked `data-tool-path` so the click handler opens only an existing file.
+ */
+export function toolPathLinkEl(vaultPath: string, display: string): HTMLElement {
+  const a = noteLinkEl(vaultPath, display);
+  a.setAttribute('data-tool-path', '');
+  return a;
+}
+
+/** Builds plain text into `el` with a link for each wikilink and embed. Throws if the finder does. */
+function buildPlainWithLinks(el: HTMLElement, text: string, notes: NoteResolver): void {
+  for (const seg of findWikilinks(text)) {
+    if (seg.kind === 'link') {
+      // The user's text stays plain: an embed is a link, not embedded content.
+      const a = noteLinkEl(seg.linktext, seg.display);
+      if (!notes.resolveNote(seg.linktext)) a.addClass(UNRESOLVED_CLASS);
+      el.appendChild(a);
+    } else {
+      // Text, and code spans with their backticks, as typed.
+      el.appendText(seg.kind === 'text' ? seg.text : seg.raw);
+    }
+  }
+}
+
+/**
+ * Shows the user's plain text in `el`: no Markdown, but its wikilinks as note
+ * links (Decision 4). Without a resolver, or when finding links fails
+ * (logged), the text is set as it is.
+ */
+export function appendPlainWithLinks(el: HTMLElement, text: string, ctx: RenderContext, messageId: string): void {
+  if (!ctx.notes) {
+    el.textContent = text;
+    return;
+  }
+  try {
+    buildPlainWithLinks(el, text, ctx.notes);
+  } catch (error) {
+    ctx.log.error('Note links could not be found in a message', { message: messageId }, error);
+    el.empty();
+    el.textContent = text;
+  }
+}
+
+/**
+ * Sets or clears is-unresolved on each internal link below `el`; embeds and
+ * their content are left alone. Resolves all links first, so a resolver that
+ * throws leaves the DOM unchanged.
+ */
+function markLinks(el: HTMLElement, notes: NoteResolver): void {
+  const marks: [Element, boolean][] = [];
+  for (const a of Array.from(el.querySelectorAll('a.internal-link'))) {
+    if (a.closest('.internal-embed')) continue;
+    const linktext = a.getAttribute('data-href') ?? a.getAttribute('href');
+    if (!linktext || isExternalHref(linktext)) continue;
+    marks.push([a, !notes.resolveNote(linktext)]);
+  }
+  for (const [a, missing] of marks) a.toggleClass(UNRESOLVED_CLASS, missing);
+}
+
+/**
+ * Gives the links of a just-rendered reply block Obsidian's unresolved look
+ * (Decision 3): `MarkdownRenderer.render` does not set it. Without a resolver
+ * nothing changes; when the resolver fails (logged) the block keeps
+ * Obsidian's render.
+ */
+export function markUnresolved(el: HTMLElement, ctx: Pick<RenderContext, 'notes' | 'log'>, messageId: string): void {
+  if (!ctx.notes) return;
+  try {
+    markLinks(el, ctx.notes);
+  } catch (error) {
+    ctx.log.error('Unresolved links could not be marked', { message: messageId }, error);
+  }
+}

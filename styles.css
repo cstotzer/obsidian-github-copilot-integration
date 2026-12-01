@@ -380,6 +380,15 @@
   white-space: pre-wrap;
 }
 
+/* A link to a missing note in plain user text (note-links): Obsidian's unresolved look,
+   which it applies only inside .markdown-rendered. */
+.copilot-message-prompt .internal-link.is-unresolved,
+.copilot-transcript-user .internal-link.is-unresolved {
+  opacity: var(--link-unresolved-opacity);
+  color: var(--link-unresolved-color);
+  text-decoration-color: var(--link-unresolved-decoration-color);
+}
+
 /* A reply is a column of rows on its own line segment. */
 .copilot-message.assistant {
   color: var(--text-normal);

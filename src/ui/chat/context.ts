@@ -20,6 +20,14 @@ export interface PermissionHost {
   log: Log;
 }
 
+/** Finds notes from the vault root (note-links, design.md Decision 2); only existing files resolve. */
+export interface NoteResolver {
+  /** The vault path of the note a link text names, from the vault root (`#…` ignored), else null. */
+  resolveNote(linktext: string): string | null;
+  /** The vault path of the existing file a tool path names (design.md Decision 6), else null. */
+  vaultPathOf(path: string): string | null;
+}
+
 export interface RenderContext {
   /** Renders Markdown into `el` (Obsidian's MarkdownRenderer); rejects when it fails. */
   renderMarkdown(markdown: string, el: HTMLElement): Promise<void>;
@@ -33,6 +41,8 @@ export interface RenderContext {
   verbose: boolean;
   /** Answers approval cards; absent where no turn can run (cards then only show). */
   permissions?: PermissionHost;
+  /** Resolves note links and tool paths; absent where messages render as before (e.g. previews): no unresolved look, user text plain. */
+  notes?: NoteResolver;
 }
 
 export const browserTimers: UiTimers = {

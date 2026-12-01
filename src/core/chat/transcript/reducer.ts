@@ -246,7 +246,7 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
     case 'tool-start': {
       const item = toolItem(draft, event, event.toolCallId);
       if (item.kind !== 'tool') break;
-      const { summary, mainArg, argsText } = toolSummary(event);
+      const { summary, mainArg, mainArgIsPath, argsText } = toolSummary(event);
       draft.put({
         ...item,
         name: event.toolName,
@@ -254,6 +254,7 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
         ...(event.title ? { title: event.title } : {}),
         ...(event.mcpServer ? { mcpServer: event.mcpServer } : {}),
         ...(mainArg !== undefined ? { mainArg } : {}),
+        ...(mainArgIsPath ? { mainArgIsPath } : {}),
         ...(argsText !== undefined ? { argsText } : {}),
         startedAt: event.at,
       });

@@ -64,7 +64,7 @@ export class TranscriptView {
       case 'tool': return new ToolView(el, item, this.ctx) as EntryView<Value>;
       case 'subagent': return new SubagentView(el, item, this.ctx, this.renderList) as EntryView<Value>;
       case 'notice': return new NoticeView(el, item, this.ctx) as EntryView<Value>;
-      case 'user': return new UserView(el, item) as EntryView<Value>;
+      case 'user': return new UserView(el, item, this.ctx) as EntryView<Value>;
       case 'permission': return new PermissionView(el, item, this.ctx) as EntryView<Value>;
       default: return new HiddenView(el) as EntryView<Value>;
     }

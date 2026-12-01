@@ -46,6 +46,8 @@ export interface ToolItem {
   summary: string;
   /** The main argument (command, path, pattern, …), shown first in IN. */
   mainArg?: string;
+  /** The main argument is a path (note-links): the row links it when it names an existing vault file. */
+  mainArgIsPath?: true;
   /** All arguments as formatted JSON. */
   argsText?: string;
   progress?: string;
