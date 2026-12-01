@@ -30,3 +30,16 @@ export const DENY_OPEN_FEEDBACK: Readonly<Record<DenyOpenReason, string>> = {
   left: 'The user left the conversation before answering. Do not run this tool.',
   'render-failed': 'The approval request could not be shown to the user, so the tool call was denied.',
 };
+
+/**
+ * How every refusal by the plugin starts (ADR 0022): the CLI puts "The user
+ * rejected this tool call" in front of rejection feedback, so these first
+ * words tell the model that the user did not decide. `vault-tools` builds its
+ * refusals from it (`refusal()` in results.ts).
+ */
+export const REFUSAL_PREFIX = 'Not a user decision: the plugin refused this call because ';
+
+/** A rule's refusal feedback, with the prefix added when the rule left it out. */
+export function refusedFeedback(feedback: string): string {
+  return feedback.startsWith(REFUSAL_PREFIX) ? feedback : `${REFUSAL_PREFIX}${feedback}`;
+}

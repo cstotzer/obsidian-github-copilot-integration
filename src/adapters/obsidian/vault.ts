@@ -1,12 +1,20 @@
 // The VaultPort on Obsidian's API (vault-tools; design.md of vault-read-tools,
 // Decision 2): app.vault, app.metadataCache, normalizePath,
 // prepareSimpleSearch and getAllTags. It sees only what Obsidian indexes, so
-// dot folders (and the config folder) are invisible here too.
+// dot folders (and the config folder) are invisible here too. The writes
+// (vault-write-tools design.md, Decision 2) go through vault.process,
+// vault.create and vault.createFolder.
 
 import { TFile, TFolder, getAllTags, normalizePath, prepareSimpleSearch, type App } from 'obsidian';
 import type { PreparedSearch, VaultEntryType, VaultPort } from '../../core/ports/vault';
 
 const isNote = (file: TFile) => file.extension.toLowerCase() === 'md';
+
+/** Thrown inside vault.process when the note is not as expected; never leaves the adapter. */
+const CHANGED = Symbol('note changed');
+
+/** Obsidian's error for a path that exists (create, createFolder). */
+const isAlreadyExists = (error: unknown) => error instanceof Error && /already exists/i.test(error.message);
 
 export class ObsidianVault implements VaultPort {
   constructor(private readonly app: Pick<App, 'vault' | 'metadataCache'>) {}
@@ -62,5 +70,58 @@ export class ObsidianVault implements VaultPort {
       const result = search(text);
       return result ? { score: result.score, matches: result.matches.map(([from, to]) => [from, to] as [number, number]) } : null;
     };
+  }
+
+  async readFresh(path: string): Promise<string> {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile) || !isNote(file)) throw new Error(`Not a note: ${path}`);
+    return this.app.vault.read(file);
+  }
+
+  async replaceIfUnchanged(path: string, expected: string, next: string): Promise<'written' | 'changed' | 'missing'> {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile) || !isNote(file)) return 'missing';
+    try {
+      // process reads and writes in one step, so no edit slips in between the check and the write.
+      await this.app.vault.process(file, (data) => {
+        if (data !== expected) throw CHANGED;
+        return next;
+      });
+      return 'written';
+    } catch (error) {
+      if (error === CHANGED) return 'changed';
+      throw error;
+    }
+  }
+
+  async createIfAbsent(path: string, text: string): Promise<'created' | 'exists'> {
+    if (this.app.vault.getAbstractFileByPath(path) || this.findIgnoringCase(path) !== null) return 'exists';
+    const parts = path.split('/');
+    for (let i = 1; i < parts.length; i++) {
+      const folder = parts.slice(0, i).join('/');
+      if (this.app.vault.getAbstractFileByPath(folder)) continue;
+      try {
+        await this.app.vault.createFolder(folder);
+      } catch (error) {
+        // Created meanwhile (another write, a sync): the folder is there, which is all we need.
+        if (!isAlreadyExists(error)) throw error;
+      }
+    }
+    try {
+      await this.app.vault.create(path, text);
+      return 'created';
+    } catch (error) {
+      if (isAlreadyExists(error)) return 'exists';
+      throw error;
+    }
+  }
+
+  findIgnoringCase(path: string): string | null {
+    if (path === '') return null;
+    const lower = path.toLowerCase();
+    for (const entry of this.app.vault.getAllLoadedFiles()) {
+      if (entry.path.toLowerCase() === lower) return entry.path;
+    }
+    return null;
   }
 }

@@ -5,13 +5,14 @@
 // text the transcript's block shows.
 
 import type { PluginToolResult } from '../ports/copilot-runtime';
+import { REFUSAL_PREFIX } from '../permissions/feedback';
 import type { ScopeRule } from './scope';
 
 export type ToolFailure = Extract<PluginToolResult, { ok: false }>;
 
 /** The one wording of a refusal; `reason` is a clause without a capital or a full stop. */
 export function refusal(reason: string): string {
-  return `Not a user decision: the plugin refused this call because ${reason}.`;
+  return `${REFUSAL_PREFIX}${reason}.`;
 }
 
 export function scopeRefused(rule: ScopeRule, message: string): ToolFailure {

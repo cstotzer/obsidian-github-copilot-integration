@@ -2,7 +2,9 @@
 // Notes, folders and other files live in a map; tags per note; a configurable
 // configDir; normalize mirrors Obsidian's normalizePath; prepareSearch is a
 // simple word matcher (every word, case-insensitive, like prepareSimpleSearch);
-// `failRead` makes readNote throw; `reads` counts reads per path.
+// `failRead` makes readNote and readFresh throw; `reads` counts reads per path.
+// Write methods (vault-write-tools): `writes` records them, `failWrite` makes
+// them throw, `setText` edits a note as the user would, `textOf` reads it.
 
 /** Obsidian's normalizePath (obsidian.d.ts / app.js, 1.12). */
 function normalizePath(path) {
@@ -88,6 +90,48 @@ function fakeVault({ notes = {}, files = [], folders = [], tags = {}, configDir 
         matches.sort((a, b) => a[0] - b[0]);
         return { score: -matches[0][0], matches };
       };
+    },
+    freshReads: 0,
+    /** ['replace' | 'create', path] per write that changed the vault. */
+    writes: [],
+    /** Set to an Error to make the write methods throw. */
+    failWrite: null,
+    async readFresh(path) {
+      vault.freshReads++;
+      if (vault.failRead) throw vault.failRead instanceof Error ? vault.failRead : new Error('read failed');
+      if (entries.get(path) !== 'note') throw new Error(`no note ${path}`);
+      return texts.get(path);
+    },
+    async replaceIfUnchanged(path, expected, next) {
+      if (vault.failWrite) throw vault.failWrite;
+      if (entries.get(path) !== 'note') return 'missing';
+      if (texts.get(path) !== expected) return 'changed';
+      texts.set(path, next);
+      vault.writes.push(['replace', path]);
+      return 'written';
+    },
+    async createIfAbsent(path, text) {
+      if (vault.failWrite) throw vault.failWrite;
+      if (entries.has(path) || vault.findIgnoringCase(path) !== null) return 'exists';
+      addFile(path, 'note');
+      texts.set(path, text);
+      vault.writes.push(['create', path]);
+      return 'created';
+    },
+    findIgnoringCase(path) {
+      if (path === '') return null;
+      const lower = path.toLowerCase();
+      for (const p of entries.keys()) if (p.toLowerCase() === lower) return p;
+      return null;
+    },
+    /** Test helper: the note's text now. */
+    textOf(path) {
+      return texts.get(path);
+    },
+    /** Test helper: change a note's text (the user typing). */
+    setText(path, text) {
+      if (entries.get(path) !== 'note') addFile(path, 'note');
+      texts.set(path, text);
     },
     /** Total reads (tests: notes outside the scope are never read). */
     get readCount() {

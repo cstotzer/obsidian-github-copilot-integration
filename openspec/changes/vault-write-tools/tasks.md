@@ -20,12 +20,12 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## 2. Port and plans in core
 
-- [ ] 2.1 Add the write methods to `VaultPort` (Decision 2), to the fake vault, and to `ObsidianVault`: `readFresh`, `replaceIfUnchanged` (via `Vault.process` and a sentinel), `createIfAbsent` (parent folders, `'exists'` on a race), `findIgnoringCase`. Verify: adapter tests with the Obsidian stub:
+- [x] 2.1 Add the write methods to `VaultPort` (Decision 2), to the fake vault, and to `ObsidianVault`: `readFresh`, `replaceIfUnchanged` (via `Vault.process` and a sentinel), `createIfAbsent` (parent folders, `'exists'` on a race), `findIgnoringCase`. Verify: adapter tests with the Obsidian stub:
   - `written`, `changed` (the stub's `process` hands a different text) and `missing`;
   - another error from `process` is rethrown;
   - `created` with two missing parent folders, and `exists`;
   - the case-insensitive lookup.
-- [ ] 2.2 Add `planEdit(ctx, args)` and `planCreate(ctx, args)` (`src/core/vault-tools/plan.ts`, Decision 5) on the `VaultToolContext` (`context.ts`), reusing `refuseWhenOff`, `checkScoped` and `argsObject`, and `PendingWrites` (`pending.ts`, Decision 3). Move the refusal wording to `REFUSAL_PREFIX` in `src/core/permissions/feedback.ts`, with `refusal()` in `results.ts` built from it (Decision 8). Verify: tests against the fake vault (`tests/helpers/vault-tool-context.cjs`):
+- [x] 2.2 Add `planEdit(ctx, args)` and `planCreate(ctx, args)` (`src/core/vault-tools/plan.ts`, Decision 5) on the `VaultToolContext` (`context.ts`), reusing `refuseWhenOff`, `checkScoped` and `argsObject`, and `PendingWrites` (`pending.ts`, Decision 3). Move the refusal wording to `REFUSAL_PREFIX` in `src/core/permissions/feedback.ts`, with `refusal()` in `results.ts` built from it (Decision 8). Verify: tests against the fake vault (`tests/helpers/vault-tool-context.cjs`):
   - an edit found once;
   - 0 and 2 occurrences, and overlapping occurrences (`aa` in `aaa`);
   - the CRLF retry, with the note's endings kept;

@@ -1,7 +1,8 @@
 // The vault port (vault-tools, design.md of vault-read-tools, Decision 2).
 // What the vault tools need from the vault, without Obsidian types (ADR 0011).
 // Implemented on Obsidian's API by src/adapters/obsidian/vault.ts.
-// `vault-write-tools` adds the write methods, `vault-undo` the trash method.
+// The write methods come from `vault-write-tools` (its design.md, Decision 2);
+// `vault-undo` adds the trash method.
 
 /** What a path names: a Markdown note, a folder, or another file (not Markdown). */
 export type VaultEntryType = 'note' | 'folder' | 'file';
@@ -26,4 +27,22 @@ export interface VaultPort {
   tagsOf(path: string): string[];
   /** Obsidian's simple search: every word of the query must appear. */
   prepareSearch(query: string): PreparedSearch;
+
+  // ── Writes (vault-write-tools). These are the only methods that change the vault. ──
+
+  /** The note's text read from disk (vault.read, not the cache). Rejects when it is not a note. */
+  readFresh(path: string): Promise<string>;
+  /**
+   * Replaces the note's text with `next` only if it still equals `expected`,
+   * in one read-and-write step (vault.process): `changed` when it differs,
+   * `missing` when no note is at the path. Rejects on any other error.
+   */
+  replaceIfUnchanged(path: string, expected: string, next: string): Promise<'written' | 'changed' | 'missing'>;
+  /**
+   * Creates the note with its missing parent folders; `exists` when a note or
+   * folder is at the path, in any case, also when one appears meanwhile.
+   */
+  createIfAbsent(path: string, text: string): Promise<'created' | 'exists'>;
+  /** An existing note or folder whose path equals `path` ignoring case; null when there is none. */
+  findIgnoringCase(path: string): string | null;
 }

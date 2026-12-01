@@ -34,3 +34,53 @@ test('fake vault: failRead makes readNote throw; reads are counted', async () =>
   await assert.rejects(vault.readNote('a.md'), /disk/);
   assert.equal(vault.reads.get('a.md'), 2);
 });
+
+// ── Write methods (vault-write-tools, task 2.1) ──
+
+test('fake vault: readFresh reads the current text and is counted apart from cached reads', async () => {
+  const vault = fakeVault({ notes: { 'a.md': 'text' } });
+  assert.equal(await vault.readFresh('a.md'), 'text');
+  assert.equal(vault.freshReads, 1);
+  assert.equal(vault.readCount, 0);
+  await assert.rejects(vault.readFresh('b.md'), /no note/);
+  vault.failRead = new Error('disk');
+  await assert.rejects(vault.readFresh('a.md'), /disk/);
+});
+
+test('fake vault: replaceIfUnchanged writes only over the expected text', async () => {
+  const vault = fakeVault({ notes: { 'a.md': 'old' }, folders: ['F'] });
+  assert.equal(await vault.replaceIfUnchanged('a.md', 'other', 'new'), 'changed');
+  assert.equal(vault.textOf('a.md'), 'old');
+  assert.equal(await vault.replaceIfUnchanged('a.md', 'old', 'new'), 'written');
+  assert.equal(vault.textOf('a.md'), 'new');
+  assert.equal(await vault.replaceIfUnchanged('b.md', 'x', 'y'), 'missing');
+  assert.equal(await vault.replaceIfUnchanged('F', 'x', 'y'), 'missing');
+  assert.deepEqual(vault.writes, [['replace', 'a.md']]);
+});
+
+test('fake vault: createIfAbsent creates parent folders; exists for a path that exists in any case', async () => {
+  const vault = fakeVault({ notes: { 'VT/Plan.md': 'x' } });
+  assert.equal(await vault.createIfAbsent('VT/Plan.md', 'y'), 'exists');
+  assert.equal(await vault.createIfAbsent('vt/plan.md', 'y'), 'exists');
+  assert.equal(await vault.createIfAbsent('New/Deep/A.md', 'text'), 'created');
+  assert.equal(vault.textOf('New/Deep/A.md'), 'text');
+  assert.deepEqual(vault.stat('New/Deep'), { type: 'folder' });
+  assert.deepEqual(vault.writes, [['create', 'New/Deep/A.md']]);
+});
+
+test('fake vault: failWrite makes both writes throw; setText edits a note in between', async () => {
+  const vault = fakeVault({ notes: { 'a.md': 'old' } });
+  vault.setText('a.md', 'typed');
+  assert.equal(vault.textOf('a.md'), 'typed');
+  vault.failWrite = new Error('disk full');
+  await assert.rejects(vault.replaceIfUnchanged('a.md', 'typed', 'x'), /disk full/);
+  await assert.rejects(vault.createIfAbsent('b.md', 'x'), /disk full/);
+  assert.equal(vault.textOf('a.md'), 'typed');
+});
+
+test('fake vault: findIgnoringCase finds a note or folder in another case', () => {
+  const vault = fakeVault({ notes: { 'VT/Plan.md': 'x' } });
+  assert.equal(vault.findIgnoringCase('vt/plan.MD'), 'VT/Plan.md');
+  assert.equal(vault.findIgnoringCase('vt'), 'VT');
+  assert.equal(vault.findIgnoringCase('VT/Other.md'), null);
+});

@@ -1,0 +1,179 @@
+// Planning a vault write before its approval card (vault-tools; design.md of
+// vault-write-tools, Decision 5, ADR 0022): the text before and after, from
+// the arguments and the note read fresh. A plan that can't be made is a
+// refusal: its feedback starts "Not a user decision: …", because it reaches
+// the model as a rejection behind the CLI's "The user rejected this tool call".
+// Logs sizes and paths only, never note text.
+
+import { argsObject, checkScoped, refuseWhenOff, scopeOf, type VaultToolContext } from './context';
+import { refusal } from './results';
+
+export const CREATE_NOTE = 'vault_create_note';
+export const EDIT_NOTE = 'vault_edit_note';
+export type WriteToolName = typeof CREATE_NOTE | typeof EDIT_NOTE;
+
+export const OLD_TEXT_MAX_CHARS = 50_000;
+export const NEW_TEXT_MAX_CHARS = 200_000;
+export const CONTENT_MAX_CHARS = 200_000;
+export const NOTE_MAX_CHARS = 1_000_000;
+
+/** What the card shows and the handler writes: `before` is null for a new note. */
+export interface PlannedWrite {
+  tool: WriteToolName;
+  path: string;
+  before: string | null;
+  after: string;
+}
+
+export type PlanResult =
+  | { ok: true; plan: PlannedWrite }
+  /** `feedback`: for the model, built with `refusal()`; `reason`: the log's short reason. */
+  | { ok: false; feedback: string; reason: string };
+
+const fmt = (n: number) => n.toLocaleString('en-US');
+
+/** Lines of a text, counted on `\n`; a final line break ends the last line. */
+function lines(text: string): string[] {
+  if (text === '') return [];
+  const all = text.split('\n');
+  if (all[all.length - 1] === '') all.pop();
+  return all;
+}
+
+/** The changed stretch in lines: what lies between the common first and last lines. A new note is all added. */
+export function lineCounts(before: string | null, after: string): { removed: number; added: number } {
+  const a = before === null ? [] : lines(before);
+  const b = lines(after);
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  return { removed: a.length - start - end, added: b.length - start - end };
+}
+
+/** Occurrences of `needle` in `text`, overlaps included; stops counting at 2 beyond the first. */
+function occurrences(text: string, needle: string): { count: number; first: number } {
+  let count = 0;
+  let first = -1;
+  for (let i = text.indexOf(needle); i !== -1; i = text.indexOf(needle, i + 1)) {
+    if (count === 0) first = i;
+    count++;
+  }
+  return { count, first };
+}
+
+function refuse(ctx: VaultToolContext, tool: WriteToolName, path: string, reason: string, text: string): PlanResult {
+  ctx.log.warn(`Write refused (${reason}): ${tool} ${path}`);
+  return { ok: false, feedback: refusal(text), reason };
+}
+
+function invalid(ctx: VaultToolContext, tool: WriteToolName, rawPath: unknown, problem: string): PlanResult {
+  return refuse(ctx, tool, typeof rawPath === 'string' ? rawPath : '', 'invalid arguments', `the arguments are invalid: ${problem}`);
+}
+
+function planned(ctx: VaultToolContext, plan: PlannedWrite, started: number): PlanResult {
+  const { removed, added } = lineCounts(plan.before, plan.after);
+  ctx.log.debug(`Planned ${plan.tool} ${plan.path}: ${removed} lines removed, ${added} added, ${ctx.now() - started} ms`);
+  return { ok: true, plan };
+}
+
+/** vault_edit_note: replace the one occurrence of `old_text` with `new_text`. Rejects only if reading the note throws. */
+export async function planEdit(ctx: VaultToolContext, rawArgs: unknown): Promise<PlanResult> {
+  const tool = EDIT_NOTE;
+  const off = refuseWhenOff(ctx, tool);
+  if (off && !off.ok) return { ok: false, feedback: off.forModel, reason: off.reason };
+  const started = ctx.now();
+  const args = argsObject(rawArgs);
+  const { old_text: oldArg, new_text: newArg } = args;
+
+  if (typeof oldArg !== 'string' || oldArg === '') return invalid(ctx, tool, args.path, 'old_text must be a non-empty text copied from the note');
+  if (oldArg.length > OLD_TEXT_MAX_CHARS) {
+    return invalid(ctx, tool, args.path, `old_text has ${fmt(oldArg.length)} characters; at most ${fmt(OLD_TEXT_MAX_CHARS)} are allowed`);
+  }
+  if (typeof newArg !== 'string') return invalid(ctx, tool, args.path, 'new_text must be a text (empty to delete the passage)');
+  if (newArg.length > NEW_TEXT_MAX_CHARS) {
+    return invalid(ctx, tool, args.path, `new_text has ${fmt(newArg.length)} characters; at most ${fmt(NEW_TEXT_MAX_CHARS)} are allowed`);
+  }
+  if (oldArg === newArg) {
+    return refuse(ctx, tool, typeof args.path === 'string' ? args.path : '', 'nothing to change', 'old_text and new_text are the same, so there is nothing to change');
+  }
+
+  const checked = checkScoped(ctx, scopeOf(ctx), tool, args.path, 'note');
+  if (!checked.ok) {
+    const failure = checked.result as Extract<typeof checked.result, { ok: false }>;
+    return { ok: false, feedback: failure.forModel, reason: failure.reason };
+  }
+  const path = checked.path;
+
+  const stat = ctx.port.stat(path);
+  if (stat?.type === 'folder') return refuse(ctx, tool, path, 'is a folder', `\`${path}\` is a folder`);
+  if (stat?.type !== 'note') {
+    return refuse(ctx, tool, path, 'note missing',
+      `no note exists at \`${path}\`. Use vault_create_note for a new note, or vault_search_notes to find the right path`);
+  }
+
+  const before = await ctx.port.readFresh(path);
+  let oldText = oldArg;
+  let newText = newArg;
+  let found = occurrences(before, oldText);
+  // Windows line endings: the model writes `\n`, the note holds `\r\n`.
+  if (found.count === 0 && before.includes('\r\n') && oldText.includes('\n') && !oldText.includes('\r')) {
+    oldText = oldText.replace(/\n/g, '\r\n');
+    newText = newText.replace(/\r?\n/g, '\r\n');
+    found = occurrences(before, oldText);
+  }
+  if (found.count === 0) {
+    return refuse(ctx, tool, path, 'old text not found',
+      `old_text was not found in \`${path}\`. Read the note again and copy the passage exactly, including spaces and line breaks`);
+  }
+  if (found.count > 1) {
+    return refuse(ctx, tool, path, `old text found ${found.count} times`,
+      `old_text occurs ${found.count} times in \`${path}\`. Include more of the surrounding text so it occurs once`);
+  }
+  const after = before.slice(0, found.first) + newText + before.slice(found.first + oldText.length);
+  if (after.length > NOTE_MAX_CHARS) {
+    return refuse(ctx, tool, path, 'too large', `the note would be larger than ${fmt(NOTE_MAX_CHARS)} characters`);
+  }
+  return planned(ctx, { tool, path, before, after }, started);
+}
+
+/** vault_create_note: a new note with `content`, where nothing exists in any case. */
+export async function planCreate(ctx: VaultToolContext, rawArgs: unknown): Promise<PlanResult> {
+  const tool = CREATE_NOTE;
+  const off = refuseWhenOff(ctx, tool);
+  if (off && !off.ok) return { ok: false, feedback: off.forModel, reason: off.reason };
+  const started = ctx.now();
+  const args = argsObject(rawArgs);
+  const { content } = args;
+
+  if (typeof content !== 'string') return invalid(ctx, tool, args.path, 'content must be the note\'s text');
+  if (content.length > CONTENT_MAX_CHARS) {
+    return invalid(ctx, tool, args.path, `content has ${fmt(content.length)} characters; at most ${fmt(CONTENT_MAX_CHARS)} are allowed`);
+  }
+
+  const checked = checkScoped(ctx, scopeOf(ctx), tool, args.path, 'note');
+  if (!checked.ok) {
+    const failure = checked.result as Extract<typeof checked.result, { ok: false }>;
+    return { ok: false, feedback: failure.forModel, reason: failure.reason };
+  }
+  const path = checked.path;
+
+  if (ctx.port.stat(path)) return refuse(ctx, tool, path, 'note exists', `\`${path}\` exists. Use vault_edit_note to change it`);
+  const other = ctx.port.findIgnoringCase(path);
+  if (other !== null) {
+    return refuse(ctx, tool, path, 'note exists with other case', `\`${other}\` exists with a different case; use that path`);
+  }
+  // Each parent folder: absent (created with the note), a folder as written, or refused.
+  const parts = path.split('/');
+  for (let i = 1; i < parts.length; i++) {
+    const folder = parts.slice(0, i).join('/');
+    const stat = ctx.port.stat(folder);
+    if (stat?.type === 'folder') continue;
+    if (stat) return refuse(ctx, tool, path, 'parent is not a folder', `\`${folder}\` is not a folder`);
+    const otherFolder = ctx.port.findIgnoringCase(folder);
+    if (otherFolder !== null) {
+      return refuse(ctx, tool, path, 'folder exists with other case', `\`${otherFolder}\` exists with a different case; use that path`);
+    }
+  }
+  return planned(ctx, { tool, path, before: null, after: content }, started);
+}
