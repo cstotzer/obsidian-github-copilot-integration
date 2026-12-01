@@ -68,7 +68,8 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 - [ ] 2.1 Add `src/core/permissions/types.ts` and `feedback.ts`:
   - `PermissionAsk`, `PermissionAnswer`, `PolicyOutcome`, `SessionScope`, `ToolRule`;
-  - the feedback texts (not available, denied by the user with and without a comment, turn stopped, chat closed, card failed).
+  - the feedback texts (not available, denied by the user with and without a comment, turn stopped, chat closed, card failed);
+  - `PermissionAnswer` with the shapes of Decision 3, which the integration test of 1.4 already uses.
 
   Move `TOOL_DENIED_FEEDBACK` here and re-export it from `src/sessionPolicy.ts` until group 3 removes the old handler.
 
@@ -121,6 +122,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 - [ ] 3.1 Add `src/adapters/sdk/permissions.ts`:
   - `toAsk(request, invocation)` per Decision 5, with the raw MCP tool name from `promptRequest.toolName`, then `toolTitle`, then the name without the `<server>-` prefix;
+  - the kind from `request.kind`, never from `promptRequest` (`shell`/`write` have `kind: "path"` there; notes under 1.3);
   - `toDecision(...)`: `approve-once` for every allow, `reject` with feedback for every deny, and the `human_response` attribution only for the user's own answers;
   - the filter constants and the `onPreToolUse` hook (Decisions 2 and 4).
 
@@ -142,9 +144,9 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - the debug log points are tested.
 
   The baseline test from 1.2 for action sessions is updated: no tools, deny-all.
-- [ ] 3.3 Set `kind: 'chat'` in `ChatSessionManager` and `kind: 'action'` for editor actions and inline edit in `src/main.ts`. Remove `denyAllTools` from `src/sessionPolicy.ts` (it is now the `action` policy).
+- [ ] 3.3 Set `kind: 'chat'` in `ChatSessionManager` and `kind: 'action'` for editor actions and inline edit in `src/main.ts`. Remove `denyAllTools` from `src/sessionPolicy.ts` (it is now the `action` policy). Also move `tests-integration/turn-lifecycle.test.cjs`, `tests-integration/turn-events.test.cjs` and `tests/model-catalog.test.cjs` off `denyAllTools` (notes under 1.4).
 
-  Verify: `npm test`; `grep -rn denyAllTools src` finds nothing; editor-actions tests for "An action runs in its own session" pass, including the new scenario "An action that asks for a tool" (stub: a request from an action session is denied and no event reaches the editor).
+  Verify: `npm test`; `grep -rn denyAllTools src tests tests-integration` finds nothing; editor-actions tests for "An action runs in its own session" pass, including the new scenario "An action that asks for a tool" (stub: a request from an action session is denied and no event reaches the editor).
 - [ ] 3.4 Add the warn for CLI-saved approvals (Decision 11): `src/adapters/node/cli-approvals.ts` reads `permissions-config.json` from `COPILOT_HOME` or `~/.copilot` at CLI start. Warn with the path and the number of approvals when `locations` has an entry for the working directory; log a missing or unreadable file at debug. Never log the approvals' contents.
 
   Verify: unit tests with a fake file reader for an entry present (warn with the count, no tool names in the line), absent, and an unreadable file.
@@ -167,7 +169,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - an error ends open cards.
 
   The baseline tests from 1.2 still pass.
-- [ ] 4.2 In `ChatSessionManager`, deny open requests (`'closed'`, `'left'`) before a session is closed or replaced: close, new conversation, model change, Reconnect.
+- [ ] 4.2 In `ChatSessionManager`, deny open requests (`'closed'`, `'left'`) before a session is closed or replaced: close, new conversation, model change, Reconnect. `closeAll()` replaces `destroyAllSessions()`; the baseline tests `tests/chat-turns.test.cjs:1141` and `:1165` move with it.
 
   Verify:
   - unit tests for each path (the fake session records the deny before `disconnect`);

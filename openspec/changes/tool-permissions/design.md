@@ -29,6 +29,7 @@ Probes of 2026-12-01: CLI 1.0.117 (`/opt/homebrew/bin/copilot`, native `darwin-a
 **P0: the tools a session is offered** (`session.rpc.tools.getCurrentMetadata()` after one turn).
 - With no filter, 27 tools: `bash`, `read_bash`, `list_bash`, `stop_bash`, `view`, `create`, `edit`, `glob`, `grep`, `web_fetch`, `task`, `read_agent`, `write_agent`, `list_agents`, `sql`, `skill`, `dynamic_workflows_manage`, `run_dynamic_workflow`, `search_code_subagent`, `semantic_code_search`, and the MCP tools (5 of the built-in `github-mcp-server`, 2 of the test server).
 - `update_todo`, `report_intent` and `think` are not in the list on 1.0.117.
+- **Addendum 2026-12-01 (task 1.4, model `auto`):** which built-ins a session gets depends on the model. That run offered 19 built-ins, with `apply_patch` and `rg` instead of `create`, `edit` and `grep`. The allowlist (Decision 2) does not depend on this list.
 
 **P1: event order for one call** (web fetch, approved once, then rejected in a new session).
 - Order: `tool.execution_start` → `permission.requested` (same `toolCallId`, within 1–10 ms) → `permission.completed` → `tool.execution_complete`.
@@ -118,7 +119,7 @@ None of the probes contradicts the decisions (proposal.md, Decisions). Decisions
 - **An allowlist, not an exclude list.** A built-in tool that a future CLI adds stays hidden until a change reviews it and adds it. *Alternative:* `excludedTools: ['builtin:bash', 'builtin:view', …]`. Rejected: every CLI update could add an unreviewed tool that runs (P0 lists tools such as `skill` and `run_dynamic_workflow` that ADR 0009 never saw).
 - **`update_todo`** belongs to proposal Decision 1, but CLI 1.0.117 has no such tool (P0), so it is not in the filter. The hook still allows it (Decision 4), so adding it to the allowlist later is the only step if a CLI brings it back.
 - **Excluded:**
-  - `bash`/`*_bash`, `view`, `create`, `edit`, `glob`, `grep`: shell and file tools. File access belongs to `vault-tools`.
+  - `bash`/`*_bash`, `view`, `create`, `edit`, `apply_patch`, `glob`, `grep`, `rg`: shell and file tools (which ones a session gets depends on the model, P0). File access belongs to `vault-tools`.
   - `skill`, `dynamic_workflows_manage`, `run_dynamic_workflow`, `search_code_subagent`, `semantic_code_search`: built-ins outside proposal Decision 1.
 - **Second layer.** The handler stays as a second layer for both kinds: the `action` broker denies everything, and the `chat` policy denies `shell`, `read`, `write` and the other kinds no chat tool should raise (Decision 3), with a warn (Decision 10).
 - The filter lists are exported constants in `adapters/sdk/permissions.ts` and are logged at debug when a session is created. The integration test checks them with `getCurrentMetadata()` (task 1.4).
@@ -143,6 +144,15 @@ The function is pure: no clock, no log. The broker logs (Decision 10).
 - `readOnlyHint?` (MCP `readOnly`; shown on the card only), `mainArg?`, `args?` (JSON value);
 - `reason?` (`intention`; `hookMessage` unless it is "No reason provided"; or the tool description);
 - `url?`.
+
+**`PermissionAnswer`** (core; sent by the card through `answerPermission`):
+
+- `{ type: 'allow-once' }`
+- `{ type: 'allow-session' }`. For a request without a session scope (a write), the broker treats it as `allow-once` and adds no scope.
+- `{ type: 'deny'; comment?: string }`: the user's denial.
+- `{ type: 'deny'; reason: 'render-failed' }`: from the renderer (Decision 8).
+
+The integration test (task 1.4) already answers with these shapes.
 
 **Policy table (chat sessions):**
 
@@ -216,6 +226,7 @@ Before the table applies, a request that a session approval covers is allowed by
   - `write`: `fileName`.
   - `read`: `path`.
   - anything else: `kind: 'other'`, `rawKind` kept.
+- The kind always comes from `request.kind`, never from `invocation.promptRequest`. For `shell` and `write`, `promptRequest` has `kind: "path"` with `accessKind` and `paths` (fixtures, task 1.3). `promptRequest` is read only for the raw MCP tool name. `parentDomainPattern` (url), `workingDirectory` (hook) and `assistedApprovalAssessment` are not used.
 - `toDecision(result) → PermissionRequestResult | AttributedPermissionResult`:
   - user allow once, user allow for this session → `{ kind: 'approve-once' }`, wrapped in `createAttributedPermissionResult(result, { source: 'human_response', responseCapability: 'interactive', surface: 'sdk', outcome: 'prompted_user' })` (P1);
   - user deny → `{ kind: 'reject', feedback }`, attributed the same way;
@@ -246,7 +257,7 @@ Calls allowed by a session approval or a rule emit neither event: they get no ca
 - **Inactivity pause.** `runTurn` counts open requests from the two events. While the count is above zero, the inactivity timer is cleared and not re-armed by other events. When it drops to zero, the timer is armed with the full 5 minutes. No upper limit applies while a card waits: P7 shows the CLI waits too, and the user can always click Stop.
 - **Cancel.** `onAbort` calls `session.denyOpenPermissions('cancelled')` before `session.abort()`. The CLI sees the rejection first and ends the call as `denied`. Then the abort follows, and the transcript marks the reply cancelled.
 - **Turn ends otherwise** (an error, or the runtime is lost): `runTurn` calls `denyOpenPermissions('turn-ended')` in `finish`. Inactivity can't end a turn while a card is open.
-- **Close and leave.** `ChatSessionManager.closeAll()` and the new-conversation path call `denyOpenPermissions('closed' | 'left')` on each session before `disconnect()`. Model change and Reconnect drop the session the same way, and with it its session approvals.
+- **Close and leave.** `ChatSessionManager.closeAll()` (replaces today's `destroyAllSessions()`) and the new-conversation path call `denyOpenPermissions('closed' | 'left')` on each session before `disconnect()`. Model change and Reconnect drop the session the same way, and with it its session approvals.
 - **Several cards.** Each request is keyed by its `requestId`, so answers never cross. Parallel calls (P4) open several cards.
 - **Escape.** In the chat input, Escape cancels the turn, and so denies every card. With the focus inside a card, Escape denies that card only, and the event does not reach the chat input's handler.
 
