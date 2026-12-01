@@ -65,7 +65,7 @@ export class ChatSessionManager {
 
     try {
       // Streaming, the denied tools and the working directory (ADR 0009) are set by the runtime.
-      const session = await runtime.createSession({ model: thread.model, systemMessage: CHAT_SYSTEM_MESSAGE }, signal);
+      const session = await runtime.createSession({ kind: 'chat', model: thread.model, systemMessage: CHAT_SYSTEM_MESSAGE }, signal);
       this.activeSessions.set(thread.id, session);
       this.todoTrackers.set(thread.id, new TodoTracker(session, this.log, (items) => this.options.onTodos?.(thread.id, items), this.now));
       return session;

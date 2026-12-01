@@ -47,6 +47,7 @@ import { LoginShellEnvironment } from './login-shell-env';
 import { WindowsRegistryEnvironment } from './windows-registry-path';
 import { probeCliVersion } from './cli-version';
 import type { CliLaunch } from '../../core/ports/copilot-runtime';
+import { warnOnCliApprovals } from './cli-approvals';
 
 export { CLI_NOT_FOUND_MESSAGE };
 
@@ -78,6 +79,10 @@ export interface NodeCliLauncherOptions {
   pidFile?: PidFile;
   processTable?: ProcessTable;
   now?: () => number;
+  /** The `tool-permissions` Log, for approvals the standalone CLI saved (tool-permissions, Decision 11); defaults to `log`. */
+  permissionLog?: Log;
+  /** Reads the CLI's permissions file; Node's by default. */
+  readTextFile?: (file: string) => Promise<string>;
 }
 
 /** "45 s", "3 min", "2 h" since `iso`. */
@@ -235,6 +240,12 @@ export class NodeCliLauncher implements CliLauncher {
       log.error(message);
       return { kind: 'unusable', reason: message, cliPath, environment };
     }
+
+    // 6. Approvals the standalone CLI saved for this folder apply without a card: warn (never throws).
+    await warnOnCliApprovals({
+      env, home, platform, workingDirectory, log: o.permissionLog ?? log,
+      ...(o.readTextFile ? { readFile: o.readTextFile } : {}),
+    });
 
     log.info('Initializing Copilot SDK client with path:', cliPath);
     return {

@@ -3,10 +3,15 @@
 // session events: it maps each to a core TurnEvent, or to null when the
 // transcript does not use it. SdkSession delivers a dropped event as
 // `activity`, so the turn's inactivity rule still sees every CLI event, and
-// logs each dropped type once per session at debug.
+// logs each dropped type once per session at debug. It also passes its
+// permission broker's open/resolved events to the listeners as
+// `permission-request`/`permission-resolved` (tool-permissions, Decision 6).
 
 import type { CopilotSession as SdkCopilotSession, SessionEvent } from '@microsoft/copilot-sdk';
 import type { Log } from '../../core/diagnostics/logger';
+import type { PermissionBroker, PermissionOpened, PermissionResolved } from '../../core/permissions/broker';
+import { toCardData } from '../../core/permissions/card';
+import type { DenyOpenReason, PermissionAnswer } from '../../core/permissions/types';
 import { TodosUnavailable, type CopilotSession, type TodoItem } from '../../core/ports/copilot-session';
 import type { TurnEvent, TurnEventBody } from '../../core/turn/events';
 
@@ -187,6 +192,8 @@ export class SdkSession implements CopilotSession {
     readonly sdk: SdkSessionLike,
     private readonly log: Log,
     private readonly now: () => number = Date.now,
+    /** The session's permission broker (tool-permissions); its requests reach the listeners as turn events. */
+    private readonly broker: PermissionBroker | null = null,
   ) {}
 
   send(options: { prompt: string }): Promise<unknown> {
@@ -194,7 +201,11 @@ export class SdkSession implements CopilotSession {
   }
 
   on(handler: (event: TurnEvent) => void): () => void {
-    return this.sdk.on((event: SessionEvent) => {
+    const offPermissions = this.broker ? [
+      this.broker.subscribe('opened', (opened) => handler(this.permissionRequest(opened))),
+      this.broker.subscribe('resolved', (resolved) => handler(this.permissionResolved(resolved))),
+    ] : [];
+    const offSdk = this.sdk.on((event: SessionEvent) => {
       const mapped = mapSessionEvent(event as IncomingEvent, this.now);
       if (mapped) {
         handler(mapped);
@@ -206,6 +217,35 @@ export class SdkSession implements CopilotSession {
       }
       handler({ type: 'activity', at: eventTime(event as IncomingEvent, this.now) });
     });
+    return () => {
+      offSdk();
+      for (const off of offPermissions) off();
+    };
+  }
+
+  answerPermission(requestId: string, answer: PermissionAnswer): void {
+    this.broker?.answer(requestId, answer);
+  }
+
+  denyOpenPermissions(reason: DenyOpenReason): void {
+    this.broker?.denyOpen(reason);
+  }
+
+  /** The card's turn event; the PermissionAsk (with arguments) is never logged here. */
+  private permissionRequest(opened: PermissionOpened): TurnEvent {
+    return {
+      type: 'permission-request',
+      at: this.now(),
+      ...(opened.ask.agentId !== undefined ? { agentId: opened.ask.agentId } : {}),
+      requestId: opened.requestId,
+      ...(opened.ask.toolCallId !== undefined ? { toolCallId: opened.ask.toolCallId } : {}),
+      card: toCardData(opened),
+      ...(opened.scopeLabel !== undefined ? { sessionScope: { label: opened.scopeLabel } } : {}),
+    };
+  }
+
+  private permissionResolved(resolved: PermissionResolved): TurnEvent {
+    return { type: 'permission-resolved', at: this.now(), ...resolved };
   }
 
   abort(): Promise<void> {

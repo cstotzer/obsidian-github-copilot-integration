@@ -1,8 +1,9 @@
 // The CopilotRuntime port on @microsoft/copilot-sdk (runtime-connection;
 // design.md of runtime-manager, Decision 2). One CopilotClient per CLI process,
 // spawned from the explicit path with the explicit environment (TCP on
-// Windows, stdio elsewhere), and the interim session policy of ADR 0009 on
-// every session: tools denied, the plugin-owned working directory.
+// Windows, stdio elsewhere). Every session runs in the plugin-owned working
+// directory (ADR 0009) with the tool filter, hook and permission broker of its
+// kind (tool-permissions, ADR 0021): chat asks the user, actions get no tools.
 //
 // It also logs the spawned CLI process (pid, exit, live count), so a DEBUG log
 // proves that a Reconnect or an unload ended the old CLI (runtime-manager task
@@ -31,7 +32,9 @@ import {
 import type { AuthKind, AuthStatus } from '../../core/runtime/auth';
 import type { CopilotSession } from '../../core/ports/copilot-session';
 import { SdkSession } from './session';
-import { denyAllTools } from '../../sessionPolicy';
+import { PermissionBroker } from '../../core/permissions/broker';
+import { ToolRuleRegistry, type ToolRuleLookup } from '../../core/permissions/rules';
+import { availableToolsFor, createPermissionHandler, createPreToolUseHook, type RuleDescriber } from './permissions';
 
 /** The SDK's COPILOT_CLI_VERSION, put in by build.js (esbuild define); tests set the global. */
 declare const __COPILOT_SDK_CLI_VERSION__: string | undefined;
@@ -161,6 +164,10 @@ export interface SdkCopilotRuntimeOptions {
   vaultId?: string;
   /** The log of the sessions (chat-session): dropped SDK event types (chat-transcript). Defaults to the runtime's log. */
   sessionLog?: Log;
+  /** The `tool-permissions` log: decisions, the filter, the hook. Defaults to the runtime's log. */
+  permissionLog?: Log;
+  /** Rules for the plugin's own tools (tool-permissions). Defaults to an empty registry. */
+  toolRules?: ToolRuleLookup & RuleDescriber;
 }
 
 export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
@@ -177,6 +184,8 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
   private readonly pidFile: PidFile | null;
   private readonly vaultId: string;
   private readonly sessionLog: Log;
+  private readonly permissionLog: Log;
+  private readonly toolRules: ToolRuleLookup & RuleDescriber;
   /** Set by stop() and forceStop() before they act: the exit that follows is not a crash. */
   private stopping = false;
 
@@ -191,6 +200,8 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
     this.pidFile = options.pidFile ?? null;
     this.vaultId = options.vaultId ?? '';
     this.sessionLog = options.sessionLog ?? log;
+    this.permissionLog = options.permissionLog ?? log;
+    this.toolRules = options.toolRules ?? new ToolRuleRegistry();
   }
 
   get status(): RuntimeConnectionStatus {
@@ -278,13 +289,15 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
 
   /** A new session behind the CopilotSession port, which maps the SDK's events (chat-transcript). */
   async createSession(options: SessionOptions): Promise<CopilotSession> {
-    const session = await this.requireClient().createSession(this.sessionConfig(options));
-    return new SdkSession(session, this.sessionLog, this.now);
+    const broker = this.newBroker(options);
+    const session = await this.requireClient().createSession(this.sessionConfig(options, broker));
+    return new SdkSession(session, this.sessionLog, this.now, broker);
   }
 
   async resumeSession(sessionId: string, options: SessionOptions): Promise<CopilotSession> {
-    const session = await this.requireClient().resumeSession(sessionId, this.sessionConfig(options));
-    return new SdkSession(session, this.sessionLog, this.now);
+    const broker = this.newBroker(options);
+    const session = await this.requireClient().resumeSession(sessionId, this.sessionConfig(options, broker));
+    return new SdkSession(session, this.sessionLog, this.now, broker);
   }
 
   async listModels(): Promise<ModelInfo[]> {
@@ -404,17 +417,29 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
     };
   }
 
-  /** The ADR 0009 policy for every plugin session, chat and editor actions alike. */
-  private sessionConfig(options: SessionOptions): CreateSessionOptions {
+  /** One broker per session: its approvals end with the session (tool-permissions, Decision 3). */
+  private newBroker(options: SessionOptions): PermissionBroker {
+    return new PermissionBroker({ kind: options.kind, rules: this.toolRules, log: this.permissionLog, now: this.now });
+  }
+
+  /**
+   * The session's config: the plugin-owned working directory (ADR 0009) and,
+   * per kind, the tool filter, the pre-tool hook (chat only) and the
+   * permission handler, which asks the session's broker and fails closed.
+   */
+  private sessionConfig(options: SessionOptions, broker: PermissionBroker): CreateSessionOptions {
+    const availableTools = availableToolsFor(options.kind);
+    this.permissionLog.debug(`Tool filter (${options.kind} session): [${availableTools.join(', ')}]`);
     return {
       model: options.model,
       events: {
         streaming: true,
         includeSubAgentStreamingEvents: false,
       },
-      // No tool runs until the approval dialog exists (ADR 0009).
+      tools: { availableTools: [...availableTools] },
+      ...(options.kind === 'chat' ? { hooks: { handlers: { onPreToolUse: createPreToolUseHook(broker, this.permissionLog) } } } : {}),
       permissions: {
-        onRequest: denyAllTools,
+        onRequest: createPermissionHandler(broker, this.permissionLog, this.toolRules),
       },
       workingDirectory: this.workingDirectory ?? undefined,
       systemMessage: {

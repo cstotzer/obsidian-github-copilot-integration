@@ -2,27 +2,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 
-const { denyAllTools, getWorkspaceDirectory, TOOL_DENIED_FEEDBACK } = loadSource('sessionPolicy.ts');
-
-test('every tool permission request is rejected with feedback', async () => {
-  const requests = [
-    { kind: 'shell', fullCommandText: 'ls ~' },
-    { kind: 'write', fileName: '/tmp/out.txt' },
-    { kind: 'read', path: '/etc/hosts' },
-    { kind: 'url', url: 'https://example.com' },
-    { kind: 'mcp', toolName: 'anything' },
-  ];
-  for (const request of requests) {
-    const result = await denyAllTools(request, { sessionId: 's1' });
-    assert.deepEqual(result, { kind: 'reject', feedback: TOOL_DENIED_FEEDBACK }, request.kind);
-  }
-  assert.match(TOOL_DENIED_FEEDBACK, /not available/);
-});
-
-test('rejection also applies when managed settings are enabled', async () => {
-  const result = await denyAllTools({ kind: 'shell' }, { sessionId: 's1', managedSettingsEnabled: true });
-  assert.equal(result.kind, 'reject');
-});
+// The deny-all handler moved to the action policy (tool-permissions): see
+// tests/permission-policy.test.cjs and tests/sdk-copilot-runtime.test.cjs.
+const { getWorkspaceDirectory } = loadSource('sessionPolicy.ts');
 
 test('workspace directory on macOS', () => {
   assert.equal(

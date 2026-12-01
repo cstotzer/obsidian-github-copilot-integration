@@ -60,6 +60,8 @@ function fakeLauncherDeps({
   arch = 'arm64',
   environmentVariables = () => '',
   ensureDirectory,
+  /** CLI config files by path (the CLI-saved approvals, tool-permissions); others are missing. */
+  cliFiles = {},
 } = {}) {
   const probe = fakeProbe({ files, links, texts, dirs, musl, notExecutable, listings });
   const source = fixedEnvironment(resolution ?? { ok: true, source: platform === 'win32' ? 'windows-registry' : 'login-shell', shell: platform === 'win32' ? undefined : 'zsh', env, durationMs: 42 });
@@ -78,6 +80,11 @@ function fakeLauncherDeps({
       environmentSource: (kind) => {
         sources.push(kind);
         return source;
+      },
+      // Never the real ~/.copilot: a file not in cliFiles is missing.
+      readTextFile: async (file) => {
+        if (file in cliFiles) return cliFiles[file];
+        throw Object.assign(new Error(`ENOENT: ${file}`), { code: 'ENOENT' });
       },
       // Default: the launcher's own mkdirSync (tests may stub 'fs').
       ...(ensureDirectory ? { ensureDirectory } : {}),

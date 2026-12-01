@@ -15,6 +15,9 @@ function fakeSession({ sendError, todos } = {}) {
     aborts: 0,
     disconnected: false,
     todoReads: 0,
+    /** answerPermission calls as [requestId, answer]; denyOpenPermissions reasons, in order. */
+    permissionAnswers: [],
+    deniedOpen: [],
     on(handler) {
       handlers.add(handler);
       return () => handlers.delete(handler);
@@ -29,6 +32,12 @@ function fakeSession({ sendError, todos } = {}) {
     },
     async disconnect() {
       session.disconnected = true;
+    },
+    answerPermission(requestId, answer) {
+      session.permissionAnswers.push([requestId, answer]);
+    },
+    denyOpenPermissions(reason) {
+      session.deniedOpen.push(reason);
     },
     async readTodos() {
       session.todoReads++;

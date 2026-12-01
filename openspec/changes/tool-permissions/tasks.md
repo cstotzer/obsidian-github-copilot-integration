@@ -128,7 +128,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## 3. SDK adapter: mapping, filter and hook
 
-- [ ] 3.1 Add `src/adapters/sdk/permissions.ts`:
+- [x] 3.1 Add `src/adapters/sdk/permissions.ts`:
   - `toAsk(request, invocation)` per Decision 5, with the raw MCP tool name from `promptRequest.toolName`, then `toolTitle`, then the name without the `<server>-` prefix;
   - the kind from `request.kind`, never from `promptRequest` (`shell`/`write` have `kind: "path"` there; notes under 1.3);
   - `toDecision(...)`: `approve-once` for every allow, `reject` with feedback for every deny, and the `human_response` attribution only for the user's own answers;
@@ -145,7 +145,13 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   Notes from group 2: the hook calls `broker.noteHookDecision(tool, 'allow' | 'deny')` for allow and deny (also for the deny of a throwing hook on `task`), not for `ask`. `toDecision` attributes only `BrokerResult.by === 'user'`.
 
   Verify: `node --test tests/sdk-permissions.test.cjs`.
-- [ ] 3.2 Add `kind: 'chat' | 'action'` to `SessionOptions`. In `SdkCopilotRuntime.sessionConfig()`, set `tools.availableTools`, the hook (chat only) and `permissions.onRequest`, which calls the session's broker with fail-closed wrapping. `SdkSession` owns its broker and emits `permission-request`/`permission-resolved` to its listeners. Add `answerPermission` and `denyOpenPermissions` to the `CopilotSession` port and the adapter. Log the filter at debug and the hook decisions at debug.
+
+  Done 2026-12-01: `tests/sdk-permissions.test.cjs`, 23 tests. Details:
+  - `toAsk` throws without `invocation.requestId`; the handler (`createPermissionHandler`, also in this file) then rejects with `TOOL_NOT_AVAILABLE_FEEDBACK` and logs an error with the kind only.
+  - `url` requests carry no tool name: `toolName` is `web_fetch`. Other kinds without one use the raw kind (`shell`, `write`, …). `shell`/`write`/`read` also take `intention` as `reason`.
+  - `toDecision` builds the attributed result as a literal of the shape `createAttributedPermissionResult` returns (`{ kind: 'attributed', result, decisionContext }`), so the module imports SDK types only and needs no SDK stub in tests.
+  - Hook debug line: `Hook: <tool> → ask | allow | none`.
+- [x] 3.2 Add `kind: 'chat' | 'action'` to `SessionOptions`. In `SdkCopilotRuntime.sessionConfig()`, set `tools.availableTools`, the hook (chat only) and `permissions.onRequest`, which calls the session's broker with fail-closed wrapping. `SdkSession` owns its broker and emits `permission-request`/`permission-resolved` to its listeners. Add `answerPermission` and `denyOpenPermissions` to the `CopilotSession` port and the adapter. Log the filter at debug and the hook decisions at debug.
 
   Verify: unit tests with an SDK stub:
   - a chat config has the allowlist (without `update_todo`) and the hook; an action config has `[]` and no hook;
@@ -156,15 +162,31 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   The baseline test from 1.2 for action sessions is updated: no tools, deny-all.
 
   Notes from group 2: `broker.handle` never rejects, but `toAsk` can throw; the `onRequest` wrapper catches that and rejects with `TOOL_NOT_AVAILABLE_FEEDBACK`. The broker's `opened` event carries the whole `PermissionAsk` with arguments: never log it. Turning it into `PermissionCardData` is a core function next to the broker (design.md Decision 6), which `SdkSession` calls before emitting `permission-request`.
-- [ ] 3.3 Set `kind: 'chat'` in `ChatSessionManager` and `kind: 'action'` for editor actions and inline edit in `src/main.ts`. Remove `denyAllTools` from `src/sessionPolicy.ts` (it is now the `action` policy). Also move `tests-integration/turn-lifecycle.test.cjs`, `tests-integration/turn-events.test.cjs` and `tests/model-catalog.test.cjs` off `denyAllTools` (notes under 1.4).
+
+  Done 2026-12-01: tests in `tests/sdk-copilot-runtime.test.cjs` (filter and hook per kind, create and resume; a `url` request opens a card event and "allow for this session" returns an attributed `approve-once`, the next call from the host a plain one without an event; `denyOpenPermissions`; one broker per session; action sessions deny every fixture with `TOOL_DENIED_FEEDBACK` and emit nothing; fail closed; the debug lines). Details:
+  - **SDK shape:** the hook goes in `hooks.handlers.onPreToolUse` (`SessionHookOptions` in SDK 2.0.4), not `hooks.onPreToolUse` as design.md writes it.
+  - `PermissionCardData` and `toCardData()` are in `src/core/permissions/card.ts`; `argsText` is `JSON.stringify(args, null, 2)`, unredacted (shown to the user, never logged).
+  - The two turn event types are added to `src/core/turn/events.ts` here, because `SdkSession` emits them; `runTurn` and the reducer handle them in 4.1 and 5.1.
+  - `SdkCopilotRuntimeOptions` gets `permissionLog` and `toolRules`; `main.ts` passes `logger.forSource('tool-permissions')` and the plugin's `toolRules` (a `ToolRuleRegistry`, empty in this change).
+  - Filter debug line: `Tool filter (<kind> session): [<list>]`.
+  - `tests/helpers/fake-session.cjs` records `answerPermission` (`permissionAnswers`) and `denyOpenPermissions` (`deniedOpen`) for group 4.
+- [x] 3.3 Set `kind: 'chat'` in `ChatSessionManager` and `kind: 'action'` for editor actions and inline edit in `src/main.ts`. Remove `denyAllTools` from `src/sessionPolicy.ts` (it is now the `action` policy). Also move `tests-integration/turn-lifecycle.test.cjs`, `tests-integration/turn-events.test.cjs` and `tests/model-catalog.test.cjs` off `denyAllTools` (notes under 1.4).
 
   Verify: `npm test`; `grep -rn denyAllTools src tests tests-integration` finds nothing; editor-actions tests for "An action runs in its own session" pass, including the new scenario "An action that asks for a tool" (stub: a request from an action session is denied and no event reaches the editor).
-- [ ] 3.4 Add the warn for CLI-saved approvals (Decision 11): `src/adapters/node/cli-approvals.ts` reads `permissions-config.json` from `COPILOT_HOME` or `~/.copilot` at CLI start. Warn with the path and the number of approvals when `locations` has an entry for the working directory; log a missing or unreadable file at debug. Never log the approvals' contents.
+
+  Done 2026-12-01: `grep -rn denyAllTools src tests tests-integration` finds nothing. `tests/model-catalog.test.cjs` checks the chat config (allowlist, hook, handler) through `ChatSessionManager`, and the action config through `executeAction` (no tools, no hook, a `url` and a `shell` fixture rejected with `TOOL_DENIED_FEEDBACK`, nothing inserted): "An action that asks for a tool". Inline edit runs through `executeAction`, so it gets `kind: 'action'` from the same call. The deny-all tests in `tests/session-policy.test.cjs` are removed (the action policy is tested in `tests/permission-policy.test.cjs` and `tests/sdk-copilot-runtime.test.cjs`). The two integration tests use the action broker's handler (`createPermissionHandler` over a `kind: 'action'` broker) without the filter, so the model still sees tools and `turn-events` still records a denied call with the old feedback.
+- [x] 3.4 Add the warn for CLI-saved approvals (Decision 11): `src/adapters/node/cli-approvals.ts` reads `permissions-config.json` from `COPILOT_HOME` or `~/.copilot` at CLI start. Warn with the path and the number of approvals when `locations` has an entry for the working directory; log a missing or unreadable file at debug. Never log the approvals' contents.
 
   Verify: unit tests with a fake file reader for an entry present (warn with the count, no tool names in the line), absent, and an unreadable file.
-- [ ] 3.5 Run `npm run test:integration` (1.4) again.
+
+  Done 2026-12-01: `tests/cli-approvals.test.cjs` (6 tests: present, `COPILOT_HOME`, a parent folder's entry does not match, no entry / missing / unreadable / invalid JSON at debug only, Windows case-insensitive) and a launcher test in `tests/cli-launch.test.cjs`. `NodeCliLauncher.prepare()` calls `warnOnCliApprovals` after the working directory is created, so it runs at each CLI start, with the CLI's own environment for `COPILOT_HOME` (absolute only). It logs on `tool-permissions` (`permissionLog` option, passed by `main.ts`). The fake launcher deps read CLI files from `cliFiles`, never the real `~/.copilot`.
+- [x] 3.5 Run `npm run test:integration` (1.4) again.
 
   Verify: all checks pass on this Mac; the result and CLI version recorded here.
+
+  Done 2026-12-01 on this Mac, CLI 1.0.117 (`/opt/homebrew/bin/copilot`, protocol 4, SDK 2.0.4), model `auto`: `npm run test:integration` 22 tests, 21 pass, 1 skipped (the 6-minute `url` case, opt-in with `COPILOT_IT_SLOW=1`), 0 fail. The five checks that failed before group 3 (1.4) now pass: offered tools are exactly the allowlist plus MCP tools; no shell request; `task` asks, a rejected start runs none, and after "allow for this session" the next start reaches the handler and is allowed without a card; an MCP tool allowed for the session is answered `approve-once` again; an action session is offered no tools. `turn-events` and `turn-lifecycle` pass with the action broker's handler.
+
+  Group 3 done 2026-12-01: `npm test` 836 pass, `npm run lint`, `npm run typecheck` and `npm run build:release` pass.
 
 ## 4. Turn rules and sessions
 

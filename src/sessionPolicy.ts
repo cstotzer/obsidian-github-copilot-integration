@@ -1,21 +1,10 @@
 import * as path from 'path';
-import type { PermissionHandler } from '@microsoft/copilot-sdk';
-import { TOOL_DENIED_FEEDBACK } from './core/permissions/feedback';
 
-// Interim session policy (ADR 0009): no tool runs until the tool-permissions
-// approval dialog exists, and sessions run in an empty, plugin-owned directory.
+// Sessions run in an empty, plugin-owned directory (ADR 0009). Tool permissions
+// moved to src/core/permissions/ and src/adapters/sdk/permissions.ts (ADR 0021).
 
 /** Plugin id from manifest.json; fixes the folder name in ADR 0009's paths. */
 export const PLUGIN_ID = 'copilot-agents';
-
-// Moved to core/permissions; re-exported until group 3 removes denyAllTools.
-export { TOOL_DENIED_FEEDBACK };
-
-/** Rejects every tool permission request. Replaced by the approval dialog later. */
-export const denyAllTools: PermissionHandler = () => ({
-  kind: 'reject',
-  feedback: TOOL_DENIED_FEEDBACK,
-});
 
 export interface WorkspaceDirectoryInput {
   platform: string;
