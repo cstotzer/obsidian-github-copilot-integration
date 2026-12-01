@@ -97,7 +97,8 @@ None of the probes contradicts the decisions (proposal.md, Decisions). Decisions
 | `src/core/ports/copilot-session.ts` | `answerPermission(requestId, answer)`, `denyOpenPermissions(reason)` |
 | `src/core/turn/events.ts`, `run-turn.ts` | `permission-request` and `permission-resolved` turn events (the types are added with the adapter, task 3.2, because `SdkSession` emits them); the inactivity pause; cancel denies open requests (task 4.1) |
 | `src/core/chat/transcript/` | `PermissionItem` filled in, a reducer case, the fold, the saved form |
-| `src/core/chat-session/session-manager.ts` | `kind: 'chat'`; denies open requests before it closes or replaces a session |
+| `src/core/chat-session/session-manager.ts` | `kind: 'chat'`; `closeSession(threadId, reason = 'closed')` (replaces `destroySession`), `closeAll()` (replaces `destroyAllSessions`) and `denyOpenPermissions(threadId, reason)`; denies open requests before it closes or replaces a session |
+| `src/chatView.ts` | close, Reconnect, model change and new conversation go through these (Decision 7) |
 | `src/adapters/sdk/permissions.ts` (new) | SDK request → `PermissionAsk` (`toAsk`); `BrokerResult` → SDK decision (`toDecision`); attribution; the filter per kind; the `onPreToolUse` hook (`createPreToolUseHook`); the fail-closed `onRequest` (`createPermissionHandler`) |
 | `src/adapters/sdk/copilot-runtime.ts`, `session.ts` | one broker per session, for create and resume; `sessionConfig(options, broker)` uses the kind; `SdkSession` owns its broker and emits its events. New runtime options `permissionLog` (the `tool-permissions` log) and `toolRules` (default: an empty registry) |
 | `src/adapters/node/cli-approvals.ts` (new) | reads the number of CLI-saved approvals for the working directory (Decision 11) |
@@ -274,10 +275,19 @@ Calls allowed by a session approval or a rule emit neither event: they get no ca
 
 ### 7. Turn rules
 
-- **Inactivity pause.** `runTurn` counts open requests from the two events. While the count is above zero, the inactivity timer is cleared and not re-armed by other events. When it drops to zero, the timer is armed with the full 5 minutes. No upper limit applies while a card waits: P7 shows the CLI waits too, and the user can always click Stop.
-- **Cancel.** `onAbort` calls `session.denyOpenPermissions('cancelled')` before `session.abort()`. The CLI sees the rejection first and ends the call as `denied`. Then the abort follows, and the transcript marks the reply cancelled.
-- **Turn ends otherwise** (an error, or the runtime is lost): `runTurn` calls `denyOpenPermissions('turn-ended')` in `finish`. Inactivity can't end a turn while a card is open.
-- **Close and leave.** `ChatSessionManager.closeAll()` (replaces today's `destroyAllSessions()`) and the new-conversation path call `denyOpenPermissions('closed' | 'left')` on each session before `disconnect()`. Model change and Reconnect drop the session the same way, and with it its session approvals.
+- **Inactivity pause.** `runTurn` keeps the open requests by `requestId` from the two events, so a `permission-resolved` without a request changes nothing. While one is open, the inactivity timer is cleared, and other events do not re-arm it. When it drops to zero, the timer is armed with the full 5 minutes. No upper limit applies while a card waits: P7 shows the CLI waits too, and the user can always click Stop.
+- **Cancel.** `onAbort` calls `session.denyOpenPermissions('cancelled')` before `session.abort()`. The CLI sees the rejection first and ends the call as `denied`. Then the abort follows, and the transcript marks the reply cancelled. The denial runs before the turn stops passing events on, so the broker's `permission-resolved` events still reach `onEvent` and the card shows how the turn ended (Decision 8).
+- **Turn ends otherwise.**
+  - An `error` event denies open requests at once (`turn-ended`), because the CLI may wait for the answer before it sends `idle`.
+  - `finish` (idle, a rejected send, the runtime lost) always calls `denyOpenPermissions('turn-ended')`; with nothing open it does nothing.
+  - A `permission-request` that arrives while the turn is ending is denied at once and not passed on.
+  - Inactivity can't end a turn while a card is open.
+- **Close and leave.** Dropping a session drops its session approvals.
+  - `ChatSessionManager.closeAll()` and `closeSession()` deny before `disconnect()`.
+  - `closeAll` denies every session before it awaits any disconnect. Reconnect (`resetSessions`) calls it, cancels the turn, then awaits it: deny `closed` → abort → disconnect. Closing the view awaits it, then cancels the turn.
+  - A new conversation calls `denyOpenPermissions(previous, 'left')`, cancels the turn, then `closeSession(previous, 'left')`. The previous conversation's session no longer stays open until the view closes (the UI has no way back to an old conversation).
+  - A model change closes the session with `closed`.
+  - A lost runtime (`forgetAllSessions`) denies nothing itself; the turn's `finish` does.
 - **Several cards.** Each request is keyed by its `requestId`, so answers never cross. Parallel calls (P4) open several cards.
 - **Escape.** In the chat input, Escape cancels the turn, and so denies every card. With the focus inside a card, Escape denies that card only, and the event does not reach the chat input's handler.
 
@@ -407,7 +417,7 @@ P6 shows that a location approval saved by the standalone CLI for the plugin's w
 
 ## Migration Plan
 
-- **Interim state between task groups.** From group 3 on, chat sessions decide requests with the broker, but until groups 4 and 5 land, nothing shows a card or answers it: a request that asks stays open, and the turn ends as `inactive` after 5 minutes with the request still open (the CLI waits forever, P7). The branch is not released between groups.
+- **Interim state between task groups.** From group 3 on, chat sessions decide requests with the broker, but until group 5 lands, nothing shows a card or answers it. In group 3 a request that asked stayed open, and the turn ended as `inactive` after 5 minutes with the request still open (the CLI waits forever, P7). Since group 4 the inactivity limit pauses while a request is open, so the turn waits until the user clicks Stop, which denies the request. The branch is not released between groups.
 
 - No settings migration (Decision 8, Saved form).
 - Existing conversations keep working. Their sessions are new after a reload anyway, and session approvals are never saved.

@@ -238,6 +238,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
   Notes from group 3:
   - The reducer has no case for `permission-request`/`permission-resolved` yet and ignores them silently.
+  - From group 4: the `permission-resolved` events of cards that `runTurn` or the session manager deny (stopped, closed, left) reach the reducer like an answer does. A card that opens while the turn is ending never reaches it.
   - The CLI's permission requests carry no `agentId` (design.md Decision 6): find the tool item by `toolCallId` across the main list and every sub-agent's list; the "end of the `agentId` list" fallback means the main list in practice.
   - The item's display fields come from the event's `card` (`PermissionCardData`, `src/core/permissions/card.ts`): `requestKind` is already reduced to `url | mcp | custom-tool | hook | other`; `argsText` is the formatted arguments (not saved). `sessionScopeLabel` comes from `sessionScope.label`.
 - [ ] 5.2 Add `src/ui/chat/renderers/permission.ts`:
