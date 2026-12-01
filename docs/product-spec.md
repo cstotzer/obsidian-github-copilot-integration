@@ -1,6 +1,6 @@
 # Copilot Agents — Product Spec
 
-Last updated 2026-11-29 · Christoph Stotzer
+Last updated 2026-12-01 · Christoph Stotzer
 
 This file is the source of truth for the product's goals, capabilities and build order. Related documents:
 
@@ -121,35 +121,52 @@ How this is applied in OpenSpec: the inherited behaviour was recorded in two bas
 
 Build in four milestones, with settings and logging first so every later capability can use them. Each ends at a gate you can demo, and M2 is the milestone that delivers the product's purpose.
 
+On 2026-12-01 editing moved forward: chat without editing is too limiting. Right after the chat transcript changes of M1, `tool-permissions` (from M2) and a first slice of `vault-tools` (from M3) come next, so the agent can edit notes with approval early. The milestone names stay to show where each capability belongs; the rest of M1 follows the pulled-forward step.
+
 ```mermaid
 flowchart LR
   subgraph M0["M0 Baseline — spec what exists"]
     direction TB
     ps[plugin-settings] --- dl[diagnostics-logging] --- rc[runtime-connection] --- cs[chat-session] --- ch[conversation-history] --- ea[editor-actions]
   end
+  subgraph M1a["M1 start — chat transcript"]
+    direction TB
+    ct[chat-session: transcript and layout]
+  end
+  subgraph E["Edit early — pulled forward from M2 and M3"]
+    direction TB
+    tp[tool-permissions] --- vt1[vault-tools, first slice]
+  end
   subgraph M1["M1 Chat controls — make chat complete"]
     direction TB
-    cc[chat-controls] --- vc[vault-context] --- cm[chat-commands]
+    cq[chat-session: queue] --- ch2[conversation-history] --- cc[chat-controls] --- vc[vault-context] --- cm[chat-commands]
   end
   subgraph M2["M2 Agents and MCP — the core new value"]
     direction TB
-    ms[mcp-servers] --- tp[tool-permissions] --- ca[custom-agents] --- sc[semantic-context]
+    ms[mcp-servers] --- ca[custom-agents] --- sc[semantic-context]
   end
   subgraph M3["M3 Vault writes — safe agent edits"]
     direction TB
-    vt[vault-tools]
+    vt[vault-tools, the rest]
   end
-  M0 -->|"Gate: baseline specs archived, tests green"| M1
+  M0 -->|"Gate: baseline specs archived, tests green"| M1a
+  M1a -->|"Gate: the reply shows tool calls as a timeline"| E
+  E -->|"Gate: agent edits a note after approval, with diff and undo"| M1
   M1 -->|"Gate: chat usable for daily notes work"| M2
   M2 -->|"Gate: agent calls an MCP tool after approval"| M3
-  M3 -->|"Gate: agent edits a note with diff and undo"| Done((Done))
+  M3 -->|"Gate: every agent write to the vault is approved, diffed and undoable"| Done((Done))
 ```
 
-`chat-commands` sits in M1 with the registry, built-in commands, prompt files and editor actions; `mcp-servers` and `custom-agents` register MCP prompts and agents as commands in M2. `tool-permissions` comes before `custom-agents` inside M2, so no agent runs MCP tools without approval. `semantic-context` also sits in M2: its tools are read-only, so the permission policy can allow them without asking. `vault-tools` waits until M3 because it needs the permission layer and the undo journal together.
+M1 started with `chat-transcript` and `chat-transcript-layout` (chat-session, ADRs 0019 and 0020). Then the edit-early step:
+
+- **`tool-permissions`** replaces the deny-all policy of ADR 0009 with an approval card in the transcript: allow once, allow for this session, deny, with a diff for writes. It also unlocks the MCP tools already configured in the user's Copilot CLI (ADR 0010), which is why it comes before any change that lets an agent run tools.
+- **`vault-tools`, first slice:** the agent reads, searches and edits notes through scoped plugin tools, limited to an allowlist of folders. Every write shows a diff in the approval card and can be undone.
+
+The rest of M1 follows: `chat-queue` (chat-session, with prompt recall), then `conversation-history`, `chat-controls`, `vault-context` and `chat-commands`. `chat-commands` builds the registry, built-in commands, prompt files and editor actions; `mcp-servers` and `custom-agents` register MCP prompts and agents as commands in M2. Because `tool-permissions` already exists by then, no agent runs MCP tools without approval. `semantic-context` sits in M2: its tools are read-only, so the permission policy can allow them without asking. M3 completes `vault-tools` with the write tools the first slice leaves out, on the same approval card and undo journal.
 
 ## Getting started
 
-Steps 1 to 6 are done, which closes M0 (`runtime-connection` 4b ended with `runtime-crash-recovery`). M1 started with `chat-transcript` (chat-session, FR-4: the reply as a timeline of tool calls, sub-agents, reasoning and notes; ADR 0019); next is `chat-queue`.
+Steps 1 to 6 are done, which closes M0 (`runtime-connection` 4b ended with `runtime-crash-recovery`). M1 started with `chat-transcript` (chat-session, FR-4: the reply as a timeline of tool calls, sub-agents, reasoning and notes; ADR 0019) and `chat-transcript-layout` (one column on a line of markers, Copy and Insert as icon buttons; ADR 0020), both merged. Next is the edit-early step (see Build order): `tool-permissions`, then the first slice of `vault-tools`; `chat-queue` follows.
 
 - [x] **1. Run the fork as it is.** Dev vault only, build and copy, chat works with the `copilot` CLI, own plugin `id` (`copilot-agents`) and `name` in `manifest.json`, `docs/product-spec.md` committed, `AGENTS.md` and `CLAUDE.md` reviewed.
 - [x] **2. Set up OpenSpec.** `openspec init` for GitHub Copilot and Claude Code, a custom profile with the verify workflow, and `openspec/config.yaml` with project context, artifact rules and archive guidance (verify before archiving; only the human accepts warnings).
