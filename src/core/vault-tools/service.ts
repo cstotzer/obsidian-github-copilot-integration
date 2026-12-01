@@ -11,6 +11,7 @@ import type { PluginTool } from '../ports/copilot-runtime';
 import type { VaultPort } from '../ports/vault';
 import type { VaultToolContext } from './context';
 import { UndoJournal } from './journal';
+import { UndoNotes } from './undo-notes';
 import { PendingWrites } from './pending';
 import { LIST_FOLDER, READ_NOTE, listFolderTool, readNoteTool } from './read-tools';
 import { SEARCH_NOTES, searchNotesTool } from './search';
@@ -25,6 +26,8 @@ export interface VaultToolsOptions {
   settings(): VaultToolsSettings;
   now?: () => number;
   yieldNow?: () => Promise<void>;
+  /** Whether a conversation still exists, for the undo notes (vault-undo Decision 7). Default: always. */
+  conversationExists?: (conversationId: string) => boolean;
 }
 
 /** Where rules are registered (`plugin.toolRules`). */
@@ -50,6 +53,8 @@ export class VaultTools {
   private readonly pending = new PendingWrites();
   /** Applied writes of this plugin instance, for undo (vault-undo); empty after a reload. */
   readonly journal: UndoJournal;
+  /** Notes that tell the agent about an undo with the conversation's next message (vault-undo). */
+  readonly undoNotes: UndoNotes;
 
   constructor(private readonly options: VaultToolsOptions) {
     const ctx: VaultToolContext = (this.ctx = {
@@ -59,7 +64,8 @@ export class VaultTools {
       now: options.now ?? (() => Date.now()),
       yieldNow: options.yieldNow ?? (() => new Promise((resolve) => setTimeout(resolve, 0))),
     });
-    this.journal = new UndoJournal({ port: options.port, log: options.log, now: ctx.now });
+    this.undoNotes = new UndoNotes({ log: options.log, conversationExists: options.conversationExists });
+    this.journal = new UndoJournal({ port: options.port, log: options.log, now: ctx.now, onUndone: (entry) => this.undoNotes.queue(entry) });
     this.all = Object.freeze([
       readNoteTool(ctx), listFolderTool(ctx), searchNotesTool(ctx),
       createNoteTool(ctx, this.pending, this.journal), editNoteTool(ctx, this.pending, this.journal),

@@ -24,6 +24,9 @@ export interface UndoEntry {
   readonly state: 'applied' | 'undone';
 }
 
+/** What started an undo; only logged (vault-undo design.md, Decision 2). */
+export type UndoTrigger = 'button' | 'command';
+
 export type UndoRefusal = 'note-changed' | 'note-missing' | 'already-undone' | 'unknown-entry';
 
 export type UndoOutcome =
@@ -38,6 +41,8 @@ export interface UndoJournalOptions {
   log: Log;
   now?: () => number;
   cap?: number;
+  /** Called once per applied undo with the undone entry; never for a refused or failed one (Decision 7). */
+  onUndone?: (entry: UndoEntry) => void;
 }
 
 interface JournalEvents {
@@ -113,30 +118,30 @@ export class UndoJournal {
   }
 
   /** Undoes one write; see UndoOutcome. Never rejects. */
-  undo(id: string): Promise<UndoOutcome> {
+  undo(id: string, trigger: UndoTrigger): Promise<UndoOutcome> {
     const running = this.running.get(id);
     if (running) return running;
-    const promise = this.run(id).finally(() => this.running.delete(id));
+    const promise = this.run(id, trigger).finally(() => this.running.delete(id));
     this.running.set(id, promise);
     return promise;
   }
 
   /** Undoes the newest write not undone yet, also when that undo is refused; null when there is none. */
-  async undoLast(): Promise<UndoOutcome | null> {
+  async undoLast(trigger: UndoTrigger): Promise<UndoOutcome | null> {
     for (let i = this.entries.length - 1; i >= 0; i--) {
-      if (this.entries[i].state === 'applied') return this.undo(this.entries[i].id);
+      if (this.entries[i].state === 'applied') return this.undo(this.entries[i].id, trigger);
     }
     return null;
   }
 
-  private async run(id: string): Promise<UndoOutcome> {
+  private async run(id: string, trigger: UndoTrigger): Promise<UndoOutcome> {
     const log = this.options.log;
     const entry = this.entryFor(id);
     if (!entry) {
-      log.info(`Undo refused (${REFUSAL_TEXT['unknown-entry']}): ${id}`);
+      log.info(`Undo refused by ${trigger} (${REFUSAL_TEXT['unknown-entry']}): ${id}`);
       return { type: 'refused', id, entry: null, reason: 'unknown-entry' };
     }
-    if (entry.state === 'undone') return this.refuse(entry, 'already-undone');
+    if (entry.state === 'undone') return this.refuse(entry, 'already-undone', trigger);
 
     let result: 'written' | 'trashed' | 'changed' | 'missing';
     try {
@@ -144,25 +149,30 @@ export class UndoJournal {
         ? await this.options.port.trashIfUnchanged(entry.path, entry.after)
         : await this.options.port.replaceIfUnchanged(entry.path, entry.after, entry.before);
     } catch (error) {
-      log.error(`Undo of ${entry.path} failed`, error);
+      log.error(`Undo of ${entry.path} by ${trigger} failed`, error);
       this.events.emit('changed', id);
       return { type: 'failed', entry, error };
     }
-    if (result === 'changed') return this.refuse(entry, 'note-changed');
-    if (result === 'missing') return this.refuse(entry, 'note-missing');
+    if (result === 'changed') return this.refuse(entry, 'note-changed', trigger);
+    if (result === 'missing') return this.refuse(entry, 'note-missing', trigger);
 
     const undone: UndoEntry = { ...entry, state: 'undone' };
     // The entry may have been dropped while the vault call ran; then it stays dropped.
     const at = this.entries.findIndex((e) => e.id === id);
     if (at !== -1) this.entries[at] = undone;
     const how = result === 'trashed' ? 'trashed' : 'restored';
-    log.info(`Undo applied: ${entry.path} (${how === 'trashed' ? 'moved to trash' : 'restored'})`);
+    log.info(`Undo applied by ${trigger}: ${entry.path} (${how === 'trashed' ? 'moved to trash' : 'restored'})`);
     this.events.emit('changed', id);
+    try {
+      this.options.onUndone?.(undone);
+    } catch (error) {
+      log.error('An undo listener failed', error);
+    }
     return { type: 'undone', entry: undone, how };
   }
 
-  private refuse(entry: UndoEntry, reason: UndoRefusal): UndoOutcome {
-    this.options.log.info(`Undo refused (${REFUSAL_TEXT[reason]}): ${entry.path}`);
+  private refuse(entry: UndoEntry, reason: UndoRefusal, trigger: UndoTrigger): UndoOutcome {
+    this.options.log.info(`Undo refused by ${trigger} (${REFUSAL_TEXT[reason]}): ${entry.path}`);
     this.events.emit('changed', entry.id);
     return { type: 'refused', id: entry.id, entry, reason };
   }

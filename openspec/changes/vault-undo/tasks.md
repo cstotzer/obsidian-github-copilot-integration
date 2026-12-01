@@ -62,16 +62,18 @@ Tasks 3.3–3.6 come from the amendment after the first dev-vault try (proposal.
   - with two entries, two runs undo the newer first.
 
   Done: `tests/plugin-load.test.cjs` (the command list test now includes `undo-last-agent-edit`, and the command's own test).
-- [ ] 3.3 Tests first, against the code before 3.4 and 3.5 (they fail until then):
+- [x] 3.3 Tests first, against the code before 3.4 and 3.5 (they fail until then):
   - journal (`tests/vault-undo-journal.test.cjs`): `undo(id, 'button')` and `undoLast('command')` log the trigger in the applied and the refused line (and the error line); `onUndone` is called once per applied undo with the undone entry, never for a refused or failed one;
   - undo notes (`tests/vault-undo-notes.test.cjs`, recording `Log`): a bound write's undo is queued for its conversation; two undos give one block with two lines in undo order; `take` returns the block once and clears it; an edit's and a create's line have the exact wording of Decision 7; no binding, or a conversation that is gone, drops the note with the debug line; queued and sent debug lines carry the conversation id, the path or the count, and no note text; the bindings keep the last 1,000;
   - send path (`tests/chat-session-manager.test.cjs`, fake session): a `permission-request` with a `toolCallId` binds it to the thread; the next `sendMessage` sends the block before the prompt, once; the message after that has none; a thread with no notes sends the prompt unchanged; a note for another thread is not sent here; a note queued while a turn runs is not in that turn's prompt and goes with the next `sendMessage`;
   - the button and the command pass their trigger: the card's undo host (chat view) and the command (`tests/plugin-load.test.cjs`, log lines with `button` and `command`).
 
   Verify: the new tests fail on the current code for the missing behaviour only; the rest of `npm test` stays green.
-- [ ] 3.4 The trigger (Decisions 2, 5 and 6): `undo(id, trigger)`, `undoLast(trigger)`, the log lines of Decision 6; the chat view's undo host passes `button`, the command `command`. Verify: the 3.3 trigger tests pass.
-- [ ] 3.5 Tell the agent (Decision 7): `src/core/vault-tools/undo-notes.ts` (`UndoNotes`, `undoNoteText`), the journal's `onUndone`, `VaultTools.undoNotes` with `conversationExists` from `main.ts` (the chat data's threads); `ChatSessionManager` option `undoNotes` (`ConversationNotes`), binding on `permission-request` and the block before the prompt; the chat view passes `plugin.vaultTools.undoNotes`. Verify: the 3.3 undo-note and send-path tests pass; `npm run lint` (core imports only core).
-- [ ] 3.6 Docs: `docs/architecture.md` (`src/core/vault-tools/` with `undo-notes.ts`, the session manager's `undoNotes`, the trigger), `docs/known-gaps.md` (the two gaps from the dev-vault try as rows fixed by `vault-undo`). Verify: the agent reads the diff.
+- [x] 3.4 The trigger (Decisions 2, 5 and 6): `undo(id, trigger)`, `undoLast(trigger)`, the log lines of Decision 6; the chat view's undo host passes `button`, the command `command`. Verify: the 3.3 trigger tests pass.
+- [x] 3.5 Tell the agent (Decision 7): `src/core/vault-tools/undo-notes.ts` (`UndoNotes`, `undoNoteText`), the journal's `onUndone`, `VaultTools.undoNotes` with `conversationExists` from `main.ts` (the chat data's threads); `ChatSessionManager` option `undoNotes` (`ConversationNotes`), binding on `permission-request` and the block before the prompt; the chat view passes `plugin.vaultTools.undoNotes`. Verify: the 3.3 undo-note and send-path tests pass; `npm run lint` (core imports only core).
+- [x] 3.6 Docs: `docs/architecture.md` (`src/core/vault-tools/` with `undo-notes.ts`, the session manager's `undoNotes`, the trigger), `docs/known-gaps.md` (the two gaps from the dev-vault try as rows fixed by `vault-undo`). Verify: the agent reads the diff.
+
+  Done (3.3–3.6): tests `tests/vault-undo-journal.test.cjs` (trigger, `onUndone`), `tests/vault-undo-notes.test.cjs` (new), `tests/chat-session-manager.test.cjs` (send path), `tests/vault-undo-card.test.cjs` (`undoHostFor` passes `button`), `tests/plugin-load.test.cjs` (command logs `command`). Deviation for the verify step: the chat view's undo host moved into `src/ui/chat/undo-host.ts` (`undoHostFor`) so its trigger can be tested without loading the chat view; the chat view passes `undoNotes` as a lazy wrapper that reads `plugin.vaultTools` when used, like its `tools` provider.
 
 ## 4. Docs and manual checks
 

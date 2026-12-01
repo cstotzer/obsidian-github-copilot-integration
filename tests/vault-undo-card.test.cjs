@@ -142,3 +142,23 @@ test('destroy() unsubscribes', () => {
   view.destroy();
   assert.equal(host.listenerCount, 0);
 });
+
+// ── The chat view's undo host passes the trigger `button` (amendment, task 3.3) ──
+
+test('undoHostFor: undo passes the trigger button; entryFor and subscribe go to the journal; notify to the given function', async () => {
+  const { undoHostFor } = loadSource('ui/chat/undo-host.ts');
+  const calls = [];
+  const journal = {
+    entryFor: (id) => (calls.push(['entryFor', id]), undefined),
+    undo: async (id, trigger) => (calls.push(['undo', id, trigger]), { type: 'refused', id, entry: null, reason: 'unknown-entry' }),
+    subscribe: (listener) => (calls.push(['subscribe', typeof listener]), () => {}),
+  };
+  const notices = [];
+  const host = undoHostFor(journal, (text) => notices.push(text));
+  host.entryFor('c1');
+  await host.undo('c1');
+  host.subscribe(() => {});
+  host.notify('hello');
+  assert.deepEqual(calls, [['entryFor', 'c1'], ['undo', 'c1', 'button'], ['subscribe', 'function']]);
+  assert.deepEqual(notices, ['hello']);
+});

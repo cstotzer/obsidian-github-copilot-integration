@@ -178,6 +178,13 @@ test('undo-last-agent-edit: registered without a hotkey; nothing to undo, then t
   const vault = fakeVault({ notes: { 'VT/Plan.md': 'plan after', 'VT/Other.md': 'other after' } });
   Object.defineProperty(plugin, 'vaultPort', { value: vault });
   await plugin.onload();
+  // onload attaches the diagnostics file sink; record the lines from here on.
+  const logEntries = [];
+  plugin.logger.setFileSink({
+    write: (r) => logEntries.push({ level: r.level, source: r.source, text: r.line.split('] ').slice(1).join('] ') }),
+    flush: async () => {},
+    close: async () => {},
+  });
   const command = registered.commandObjects.find((c) => c.id === 'undo-last-agent-edit');
   assert.equal(command.name, 'Undo last agent edit');
   assert.equal(command.hotkeys, undefined);
@@ -199,6 +206,8 @@ test('undo-last-agent-edit: registered without a hotkey; nothing to undo, then t
   await settle();
   assert.equal(vault.textOf('VT/Plan.md'), 'plan before');
   assert.deepEqual(notices.slice(1), ["Undid the agent's edit of VT/Other.md.", "Undid the agent's edit of VT/Plan.md."]);
+  assert.deepEqual(logEntries.filter((e) => e.source === 'vault-tools' && e.level === 'info').map((e) => e.text),
+    ['Undo applied by command: VT/Other.md (restored)', 'Undo applied by command: VT/Plan.md (restored)']);
 
   gate.resolve();
   await settle();

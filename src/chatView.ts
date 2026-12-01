@@ -15,6 +15,7 @@ import type { TranscriptItem } from './core/chat/transcript/items';
 import type { ReplyOutcome } from './core/chat/transcript/reducer';
 import { ReplyTranscript } from './core/chat/transcript/reply-transcript';
 import { browserTimers, type NoteResolver, type RenderContext, type UndoHost } from './ui/chat/context';
+import { undoHostFor } from './ui/chat/undo-host';
 import { vaultPathCandidates, type NoteLinkKind } from './core/chat/note-links';
 import { MessageView } from './ui/chat/message-view';
 import { StatusLine, type ContextUse } from './ui/chat/status-line';
@@ -74,6 +75,11 @@ export class CopilotChatView extends ItemView {
       // Read per new session: a settings change applies to the next conversation (vault-tools).
       tools: () => plugin.vaultTools?.tools() ?? [],
       systemMessage: () => chatSystemMessage(plugin.vaultTools?.enabled ?? false),
+      // Undo notes for the agent (vault-undo), read when used like the tools above.
+      undoNotes: {
+        bind: (toolCallId, conversationId) => plugin.vaultTools?.undoNotes.bind(toolCallId, conversationId),
+        take: (conversationId) => plugin.vaultTools?.undoNotes.take(conversationId) ?? null,
+      },
     });
     this.settings = { ...DEFAULT_CHAT_SETTINGS };
   }
@@ -114,12 +120,7 @@ export class CopilotChatView extends ItemView {
   private undoHost(): UndoHost | undefined {
     const journal = this.plugin.vaultTools?.journal;
     if (!journal) return undefined;
-    return {
-      entryFor: (id) => journal.entryFor(id),
-      undo: (id) => journal.undo(id),
-      subscribe: (listener) => journal.subscribe(listener),
-      notify: (text) => { new Notice(text); },
-    };
+    return undoHostFor(journal, (text) => { new Notice(text); });
   }
 
   /**

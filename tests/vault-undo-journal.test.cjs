@@ -15,12 +15,13 @@ function setup({ notes = { 'VT/Plan.md': FINAL, 'VT/New.md': 'new text' }, cap }
   const vault = fakeVault({ notes });
   const { logger, entries } = recordingLogger();
   let now = 0;
-  const journal = new UndoJournal({ port: vault, log: logger.forSource('vault-tools'), now: () => ++now, ...(cap ? { cap } : {}) });
+  const undone = [];
+  const journal = new UndoJournal({ port: vault, log: logger.forSource('vault-tools'), now: () => ++now, onUndone: (entry) => undone.push(entry), ...(cap ? { cap } : {}) });
   const events = [];
   journal.subscribe((id) => events.push(id));
   const edit = (id = 'c1', path = 'VT/Plan.md') => journal.record({ id, tool: 'vault_edit_note', path, before: DRAFT, after: FINAL });
   const create = (id = 'c2', path = 'VT/New.md') => journal.record({ id, tool: 'vault_create_note', path, before: null, after: 'new text' });
-  return { vault, journal, entries, events, edit, create, lines: (level) => entries.filter((e) => !level || e.level === level).map((e) => e.text) };
+  return { vault, journal, entries, events, undone, edit, create, lines: (level) => entries.filter((e) => !level || e.level === level).map((e) => e.text) };
 }
 
 test('record: an applied entry with path, before, after, time and id; a debug line', () => {
@@ -35,23 +36,23 @@ test('record: an applied entry with path, before, after, time and id; a debug li
 test('undo an edit: restored, the entry undone, an info line', async () => {
   const { journal, vault, edit, lines } = setup();
   edit();
-  const outcome = await journal.undo('c1');
+  const outcome = await journal.undo('c1', 'button');
   assert.equal(outcome.type, 'undone');
   assert.equal(outcome.how, 'restored');
   assert.equal(vault.textOf('VT/Plan.md'), DRAFT);
   assert.equal(journal.entryFor('c1').state, 'undone');
-  assert.deepEqual(lines('info'), ['Undo applied: VT/Plan.md (restored)']);
+  assert.deepEqual(lines('info'), ['Undo applied by button: VT/Plan.md (restored)']);
   assert.equal(undoNoticeText(outcome), "Undid the agent's edit of VT/Plan.md.");
 });
 
 test('undo a create: trashed', async () => {
   const { journal, vault, create, lines } = setup();
   create();
-  const outcome = await journal.undo('c2');
+  const outcome = await journal.undo('c2', 'button');
   assert.deepEqual([outcome.type, outcome.how], ['undone', 'trashed']);
   assert.equal(vault.stat('VT/New.md'), null);
   assert.deepEqual(vault.writes, [['trash', 'VT/New.md']]);
-  assert.deepEqual(lines('info'), ['Undo applied: VT/New.md (moved to trash)']);
+  assert.deepEqual(lines('info'), ['Undo applied by button: VT/New.md (moved to trash)']);
   assert.equal(undoNoticeText(outcome), 'Moved VT/New.md to the trash.');
 });
 
@@ -62,57 +63,57 @@ test('refused when the note changed: nothing changes, the entry stays applied', 
   vault.setText('VT/Plan.md', `${FINAL}typed\n`);
   vault.setText('VT/New.md', 'new text, typed');
   for (const id of ['c1', 'c2']) {
-    const outcome = await journal.undo(id);
+    const outcome = await journal.undo(id, 'button');
     assert.deepEqual([outcome.type, outcome.reason], ['refused', 'note-changed']);
     assert.equal(journal.entryFor(id).state, 'applied');
   }
   assert.equal(vault.textOf('VT/Plan.md'), `${FINAL}typed\n`);
   assert.equal(vault.textOf('VT/New.md'), 'new text, typed');
-  assert.deepEqual(lines('info'), ['Undo refused (note changed): VT/Plan.md', 'Undo refused (note changed): VT/New.md']);
-  assert.equal(undoNoticeText(await journal.undo('c1')), "VT/Plan.md changed since the agent's edit; not undone.");
+  assert.deepEqual(lines('info'), ['Undo refused by button (note changed): VT/Plan.md', 'Undo refused by button (note changed): VT/New.md']);
+  assert.equal(undoNoticeText(await journal.undo('c1', 'button')), "VT/Plan.md changed since the agent's edit; not undone.");
 });
 
 test('refused when the note is missing (renamed): nothing trashed, the entry stays applied', async () => {
   const { journal, vault, create, lines } = setup();
   create();
   vault.remove('VT/New.md');
-  const outcome = await journal.undo('c2');
+  const outcome = await journal.undo('c2', 'button');
   assert.deepEqual([outcome.type, outcome.reason], ['refused', 'note-missing']);
   assert.equal(journal.entryFor('c2').state, 'applied');
   assert.deepEqual(vault.writes, []);
-  assert.deepEqual(lines('info'), ['Undo refused (note missing): VT/New.md']);
+  assert.deepEqual(lines('info'), ['Undo refused by button (note missing): VT/New.md']);
   assert.equal(undoNoticeText(outcome), 'VT/New.md no longer exists; not undone.');
 });
 
 test('already undone: refused, the vault is not touched again', async () => {
   const { journal, vault, edit, lines } = setup();
   edit();
-  await journal.undo('c1');
+  await journal.undo('c1', 'button');
   vault.setText('VT/Plan.md', FINAL); // even if the text is back, a second undo does nothing
-  const outcome = await journal.undo('c1');
+  const outcome = await journal.undo('c1', 'button');
   assert.deepEqual([outcome.type, outcome.reason], ['refused', 'already-undone']);
   assert.equal(vault.textOf('VT/Plan.md'), FINAL);
-  assert.equal(lines('info').at(-1), 'Undo refused (already undone): VT/Plan.md');
+  assert.equal(lines('info').at(-1), 'Undo refused by button (already undone): VT/Plan.md');
   assert.equal(undoNoticeText(outcome), 'This edit is already undone.');
 });
 
 test('unknown id: refused with no entry', async () => {
   const { journal, lines } = setup();
-  const outcome = await journal.undo('nope');
+  const outcome = await journal.undo('nope', 'button');
   assert.deepEqual(outcome, { type: 'refused', id: 'nope', entry: null, reason: 'unknown-entry' });
-  assert.deepEqual(lines('info'), ['Undo refused (unknown entry): nope']);
+  assert.deepEqual(lines('info'), ['Undo refused by button (unknown entry): nope']);
 });
 
 test('a throwing vault: failed, an error line with the error, the entry stays applied', async () => {
   const { journal, vault, edit, lines } = setup();
   edit();
   vault.failWrite = new Error('disk full');
-  const outcome = await journal.undo('c1');
+  const outcome = await journal.undo('c1', 'button');
   assert.equal(outcome.type, 'failed');
   assert.equal(outcome.error, vault.failWrite);
   assert.equal(journal.entryFor('c1').state, 'applied');
   const [error] = lines('error');
-  assert.match(error, /^Undo of VT\/Plan\.md failed/);
+  assert.match(error, /^Undo of VT\/Plan\.md by button failed/);
   assert.match(error, /disk full/);
   assert.equal(undoNoticeText(outcome), 'Could not undo the edit of VT/Plan.md. See the log.');
 });
@@ -122,13 +123,13 @@ test('undoLast: the newest applied entry; it does not skip a refused one', async
   edit('a', 'VT/Plan.md');
   edit('b', 'VT/Other.md');
   vault.setText('VT/Other.md', 'typed');
-  const refused = await journal.undoLast();
+  const refused = await journal.undoLast('command');
   assert.deepEqual([refused.type, refused.entry.id], ['refused', 'b']);
   assert.equal(vault.textOf('VT/Plan.md'), FINAL, 'the older write is not undone silently');
   vault.setText('VT/Other.md', FINAL);
-  assert.equal((await journal.undoLast()).entry.id, 'b');
-  assert.equal((await journal.undoLast()).entry.id, 'a');
-  assert.equal(await journal.undoLast(), null);
+  assert.equal((await journal.undoLast('command')).entry.id, 'b');
+  assert.equal((await journal.undoLast('command')).entry.id, 'a');
+  assert.equal(await journal.undoLast('command'), null);
   assert.equal(undoNoticeText(null), 'No agent edit to undo in this Obsidian session.');
 });
 
@@ -150,9 +151,9 @@ test('changed events after record and after each undo, with the entry id; unsubs
   edit();
   assert.deepEqual(events, ['c1']);
   vault.setText('VT/Plan.md', 'typed');
-  await journal.undo('c1');
+  await journal.undo('c1', 'button');
   vault.setText('VT/Plan.md', FINAL);
-  await journal.undo('c1');
+  await journal.undo('c1', 'button');
   assert.deepEqual(events, ['c1', 'c1', 'c1']);
   const later = [];
   const off = journal.subscribe((id) => later.push(id));
@@ -164,7 +165,7 @@ test('changed events after record and after each undo, with the entry id; unsubs
 test('two clicks while an undo runs get the same outcome; the vault is written once', async () => {
   const { journal, vault, edit } = setup();
   edit();
-  const [a, b] = await Promise.all([journal.undo('c1'), journal.undo('c1')]);
+  const [a, b] = await Promise.all([journal.undo('c1', 'button'), journal.undo('c1', 'button')]);
   assert.equal(a, b);
   assert.deepEqual(vault.writes, [['replace', 'VT/Plan.md']]);
 });
@@ -174,11 +175,11 @@ test('no note text in any log line', async () => {
   const { journal, vault, lines } = setup({ notes });
   journal.record({ id: 'e', tool: 'vault_edit_note', path: 'VT/Plan.md', before: 'hidden beta', after: 'secret alpha' });
   journal.record({ id: 'n', tool: 'vault_create_note', path: 'VT/New.md', before: null, after: 'gamma words' });
-  await journal.undo('n');
+  await journal.undo('n', 'button');
   vault.setText('VT/Plan.md', 'delta typed');
-  await journal.undo('e');
+  await journal.undo('e', 'button');
   vault.failWrite = new Error('x');
-  await journal.undo('e');
+  await journal.undo('e', 'button');
   const text = lines().join('\n');
   for (const secret of ['secret', 'alpha', 'hidden', 'beta', 'gamma', 'delta']) assert.ok(!text.includes(secret), secret);
 });
@@ -198,7 +199,44 @@ test('undo does not depend on the scope or the vault tools setting (the journal 
   await tools.tools().find((t) => t.name === 'vault_edit_note').handler(args, { toolCallId: 'c1' });
   settings.vaultToolsFolders = ['Journal'];
   settings.vaultToolsEnabled = false;
-  const outcome = await tools.journal.undo('c1');
+  const outcome = await tools.journal.undo('c1', 'button');
   assert.equal(outcome.type, 'undone');
   assert.equal(vault.textOf('VT/Plan.md'), DRAFT);
+});
+
+// ── The trigger and onUndone (amendment, task 3.3) ──
+
+test('trigger: the applied, refused and error lines name button or command', async () => {
+  const { journal, vault, edit, lines } = setup({ notes: { 'VT/Plan.md': FINAL, 'VT/Other.md': FINAL } });
+  edit('a', 'VT/Plan.md');
+  edit('b', 'VT/Other.md');
+  await journal.undoLast('command');
+  vault.setText('VT/Plan.md', 'typed');
+  await journal.undo('a', 'button');
+  await journal.undoLast('command');
+  vault.setText('VT/Plan.md', FINAL);
+  vault.failWrite = new Error('disk full');
+  await journal.undo('a', 'command');
+  assert.deepEqual(lines('info'), [
+    'Undo applied by command: VT/Other.md (restored)',
+    'Undo refused by button (note changed): VT/Plan.md',
+    'Undo refused by command (note changed): VT/Plan.md',
+  ]);
+  assert.match(lines('error')[0], /^Undo of VT\/Plan\.md by command failed/);
+});
+
+test('onUndone: once per applied undo with the undone entry; never for a refused or failed one', async () => {
+  const { journal, vault, edit, create, undone } = setup();
+  edit();
+  create();
+  vault.setText('VT/Plan.md', 'typed');
+  await journal.undo('c1', 'button');
+  vault.failWrite = new Error('x');
+  await journal.undo('c2', 'button');
+  assert.deepEqual(undone, []);
+  vault.failWrite = null;
+  await journal.undo('c2', 'command');
+  await journal.undo('c2', 'command');
+  assert.equal(undone.length, 1);
+  assert.deepEqual([undone[0].id, undone[0].state, undone[0].tool], ['c2', 'undone', 'vault_create_note']);
 });

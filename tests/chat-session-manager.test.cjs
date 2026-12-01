@@ -32,6 +32,7 @@ function setup(options = {}) {
     timers: fakeTimers(),
     now: () => now,
     onTodos: options.onTodos,
+    ...(options.undoNotes ? { undoNotes: options.undoNotes } : {}),
   });
   return { manager, sessions, runtime, entries, logger, advance: (ms) => { now += ms; } };
 }
@@ -446,4 +447,60 @@ test('log: a tool-ending is one debug line from chat-session with id, kind, endi
   assert.equal(lines[0].source, 'chat-session');
   assert.deepEqual(JSON.parse(lines[0].text.slice('Tool ending '.length)), { toolCallId: 'c1', kind: 'custom-tool', ending: 'refused', reasonCode: 'refused' });
   assert.ok(!/old text found|occurs 2 times|Secret plan|hidden words/.test(lines[0].text));
+});
+
+// ── vault-undo: undo notes go before the next message (design.md Decision 7, task 3.3) ──
+
+const { UndoNotes } = loadSource('core/vault-tools/undo-notes.ts');
+
+function undoSetup() {
+  const { logger } = recordingLogger();
+  const notes = new UndoNotes({ log: logger.forSource('vault-tools'), conversationExists: () => true });
+  return { notes, ...setup({ undoNotes: notes }) };
+}
+const undone = (id, path) => ({ id, tool: 'vault_edit_note', path, before: 'b', after: 'a', at: 1, state: 'undone' });
+const writeCard = { requestKind: 'custom-tool', toolName: 'vault_edit_note' };
+async function turnWith(manager, sessions, t, prompt, during = () => {}) {
+  const turn = manager.sendMessage(t, prompt, () => {});
+  await flush();
+  const session = sessions[sessions.length - 1];
+  during(session);
+  session.emit('session.idle');
+  await turn;
+  return session;
+}
+
+test('undo notes: a write card binds its tool call to the thread; the next message carries the note before the prompt, once', async () => {
+  const { manager, sessions, notes } = undoSetup();
+  const t = thread('t1');
+  const session = await turnWith(manager, sessions, t, 'Edit the plan', (s) => {
+    s.emitEvent({ type: 'permission-request', requestId: 'r1', toolCallId: 'c1', card: writeCard });
+  });
+  notes.queue(undone('c1', 'VT/Plan.md'));
+  await turnWith(manager, sessions, t, 'What did you change?');
+  await turnWith(manager, sessions, t, 'Thanks');
+  assert.equal(session.sent.length, 3);
+  assert.equal(session.sent[0], 'Edit the plan');
+  assert.match(session.sent[1], /^\[Copilot Agents plugin note, not written by the user\]\n- The user undid your vault_edit_note of VT\/Plan\.md\. .*\n\[End of plugin note\]\n\nWhat did you change\?$/s);
+  assert.equal(session.sent[2], 'Thanks', 'the note is sent once');
+});
+
+test('undo notes: a thread with no notes sends the prompt unchanged; another thread\'s note is not sent here', async () => {
+  const { manager, sessions, notes } = undoSetup();
+  await turnWith(manager, sessions, thread('t1'), 'one', (s) => s.emitEvent({ type: 'permission-request', requestId: 'r1', toolCallId: 'c1', card: writeCard }));
+  notes.queue(undone('c1', 'VT/Plan.md'));
+  const other = await turnWith(manager, sessions, thread('t2'), 'other thread');
+  assert.deepEqual(other.sent, ['other thread']);
+});
+
+test('undo notes: a note queued while a turn runs is not in that turn and goes with the next message', async () => {
+  const { manager, sessions, notes } = undoSetup();
+  const t = thread('t1');
+  const session = await turnWith(manager, sessions, t, 'first', (s) => {
+    s.emitEvent({ type: 'permission-request', requestId: 'r1', toolCallId: 'c1', card: writeCard });
+    notes.queue(undone('c1', 'VT/Plan.md')); // the user undoes while the reply still runs
+  });
+  assert.equal(session.sent[0], 'first');
+  await turnWith(manager, sessions, t, 'second');
+  assert.match(session.sent[1], /VT\/Plan\.md[\s\S]*\n\nsecond$/);
 });

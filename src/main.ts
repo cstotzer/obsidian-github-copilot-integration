@@ -788,7 +788,7 @@ export default class CopilotPlugin extends Plugin {
 
   /** Undoes the newest applied agent write not undone yet, and says how it went (vault-undo). */
   async undoLastAgentEdit(): Promise<void> {
-    const outcome = (await this.vaultTools?.journal.undoLast()) ?? null;
+    const outcome = (await this.vaultTools?.journal.undoLast('command')) ?? null;
     new Notice(undoNoticeText(outcome));
   }
 
@@ -798,6 +798,7 @@ export default class CopilotPlugin extends Plugin {
       port: this.vaultPort,
       log: this.logger.forSource('vault-tools'),
       settings: () => this.settingsStore.get('vaultTools'),
+      conversationExists: (id) => this.settingsStore.get('chat').threads.some((thread) => thread.id === id),
     });
     this.vaultTools.registerRules(this.toolRules);
   }

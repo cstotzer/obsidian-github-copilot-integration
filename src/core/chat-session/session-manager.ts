@@ -4,7 +4,9 @@
 // turn's start and end without content (design.md Decision 12), and reads the
 // agent's todo list when it changes (Decision 8). tool-permissions (design.md
 // Decision 7): a session's open approval cards are denied before the session
-// is closed or replaced, and its session approvals end with it.
+// is closed or replaced, and its session approvals end with it. vault-undo
+// (design.md Decision 7): a write's card binds its tool call to the
+// conversation, and the conversation's undo notes go before its next prompt.
 
 import type { ChatThread } from '../chat/types';
 import type { Log } from '../diagnostics/logger';
@@ -45,6 +47,14 @@ export { SUBAGENT_OUTPUT_TOOLS, SUBAGENT_PROMPT_TOOLS, subagentArguments, subage
 /** Tool output logged at debug is cut here. */
 export const LOGGED_OUTPUT_MAX = 2_048;
 
+/** Notes for the agent that go before a conversation's next prompt (vault-undo: undo notes). */
+export interface ConversationNotes {
+  /** An approval card for this tool call opened in this conversation. */
+  bind(toolCallId: string, conversationId: string): void;
+  /** The conversation's notes as one block, or null; taking clears them. */
+  take(conversationId: string): string | null;
+}
+
 /** The part of the runtime manager chat uses (runtime-connection). */
 export interface ChatRuntime {
   /** Waits while Copilot is starting; rejects with RuntimeNotRunning, or an AbortError when `signal` aborts. */
@@ -61,6 +71,8 @@ export interface ChatSessionManagerOptions extends Pick<RunTurnOptions, 'inactiv
   tools?: () => readonly PluginTool[];
   /** The system message for a new chat session; called per new session. Default: CHAT_SYSTEM_MESSAGE. */
   systemMessage?: () => string;
+  /** Undo notes (vault-undo); none by default. */
+  undoNotes?: ConversationNotes;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -135,13 +147,19 @@ export class ChatSessionManager {
       const started = this.now();
       this.log.info('Turn started', { thread: thread.id, model: thread.model });
 
-      const result = await runTurn(session, content, {
+      // Undo notes queued until now (also during an earlier turn) go before this prompt, once.
+      const undoNotes = this.options.undoNotes;
+      const notes = undoNotes?.take(thread.id) ?? null;
+      const prompt = notes ? `${notes}\n\n${content}` : content;
+
+      const result = await runTurn(session, prompt, {
         inactivityMs: this.options.inactivityMs,
         abortConfirmMs: this.options.abortConfirmMs,
         timers: this.options.timers,
         signal,
         onEvent: (event) => {
           stats.count(event, this.log);
+          if (event.type === 'permission-request' && event.toolCallId) undoNotes?.bind(event.toolCallId, thread.id);
           if (event.type === 'todos-changed') void tracker?.changed();
           onEvent(event);
         },
