@@ -4,7 +4,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## 1. Baseline tests
 
-- [ ] 1.1 Before any code change, add tests against the current code for the requirements this change modifies, and record them here with `file:line`:
+- [x] 1.1 Before any code change, add tests against the current code for the requirements this change modifies, and record them here with `file:line`:
   - chat-session, "Chat sessions are told to suggest content, not change files": with vault tools on, a new session gets the read-only "on" text from `vault-read-tools`; with them off, `CHAT_SYSTEM_MESSAGE`;
   - tool-permissions, "Writes never get a session option": a request for a registered write rule asks without a session scope;
   - tool-permissions, "An answered card shrinks to one line": the saved form has no arguments.
@@ -12,6 +12,11 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   Check what already covers them (`tests/permission-policy.test.cjs`, `tests/transcript-saved.test.cjs`, `tests/chat-session-manager.test.cjs`) and add only what's missing.
 
   Verify: `npm test` green on the unchanged code; the list recorded below this task.
+
+  Done (2026-12-01): all three were covered already; no test added. `npm test` green (967 tests) on the unchanged code.
+  - chat-session: `tests/chat-session-manager.test.cjs:271` (on = the read-only "on" text, off = `CHAT_SYSTEM_MESSAGE`, today's wording pinned at :222);
+  - tool-permissions, writes never get a session option: `tests/permission-policy.test.cjs:52` (asks without a scope) and `:105` (a session approval never covers a write);
+  - tool-permissions, the saved one line: `tests/transcript-permission.test.cjs:197` (only the one-line fields, no arguments), `:211` and `:216` (an open card loads as `denied-closed`, also inside a sub-agent, without `argsText`).
 
 ## 2. Port and plans in core
 
