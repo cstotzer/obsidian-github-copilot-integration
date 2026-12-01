@@ -16,7 +16,7 @@ Reusable pieces of the first attempt are in the stash "note-links first attempt"
 
 ## 2. Wikilink finder and tool paths in core (tests first)
 
-- [ ] 2.1 Write `tests/note-links.test.cjs`, then implement `src/core/chat/note-links.ts` (pure; design.md Decisions 4 and 6):
+- [x] 2.1 Write `tests/note-links.test.cjs`, then implement `src/core/chat/note-links.ts` (pure; design.md Decisions 4 and 6):
   - `findWikilinks`: wikilink, alias, heading (`Note > Heading` display), block, embed (`embed: true`), an empty `[[]]` stays text, code spans with one and two backticks, an unclosed backtick, a wikilink inside backticks stays code, Markdown link syntax stays text, mixed text; the segments' raw text joins back to the input;
   - `vaultPathCandidates` (take the first attempt's tests): relative as is plus `.md`, `./` and `//`, `..` gives none; absolute `/` inside and outside the base path and a folder-name prefix; Windows `C:\Vault\Notes\a.md` against a base differing in case (inside on `win32`, outside on `other`); `\\server\share`; no base path;
   - `isExternalHref`: schemes are external, vault paths and drive letters are not.
