@@ -95,3 +95,16 @@ test('the tool path flag survives save and read; a saved tool item without it st
   assert.equal(old.mainArg, 'notes/today.md');
   assert.equal('mainArgIsPath' in old, false);
 });
+
+// Baseline (tool-block-outcomes 1.1): a denied and a failed call keep their status and reason.
+test('baseline: a denied and a failed tool call keep status and error through save and read', () => {
+  const items = [
+    tool('d', { status: 'denied', error: 'The user rejected this tool call. User feedback: keep it' }),
+    tool('f', { status: 'failed', error: 'refused: config', output: 'Not a user decision: …' }),
+  ];
+  const [d, f] = S.readSavedItems(JSON.parse(JSON.stringify(S.toSavedItems(items))));
+  assert.equal(d.status, 'denied');
+  assert.equal(d.error, 'The user rejected this tool call. User feedback: keep it');
+  assert.equal(f.status, 'failed');
+  assert.equal(f.error, 'refused: config');
+});

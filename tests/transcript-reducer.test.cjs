@@ -223,3 +223,17 @@ test('a tool whose main argument is a path carries mainArgIsPath; other tools do
   assert.equal(view.mainArgIsPath, true);
   assert.equal('mainArgIsPath' in bash, false);
 });
+
+// Baseline (tool-block-outcomes 1.1): a failed sub-agent keeps its error.
+test('baseline: a failed sub-agent shows as failed and keeps its error', () => {
+  let state = R.emptyTranscript();
+  for (const e of [
+    ev('tool-start', { toolCallId: 'task1', toolName: 'task' }),
+    ev('subagent-start', { toolCallId: 'task1', childAgentId: 'c1', name: 'general-purpose' }),
+    ev('subagent-end', { toolCallId: 'task1', outcome: 'failed', error: 'model unavailable\nretry later' }, 3000),
+  ]) state = R.reduce(state, e).state;
+  const [block] = R.listItems(state);
+  assert.equal(block.kind, 'subagent');
+  assert.equal(block.status, 'failed');
+  assert.equal(block.error, 'model unavailable\nretry later');
+});

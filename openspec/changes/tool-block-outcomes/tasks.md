@@ -4,7 +4,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## 1. Baseline tests
 
-- [ ] 1.1 Before any code change, record what covers the requirements this change modifies, and add tests only for what is missing, against the current code:
+- [x] 1.1 Before any code change, record what covers the requirements this change modifies, and add tests only for what is missing, against the current code:
   - chat-session, "A denied tool call shows as denied, with the reason" (`tests/transcript-reducer.test.cjs:30`);
   - "Sub-agent work is grouped under its sub-agent" (a failed sub-agent shows the error);
   - tool-permissions, "An answered card shrinks to one line" (`tests/permission-card.test.cjs`, one line per state);
@@ -12,6 +12,13 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - conversation-history, "A saved reply keeps its timeline in compact form" (`tests/transcript-saved.test.cjs`).
 
   Verify: `npm test` green on the unchanged code; the list recorded below this task.
+
+  Coverage found (2026-12-01, `npm test` 1,102 passing on the unchanged code):
+  - denied tool call: `tests/transcript-reducer.test.cjs` "denied tool: …" (status, reason) and `tests/transcript-view.test.cjs` "tool: a denied call shows as denied …" (DENIED section). Covered.
+  - failed sub-agent: renderer covered (`transcript-view.test.cjs` "sub-agent: … failed shows the error"); the reducer route was missing. Added "baseline: a failed sub-agent shows as failed and keeps its error" (`transcript-reducer.test.cjs`).
+  - card line per state: `tests/permission-card.test.cjs` (one line per state, sub-agent suffix). Covered.
+  - read refusal reason: `tests/vault-read-tools.test.cjs` "refusals start with …" ("refused: config", vault tools off). Covered.
+  - saved timeline: `tests/transcript-saved.test.cjs` covered limits and validation, not a denied/failed block's status and reason. Added "baseline: a denied and a failed tool call keep status and error through save and read".
 
 ## 2. The ending model in core
 
