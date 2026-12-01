@@ -5,7 +5,8 @@
 See proposal.md, Why. After `vault-write-tools`:
 
 - `write-tools.ts` handlers return `applied: { path, before: string | null, after: string }` for each applied write, keyed by the call's `toolCallId`.
-- The approval card of a write resolves to `allowed-once`. Its one-line form is drawn by `src/ui/chat/renderers/permission.ts`, and the item keeps `toolCallId` (saved).
+- The approval card of a write resolves to `allowed-once`. Its one-line form is drawn by `PermissionView.renderLine()` in `src/ui/chat/renderers/permission.ts` (text from `outcomeText`, e.g. "Allowed once: <tool> <path>", plus "· from sub-agent …" for a sub-agent's card), and the item keeps `toolCallId` (saved).
+- The transcript's `KeyedList` updates an entry only when its item object changes, and a sub-agent's cards sit in the sub-agent block's own nested list. The journal's state is not in the item, so a card cannot be re-rendered from the chat view by item.
 - `VaultPort` has `readFresh`, `replaceIfUnchanged`, `createIfAbsent`; `FileManager.trashFile` is not used yet.
 - The chat UI gets services through `RenderContext` (`src/ui/chat/context.ts`), e.g. `permissions` (`PermissionHost`).
 
@@ -32,8 +33,8 @@ No probe is needed: undo involves no Copilot CLI behaviour.
 | `src/core/ports/vault.ts`, `src/adapters/obsidian/vault.ts` | `trashIfUnchanged(path, expected) → 'trashed' \| 'changed' \| 'missing'` |
 | `src/core/vault-tools/write-tools.ts`, `service.ts` | the handlers call `journal.record(…)` after `written`/`created`; `VaultTools.journal` |
 | `src/ui/chat/context.ts` | `RenderContext.undo?: UndoHost` (`entryFor`, `undo`, `subscribe`) |
-| `src/ui/chat/renderers/permission.ts` | the Undo button and the "Undone" text on the one line |
-| `src/chatView.ts` | passes `plugin.vaultTools.journal` as the undo host; re-renders an item when its entry changes |
+| `src/ui/chat/renderers/permission.ts` | the Undo button and the "Undone" text on the one line; `PermissionView` subscribes to its entry's changes and unsubscribes in `destroy()` |
+| `src/chatView.ts` | passes `plugin.vaultTools.journal` as `undo` in `renderContext()` |
 | `src/main.ts` | the command `undo-last-agent-edit`; the notices |
 
 ### 2. The journal
@@ -93,7 +94,7 @@ Steps 2 and 3 are two calls, so an edit between them is possible in theory. The 
   - refused: "`<path>` changed since the agent's edit; not undone." / "`<path>` no longer exists; not undone." / "This edit is already undone.";
   - failed: "Could not undo the edit of `<path>`. See the log.";
   - nothing to undo: "No agent edit to undo in this Obsidian session."
-- **Updates:** the chat view subscribes to the journal's `changed` events and re-renders the permission item with that `toolCallId` (the keyed list updates one item).
+- **Updates:** each answered `PermissionView` with a `toolCallId` subscribes through `undo.subscribe` and re-renders its own line when the journal's `changed` event names its entry; `destroy()` unsubscribes. The keyed list cannot do this (it updates only changed item objects), and this also reaches cards inside sub-agent blocks.
 - **Button style:** a plain icon button, like Copy and Insert (ADR 0020). It is not the warning style: undo restores, it does not discard user data, and it refuses when it would.
 
 ### 5. The command

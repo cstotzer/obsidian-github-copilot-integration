@@ -31,13 +31,14 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## 3. UI and command
 
-- [ ] 3.1 Add the undo host to `RenderContext` and the Undo button / "Undone" text on the one line (Decision 4). Have the chat view subscribe to journal events and re-render the item. Add the notices helper. Verify: renderer tests with a fake undo host:
+- [ ] 3.1 Add the undo host to `RenderContext` and the Undo button / "Undone" text on the one line (Decision 4). `PermissionView` subscribes through the undo host for its `toolCallId`, re-renders its line on a change and unsubscribes in `destroy()`; the chat view passes `plugin.vaultTools.journal` as `undo` in `renderContext()`. Add the notices helper. Verify: renderer tests with a fake undo host:
   - no entry → no button;
   - `applied` → a button with the tooltip "Available until Obsidian restarts";
   - a click calls `undo` and shows the notice text;
   - `undone` → "Undone" and no button;
   - a denied card has no button;
-  - a journal event re-renders that item only.
+  - a journal event re-renders only the line of that entry's card, also for a card inside a sub-agent block;
+  - `destroy()` unsubscribes.
 - [ ] 3.2 Add the command "Undo last agent edit" (`undo-last-agent-edit`, Decision 5), using `undoLast` and the notices. Verify: a `main.ts` test with the Obsidian stub:
   - the command is registered without a hotkey;
   - with no entry, the notice is "No agent edit to undo in this Obsidian session.";
@@ -47,7 +48,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 - [ ] 4.1 Update the docs:
   - `docs/architecture.md`: the `vault-tools` row (undo journal built), and Source files;
-  - `docs/known-gaps.md`: the rows in proposal.md, Known gaps;
+  - `docs/known-gaps.md`: the undo rows `vault-write-tools` already added (proposal.md, Known gaps) still match what is built; add a row only for a new gap;
   - check the `vault-tools` row of `docs/product-spec.md` (FR-11 now complete for the first slice).
 
   Verify: the agent reads the diff of these files.

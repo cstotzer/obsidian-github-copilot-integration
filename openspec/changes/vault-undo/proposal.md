@@ -49,7 +49,7 @@ None (`vault-tools` exists from `vault-read-tools`).
 
 ## Known gaps
 
-Adds to `docs/known-gaps.md`:
+Already in `docs/known-gaps.md` (added by `vault-write-tools`); this change checks them against what it builds:
 
 - undo is lost when Obsidian restarts or the plugin reloads;
 - undoing a created note follows Obsidian's "Deleted files" setting: the system trash, `.trash`, or a permanent delete when the user chose that;
