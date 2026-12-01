@@ -19,9 +19,11 @@ import type { TurnEvent } from '../turn/events';
 import { runTurn, type RunTurnOptions, type TurnResult } from '../turn/run-turn';
 import { TodoTracker } from './todos';
 
-/** Asks the agent to link the notes it mentions (note-links, design.md Decision 7); ends every chat system message, with vault tools on or off. */
+/** Asks the agent to link the notes it mentions in Obsidian's forms (note-links, design.md Decision 7; wikilink-guidance); ends every chat system message, with vault tools on or off. */
 export const CHAT_NOTE_LINKS_INSTRUCTION =
-  'When you mention a note in the vault, link it as a [[wikilink]] with the note\'s vault path, for example [[Projects/Plan]].';
+  'When you link a note in the vault, use an Obsidian wikilink and always give the note\'s name, since the chat has no current note: [[Note]], or [[Folder/Note]] when the name is ambiguous. '
+  + 'To link a heading, write [[Note#Heading]] with the heading text exactly as written in the note: no #-slug, no lower-casing, no hyphens. To link a block, write [[Note#^block-id]]. For other link text, write [[Note|shown text]]. '
+  + 'Never write Markdown links such as [text](#anchor) or [text](Note.md) for notes. Link a heading or block only when you have seen it in the note\'s text.';
 
 export const CHAT_SYSTEM_MESSAGE = 'You are a helpful AI assistant integrated into Obsidian. When helping users with their documents, provide suggestions, explanations, and content they can use. Never attempt to create, modify, or save files yourself - only provide the content or suggestions. If the user asks you to make changes to their document, provide the modified content that they can review and apply. ' + CHAT_NOTE_LINKS_INSTRUCTION;
 

@@ -229,15 +229,27 @@ test('system message: a created session is told to link the notes it mentions as
   void manager.sendMessage(thread(), 'hi', () => {});
   await flush();
   const { systemMessage } = options[0];
-  assert.ok(systemMessage.includes("When you mention a note in the vault, link it as a [[wikilink]] with the note's vault path, for example [[Projects/Plan]]."));
+  const { CHAT_NOTE_LINKS_INSTRUCTION } = loadSource('core/chat-session/session-manager.ts');
+  assert.ok(systemMessage.endsWith(` ${CHAT_NOTE_LINKS_INSTRUCTION}`));
   assert.match(systemMessage, /provide the modified content/);
-  assert.ok(systemMessage.endsWith('[[Projects/Plan]].'));
+});
+
+test('system message: the link guidance names the heading form and forbids Markdown links to notes, in both messages (wikilink-guidance)', async () => {
+  const { CHAT_NOTE_LINKS_INSTRUCTION, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS } = loadSource('core/chat-session/session-manager.ts');
+  for (const message of [CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS]) {
+    assert.ok(message.includes(CHAT_NOTE_LINKS_INSTRUCTION), 'the sentence is in the message');
+  }
+  assert.ok(CHAT_NOTE_LINKS_INSTRUCTION.includes('[[Note#Heading]]'), 'heading form');
+  assert.match(CHAT_NOTE_LINKS_INSTRUCTION, /Never write Markdown links such as \[text\]\(#anchor\)/);
+  assert.match(CHAT_NOTE_LINKS_INSTRUCTION, /exactly as written in the note/);
+  assert.ok(CHAT_NOTE_LINKS_INSTRUCTION.includes('[[Note#^block-id]]'), 'block form');
+  assert.ok(CHAT_NOTE_LINKS_INSTRUCTION.includes('[[Note|shown text]]'), 'alias form');
 });
 
 // ── Session options (vault-read-tools, task 1.1) ─────────────────────────────
 
 const TODAYS_CHAT_SYSTEM_MESSAGE = 'You are a helpful AI assistant integrated into Obsidian. When helping users with their documents, provide suggestions, explanations, and content they can use. Never attempt to create, modify, or save files yourself - only provide the content or suggestions. If the user asks you to make changes to their document, provide the modified content that they can review and apply. '
-  + 'When you mention a note in the vault, link it as a [[wikilink]] with the note\'s vault path, for example [[Projects/Plan]].';
+  + 'When you link a note in the vault, use an Obsidian wikilink and always give the note\'s name, since the chat has no current note: [[Note]], or [[Folder/Note]] when the name is ambiguous. To link a heading, write [[Note#Heading]] with the heading text exactly as written in the note: no #-slug, no lower-casing, no hyphens. To link a block, write [[Note#^block-id]]. For other link text, write [[Note|shown text]]. Never write Markdown links such as [text](#anchor) or [text](Note.md) for notes. Link a heading or block only when you have seen it in the note\'s text.';
 
 test('a new chat session is created with kind chat, the thread\'s model, today\'s system message and no tools', async () => {
   const { manager, runtime } = setup();
