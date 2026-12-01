@@ -46,13 +46,13 @@ Reusable pieces of the first attempt are in the stash "note-links first attempt"
 
 ## 4. Replies and the click and hover handler (tests first)
 
-- [ ] 4.1 Unresolved look in replies (design.md Decision 3):
+- [x] 4.1 Unresolved look in replies (design.md Decision 3):
   - Failing tests in `tests/note-links-dom.test.cjs` for `markUnresolved`, on DOM built as `MarkdownRenderer` renders it (design.md finding 1): a resolving `a.internal-link` stays as is; a missing one gets `is-unresolved`; a decoded Markdown link (`data-href="Folder/My Note.md"`) resolves; a link marked earlier whose note now exists loses the class; an external link and embeds are untouched; a throwing resolver logs `Unresolved links could not be marked` at error and leaves the DOM.
   - Then implement `markUnresolved` and call it after each successful `ctx.renderMarkdown` in `MarkdownStream.render` and the tool diff preview.
   - A `transcript-view` test: a reply rendered with a fake `renderMarkdown` that emits `[[Plan]]` and `[[Ideas]]` as `a.internal-link` shows `Ideas` with `is-unresolved` and `Plan` without; without a resolver neither is marked.
 
   Verify: the tests pass; `npm test` and `npm run build:release` pass.
-- [ ] 4.2 One click and hover handler (design.md Decision 5). First change the 1.1 test to the new rule, so it fails:
+- [x] 4.2 One click and hover handler (design.md Decision 5). First change the 1.1 test to the new rule, so it fails:
   - with an active note set, the source path is `''` for click and hover;
   - a missing note's link calls `openLinkText` too (Obsidian creates it);
   - `.internal-embed[src]`, also clicked on its content, opens its `src`;

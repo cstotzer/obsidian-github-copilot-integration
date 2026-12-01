@@ -4,9 +4,12 @@
 // (trailing), and at once when it closes. When the text stops streaming, the
 // whole text is rendered once into a fresh element that replaces the blocks.
 // A render that fails falls back to plain text, with one warn line per item.
+// A render that succeeds gets the unresolved look on its links (note-links,
+// design.md Decision 3).
 
 import { displayOpenBlock, splitBlocks } from '../../core/chat/transcript/markdown-blocks';
 import type { RenderContext } from './context';
+import { markUnresolved } from './note-links';
 
 export const OPEN_BLOCK_MS = 100;
 
@@ -122,6 +125,8 @@ export class MarkdownStream {
         this.warned = true;
         this.ctx.log.warn('Markdown could not be rendered, showing plain text', { id: this.id }, error);
       }
+      return;
     }
+    markUnresolved(target, this.ctx, this.id);
   }
 }

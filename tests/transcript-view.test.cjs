@@ -450,3 +450,22 @@ test('markers: the render-error line has one is-failed dot', () => {
   assert.ok(dots[0].classes.has('is-failed'));
   assert.equal(dots[0].icon, 'x');
 });
+
+// ── Unresolved links in a reply (note-links, design.md Decision 3) ─────────────
+
+test('reply: after the render, a link to a missing note gets is-unresolved; without a resolver neither is marked', async () => {
+  const { fakeNotes } = require('./helpers/fake-notes.cjs');
+  // Renders [[X]] as MarkdownRenderer does: an a.internal-link with data-href.
+  const renderMarkdown = async (md, el) => {
+    for (const m of md.matchAll(/\[\[([^\]]+)\]\]/g)) el.createEl('a', { cls: 'internal-link', text: m[1], attr: { 'data-href': m[1], href: m[1] } });
+  };
+  const marks = async (notes) => {
+    const { ctx } = context({ renderMarkdown, ...(notes ? { notes } : {}) });
+    const container = new FakeElement();
+    new TranscriptView(container, ctx).render([text('a', 'See [[Plan]] and [[Ideas]]')]);
+    await flush();
+    return container.querySelectorAll('a.internal-link').map((a) => [a.textContent, a.hasClass('is-unresolved')]);
+  };
+  assert.deepEqual(await marks(fakeNotes(['Plan.md'])), [['Plan', false], ['Ideas', true]]);
+  assert.deepEqual(await marks(null), [['Plan', false], ['Ideas', false]]);
+});

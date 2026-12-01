@@ -10,6 +10,7 @@ import { foldedCalls, type FoldedItem } from '../../../core/chat/transcript/fold
 import type { RenderContext } from '../context';
 import type { EntryView } from '../keyed-list';
 import { formatDuration, formatTime } from '../format';
+import { markUnresolved } from '../note-links';
 
 export const OUTPUT_PREVIEW_LINES = 40;
 export const OUTPUT_PREVIEW_CHARS = 4_000;
@@ -171,7 +172,7 @@ export class ToolView implements EntryView<ToolItem> {
     if (looksLikeDiff(preview.text)) {
       const diffEl = outEl.createDiv({ cls: 'copilot-transcript-diff' });
       const f = fence(preview.text);
-      void this.ctx.renderMarkdown(`${f}diff\n${preview.text}\n${f}`, diffEl).catch(() => {
+      void this.ctx.renderMarkdown(`${f}diff\n${preview.text}\n${f}`, diffEl).then(() => markUnresolved(diffEl, this.ctx, item.id), () => {
         diffEl.empty();
         diffEl.createEl('pre', { cls: 'copilot-transcript-code', text: preview.text });
       });
