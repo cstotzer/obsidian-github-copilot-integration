@@ -59,7 +59,7 @@ After Allow once, the plugin SHALL write only if the note still holds the text t
 #### Scenario: The user edits the note while the card is open
 - **GIVEN** a card for an edit of `Projects/Plan.md` is open
 - **WHEN** the user types in `Projects/Plan.md` and then clicks Allow once
-- **THEN** the note keeps the user's typing and nothing else, the call shows as failed with "note changed", and the agent is told to read the note again
+- **THEN** the note keeps the user's typing and nothing else, the call's block shows as failed with "note changed" on its row, and the agent is told to read the note again
 - **AND** the agent's message starts with "Not a user decision: the plugin refused this call because"
 
 #### Scenario: Turned off while the card is open
@@ -84,3 +84,8 @@ An applied write SHALL be logged from `vault-tools` at info with the tool, the p
 #### Scenario: A note that changed
 - **WHEN** a write is refused because the note changed
 - **THEN** the log has a `vault-tools` warn line naming the tool, the path and "note changed"
+
+#### Scenario: A write call at debug
+- **GIVEN** "Log level" is debug
+- **WHEN** the agent creates a note and the user allows it
+- **THEN** no log line, from any source, holds the note's text

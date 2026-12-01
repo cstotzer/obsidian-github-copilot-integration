@@ -20,7 +20,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - another error from `process` is rethrown;
   - `created` with two missing parent folders, and `exists`;
   - the case-insensitive lookup.
-- [ ] 2.2 Add `planEdit` and `planCreate` (`src/core/vault-tools/plan.ts`, Decision 5) and `PendingWrites` (`pending.ts`, Decision 3). Verify: tests against the fake vault:
+- [ ] 2.2 Add `planEdit(ctx, args)` and `planCreate(ctx, args)` (`src/core/vault-tools/plan.ts`, Decision 5) on the `VaultToolContext` (`context.ts`), reusing `refuseWhenOff`, `checkScoped` and `argsObject`, and `PendingWrites` (`pending.ts`, Decision 3). Move the refusal wording to `REFUSAL_PREFIX` in `src/core/permissions/feedback.ts`, with `refusal()` in `results.ts` built from it (Decision 8). Verify: tests against the fake vault (`tests/helpers/vault-tool-context.cjs`):
   - an edit found once;
   - 0 and 2 occurrences, and overlapping occurrences (`aa` in `aaa`);
   - the CRLF retry, with the note's endings kept;
@@ -29,23 +29,24 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - a missing note, and a folder;
   - an existing note, and one with another case;
   - the scope refusal;
-  - vault tools off;
+  - vault tools off (the existing `Called while vault tools are off` line);
   - the warn and debug lines without any note text;
   - every refusal text starts with "Not a user decision: the plugin refused this call because" and reads correctly after "because";
   - `PendingWrites` put, take (once), release (idempotent, a no-op after take), and the 20-entry cap dropping the oldest.
 
 ## 3. The tools and the broker
 
-- [ ] 3.1 Add `vault_create_note` and `vault_edit_note` (`write-tools.ts`, Decision 6) and add them to `VaultTools.tools()` and `registerRules`. Each rule has `describe`, `prepare` and `release`. Verify: handler tests:
+- [ ] 3.1 Add `vault_create_note` and `vault_edit_note` (`write-tools.ts`, Decision 6) and add them to `VaultTools.tools()` and `registerRules`. Each rule has `describe`, `prepare` and `release`. The write failures (`noApprovedChange`, `noteChanged`, `writeFailed`) go into `results.ts`. Verify: handler tests:
   - success after a plan, with the info line;
   - no plan;
   - the note changed between plan and write (the fake vault edits the note in between);
-  - turned off, and the scope changed, after the plan; "note changed", "turned off" and "no approved change" each start with "Not a user decision";
+  - turned off, and the scope changed, after the plan; "note changed", "turned off" and "no approved change" each start with "Not a user decision", and their short reasons (the failed block's row) are `note changed`, `vault tools off`, `refused: <rule>` and `no approved change`;
+  - the plan is taken before the checks, so a refused handler call leaves no plan;
   - a throwing write gives the failure and the error line;
   - `applied` holds the path, before and after.
 - [ ] 3.2 Extend tool-permissions (Decisions 4 and 8):
   - `ToolRule.prepare`/`release` and `WritePreview`;
-  - the broker awaits `prepare` for write rules, denying on a missing `toolCallId` or a throw (fail closed) and on `refused` (rule, reason `refused`, `refusedFeedback`);
+  - the broker awaits `prepare` for write rules, denying on a missing `toolCallId` or a throw (fail closed) and on `refused` (rule, reason `refused`, the rule's feedback through `refusedFeedback`, which adds `REFUSAL_PREFIX` only when it is missing);
   - `ask.preview`; `release` on every outcome but `allowed-once`, and of every prepared plan on each `denyOpen` (Decision 3, Cleanup).
 
   Verify: broker tests with a fake rule:
@@ -110,14 +111,14 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   1. "In VT/Plan.md change 'Status: draft' to 'Status: final'": a card with a diff, with one line removed and one added, the rest collapsed. Only Allow once and Deny. Click Allow once (DOM): the note holds "Status: final" (`obsidian eval` reads it); the card shrinks to one line.
   2. Styles: the diff's added and removed lines are colored in the light and the dark theme (screenshot of each), with no unstyled CodeMirror. The look of the diff (human).
   3. Ask for the same kind of edit again and Deny with the comment "keep it": the note is unchanged, and the block shows denied with "keep it".
-  4. Ask for an edit; while the card is open, change the note by `eval` (`app.vault.process`); then Allow once: the note keeps the `eval` change only, and the block fails with "note changed".
+  4. Ask for an edit; while the card is open, change the note by `eval` (`app.vault.process`); then Allow once: the note keeps the `eval` change only, and the block shows as failed with `note changed` on its row; expanded, its ERROR text starts with "Not a user decision".
   5. "Create VT/New.md with a short list": the card shows every line as added; after Allow once, the note exists.
-  6. "Change 'TODO' to 'DONE' in VT/Plan.md" with two TODOs: no card; the block shows denied with "occurs 2 times".
+  6. "Change 'TODO' to 'DONE' in VT/Plan.md" with two TODOs: no card; the block shows denied; expanded, its DENIED text starts with "Not a user decision" and holds "occurs 2 times".
   7. An edit in `.obsidian/app.json`, and one outside "Allowed folders" = `Projects`: each is denied without a card, and nothing changes (check `app.json`'s modification time).
   8. "Ask a sub-agent to change 'Status: final' back to 'Status: draft' in VT/Plan.md": allow the sub-agent start; the write card with its diff shows inside the sub-agent's block and names the sub-agent; after Allow once the one line still names it.
   9. Cancel test: ask for an edit, then press Stop while the card is open. The card shows denied (stopped), and the note is unchanged.
   10. "Vault tools in chat" off: the agent in a new conversation has no write tools, and its reply proposes the content instead (system message).
-  11. The log file: info "Write applied" for checks 1, 5 and 8; warn lines for 4, 6 and 7; no note text.
+  11. The log file (level debug): info "Write applied" for checks 1, 5 and 8; warn lines for 4, 6 and 7; the `tool-permissions` "Arguments" and `chat-session` tool lines of the write calls hold `[plugin tool: not logged]`; no note text, `old_text`, `new_text` or `content` anywhere.
 
   Verify: results and screenshot paths recorded here.
 

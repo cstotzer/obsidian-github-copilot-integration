@@ -5,7 +5,11 @@
 See proposal.md, Why. This change builds on `vault-read-tools`:
 
 - `VaultPort`, the scope check (`checkPath`, `effectiveFolders`), the `vaultTools` settings section, `VaultTools` (service) and the `vault-tools` log.
-- `PluginTool` / `SessionOptions.tools` with the SDK mapping in `src/adapters/sdk/plugin-tools.ts`: a write tool is defined without `skipPermission`, so each call raises a `custom-tool` permission request.
+- `VaultToolContext` (`src/core/vault-tools/context.ts`): port, `vault-tools` log, live settings, clock, `yieldNow`, built once in the `VaultTools` constructor. Its helpers are what every tool uses: `refuseWhenOff(ctx, tool)` (the "turned off" refusal and its warn line `Called while vault tools are off: <tool>`), `scopeOf(ctx)`, `checkScoped(ctx, scope, tool, raw, kind)` (the scope refusal and its warn line `Path refused (<rule>): <tool> <path>`), `argsObject(args)` and `failed(ctx, tool, result)` (a plain failure at debug). The write tools use the same helpers.
+- `results.ts`: `refusal(reason)` (the one "Not a user decision: the plugin refused this call because …" wording), `TURNED_OFF`, `scopeRefused`, and the plain failures. A `PluginToolResult` failure is `{ ok: false, forModel, reason }`: `forModel` goes to the model, `reason` is the short text on the block's row.
+- `PluginTool` / `SessionOptions.tools` with the SDK mapping in `src/adapters/sdk/plugin-tools.ts`. `toSdkTool` writes the SDK `Tool` object out (typed, with a type-only SDK import), not through `defineTool`. A write tool gets no `skipPermission` and `idempotent: false`, so each call raises a `custom-tool` permission request. The handler guard logs a throw through the runtime option `pluginToolLog` (the `vault-tools` log, set in `main.ts`). Nothing in the adapter changes for the write tools.
+- **Logs of plugin tool calls** (vault-read-tools Decision 9): the `chat-session` debug lines "Tool started" and "Tool ended" log a plugin tool's (any tool in the session's `tools`) arguments and output as `[plugin tool: not logged]`, so the write tools' `content`, `old_text` and `new_text` never reach them. Sub-agent prompts (`task`, `write_agent`) and sub-agent output are logged as lengths only. Only the `tool-permissions` debug "Arguments" line still logs a plugin tool's arguments (redacted); task 3.3 closes that.
+- **Blocks** (vault-read-tools Decision 3, "Failed blocks"): a *failed* call's row shows its short `reason` after the main argument; the full message is in the expanded body under ERROR. A *denied* call shows no reason on its row; its expanded body shows the feedback under DENIED. So a write refused before its card (denied) shows "Not a user decision: …" when expanded, and a write that fails in its handler (e.g. note changed) shows `note changed` on its row.
 
 From `tool-permissions` (ADR 0021):
 
@@ -53,10 +57,12 @@ Probe of 2026-12-01: CLI 1.0.117, protocol 4, SDK 2.0.4, macOS, model `auto` (`g
 | Folder / file | New or changed |
 |---|---|
 | `src/core/ports/vault.ts` | write methods (Decision 2) |
-| `src/core/vault-tools/plan.ts` (new) | `planCreate(args, ctx)`, `planEdit(args, ctx)` → `WritePlan` or `Refusal` (Decision 5) |
+| `src/core/vault-tools/plan.ts` (new) | `planCreate(ctx, args)`, `planEdit(ctx, args)` on the `VaultToolContext` → `{ ok: true; plan }` or `{ ok: false; feedback; reason }` (Decision 5) |
 | `src/core/vault-tools/pending.ts` (new) | `PendingWrites`: approved-to-be plans by tool call id (Decision 3) |
-| `src/core/vault-tools/write-tools.ts` (new) | `vault_create_note`, `vault_edit_note`: definitions, rules with `prepare`/`release`/`describe`, handlers (Decision 6) |
-| `src/core/vault-tools/service.ts` | `tools()` adds the write tools; `registerRules` adds their rules |
+| `src/core/vault-tools/write-tools.ts` (new) | `vault_create_note`, `vault_edit_note`: definitions, rules with `prepare`/`release`/`describe`, handlers (Decision 6); they use `refuseWhenOff`, `checkScoped` and `argsObject` from `context.ts` |
+| `src/core/vault-tools/results.ts` | the write failures (`noApprovedChange`, `noteChanged`, `writeFailed`), built with `refusal()` where the plugin refuses |
+| `src/core/vault-tools/service.ts` | the one `PendingWrites`; `tools()` adds the write tools; `registerRules` adds their rules |
+| `src/adapters/sdk/plugin-tools.ts`, `copilot-runtime.ts` | nothing: write tools already map without `skipPermission`, and the guard logs through `pluginToolLog` |
 | `src/core/permissions/types.ts`, `broker.ts`, `card.ts`, `feedback.ts` | `ToolRule.prepare`/`release`, `WritePreview`, deny reason `refused`, `PermissionAsk.preview`, `PermissionCardData.diff` (Decisions 4, 7) |
 | `src/core/chat/transcript/items.ts`, `reducer.ts`, `saved.ts` | `PermissionItem.diff` while open, never saved; `PermissionItem.subagentLabel`, saved (Decision 7) |
 | `src/core/chat-session/session-manager.ts` | the "on" text of `chatSystemMessage` (Decision 9) |
@@ -122,7 +128,7 @@ In `PermissionBroker.handle(ask)`, before `decide`:
    - no `toolCallId` → deny by plugin, fail closed ("cannot prepare the change"), error log;
    - `await prepare(ask.args, { toolCallId })` inside a try:
      - a throw → deny by plugin, fail closed, error log (spec "Preparing fails");
-     - `refused` → deny by rule with the new reason `refused` and the feedback `Not a user decision: the plugin refused this call because <reason for the model>`. The CLI puts its "The user rejected this tool call. User feedback:" in front (probe 2). The first words after it tell the model that the user did not decide;
+     - `refused` → deny by rule with the new reason `refused` and the rule's `feedback` as it is. The rule builds it with `refusal()`, so it reads `Not a user decision: the plugin refused this call because <reason for the model>.` The CLI puts its "The user rejected this tool call. User feedback:" in front (probe 2). The first words after it tell the model that the user did not decide. The broker passes the feedback through `refusedFeedback(feedback)`, which adds the prefix only when it is missing, so a rule that forgets it still never reads as the user's answer;
      - `planned` → `ask.preview = preview`, then `decide` as before. A write rule always gives `ask` without a session scope.
 2. On `resolved` with any outcome but `allowed-once`, the broker calls `rule.release(toolCallId)`. On every `denyOpen`, it releases every plan it prepared (Decision 3, Cleanup).
 
@@ -134,26 +140,30 @@ In `PermissionBroker.handle(ask)`, before `decide`:
 
 ### 5. Planning a write
 
-Each step runs in order; the first failing one refuses. The texts follow `results.ts` (vault-read-tools Decision 6): each refusal below is sent as `refusal(<text>)`, so it starts with "Not a user decision: the plugin refused this call because". The texts are written to fit after "because".
+Each step runs in order; the first failing one refuses. The texts follow `results.ts` (vault-read-tools Decision 6): each refusal below is sent as rejection feedback built with `refusal(<text>)`, so it starts with "Not a user decision: the plugin refused this call because". The texts are written to fit after "because". Unlike a read tool's plain failures (not found, a folder, invalid arguments), every reason a plan can't be made is a refusal, because it reaches the model as a rejection behind the CLI's "The user rejected this tool call" (probe 2).
+
+The off check and the scope check reuse `refuseWhenOff` and `checkScoped` from `context.ts`, with their warn lines; the refusal's `forModel` becomes the feedback. The planner's result is `{ ok: false, feedback, reason }`, where `reason` is the warn line's reason (Decision 11), or `{ ok: true, plan }`.
 
 **`vault_edit_note`** (`path`, `old_text`, `new_text`):
 
-1. Check the arguments: `old_text` 1–50,000 characters; `new_text` 0–200,000; an `old_text` equal to `new_text` is refused ("nothing to change").
-2. Check that the setting is on, then the scope (`checkPath(path, 'note')`).
-3. `stat`: a missing note → "Note not found"; a folder → "is a folder".
-4. `before = await readFresh(path)`.
-5. Count the occurrences of `old_text` in `before`, overlaps included (`indexOf` from `i + 1`):
+1. Check that the setting is on (`refuseWhenOff`).
+2. Check the arguments (`argsObject`): `old_text` a string of 1–50,000 characters; `new_text` a string of 0–200,000; otherwise "the arguments are invalid: <problem>". An `old_text` equal to `new_text` → "old_text and new_text are the same, so there is nothing to change".
+3. The scope (`checkScoped(…, path, 'note')`).
+4. `stat`: a missing note → "no note exists at `<path>`. Use vault_create_note for a new note, or vault_search_notes to find the right path"; a folder → "`<path>` is a folder".
+5. `before = await readFresh(path)`. A throw is not caught here: the broker's `prepare` catch denies the call (fail closed) and logs the error.
+6. Count the occurrences of `old_text` in `before`, overlaps included (`indexOf` from `i + 1`):
    - 1 → `after = before` with that one occurrence replaced by `new_text`.
    - 0, and `before` holds `\r\n` while `old_text` holds `\n` but no `\r` → convert `old_text` and `new_text` to `\r\n` and count again (Windows line endings, spec scenario). Still 0 → "old_text was not found in `<path>`. Read the note again and copy the passage exactly, including spaces and line breaks."
    - more than 1 → "old_text occurs `<n>` times in `<path>`. Include more of the surrounding text so it occurs once."
-6. `after.length` above 1,000,000 → "the note would be too large".
+7. `after.length` above 1,000,000 → "the note would be larger than 1,000,000 characters".
 
 **`vault_create_note`** (`path`, `content`):
 
-1. `content` 0–200,000 characters.
-2. Check that the setting is on, then the scope.
-3. The path exists → "`<path>` exists. Use vault_edit_note to change it." Otherwise `findIgnoringCase` finds `<other>` → "`<other>` exists with a different case."
-4. `before = null`, `after = content`.
+1. Check that the setting is on.
+2. `content` a string of 0–200,000 characters.
+3. The scope.
+4. The path exists → "`<path>` exists. Use vault_edit_note to change it". Otherwise `findIgnoringCase` finds `<other>` → "`<other>` exists with a different case; use that path".
+5. `before = null`, `after = content`.
 
 Each plan logs a debug line with its size in lines: the tool-permissions "diff size in lines" moved here.
 
@@ -168,14 +178,17 @@ Read tools for comparison: `vault-read-tools` design.md Decision 5.
 
 **The handler** (after Allow once; the CLI never runs it otherwise, probe 2):
 
-1. `plan = pending.take(call.toolCallId)`. None → failure `refusal("there is no approved change for this call (it was denied, cancelled or expired); nothing was written")` (warn).
-2. Check that the setting is on and the scope again (either may have changed while the card was open) → the matching refusal, nothing written.
+1. `plan = pending.take(call.toolCallId)`. None → failure `refusal("there is no approved change for this call (it was denied, cancelled or expired); nothing was written")`, reason `no approved change` (warn).
+   The handler takes the plan first, before any other check, so a call refused in step 2 never leaves its plan behind.
+2. Check that the setting is on (`refuseWhenOff`) and the scope again (`checkScoped` on `plan.path`; either may have changed while the card was open) → `TURNED_OFF` (reason `vault tools off`) or the scope refusal (reason `refused: <rule>`), nothing written.
 3. Edit: `replaceIfUnchanged(plan.path, plan.before, plan.after)`. Create: `createIfAbsent(plan.path, plan.after)`.
 4. The outcomes:
    - `written`/`created` → success, info log;
-   - `changed`/`exists`/`missing` → failure `refusal("<path> changed after the change was proposed; nothing was written. Read the note again and propose the change again")`, reason "note changed", warn;
-   - a throw → failure "Writing `<path>` failed inside the plugin; nothing may have been written. Tell the user.", reason "write failed", error log with the error.
-5. The handler returns `{ ok, …, applied?: { path, before, after } }` internally, which `vault-undo` will record.
+   - `changed`/`exists`/`missing` → failure `refusal("`<path>` changed after the change was proposed, so nothing was written. Read the note again and propose the change again")`, reason `note changed`, warn;
+   - a throw → failure "Writing `<path>` failed inside the plugin; nothing may have been written. Tell the user; do not retry.", reason `write failed`, error log with the error.
+
+   The `reason` is what the failed block's row shows (Context, Blocks); the full text is in its expanded body.
+5. The handler returns a `WriteToolResult` = `PluginToolResult & { applied?: { path, before, after } }`; `toSdkResult` ignores `applied`, and `vault-undo` will record it.
 
 **Descriptions for the model** (gist):
 
@@ -220,7 +233,7 @@ The rules' `describe` gives the path as `mainArg`.
 ### 8. Policy and log changes in tool-permissions
 
 - `DenyRuleReason` gains `refused`. The decision line names it (Decision 4).
-- `feedback.ts` gains `refusedFeedback(reason)`.
+- `feedback.ts` gains `REFUSAL_PREFIX` ("Not a user decision: the plugin refused this call because ") and `refusedFeedback(feedback)` (Decision 4). `results.ts`'s `refusal()` builds its text from `REFUSAL_PREFIX`, so the wording lives in one place (core/vault-tools may import core/permissions; not the other way).
 - Nothing else in the policy table changes: a write still asks, never with a session option.
 
 ### 9. The chat system message
@@ -257,7 +270,10 @@ Source `vault-tools` unless noted.
 | debug | `plan.ts` | `Planned <tool> <path>: <removed> lines removed, <added> added, <ms> ms` | sizes only |
 | warn | `plan.ts` | `Write refused (<reason>): <tool> <path>`, reasons `old text not found`, `old text found <n> times`, `note exists`, `note exists with other case`, `note missing`, `nothing to change`, `too large`, `invalid arguments`; scope refusals use the read change's `Path refused (<rule>)` line | path only |
 | warn | handler | `Write refused (note changed): <tool> <path>`; `No approved change for <toolCallId>` | path only |
-| error | handler, adapter | `Writing <path> failed` with the error as a detail; the call fails, the transcript keeps working | logger redaction |
+| error | handler | `Writing <path> failed` with the error as a detail; the call fails, the transcript keeps working | logger redaction |
+| warn | `refuseWhenOff`, `checkScoped` (`context.ts`) | the existing `Called while vault tools are off: <tool>` and `Path refused (<rule>): <tool> <path>`, from the planner and again from the handler | path only |
+| debug | broker (`tool-permissions`) | `Arguments: custom-tool <tool> [plugin tool: not logged]` for a tool with a plugin rule (task 3.3); other tools' arguments stay redacted and cut | no arguments |
+| debug | `chat-session` | unchanged: `[plugin tool: not logged]` for the write tools' arguments and output, as for the read tools | — |
 | error | broker (`tool-permissions`) | `Preparing <tool> failed, denied` with the error as a detail | logger redaction |
 | error | `diff-view.ts` (`tool-permissions`) | `The diff could not be shown` with the error | — |
 | info | broker (`tool-permissions`) | the existing decision line with the reason `refused` | no arguments |
