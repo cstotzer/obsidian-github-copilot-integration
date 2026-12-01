@@ -54,6 +54,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - a throw → denied by plugin with an error line;
   - cleanup, one test per row of the Cleanup table: a user deny and a render failure release that plan; `denyOpen('cancelled')` also releases a plan that was allowed but not yet taken, so its handler then fails with "no approved change" and writes nothing; `denyOpen('turn-ended')`, `denyOpen('left')` and `denyOpen('closed')` release every plan not yet taken; allow-once followed by the handler's `take` leaves nothing to release;
   - a session-manager test with the fake session: a new conversation (`left`) and closing the view (`closed`) leave `PendingWrites` empty.
+- [ ] 3.3 Keep plugin tools' arguments out of the broker's debug "Arguments" line (`PermissionBroker.logArgs`, `src/core/permissions/broker.ts`): for a request whose tool has a plugin rule (`rules.lookup(toolName)`), log `[plugin tool: not logged]` instead of the redacted arguments, as `chat-session` does for their arguments and output since vault-read-tools. A write tool's request carries the note text it would write (vault-tools, "Vault tool calls are logged without note content"). Verify: a broker test with a registered write rule and the recording log: the debug line names the kind and the tool, holds `[plugin tool: not logged]`, and no argument text; a request for a tool without a rule (an MCP tool) still logs its redacted arguments. Added by vault-read-tools (Christoph, 2026-12-01), replacing its known-gaps row.
 
 ## 4. The diff on the card
 

@@ -68,5 +68,5 @@ From `docs/known-gaps.md`:
 ## Impact
 
 - New: `src/core/ports/vault.ts`, `src/core/vault-tools/` (`scope.ts`, `read-tools.ts`, `search.ts`, `settings.ts`, `service.ts`), `src/adapters/obsidian/vault.ts`, `src/ui/settings/vault-tools-section.ts`, `tests-integration/vault-tools.test.cjs`, unit tests.
-- Changed: `src/core/ports/copilot-runtime.ts` (`PluginTool`, `SessionOptions.tools`), `src/adapters/sdk/copilot-runtime.ts` (tool definitions), `src/core/chat-session/session-manager.ts` (a tool provider and a system message provider), `src/chatView.ts`, `src/main.ts` (section, tab section, rules, the service), `docs/architecture.md`, `docs/known-gaps.md`, `docs/adr/0022-…` (Proposed).
+- Changed: `src/core/ports/copilot-runtime.ts` (`PluginTool`, `SessionOptions.tools`), `src/adapters/sdk/copilot-runtime.ts` (tool definitions), `src/core/chat-session/session-manager.ts` (a tool provider and a system message provider; no note text in its debug lines), `src/ui/chat/renderers/blocks.ts` and `styles.css` (a failed block's short reason on its row), `src/chatView.ts`, `src/main.ts` (section, tab section, rules, the service), `docs/architecture.md`, `docs/known-gaps.md`, `docs/adr/0022-…` (Proposed).
 - No new dependency, no `build.js` change.

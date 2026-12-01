@@ -146,6 +146,29 @@ test('tool: a denied call shows as denied, and expanding it shows the reason', (
   assert.match(container.find('copilot-transcript-reason').textContent, /Tools are not available in this Obsidian plugin/);
 });
 
+test('tool: a failed call shows its short reason on the row; expanding it shows the full message (vault-read-tools)', () => {
+  const { ctx } = context();
+  const container = new FakeElement();
+  const full = 'Not a user decision: the plugin refused this call because the config folder `.obsidian` is not available to vault tools.';
+  const view = new TranscriptView(container, ctx);
+  const failed = tool('t', { name: 'vault_read_note', summary: '.obsidian/app.json', mainArg: '.obsidian/app.json', status: 'failed', error: 'refused: config', output: full });
+  view.render([failed]);
+  const row = rows(container)[0];
+  assert.equal(row.find('copilot-transcript-dot').attributes['aria-label'], 'Failed');
+  assert.equal(row.find('copilot-transcript-error').textContent, 'refused: config');
+  assert.ok(!row.textContent.includes('Not a user decision'), 'the full message is not on the row');
+  row.click();
+  const body = container.find('copilot-transcript-body');
+  assert.deepEqual(body.findAll('copilot-transcript-section-label').map((l) => l.textContent), ['IN', 'ERROR']);
+  assert.equal(body.findAll('copilot-transcript-code').at(-1).textContent, full);
+  // A failed call without a short reason, and calls that did not fail, show none on the row.
+  view.render([{ ...failed, error: undefined }]);
+  assert.equal(row.find('copilot-transcript-error').textContent, '');
+  assert.ok(row.find('copilot-transcript-error').classes.has('is-hidden'));
+  view.render([{ ...failed, status: 'succeeded', error: undefined, output: 'ok' }]);
+  assert.ok(row.find('copilot-transcript-error').classes.has('is-hidden'));
+});
+
 test('tool: a saved block that was cut says how much was not saved', () => {
   const { ctx } = context();
   const container = new FakeElement();

@@ -40,7 +40,7 @@ Probe of 2026-12-01: CLI 1.0.117 (`/opt/homebrew/bin/copilot`), protocol 4, SDK 
 
 **Consequences:**
 
-- Tools never throw. They return a failure result (Decision 3). `textResultForLlm` holds the full reason for the model. `error` holds the short reason that the transcript's block shows (the existing mapping: `errorMessage` from `error.message`).
+- Tools never throw. They return a failure result (Decision 3). `textResultForLlm` holds the full reason for the model. `error` holds the short reason that the transcript's block shows on its row (the mapping: `errorMessage` from `error.message`). The block's expanded body shows the full message (`result.content`); before this change the renderer showed only that, so the row now carries the short reason (Decision 3, "Failed blocks").
 - Results set `skipLargeOutputProcessing: true` and keep below the caps of Decision 5 on their own.
 
 ## Decisions
@@ -51,14 +51,16 @@ Probe of 2026-12-01: CLI 1.0.117 (`/opt/homebrew/bin/copilot`), protocol 4, SDK 
 |---|---|
 | `src/core/ports/vault.ts` (new) | `VaultPort` (Decision 2) |
 | `src/core/ports/copilot-runtime.ts` | `PluginTool`, `PluginToolResult`, `PluginToolCall`; `SessionOptions.tools?: readonly PluginTool[]` (Decision 3) |
-| `src/core/vault-tools/` (new) | `scope.ts` (Decision 4), `read-tools.ts` (`vault_read_note`, `vault_list_folder`), `search.ts` (`vault_search_notes`), `settings.ts` (section and tab section, Decision 7), `service.ts` (`VaultTools`: settings, port, log; `tools()`, `registerRules(registry)`), `results.ts` (the failure texts) |
+| `src/core/vault-tools/` (new) | `scope.ts` (Decision 4), `read-tools.ts` (`vault_read_note`, `vault_list_folder`), `search.ts` (`vault_search_notes`), `settings.ts` (section and tab section, Decision 7), `service.ts` (`VaultTools`: settings, port, log; `tools()`, `registerRules(registry)`), `results.ts` (the failure texts), `context.ts` (`VaultToolContext`: port, `vault-tools` log, live settings, clock, `yieldNow`; the shared scope, "turned off" and failure helpers) |
 | `src/adapters/obsidian/vault.ts` (new) | `ObsidianVault implements VaultPort` on `app.vault`, `app.metadataCache`, `normalizePath`, `prepareSimpleSearch`, `getAllTags` |
-| `src/adapters/sdk/copilot-runtime.ts` | `sessionConfig` maps `options.tools` to `tools.definitions` (Decision 3) |
+| `src/adapters/sdk/copilot-runtime.ts` | `sessionConfig` maps `options.tools` to `tools.definitions`; runtime option `pluginToolLog` (the `vault-tools` log of the handler guard, default the runtime's log) (Decision 3) |
 | `src/adapters/sdk/plugin-tools.ts` (new) | `toSdkTool(tool, log)`: the mapping and the handler guard |
-| `src/core/chat-session/session-manager.ts` | options `tools?: () => readonly PluginTool[]` and `systemMessage?: () => string`, called for each new chat session; `chatSystemMessage(vaultToolsOn)` (Decision 8) |
+| `src/core/chat-session/session-manager.ts` | options `tools?: () => readonly PluginTool[]` and `systemMessage?: () => string`, called for each new chat session; `chatSystemMessage(vaultToolsOn)` (Decision 8); the debug lines' content rules for plugin tools and sub-agent tools (Decision 9) |
 | `src/chatView.ts` | passes `() => plugin.vaultTools.tools()` and `() => chatSystemMessage(plugin.vaultTools.enabled)` to the manager |
 | `src/main.ts` | the `vaultTools` data section, `vaultToolsTabSection`, `plugin.vaultTools` (created after the store opens), its rules registered in `plugin.toolRules`, the `vault-tools` log |
 | `src/ui/settings/vault-tools-section.ts` (new) | the tab section (Decision 7) |
+| `src/ui/settings/context.ts` | `checkFolders(entries)` in `SettingsTabContext`: `effectiveFolders` on the vault port, supplied by `main.ts` (Decision 7) |
+| `src/ui/chat/renderers/blocks.ts`, `styles.css` | a failed tool block's row shows its short reason (Decision 3, "Failed blocks") |
 
 `eslint.config.mjs` needs no new block: all new files sit in `src/core/`, `src/adapters/` and `src/ui/`.
 
@@ -101,7 +103,7 @@ type PluginToolResult =
   | { ok: false; forModel: string; reason: string };   // reason: short, shown on the block
 ```
 
-`toSdkTool` builds `defineTool(name, { description, parameters, handler, skipPermission: access === 'read', defer: 'never', idempotent: access === 'read' })`. The handler:
+`toSdkTool` builds the SDK `Tool` object `{ name, description, parameters, handler, skipPermission: true (read tools only), defer: 'never', idempotent: access === 'read' }`. It writes the object out, typed as `Tool`, instead of calling `defineTool`: `defineTool` only returns `{ name, ...config }`, and a type-only import keeps the SDK's runtime out of the tests that stub `@microsoft/copilot-sdk`. The handler:
 
 - returns `{ resultType: 'success', textResultForLlm: text, skipLargeOutputProcessing: true }` for success;
 - returns `{ resultType: 'failure', textResultForLlm: forModel, error: reason, skipLargeOutputProcessing: true }` for a failure;
@@ -109,7 +111,9 @@ type PluginToolResult =
 
 `defer: 'never'`: five small tools are always loaded, so the model never needs tool search to find them.
 
-`sessionConfig` sets `tools.definitions` only for `kind: 'chat'`. An `action` session ignores `options.tools`. The tool filter is unchanged: `custom:*` is already in `CHAT_AVAILABLE_TOOLS`.
+`sessionConfig` sets `tools.definitions` only for `kind: 'chat'`. An `action` session ignores `options.tools`. The tool filter is unchanged: `custom:*` is already in `CHAT_AVAILABLE_TOOLS`. The guard logs through the runtime option `pluginToolLog`, which `main.ts` sets to the `vault-tools` log.
+
+**Failed blocks** (decided by Christoph, 2026-12-01, after manual check 4). The collapsed row of a failed tool block shows the short reason (`error`, e.g. "refused: config") after the main argument. The full message ("Not a user decision: the plugin refused this call because …") appears only in the expanded body, under ERROR. This applies to every failed tool call that has an `error`; calls that did not fail show nothing there.
 
 **Names:** `vault_read_note`, `vault_list_folder`, `vault_search_notes` (and `vault_create_note`, `vault_edit_note` in the next change). The CLI's file built-ins are `view`, `create`, `edit`, `apply_patch`, `glob`, `grep`, `rg` (tool-permissions P0). The `vault_` prefix keeps them apart now and from built-ins a later CLI adds. The SDK reports an error for a clash unless `overridesBuiltInTool` is set; the plugin never sets it. The integration test checks the names in `getCurrentMetadata()`.
 
@@ -201,7 +205,7 @@ Data section `vaultTools` (`src/core/vault-tools/settings.ts`, ADR 0012):
   - Text area "Allowed folders", one folder per line. Description: "Empty: the whole vault. The config folder and .trash are never available."
   - Below the field, when entries are ignored: "Ignored: `../outside` (outside the vault), `.obsidian` (config folder)".
   - When every entry is ignored, a warning under the field, in Obsidian's warning text style (`mod-warning`): "No folder is available to vault tools: every entry is ignored. Agents can't read any note until you fix or clear this list." So "nothing in scope" is never silent.
-  - Both lines update as the field changes, before it is saved.
+  - Both lines update as the field changes, before it is saved. The renderer gets them from the tab context's `checkFolders(entries)`, which `main.ts` implements as `effectiveFolders(entries, plugin.vaultPort)`; the port reads Obsidian's config folder only when an entry is checked.
   - Changes save on blur, like "Extra PATH entries". No buttons, so the button-style rule has nothing to apply.
 - `VaultTools` reads `store.get('vaultTools')` on each call (ADR 0012: never keep a copy), so a change applies to the next call.
 
@@ -236,6 +240,15 @@ Source `vault-tools` (new, ADR 0015), created in `main.ts` with `logger.forSourc
 | error | `read-tools.ts`, `search.ts` | a vault read that throws (`readNote`): `Reading <path> failed`, error as a detail; the call fails, the turn goes on | logger redaction |
 
 Never note content or the query's text, at any level. The `tool-permissions` log is unchanged; it logs a read call only if a request arrives anyway (spec: "Plugin read tools run without a card").
+
+**Other logs that would carry note content** (found during apply; decided by Christoph, 2026-12-01):
+
+| Log line | Before | Now |
+|---|---|---|
+| `chat-session` debug "Tool started" / "Tool ended" for a plugin tool (the tool names of the session's `tools`) | arguments and output (up to 2,048 characters): queries and note text | `[plugin tool: not logged]` for both |
+| `chat-session` debug "Tool ended" for `task`, `read_agent`, `write_agent` | the sub-agent's reply, which can quote or paraphrase notes it read with the vault tools (seen in manual check 8) | its length only: `[sub-agent output: 1,234 characters]` |
+| `chat-session` debug lines for other built-in and MCP tools | arguments and output, redacted | unchanged: they do not read the vault |
+| `tool-permissions` debug "Arguments: …" for a plugin tool's request | redacted arguments | unchanged here: read tools raise no request. A write tool's request carries note text; `vault-write-tools` task 3.3 logs `[plugin tool: not logged]` for it |
 
 ### 10. Libraries
 

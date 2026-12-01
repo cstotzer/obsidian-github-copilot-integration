@@ -33,6 +33,18 @@ export function chatSystemMessage(vaultToolsOn: boolean): string {
 /** What the debug lines show instead of a plugin tool's arguments and output: they hold note text and queries. */
 export const PLUGIN_TOOL_CONTENT_NOT_LOGGED = '[plugin tool: not logged]';
 
+/**
+ * Built-ins whose output is a sub-agent's reply, which can quote or paraphrase
+ * notes the sub-agent read with the vault tools: their output is logged as its
+ * length only (vault-tools, "Vault tool calls are logged without note content").
+ */
+export const SUBAGENT_OUTPUT_TOOLS: ReadonlySet<string> = new Set(['task', 'read_agent', 'write_agent']);
+
+/** `[sub-agent output: 1,234 characters]` */
+export function subagentOutputLength(output: string): string {
+  return `[sub-agent output: ${output.length.toLocaleString('en-US')} characters]`;
+}
+
 /** Tool output logged at debug is cut here. */
 export const LOGGED_OUTPUT_MAX = 2_048;
 
@@ -306,7 +318,9 @@ class TurnStats {
         if (!event.success && event.errorCode === 'denied') this.denied++;
         const tool = this.toolNames.get(event.toolCallId) ?? 'tool';
         const full = event.detail ?? event.output ?? '';
-        const output = this.quiet.has(tool) ? PLUGIN_TOOL_CONTENT_NOT_LOGGED : full;
+        const output = this.quiet.has(tool)
+          ? PLUGIN_TOOL_CONTENT_NOT_LOGGED
+          : SUBAGENT_OUTPUT_TOOLS.has(tool) ? subagentOutputLength(full) : full;
         log.debug('Tool ended', {
           toolCallId: event.toolCallId,
           tool,

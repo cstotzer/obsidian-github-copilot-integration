@@ -714,6 +714,20 @@
   font-size: var(--font-ui-smaller);
 }
 
+/* A failed tool call's short reason on its row (vault-read-tools). */
+.copilot-transcript-error {
+  color: var(--text-error);
+  font-size: var(--font-ui-smaller);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.copilot-transcript-error.is-hidden {
+  display: none;
+}
+
 .copilot-transcript-tag {
   font-size: var(--font-ui-smaller);
   color: var(--text-accent);

@@ -57,13 +57,14 @@ function fence(text: string): string {
   return '`'.repeat(longest + 1);
 }
 
-/** The block's row: status dot, bold name, summary, server tag, duration and start time. */
+/** The block's row: status dot, bold name, summary, a failed call's short reason, server tag, duration and start time. */
 class Row {
   readonly el: HTMLElement;
   private readonly dot: HTMLElement;
   private readonly name: HTMLElement;
   private readonly summary: HTMLElement;
   private readonly extra: HTMLElement;
+  private readonly error: HTMLElement;
   private readonly tag: HTMLElement;
   private readonly duration: HTMLElement;
   private readonly time: HTMLElement;
@@ -75,6 +76,7 @@ class Row {
     this.name = this.el.createSpan({ cls: 'copilot-transcript-name' });
     this.summary = this.el.createSpan({ cls: 'copilot-transcript-summary' });
     this.extra = this.el.createSpan({ cls: 'copilot-transcript-arg' });
+    this.error = this.el.createSpan({ cls: 'copilot-transcript-error' });
     this.tag = this.el.createSpan({ cls: 'copilot-transcript-tag' });
     this.duration = this.el.createSpan({ cls: 'copilot-transcript-duration' });
     this.time = this.el.createSpan({ cls: 'copilot-transcript-time' });
@@ -89,7 +91,7 @@ class Row {
    * `link`: the vault path the shown path links to (note-links, design.md
    * Decision 6), in the summary, or in the extra span when there is a title.
    */
-  set(status: ItemStatus, name: string, summary: string, opts: { extra?: string; tag?: string; startedAt: number; endedAt?: number; link?: { target: string; in: 'summary' | 'extra' } }): void {
+  set(status: ItemStatus, name: string, summary: string, opts: { extra?: string; error?: string; tag?: string; startedAt: number; endedAt?: number; link?: { target: string; in: 'summary' | 'extra' } }): void {
     const icon = STATUS_ICONS[status];
     if (icon !== this.icon) {
       this.dot.empty();
@@ -110,6 +112,10 @@ class Row {
         el.appendChild(toolPathLinkEl(opts.link.target, text));
       }
     }
+    // A failed call's short reason (e.g. "refused: config"); the full message is in the expanded body.
+    const error = status === 'failed' ? opts.error : undefined;
+    this.error.setText(error ?? '');
+    this.error.toggleClass('is-hidden', !error);
     this.tag.setText(opts.tag ?? '');
     this.tag.toggleClass('is-hidden', !opts.tag);
     this.duration.setText(opts.endedAt !== undefined ? formatDuration(opts.endedAt - opts.startedAt) : '');
@@ -146,7 +152,7 @@ export class ToolView implements EntryView<ToolItem> {
     // Resolved on each update, so a file the tool itself creates links once the call ends.
     const target = this.pathTarget(item);
     const link = target ? { target, in: item.title ? 'extra' as const : 'summary' as const } : undefined;
-    this.row.set(item.status, item.name, item.summary, { extra, tag: item.mcpServer, startedAt: item.startedAt, endedAt: item.endedAt, link });
+    this.row.set(item.status, item.name, item.summary, { extra, error: item.error, tag: item.mcpServer, startedAt: item.startedAt, endedAt: item.endedAt, link });
     this.el.toggleClass('is-denied', item.status === 'denied');
     this.progress.setText(item.status === 'running' && item.progress ? item.progress : '');
     if (this.expanded) this.renderBody();

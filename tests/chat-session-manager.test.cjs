@@ -322,3 +322,27 @@ test('log: a plugin tool\'s arguments and output stay out of the debug lines; ot
   assert.ok(entries.some((e) => e.text.startsWith('Tool ended') && /vault_search_notes/.test(e.text) && /plugin tool: not logged/.test(e.text)));
   assert.ok(entries.some((e) => e.text.startsWith('Tool started') && /example\.com/.test(e.text)), 'other tools keep their arguments');
 });
+
+test('log: the output of task, read_agent and write_agent is logged as its length only; other built-ins keep their output', async () => {
+  const { manager, sessions, entries } = providerSetup();
+  const turn = manager.sendMessage(thread('a'), 'hi', () => {});
+  await flush();
+  const s = sessions[0];
+  const reply = `Milestones: kickoff in January. ${'x'.repeat(1200)}`;
+  ['task', 'read_agent', 'write_agent'].forEach((tool, i) => {
+    s.emitEvent({ type: 'tool-start', toolCallId: `s${i}`, toolName: tool, arguments: { prompt: 'read the plan' }, at: 0 });
+    s.emitEvent({ type: 'tool-complete', toolCallId: `s${i}`, success: true, output: reply, at: 0 });
+  });
+  s.emitEvent({ type: 'tool-start', toolCallId: 'w', toolName: 'web_fetch', arguments: { url: 'https://example.com' }, at: 0 });
+  s.emitEvent({ type: 'tool-complete', toolCallId: 'w', success: true, output: 'Example Domain page', at: 0 });
+  s.emit('session.idle');
+  await turn;
+  const ended = entries.filter((e) => e.text.startsWith('Tool ended'));
+  for (const tool of ['task', 'read_agent', 'write_agent']) {
+    const line = ended.find((e) => e.text.includes(`"tool":"${tool}"`));
+    assert.ok(line, tool);
+    assert.match(line.text, /"output":"\[sub-agent output: 1,232 characters\]"/, tool);
+  }
+  assert.ok(!entries.some((e) => /Milestones|kickoff/.test(e.text)), 'no sub-agent reply text');
+  assert.ok(ended.some((e) => /"tool":"web_fetch"/.test(e.text) && /Example Domain page/.test(e.text)), 'other built-ins keep their output');
+});
