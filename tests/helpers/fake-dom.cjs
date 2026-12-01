@@ -91,6 +91,8 @@ class FakeElement {
     for (const fn of this.listeners[type] ?? []) fn({ preventDefault() {}, stopPropagation() {}, ...event });
   }
   click() { this.dispatch('click'); }
+  /** Records the element as focused (FakeElement.focused); no blur events. */
+  focus() { FakeElement.focused = this; }
 
   /** Every element below (and including) this one, depth first. */
   all() { return [this, ...this.children.flatMap((c) => c.all())]; }
@@ -114,5 +116,7 @@ function setIcon(el, icon) { el.icon = icon; }
 
 /** A div outside any tree, like Obsidian's global `createDiv`. */
 const createDiv = (options) => new FakeElement('div', options);
+
+FakeElement.focused = null;
 
 module.exports = { FakeElement, setIcon, createDiv };

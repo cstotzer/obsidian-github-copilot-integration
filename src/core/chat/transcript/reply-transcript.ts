@@ -77,8 +77,10 @@ export class ReplyTranscript {
     for (const anomaly of result.anomalies) {
       if (anomaly.kind === 'tool-without-start') {
         this.log.warn('Tool event without a matching start', { toolCallId: anomaly.toolCallId, event: anomaly.eventType });
-      } else {
+      } else if (anomaly.kind === 'agent-without-start') {
         this.log.warn('Sub-agent event without a matching start', { agentId: anomaly.agentId, event: anomaly.eventType });
+      } else {
+        this.log.warn('Approval card answer without a matching request', { requestId: anomaly.requestId });
       }
     }
     return result.changed;

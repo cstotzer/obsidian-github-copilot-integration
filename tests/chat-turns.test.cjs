@@ -1293,3 +1293,32 @@ test('baseline: an action run creates a new session, sends one prompt with the s
   assert.equal(client.sessions.length, 2);
   assert.deepEqual(options.map((o) => o.systemMessage), ['sys', 'sys']);
 });
+
+test('approval cards: an answer goes to the running turn\'s thread; after the turn it is dropped', async () => {
+  const { chat, thread: t } = createChat();
+  const answers = [];
+  chat.sessionManager.answerPermission = (threadId, requestId, answer) => answers.push([threadId, requestId, answer]);
+  const pending = chat.send('one');
+  await flush();
+  const host = chat.renderContext().permissions;
+  host.log.warn('probe line');
+  assert.equal(logged.find((e) => e.text === 'probe line').source, 'tool-permissions');
+  host.answer('r1', { type: 'allow-once' });
+  assert.deepEqual(answers, [[t.id, 'r1', { type: 'allow-once' }]]);
+  chat.turns[0].finish({ status: 'completed', text: 'done' });
+  await pending;
+  host.answer('r2', { type: 'allow-once' });
+  assert.equal(answers.length, 1, 'no turn, no answer');
+});
+
+test('approval cards: the chat input is busy only while it is focused and holds text', () => {
+  const { chat } = createChat();
+  const doc = { activeElement: null };
+  chat.inputElement = { value: 'draft', ownerDocument: doc, setCssProps() {} };
+  const host = chat.renderContext().permissions;
+  assert.equal(host.chatInputBusy(), false, 'not focused');
+  doc.activeElement = chat.inputElement;
+  assert.equal(host.chatInputBusy(), true);
+  chat.inputElement.value = '  ';
+  assert.equal(host.chatInputBusy(), false, 'focused but empty');
+});

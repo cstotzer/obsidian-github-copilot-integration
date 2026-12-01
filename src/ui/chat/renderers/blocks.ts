@@ -6,6 +6,7 @@
 // Expanded parts are built on expand and dropped on collapse.
 
 import type { ItemStatus, SubagentItem, ToolItem, TranscriptItem } from '../../../core/chat/transcript/items';
+import { foldedCalls, type FoldedItem } from '../../../core/chat/transcript/fold';
 import type { RenderContext } from '../context';
 import type { EntryView } from '../keyed-list';
 import { formatDuration, formatTime } from '../format';
@@ -261,7 +262,8 @@ export interface FoldValue {
   name: string;
   mcpServer: string;
   status: ItemStatus;
-  items: ToolItem[];
+  /** The calls, with their resolved approval cards. */
+  items: FoldedItem[];
 }
 
 export class FoldView implements EntryView<FoldValue> {
@@ -284,10 +286,11 @@ export class FoldView implements EntryView<FoldValue> {
 
   update(value: FoldValue): void {
     this.value = value;
-    const first = value.items[0];
-    const last = value.items[value.items.length - 1];
-    const ended = value.items.every((t) => t.endedAt !== undefined) ? last.endedAt : undefined;
-    this.row.set(value.status, value.name, `× ${value.items.length}`, { tag: value.mcpServer, startedAt: first.startedAt, endedAt: ended });
+    const calls = foldedCalls(value.items);
+    const first = calls[0];
+    const last = calls[calls.length - 1];
+    const ended = calls.every((t) => t.endedAt !== undefined) ? last.endedAt : undefined;
+    this.row.set(value.status, value.name, `× ${calls.length}`, { tag: value.mcpServer, startedAt: first.startedAt, endedAt: ended });
     this.layout();
   }
 

@@ -62,6 +62,8 @@ export class CopilotChatView extends ItemView {
   /** The last context use the CLI reported, per conversation, in this session. */
   private contextUse: Map<string, ContextUse> = new Map();
   private renderCtx: RenderContext | null = null;
+  /** The thread of the running turn; approval card answers go to its session. */
+  private turnThreadId: string | null = null;
 
   constructor(leaf: WorkspaceLeaf, plugin: CopilotPlugin) {
     super(leaf);
@@ -86,6 +88,17 @@ export class CopilotChatView extends ItemView {
         timers: browserTimers,
         now: () => Date.now(),
         verbose: this.verbose,
+        permissions: {
+          // Cards exist only in the running reply, so their answers go to its thread.
+          answer: (requestId, answer) => {
+            if (this.turnThreadId) this.sessionManager.answerPermission(this.turnThreadId, requestId, answer);
+          },
+          chatInputBusy: () => {
+            const input = this.inputElement;
+            return !!input && input.value.trim() !== '' && input.ownerDocument?.activeElement === input;
+          },
+          log: this.plugin.logger.forSource('tool-permissions'),
+        },
       };
     }
     return this.renderCtx;
@@ -566,6 +579,7 @@ export class CopilotChatView extends ItemView {
     // This turn's controller; Escape aborts it, and only this turn clears it.
     const controller = new AbortController();
     this.abortController = controller;
+    this.turnThreadId = currentThread.id;
 
     // The reply's timeline, built from the turn's events (chat-transcript).
     const transcript = new ReplyTranscript(this.log);
@@ -621,6 +635,7 @@ export class CopilotChatView extends ItemView {
       turnEnded = true;
       if (this.abortController === controller) {
         this.abortController = null;
+        this.turnThreadId = null;
       }
       this.setTurnRunning(false);
     }

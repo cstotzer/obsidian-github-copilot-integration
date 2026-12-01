@@ -225,7 +225,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## 5. Transcript item, approval card and docs
 
-- [ ] 5.1 Replace the reserved `PermissionItem` (Decision 8). Add:
+- [x] 5.1 Replace the reserved `PermissionItem` (Decision 8). Add:
   - the reducer cases: placement after the tool item, in the sub-agent's list, or at the end without a tool item; the resolved state; an anomaly for a resolved event without a request;
   - the fold rule: a resolved card joins its call's run, an open card ends it;
   - the saved form: one-line fields only, and `open` loads as `denied-closed`;
@@ -241,7 +241,9 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - From group 4: the `permission-resolved` events of cards that `runTurn` or the session manager deny (stopped, closed, left) reach the reducer like an answer does. A card that opens while the turn is ending never reaches it.
   - The CLI's permission requests carry no `agentId` (design.md Decision 6): find the tool item by `toolCallId` across the main list and every sub-agent's list; the "end of the `agentId` list" fallback means the main list in practice.
   - The item's display fields come from the event's `card` (`PermissionCardData`, `src/core/permissions/card.ts`): `requestKind` is already reduced to `url | mcp | custom-tool | hook | other`; `argsText` is the formatted arguments (not saved). `sessionScopeLabel` comes from `sessionScope.label`.
-- [ ] 5.2 Add `src/ui/chat/renderers/permission.ts`:
+
+  Done 2026-12-01: `tests/transcript-permission.test.cjs` (core-event fixture turn: two parallel MCP calls, a `task` call and a sub-agent's MCP call). The anomaly is `permission-without-request`; `ReplyTranscript` logs it at warn ("Approval card answer without a matching request"). A resolved event's `scopeLabel` also sets `sessionScopeLabel`. The fold segment's `items` now holds the calls and their resolved cards (`FoldedItem`); `foldedCalls()` gives the calls, and `FoldView` counts only those. `isSavedItem` accepts `permission` items (before, the reserved kind was dropped on load). `SAVED_COMMENT_MAX = 200`.
+- [x] 5.2 Add `src/ui/chat/renderers/permission.ts`:
   - the open card, built from sections: header (title, name, server tag, read-only label), main argument, reason, collapsed arguments, an empty detail section reserved for the diff, comment field, and the buttons (Allow once as `mod-cta`; the session button only with a scope label);
   - the one-line outcome.
 
@@ -255,16 +257,22 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - a throwing render denies and shows the error line, and the error log point is tested.
 
   Notes from group 3: the session button shows only when the item has a `sessionScopeLabel` (from the event's `sessionScope.label`): `url` (the host), `mcp` (`<tool> on <server>`), `hook`/`task` (`sub-agents`). A plugin write tool arrives as `requestKind: 'custom-tool'` without a label. Answers go to `session.answerPermission(requestId, answer)` with the `PermissionAnswer` shapes of design.md Decision 3; the render failure answer is `{ type: 'deny', reason: 'render-failed' }`.
-- [ ] 5.3 Add the card's styles to `styles.css`, with Obsidian CSS variables only: the open card, the attention marker, the one-line outcome.
+
+  Done 2026-12-01: `tests/permission-card.test.cjs`, plus `answerPermission` tests in `tests/chat-session-manager.test.cjs` and the chat view's host tests in `tests/chat-turns.test.cjs`. Wiring (design.md Decision 8, updated): `RenderContext.permissions` (`PermissionHost`) → `CopilotChatView` → `ChatSessionManager.answerPermission(threadId, requestId, answer)` for the running turn's thread; no turn, no answer. The render failure answer goes out on the next timer tick (re-entrancy into the keyed list). Enter on a button, link or summary is left to that element. `tests/helpers/fake-dom.cjs` gained `focus()` (`FakeElement.focused`). The outcome lines name the tool for the plugin's denials too ("Denied: the turn was stopped (web_fetch)"), as the spec asks; design.md updated. To check by hand in 6.x: focus and Escape in a real Obsidian leaf (the fake DOM has no bubbling), and that Escape in a card never reaches Obsidian's own handlers.
+- [x] 5.3 Add the card's styles to `styles.css`, with Obsidian CSS variables only: the open card, the attention marker, the one-line outcome.
 
   Verify: `npm run build:release`; the look is checked in 6.2.
-- [ ] 5.4 Update docs for groups 2–5:
+
+  Done 2026-12-01: section in "Chat transcript" of `styles.css`; `is-attention` marker in `--text-accent`; `tests/chat-styles.test.cjs` (no colour literals) passes; `npm run build:release` passes.
+- [x] 5.4 Update docs for groups 2–5:
   - `docs/architecture.md`: the modules table (`tool-permissions`: `core/permissions/`, `adapters/sdk/permissions.ts`, `adapters/node/cli-approvals.ts`, `ui/chat/renderers/permission.ts`; no `PermissionPrompt` port, design.md Decision 1), the session policy section, the migration line for `src/sessionPolicy.ts`, and the integration test description;
   - `AGENTS.md` pitfalls: the chat allowlist and the hook are re-checked on every CLI update; session approvals live in core and the plugin never sends `approve-for-session`;
   - `docs/product-spec.md` FR-10: drop "Until the approval dialog exists…".
   - From group 3: `docs/architecture.md` also names `core/permissions/card.ts`, the runtime options `permissionLog`/`toolRules`, `plugin.toolRules`, and the launcher's call to `warnOnCliApprovals`; ADR 0021 says `hooks.onPreToolUse`, which in SDK 2.0.4 is `hooks.handlers.onPreToolUse`; the AGENTS.md tests pitfall notes that the fake launcher reads CLI config files only from `cliFiles` (never the real `~/.copilot`) and that `tests/helpers/fake-session.cjs` implements `answerPermission`/`denyOpenPermissions`.
 
   Verify: a reviewer reads the diff; `npm run lint`.
+
+  Done 2026-12-01: `docs/architecture.md` (session policy, source files, ports, modules, migration, tests and integration test), `AGENTS.md` (CLI-update re-check, tool permissions pitfall, test helpers), `docs/product-spec.md` FR-10, ADR 0021 (`hooks.handlers.onPreToolUse`). `npm run lint` passes.
 
 ## 6. Manual checks in Obsidian
 

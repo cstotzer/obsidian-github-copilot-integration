@@ -9,6 +9,7 @@ import type { TranscriptItem } from '../../core/chat/transcript/items';
 import type { RenderContext } from './context';
 import { KeyedList, type Entry, type EntryView } from './keyed-list';
 import { FoldView, SubagentView, ToolView, type FoldValue, type ListRenderer } from './renderers/blocks';
+import { PermissionView } from './renderers/permission';
 import { HiddenView, NoticeView, ReasoningView, TextView, UserView } from './renderers/simple';
 
 type Value = TranscriptItem | FoldValue;
@@ -64,6 +65,7 @@ export class TranscriptView {
       case 'subagent': return new SubagentView(el, item, this.ctx, this.renderList) as EntryView<Value>;
       case 'notice': return new NoticeView(el, item, this.ctx) as EntryView<Value>;
       case 'user': return new UserView(el, item) as EntryView<Value>;
+      case 'permission': return new PermissionView(el, item, this.ctx) as EntryView<Value>;
       default: return new HiddenView(el) as EntryView<Value>;
     }
   }

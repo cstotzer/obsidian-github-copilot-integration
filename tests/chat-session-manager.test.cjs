@@ -195,3 +195,22 @@ test('a new session gets a new tracker: after a failure the next session reads a
   await manager.todosSettled('t1');
   assert.ok(sessions[1].todoReads >= 1);
 });
+
+// ── Approval card answers (tool-permissions, task 5.2) ───────────────────────
+
+test('answerPermission forwards a card\'s answer to the thread\'s session', async () => {
+  const { manager, sessions } = setup();
+  const turn = manager.sendMessage(thread(), 'hi', () => {});
+  await flush();
+  manager.answerPermission('t1', 'r1', { type: 'deny', comment: 'no' });
+  assert.deepEqual(sessions[0].permissionAnswers, [['r1', { type: 'deny', comment: 'no' }]]);
+  sessions[0].emit('session.idle');
+  await turn;
+});
+
+test('answerPermission without a session for the thread does nothing and logs a warn', () => {
+  const { manager, entries } = setup();
+  manager.answerPermission('gone', 'r1', { type: 'allow-once' });
+  const warn = entries.find((e) => e.level === 'warn');
+  assert.match(warn.text, /Approval card answered, but its conversation has no session/);
+});

@@ -58,7 +58,7 @@ These are product-level statements. Each one is detailed as requirements and sce
 | FR-7 | The user can add the active note, the selection or any note (`@note`) to a prompt as context. | vault-context |
 | FR-8 | Custom agents are loaded from a vault folder, selectable per conversation, and available for delegation. | custom-agents |
 | FR-9 | MCP servers (stdio and HTTP/SSE) are configured per vault, can be enabled or disabled, and show their status. Servers from the user's own Copilot CLI configuration are used too (ADR 0010); when any server fails to start, times out or crashes, the plugin shows which one and why, and the chat turn continues without it. | mcp-servers |
-| FR-10 | Every tool call that is not allowed by policy asks the user first (allow once, allow for this session, deny). Until the approval dialog exists, every tool call is denied (ADR 0009). | tool-permissions |
+| FR-10 | Every tool call that is not allowed by policy asks the user first (allow once, allow for this session, deny). | tool-permissions |
 | FR-11 | The agent can read, search and write vault notes through scoped tools. Writes show a diff and can be undone. | vault-tools |
 | FR-12 | Inline edit and the action palette keep working, with built-in and custom actions. | editor-actions |
 | FR-13 | When Smart Connections is installed, agents get semantic search and related-note tools backed by its index, and prompts can carry related notes as removable context chips. Without it, the plugin works and says why the tools are missing. The integration is configured in the plugin settings (see the settings table below). | semantic-context |

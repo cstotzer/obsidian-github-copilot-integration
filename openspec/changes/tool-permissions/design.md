@@ -347,13 +347,14 @@ interface PermissionItem {
   - "Allowed once: web_fetch https://example.com"
   - "Allowed for this session (example.com): web_fetch"
   - "Denied by you: web_fetch: “use the note instead”"
-  - "Denied: the turn was stopped"
-  - "Denied: the chat was closed"
-  - "Denied: you left the conversation"
-  - "Denied: the card could not be shown"
+  - "Denied: the turn was stopped (web_fetch)"
+  - "Denied: the chat was closed (web_fetch)"
+  - "Denied: you left the conversation (web_fetch)"
+  - "Denied: the card could not be shown (web_fetch)"
 
-  The marker shows allowed or denied.
-- **Render failure.** The renderer is wrapped like the other renderers (chat-session, "A part of the transcript that fails to render does not break the chat"). On an exception it calls `answerPermission(id, { type: 'deny', reason: 'render-failed' })` and logs an error, and the item shows the error line.
+  The tool shown is the title when there is one, else the name; the main argument is not saved, so a reloaded "Allowed once" line names the tool only. The marker shows allowed (check) or denied (ban); a render failure shows the failed marker.
+- **Answers reach the session** through `RenderContext.permissions` (`PermissionHost`: `answer`, `chatInputBusy`, the `tool-permissions` log). The chat view sends them to `ChatSessionManager.answerPermission(threadId, …)` for the thread of the running turn; after the turn ends an answer is dropped. A card answers once; its buttons are disabled after the first answer.
+- **Render failure.** The renderer is wrapped like the other renderers (chat-session, "A part of the transcript that fails to render does not break the chat"). On an exception it logs an error from `tool-permissions`, shows the error line, and calls `answerPermission(id, { type: 'deny', reason: 'render-failed' })` on the next timer tick: the answer emits `permission-resolved` synchronously, which would otherwise update the view while the keyed list is still building it. The `denied-error` line then replaces the error line.
 
 ### 9. Libraries, and the diff moved out
 

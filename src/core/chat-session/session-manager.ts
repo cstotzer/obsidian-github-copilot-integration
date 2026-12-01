@@ -8,7 +8,7 @@
 
 import type { ChatThread } from '../chat/types';
 import type { Log } from '../diagnostics/logger';
-import type { DenyOpenReason } from '../permissions/types';
+import type { DenyOpenReason, PermissionAnswer } from '../permissions/types';
 import type { CopilotSession, TodoItem } from '../ports/copilot-session';
 import type { SessionOptions } from '../ports/copilot-runtime';
 import { RuntimeNotRunning, isRuntimeNotRunning } from '../runtime/state';
@@ -186,6 +186,16 @@ export class ChatSessionManager {
   denyOpenPermissions(threadId: string, reason: DenyOpenReason): void {
     const session = this.activeSessions.get(threadId);
     if (session) denyOpen(session, reason, this.log);
+  }
+
+  /** Sends an approval card's answer to the thread's session (tool-permissions, design.md Decision 8). */
+  answerPermission(threadId: string, requestId: string, answer: PermissionAnswer): void {
+    const session = this.activeSessions.get(threadId);
+    if (!session) {
+      this.log.warn('Approval card answered, but its conversation has no session', { requestId });
+      return;
+    }
+    session.answerPermission(requestId, answer);
   }
 
   /**
