@@ -714,7 +714,7 @@
   font-size: var(--font-ui-smaller);
 }
 
-/* A failed tool call's short reason on its row (vault-read-tools). */
+/* A block's short reason on its row, in its ending's colour (vault-read-tools; tool-block-outcomes). */
 .copilot-transcript-error {
   color: var(--text-error);
   font-size: var(--font-ui-smaller);
@@ -726,6 +726,20 @@
 
 .copilot-transcript-error.is-hidden {
   display: none;
+}
+
+.copilot-transcript-error.is-denied {
+  color: var(--color-orange);
+}
+
+.copilot-transcript-error.is-stopped {
+  color: var(--text-faint);
+}
+
+/* A sub-agent's full error, first in its expanded body (tool-block-outcomes). */
+.copilot-transcript-subagent-detail {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .copilot-transcript-tag {

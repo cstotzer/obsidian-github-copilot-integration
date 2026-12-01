@@ -178,17 +178,17 @@ test('the detail section exists and is empty', () => {
   assert.equal(detail.textContent, '');
 });
 
-test('one line after the answer, with the outcome and the tool', () => {
+test('one line after the answer, with the outcome and the tool, in the words of its block (tool-block-outcomes)', () => {
   const cases = [
     [{ state: 'allowed-once' }, 'Allowed once: web_fetch https://example.com', 'is-succeeded'],
     [{ state: 'allowed-session' }, 'Allowed for this session (example.com): web_fetch', 'is-succeeded'],
     [{ state: 'allowed-by-session' }, 'Allowed by session approval (example.com): web_fetch', 'is-succeeded'],
     [{ state: 'denied-user', comment: 'use the note instead' }, 'Denied by you: web_fetch: “use the note instead”', 'is-denied'],
     [{ state: 'denied-user' }, 'Denied by you: web_fetch', 'is-denied'],
-    [{ state: 'denied-stopped' }, 'Denied: the turn was stopped (web_fetch)', 'is-denied'],
-    [{ state: 'denied-closed' }, 'Denied: the chat was closed (web_fetch)', 'is-denied'],
-    [{ state: 'denied-left' }, 'Denied: you left the conversation (web_fetch)', 'is-denied'],
-    [{ state: 'denied-error' }, 'Denied: the card could not be shown (web_fetch)', 'is-failed'],
+    [{ state: 'denied-stopped' }, 'Cancelled: web_fetch', 'is-stopped'],
+    [{ state: 'denied-closed' }, 'Cancelled: web_fetch (the chat was closed)', 'is-stopped'],
+    [{ state: 'denied-left' }, 'Cancelled: web_fetch (you left the conversation)', 'is-stopped'],
+    [{ state: 'denied-error' }, 'Failed: web_fetch (card could not be shown)', 'is-failed'],
   ];
   for (const [extra, text, marker] of cases) {
     const { el } = mount(item(extra));
@@ -271,11 +271,21 @@ test('sub-agent: the open card\'s header and the one line name the sub-agent', (
   const { el: line } = mount(item({ ...extra, state: 'allowed-once' }));
   assert.equal(line.find('copilot-permission-outcome').textContent, 'Allowed once: vault_edit_note VT/Plan.md · from sub-agent general: Tidy notes');
   const { el: denied } = mount(item({ ...extra, state: 'denied-closed', mainArg: undefined }));
-  assert.equal(denied.find('copilot-permission-outcome').textContent, 'Denied: the chat was closed (vault_edit_note) · from sub-agent general: Tidy notes');
+  assert.equal(denied.find('copilot-permission-outcome').textContent, 'Cancelled: vault_edit_note (the chat was closed) · from sub-agent general: Tidy notes');
+  const { el: byYou } = mount(item({ ...extra, state: 'denied-user', comment: 'keep it', mainArg: undefined }));
+  assert.equal(byYou.find('copilot-permission-outcome').textContent, 'Denied by you: vault_edit_note: “keep it” · from sub-agent general: Tidy notes');
 });
 
 test('sub-agent: a main-agent card names none', () => {
   const { el } = mount(item());
   assert.equal(el.find('copilot-permission-subagent'), null);
   assert.ok(!outcomeText(item({ state: 'allowed-once' })).includes('sub-agent'));
+});
+
+test('a saved card line from an earlier version shows with the new words (its saved state is unchanged)', () => {
+  // As readSavedItems gives it back: one line, no arguments; the state as an earlier version saved it.
+  const saved = { kind: 'permission', id: 'r9', toolCallId: 'c9', state: 'denied-stopped', requestKind: 'custom-tool', toolName: 'vault_edit_note', openedAt: 1, resolvedAt: 2 };
+  const { el } = mount(saved);
+  assert.equal(el.find('copilot-permission-outcome').textContent, 'Cancelled: vault_edit_note');
+  assert.ok(el.find('copilot-transcript-dot').classes.has('is-stopped'));
 });

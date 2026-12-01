@@ -5,6 +5,7 @@
 // fails to render denies its request; a diff that fails to render does not.
 
 import type { PermissionItem } from '../../../core/chat/transcript/items';
+import { cardLineLabel, endingFromCard, statusFor } from '../../../core/chat/transcript/ending';
 import type { PermissionAnswer } from '../../../core/permissions/types';
 import { lineCounts } from '../../../core/vault-tools/plan';
 import type { RenderContext } from '../context';
@@ -30,7 +31,11 @@ export function fromSubagent(item: PermissionItem): string {
   return item.subagentLabel ? `· from sub-agent ${item.subagentLabel}` : '';
 }
 
-/** The one line of an answered card; a sub-agent's card ends by naming the sub-agent. */
+/**
+ * The one line of an answered card, in the words its call's block uses
+ * (tool-block-outcomes, Decision 5); a sub-agent's card ends by naming the
+ * sub-agent. Saved card states are unchanged, so older lines show these words too.
+ */
 export function outcomeText(item: PermissionItem): string {
   const from = fromSubagent(item);
   return from ? `${baseOutcomeText(item)} ${from}` : baseOutcomeText(item);
@@ -38,23 +43,24 @@ export function outcomeText(item: PermissionItem): string {
 
 function baseOutcomeText(item: PermissionItem): string {
   const name = displayName(item);
+  const label = cardLineLabel(item.state);
+  const scope = item.sessionScopeLabel ? ` (${item.sessionScopeLabel})` : '';
   switch (item.state) {
     case 'allowed-once':
-      return `Allowed once: ${name}${item.mainArg ? ` ${item.mainArg}` : ''}`;
+      return `${label}: ${name}${item.mainArg ? ` ${item.mainArg}` : ''}`;
     case 'allowed-session':
-      return `Allowed for this session${item.sessionScopeLabel ? ` (${item.sessionScopeLabel})` : ''}: ${name}`;
     case 'allowed-by-session':
-      return `Allowed by session approval${item.sessionScopeLabel ? ` (${item.sessionScopeLabel})` : ''}: ${name}`;
+      return `${label}${scope}: ${name}`;
     case 'denied-user':
-      return `Denied by you: ${name}${item.comment ? `: “${item.comment}”` : ''}`;
+      return `${label}: ${name}${item.comment ? `: “${item.comment}”` : ''}`;
     case 'denied-stopped':
-      return `Denied: the turn was stopped (${name})`;
+      return `${label}: ${name}`;
     case 'denied-closed':
-      return `Denied: the chat was closed (${name})`;
+      return `${label}: ${name} (the chat was closed)`;
     case 'denied-left':
-      return `Denied: you left the conversation (${name})`;
+      return `${label}: ${name} (you left the conversation)`;
     case 'denied-error':
-      return `Denied: the card could not be shown (${name})`;
+      return `${label}: ${name} (card could not be shown)`;
     default:
       // A state from a newer version.
       return `Answered: ${name}`;
@@ -64,8 +70,10 @@ function baseOutcomeText(item: PermissionItem): string {
 function marker(item: PermissionItem): { cls: string; icon: string } {
   if (item.state === 'open') return { cls: 'is-attention', icon: 'shield-question' };
   if (item.state === 'allowed-once' || item.state === 'allowed-session' || item.state === 'allowed-by-session') return { cls: 'is-succeeded', icon: STATUS_ICONS.succeeded };
-  if (item.state === 'denied-error') return { cls: 'is-failed', icon: STATUS_ICONS.failed };
-  return { cls: 'is-denied', icon: STATUS_ICONS.denied };
+  // The marker follows the call's ending, as the block's does: a cancel is muted.
+  const ending = endingFromCard(item.state);
+  const status = ending ? statusFor(ending.ending) : 'denied';
+  return { cls: `is-${status}`, icon: STATUS_ICONS[status] };
 }
 
 /** Elements whose own Enter the card leaves alone (a button clicks itself). */

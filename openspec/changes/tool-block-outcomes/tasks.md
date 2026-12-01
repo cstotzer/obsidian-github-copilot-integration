@@ -50,12 +50,12 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## 4. The look
 
-- [ ] 4.1 Tool row and body (`blocks.ts`, `styles.css`, Decisions 3, 5): `Row.set` shows the short reason for every ending other than succeeded, in the ending's colour (red for failed and refused, orange for denied, faint for cancelled). The expanded body uses the section ERROR, REFUSED, DENIED or CANCELLED with the detail, never the CLI's "The user rejected this tool call. User feedback:" text. Items without an ending keep today's look. Verify with renderer tests, one per ending:
+- [x] 4.1 Tool row and body (`blocks.ts`, `styles.css`, Decisions 3, 5): `Row.set` shows the short reason for every ending other than succeeded, in the ending's colour (red for failed and refused, orange for denied, faint for cancelled). The expanded body uses the section ERROR, REFUSED, DENIED or CANCELLED with the detail, never the CLI's "The user rejected this tool call. User feedback:" text. Items without an ending keep today's look. Verify with renderer tests, one per ending:
   - icon class, row reason, and the expanded section and text;
   - the row's reason shown once;
   - an old item without an ending.
-- [ ] 4.2 Sub-agent row (`SubagentView`): its reason on the row; the full error first in its expanded body; no line below the row. Verify with tests that feed a simulated failed `subagent-end` (multi-line error) through the reducer and render the result: red ✕, the first line on the row, the whole error first when expanded. Also a cancelled sub-agent, and a refused call inside one.
-- [ ] 4.3 Card line (`permission.ts`, Decision 5): `outcomeText` uses the block's words. Update `tests/permission-card.test.cjs` with one line per state, including the sub-agent suffix, and a saved card line from an earlier version.
+- [x] 4.2 Sub-agent row (`SubagentView`): its reason on the row; the full error first in its expanded body; no line below the row. Verify with tests that feed a simulated failed `subagent-end` (multi-line error) through the reducer and render the result: red ✕, the first line on the row, the whole error first when expanded. Also a cancelled sub-agent, and a refused call inside one.
+- [x] 4.3 Card line (`permission.ts`, Decision 5): `outcomeText` uses the block's words. Update `tests/permission-card.test.cjs` with one line per state, including the sub-agent suffix, and a saved card line from an earlier version.
 
 ## 5. Integration, docs and manual checks
 
