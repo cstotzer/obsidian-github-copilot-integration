@@ -1,6 +1,6 @@
 # 0020. The chat transcript is one column on a line of markers
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-01
 - Capabilities: chat-session, chat-controls; later tool-permissions, chat-commands, custom-agents, vault-tools (every capability that adds an item kind, ADR 0019)
 
