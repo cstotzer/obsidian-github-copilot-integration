@@ -6,6 +6,7 @@
 // Logs sizes and paths only, never note text.
 
 import { argsObject, checkScoped, refuseWhenOff, scopeOf, type VaultToolContext } from './context';
+import type { PluginToolResult } from '../ports/copilot-runtime';
 import { refusal } from './results';
 
 export const CREATE_NOTE = 'vault_create_note';
@@ -62,6 +63,11 @@ function occurrences(text: string, needle: string): { count: number; first: numb
   return { count, first };
 }
 
+/** A refusal the shared helpers built (`refuseWhenOff`, `checkScoped`; already logged) as a plan's refusal. */
+function fromToolFailure(result: PluginToolResult): PlanResult {
+  return result.ok ? { ok: false, feedback: refusal('the call could not be checked'), reason: 'invalid arguments' } : { ok: false, feedback: result.forModel, reason: result.reason };
+}
+
 function refuse(ctx: VaultToolContext, tool: WriteToolName, path: string, reason: string, text: string): PlanResult {
   ctx.log.warn(`Write refused (${reason}): ${tool} ${path}`);
   return { ok: false, feedback: refusal(text), reason };
@@ -81,7 +87,7 @@ function planned(ctx: VaultToolContext, plan: PlannedWrite, started: number): Pl
 export async function planEdit(ctx: VaultToolContext, rawArgs: unknown): Promise<PlanResult> {
   const tool = EDIT_NOTE;
   const off = refuseWhenOff(ctx, tool);
-  if (off && !off.ok) return { ok: false, feedback: off.forModel, reason: off.reason };
+  if (off) return fromToolFailure(off);
   const started = ctx.now();
   const args = argsObject(rawArgs);
   const { old_text: oldArg, new_text: newArg } = args;
@@ -99,10 +105,7 @@ export async function planEdit(ctx: VaultToolContext, rawArgs: unknown): Promise
   }
 
   const checked = checkScoped(ctx, scopeOf(ctx), tool, args.path, 'note');
-  if (!checked.ok) {
-    const failure = checked.result as Extract<typeof checked.result, { ok: false }>;
-    return { ok: false, feedback: failure.forModel, reason: failure.reason };
-  }
+  if (!checked.ok) return fromToolFailure(checked.result);
   const path = checked.path;
 
   const stat = ctx.port.stat(path);
@@ -141,7 +144,7 @@ export async function planEdit(ctx: VaultToolContext, rawArgs: unknown): Promise
 export async function planCreate(ctx: VaultToolContext, rawArgs: unknown): Promise<PlanResult> {
   const tool = CREATE_NOTE;
   const off = refuseWhenOff(ctx, tool);
-  if (off && !off.ok) return { ok: false, feedback: off.forModel, reason: off.reason };
+  if (off) return fromToolFailure(off);
   const started = ctx.now();
   const args = argsObject(rawArgs);
   const { content } = args;
@@ -152,10 +155,7 @@ export async function planCreate(ctx: VaultToolContext, rawArgs: unknown): Promi
   }
 
   const checked = checkScoped(ctx, scopeOf(ctx), tool, args.path, 'note');
-  if (!checked.ok) {
-    const failure = checked.result as Extract<typeof checked.result, { ok: false }>;
-    return { ok: false, feedback: failure.forModel, reason: failure.reason };
-  }
+  if (!checked.ok) return fromToolFailure(checked.result);
   const path = checked.path;
 
   if (ctx.port.stat(path)) return refuse(ctx, tool, path, 'note exists', `\`${path}\` exists. Use vault_edit_note to change it`);

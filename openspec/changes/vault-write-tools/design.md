@@ -163,7 +163,8 @@ The off check and the scope check reuse `refuseWhenOff` and `checkScoped` from `
 2. `content` a string of 0–200,000 characters.
 3. The scope.
 4. The path exists → "`<path>` exists. Use vault_edit_note to change it". Otherwise `findIgnoringCase` finds `<other>` → "`<other>` exists with a different case; use that path".
-5. `before = null`, `after = content`.
+5. Each parent folder on the path, from the top: a folder as written passes; a missing one passes (it is created with the note); one that is a note or another file → "`<folder>` is not a folder"; one that exists only in another case → "`<other>` exists with a different case; use that path" (added in apply, accepted by Christoph, 2026-12-01).
+6. `before = null`, `after = content`.
 
 Each plan logs a debug line with its size in lines: the tool-permissions "diff size in lines" moved here.
 
@@ -268,7 +269,7 @@ Source `vault-tools` unless noted.
 |---|---|---|---|
 | info | `write-tools.ts` handler | `Write applied: <tool> <path> (<before> → <after> characters)`; for a new note `(new, <after> characters)` | sizes only |
 | debug | `plan.ts` | `Planned <tool> <path>: <removed> lines removed, <added> added, <ms> ms` | sizes only |
-| warn | `plan.ts` | `Write refused (<reason>): <tool> <path>`, reasons `old text not found`, `old text found <n> times`, `note exists`, `note exists with other case`, `note missing`, `nothing to change`, `too large`, `invalid arguments`; scope refusals use the read change's `Path refused (<rule>)` line | path only |
+| warn | `plan.ts` | `Write refused (<reason>): <tool> <path>`, reasons `old text not found`, `old text found <n> times`, `note exists`, `note exists with other case`, `folder exists with other case`, `parent is not a folder`, `note missing`, `is a folder`, `nothing to change`, `too large`, `invalid arguments`; scope refusals use the read change's `Path refused (<rule>)` line | path only |
 | warn | handler | `Write refused (note changed): <tool> <path>`; `No approved change for <toolCallId>` | path only |
 | error | handler | `Writing <path> failed` with the error as a detail; the call fails, the transcript keeps working | logger redaction |
 | warn | `refuseWhenOff`, `checkScoped` (`context.ts`) | the existing `Called while vault tools are off: <tool>` and `Path refused (<rule>): <tool> <path>`, from the planner and again from the handler | path only |
@@ -330,6 +331,8 @@ How it looks today. Icons: `check` green, `x` red, `ban` orange, `square` faint.
 | sub-agent block | — | as above | the reason on the row, as for tool blocks | — |
 
 "A call while vault tools are off" (listed under policy in the request) is a plugin refusal by its own wording ("Not a user decision: …") on both routes, so it maps to *refused*.
+
+**Not fixed in this change** (decided by Christoph, 2026-12-01): the fix is drafted as a separate change; until it lands, the rows above stay as they are (known gap in `docs/known-gaps.md`).
 
 **What the fix needs** (more than renderer fixes, so it was raised before implementing):
 - core: the broker emits an event for every decision without a card that denies (`by: 'rule' | 'plugin'`), with the tool call id and an *ending* (`refused`, `not-allowed`, `failed`, `cancelled`) and a short reason;
