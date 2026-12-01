@@ -56,7 +56,8 @@ Reusable pieces of the first attempt are in the stash "note-links first attempt"
   - `.internal-embed[src]`, also clicked on its content, opens its `src`;
   - a `data-tool-path` link whose file is gone shows the Notice `File not found: <path>`, calls no `openLinkText` and logs `Tool path not found` at debug;
   - `Note link opened` is logged at debug with kind, new tab and link text; an `openLinkText` rejection logs `Could not open note` at error;
-  - clicks outside a link and on an external link stay untouched.
+  - clicks outside a link and on an external link stay untouched;
+  - a user-message link (built by `appendPlainWithLinks` in `.copilot-message-prompt`) is found the same way as a reply link: same `closest('a.internal-link')` result, and click and hover get the same `linktext`, `hoverParent` and `targetEl` (design.md, Open questions 4).
 
   Then replace `internalLinkOf`, `openInternalLink`, `previewInternalLink` and `linkSourcePath` with `noteLinkOf`, `openNoteLink` and `previewNoteLink` (the first attempt's shape, with the tool-path branch).
 
@@ -105,7 +106,7 @@ Setup for all checks:
   - send `[[nl-later]]` (missing; unresolved), then `obsidian create path=nl-later.md`; the shown link keeps `is-unresolved`; a click opens `nl-later.md` and no `nl-later 1.md` exists; after `view.renderMessages()` the link has no `is-unresolved`. Remove `nl-later.md` afterwards.
   - with `Archive/Plan.md` active, `view.renderMessages()`, then a click on a reply's `[[Plan]]` opens `Plan.md`.
 - [ ] 7.3 Tool row: chat cannot call a tool with a path argument on this branch (`CHAT_AVAILABLE_TOOLS`, ADR 0021; vault tools are on `feat/vault-tools`). Show a temporary, unsaved reply with `view.showMessage({ role: 'assistant', items: [tool items with mainArg '/<base path>/Projects/Plan.md' and '/tmp/outside.md', mainArgIsPath: true] })`. Expected: the vault path is a link in the summary; a click opens `Projects/Plan.md` and the row has no `is-expanded`; a click on the name expands it; IN links the full path; the outside path is text; after `obsidian delete` of a temporary linked file, a click shows "File not found" and creates nothing. Remove the temporary view.
-- [ ] 7.4 (human) Cmd/Ctrl-hover a link in a reply, in your own message and in a tool row: the page preview shows (an agent's synthetic hover did not open the popover on a user-message link in the first attempt, although `hover-link` fired the same). Judge links and unresolved links in light and dark themes.
+- [ ] 7.4 (human) Cmd/Ctrl-hover a link in a reply, in your own message and in a tool row: the page preview shows (an agent's synthetic hover did not open the popover on a user-message link in the first attempt, although `hover-link` fired the same). Judge links and unresolved links in light and dark themes. If the preview fails only on the user's own messages, fix it in this change before verify (design.md, Open questions 4).
 
 ## Workflow follow-up
 

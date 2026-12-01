@@ -175,7 +175,16 @@ Each gets a test with the recording log (`tests/helpers/recording-log.cjs`): sou
 - [Tool paths of CLI built-ins usually lie in the plugin's working directory, not the vault (ADR 0009)] → They stay text. MCP and vault tools with vault paths link.
 - [Merge with `feat/vault-tools`] → See Migration Plan.
 
-## Migration Plan
+## Open questions
+
+Resolved (Christoph, 2026-12-01); none changes a requirement.
+
+1. **Markdown links in the user's message:** stay plain text; only `[[wikilinks]]` and `![[embeds]]` link there (Decision 4). The user's message is plain text by design, and the rule's exception names wikilinks only. The known-gaps "not covered" row keeps listing it, so it can be picked up later.
+2. **ADR:** none. The decisions stay inside chat-session (Decision 10).
+3. **Tool paths on macOS that differ in case from the vault folder:** not linked, not flagged, no known-gaps row; tools report the real path (Decision 11).
+4. **Hover preview on the user's own messages:** stays a human check (tasks 7.4). Task 4.2's tests check that the handler finds a user-message link the same way as a reply link. If 7.4 shows the preview failing only on user messages, the fix belongs to this change, before verify.
+
+
 
 - **No data migration.** `mainArgIsPath` is optional; older saved items render as before.
 - **Rollback.** Reverting restores the active-note resolution; no stored data depends on it.
