@@ -323,7 +323,7 @@ A card's answer goes to the session of the running turn's thread. Once the turn 
   - First run: the second card was answered ("allowed once by user after 6915 ms") without a click from the agent. The screenshot shows the real mouse pointer over "Allow once". In the card renderer, only a click or a keydown sends an answer. In the repeat run, both cards stayed open for 30 s untouched, so the answer came from a real click or key press in Obsidian, not from the plugin. Recorded here so it is not read as an auto-approval.
   - Observation for 6.2: the tool block's duration includes the wait for the card (37 s, 42 s).
   - Screenshots: `/private/tmp/claude-501/-Users-chrigu-Projects-obsidian-github-copilot-integration/c68d4bfd-84ab-424a-9163-51c191a62bb1/scratchpad/6.1-open.png` (open card, first run) and `/private/tmp/claude-501/-Users-chrigu-Projects-obsidian-github-copilot-integration/c68d4bfd-84ab-424a-9163-51c191a62bb1/scratchpad/6.1-answered.png` (both cards answered, repeat run). These are session scratchpad paths: copy them before a reboot if 6.2 needs them.
-- [ ] 6.2 (human) The card's look in light and dark theme, from the screenshots of 6.1, 6.6 and 6.12: layout, marker and buttons. From group 5, also look at:
+- [x] 6.2 (human) The card's look in light and dark theme, from the screenshots of 6.1, 6.6 and 6.12: layout, marker and buttons. From group 5, also look at:
   - the open marker in the accent colour (`--text-accent`), and that it sits on the reply's line like the other markers (the header is the card's first line);
   - the focus outline of the card;
   - the "▸ Arguments" toggle (▾ when open);
@@ -333,6 +333,8 @@ A card's answer goes to the session of the running turn's thread. Once the turn 
   - the line of a call a session approval covers (5.5), from 6.3.
 
   Note 2026-12-01 (Christoph, dark theme, prompt "Find out what years YB won the championship using https://en.wikipedia.org/wiki/BSC_Young_Boys"): the layout is approved in the dark theme. Christoph also sent a light-theme screenshot of the same run (answered lines with the check marker), and the open card in the light theme is in the 6.1 screenshot `6.1-open.png`. Still to look at: the focus outline, the "▸ Arguments" toggle (needs an MCP card, 6.5), the comment field width, the button row in a narrow sidebar, and the ban and x markers (6.4, 6.8). In that run the model fetched four times (the page, the same page again, then two `api.php` calls), so there were three cards. Decided: keep "Allow once" for exactly one call (option 1); repeated fetches from one site are what "Allow for this session" is for. No change to the spec or design.md Decision 3.
+
+  Done 2026-12-01: Christoph accepted the card's look in both themes, from the screenshots of 6.1, 6.3, 6.5, 6.6 and 6.12 and his own runs. That covers the open and answered cards, the markers, the session-approval line (5.5), the arguments toggle and the folds. The leftover "Approval for convert_time" tooltip seen in 6.5 was shown to him and needs no change.
 - [x] 6.3 Web fetch, allowed for the session. Same prompt twice in one conversation; click "Allow for this session · example.com" on the first card.
 
   Expect: no card for the second fetch, the second block succeeds, and the log has a line for the second call with `allowed by session approval`. The first card's line reads "Allowed for this session (example.com): web_fetch". Below the second block, one line reads "Allowed by session approval (example.com): web_fetch" (5.5).
