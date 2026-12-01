@@ -221,3 +221,19 @@ test('debug: a plugin tool\'s arguments are not logged; an MCP tool\'s still are
   assert.ok(debug.some((t) => t.startsWith('Arguments: mcp time-get_time [time] ') && t.includes('Europe/Zurich')));
   assert.ok(!entries.some((e) => e.text.includes('secret')));
 });
+
+test('debug: a sub-agent start\'s arguments log the prompt and description as lengths, as chat-session does', async () => {
+  const { broker, entries } = makeBroker();
+  const pending = broker.handle({
+    requestId: 'h1', kind: 'hook', rawKind: 'hook', toolName: 'task', toolCallId: 't1',
+    args: { agent_type: 'general-purpose', name: 'status-edit', description: 'Edit Status: final', prompt: "Change 'Status: final' to 'Status: draft' in VT/Plan.md", mode: 'sync' },
+  });
+  broker.denyOpen('closed');
+  await pending;
+  const line = entries.find((e) => e.level === 'debug' && e.text.startsWith('Arguments: hook task')).text;
+  assert.match(line, /"agent_type":"general-purpose"/);
+  assert.match(line, /"name":"status-edit"/);
+  assert.match(line, /"prompt":"\[sub-agent prompt: 55 characters\]"/);
+  assert.match(line, /"description":"\[18 characters\]"/);
+  assert.ok(!line.includes('Status'), line);
+});

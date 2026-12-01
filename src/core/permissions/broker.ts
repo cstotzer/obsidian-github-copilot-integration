@@ -7,6 +7,7 @@
 
 import { redactText, redactValue } from '../diagnostics/redact';
 import type { Log } from '../diagnostics/logger';
+import { SUBAGENT_PROMPT_TOOLS, subagentArguments } from '../diagnostics/subagent-log';
 import { Emitter } from '../events/emitter';
 import { SessionApprovals, scopeLabel } from './approvals';
 import { DENY_OPEN_FEEDBACK, PREPARE_FAILED_FEEDBACK, TOOL_NOT_AVAILABLE_FEEDBACK, deniedByUser, refusedFeedback } from './feedback';
@@ -316,10 +317,12 @@ export class PermissionBroker {
       this.options.log.debug(`Arguments: ${describe(ask)} ${PLUGIN_ARGS_NOT_LOGGED}`);
       return;
     }
+    // A sub-agent start's prompt and description can quote notes: logged as lengths, as in chat-session.
+    const args = ask.kind === 'hook' && SUBAGENT_PROMPT_TOOLS.has(ask.toolName) ? subagentArguments(ask.args) : ask.args;
     let text: string;
     try {
       // Redact before cutting: a token cut short no longer matches the logger's patterns.
-      text = redactText(JSON.stringify(redactValue(ask.args)) ?? String(ask.args));
+      text = redactText(JSON.stringify(redactValue(args)) ?? String(args));
     } catch {
       text = '[unformattable arguments]';
     }

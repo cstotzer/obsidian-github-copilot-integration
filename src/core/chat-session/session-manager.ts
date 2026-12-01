@@ -8,6 +8,7 @@
 
 import type { ChatThread } from '../chat/types';
 import type { Log } from '../diagnostics/logger';
+import { SUBAGENT_OUTPUT_TOOLS, SUBAGENT_PROMPT_TOOLS, subagentArguments, subagentOutputLength } from '../diagnostics/subagent-log';
 import type { DenyOpenReason, PermissionAnswer } from '../permissions/types';
 import type { CopilotSession, TodoItem } from '../ports/copilot-session';
 import type { PluginTool, SessionOptions } from '../ports/copilot-runtime';
@@ -38,44 +39,8 @@ export function chatSystemMessage(vaultToolsOn: boolean): string {
 /** What the debug lines show instead of a plugin tool's arguments and output: they hold note text and queries. */
 export const PLUGIN_TOOL_CONTENT_NOT_LOGGED = '[plugin tool: not logged]';
 
-/**
- * Built-ins whose output is a sub-agent's reply, which can quote or paraphrase
- * notes the sub-agent read with the vault tools: their output is logged as its
- * length only (vault-tools, "Vault tool calls are logged without note content").
- */
-export const SUBAGENT_OUTPUT_TOOLS: ReadonlySet<string> = new Set(['task', 'read_agent', 'write_agent']);
-
-/** Built-ins whose arguments carry text the main agent writes for a sub-agent (a prompt, a message). */
-export const SUBAGENT_PROMPT_TOOLS: ReadonlySet<string> = new Set(['task', 'write_agent']);
-
-/** Short labels and ids of those arguments that are logged as they are; every other text is logged as its length. */
-const SUBAGENT_LABEL_FIELDS: ReadonlySet<string> = new Set(['name', 'agent_type', 'mode', 'agent_id']);
-/** The fields that hold the text sent to the sub-agent. */
-const SUBAGENT_PROMPT_FIELDS: ReadonlySet<string> = new Set(['prompt', 'message']);
-
-const characters = (text: string) => `${text.length.toLocaleString('en-US')} characters`;
-
-/**
- * A sub-agent call's arguments for the debug line: labels and ids as they are,
- * the prompt as `[sub-agent prompt: N characters]`, any other text (the
- * description too: the main agent writes it freely) as `[N characters]`.
- */
-export function subagentArguments(args: unknown): unknown {
-  if (typeof args === 'string') return `[sub-agent prompt: ${characters(args)}]`;
-  if (typeof args !== 'object' || args === null || Array.isArray(args)) return args;
-  const result: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(args as Record<string, unknown>)) {
-    if (SUBAGENT_LABEL_FIELDS.has(key) || (typeof value !== 'string' && (typeof value !== 'object' || value === null))) result[key] = value;
-    else if (typeof value === 'string') result[key] = SUBAGENT_PROMPT_FIELDS.has(key) ? `[sub-agent prompt: ${characters(value)}]` : `[${characters(value)}]`;
-    else result[key] = `[${characters(JSON.stringify(value) ?? '')}]`;
-  }
-  return result;
-}
-
-/** `[sub-agent output: 1,234 characters]` */
-export function subagentOutputLength(output: string): string {
-  return `[sub-agent output: ${output.length.toLocaleString('en-US')} characters]`;
-}
+// The sub-agent shaping lives in diagnostics, shared with the permission broker's debug line (vault-write-tools, manual check 11).
+export { SUBAGENT_OUTPUT_TOOLS, SUBAGENT_PROMPT_TOOLS, subagentArguments, subagentOutputLength } from '../diagnostics/subagent-log';
 
 /** Tool output logged at debug is cut here. */
 export const LOGGED_OUTPUT_MAX = 2_048;

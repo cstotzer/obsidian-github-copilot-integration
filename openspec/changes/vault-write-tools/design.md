@@ -274,6 +274,7 @@ Source `vault-tools` unless noted.
 | warn | `refuseWhenOff`, `checkScoped` (`context.ts`) | the existing `Called while vault tools are off: <tool>` and `Path refused (<rule>): <tool> <path>`, from the planner and again from the handler | path only |
 | debug | broker (`tool-permissions`) | `Arguments: custom-tool <tool> [plugin tool: not logged]` for a tool with a plugin rule (task 3.3); other tools' arguments stay redacted and cut | no arguments |
 | debug | `chat-session` | unchanged: `[plugin tool: not logged]` for the write tools' arguments and output, as for the read tools | — |
+| debug | broker (`tool-permissions`) | `Arguments: hook task {…}`: a sub-agent start's prompt and description as lengths (`subagentArguments`, moved to `core/diagnostics/subagent-log.ts`), since the main agent's prompt can quote the passage it wants changed (found in manual check 11) | lengths only |
 | error | broker (`tool-permissions`) | `Preparing <tool> failed, denied` with the error as a detail | logger redaction |
 | error | `diff-view.ts` (`tool-permissions`) | `The diff could not be shown` with the error | — |
 | info | broker (`tool-permissions`) | the existing decision line with the reason `refused` | no arguments |
