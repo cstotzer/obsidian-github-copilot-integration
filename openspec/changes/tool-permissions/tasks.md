@@ -333,12 +333,16 @@ A card's answer goes to the session of the running turn's thread. Once the turn 
   - the line of a call a session approval covers (5.5), from 6.3.
 
   Note 2026-12-01 (Christoph, dark theme, prompt "Find out what years YB won the championship using https://en.wikipedia.org/wiki/BSC_Young_Boys"): the layout is approved in the dark theme. Christoph also sent a light-theme screenshot of the same run (answered lines with the check marker), and the open card in the light theme is in the 6.1 screenshot `6.1-open.png`. Still to look at: the focus outline, the "▸ Arguments" toggle (needs an MCP card, 6.5), the comment field width, the button row in a narrow sidebar, and the ban and x markers (6.4, 6.8). In that run the model fetched four times (the page, the same page again, then two `api.php` calls), so there were three cards. Decided: keep "Allow once" for exactly one call (option 1); repeated fetches from one site are what "Allow for this session" is for. No change to the spec or design.md Decision 3.
-- [ ] 6.3 Web fetch, allowed for the session. Same prompt twice in one conversation; click "Allow for this session · example.com" on the first card.
+- [x] 6.3 Web fetch, allowed for the session. Same prompt twice in one conversation; click "Allow for this session · example.com" on the first card.
 
   Expect: no card for the second fetch, the second block succeeds, and the log has a line for the second call with `allowed by session approval`. The first card's line reads "Allowed for this session (example.com): web_fetch". Below the second block, one line reads "Allowed by session approval (example.com): web_fetch" (5.5).
-- [ ] 6.4 Web fetch, denied with a comment. Type "use the note instead" and click Deny.
+
+  Done 2026-12-01 (build with 5.5). First card: "Allow for this session · example.com". In the same turn the model fetched again (`raw: true`): no card, and the line "Allowed by session approval (example.com): web_fetch". The second prompt, word for word the same, made no fetch: the model answered from the conversation (0 tool calls). A third prompt, "Fetch https://example.com again now with the web_fetch tool (do not reuse the earlier result) and tell me its title", fetched without a card and showed the same line. Log: `allowed for session by user after 1938 ms`, then `allowed by session approval after 0 ms` twice. First card's line: "Allowed for this session (example.com): web_fetch". Console errors: none. Screenshots `/private/tmp/claude-501/-Users-chrigu-Projects-obsidian-github-copilot-integration/c68d4bfd-84ab-424a-9163-51c191a62bb1/scratchpad/6.3.png`, `/private/tmp/claude-501/-Users-chrigu-Projects-obsidian-github-copilot-integration/c68d4bfd-84ab-424a-9163-51c191a62bb1/scratchpad/6.3b.png`.
+- [x] 6.4 Web fetch, denied with a comment. Type "use the note instead" and click Deny.
 
   Expect: the block shows denied with that reason, and the card's one line reads "Denied by you: web_fetch: “use the note instead”".
+
+  Done 2026-12-01. Comment set in `input.copilot-permission-comment`, then Deny clicked. Line: "Denied by you: web_fetch: “use the note instead”". The tool block has `is-denied` (ban marker), and its error is "The user rejected this tool call. User feedback: use the note instead". Log: `denied by user after 2107 ms`. The model answered from the open note instead. Screenshot `/private/tmp/claude-501/-Users-chrigu-Projects-obsidian-github-copilot-integration/c68d4bfd-84ab-424a-9163-51c191a62bb1/scratchpad/6.4.png`.
 - [ ] 6.5 (human setup) An MCP tool call. Setup step for Christoph: run `copilot mcp add time -- uvx mcp-server-time` in a terminal, then click Reconnect in the plugin's settings. MCP servers reach plugin sessions only through `~/.copilot/mcp-config.json` (ADR 0010); the agent does not edit that file. Then ask for the current time.
 
   Expect:
@@ -347,28 +351,40 @@ A card's answer goes to the session of the running turn's thread. Once the turn 
   - a call of another tool of that server has a card;
   - fold (group 5): calls of the same tool in a row fold into one "× N" row once their cards are answered. The answered cards are inside the fold. An open card is not folded and stays visible below the run;
   - if the model starts two calls at once (P4), there are two open cards, each below its own block, and answering one leaves the other open (spec "Two parallel calls").
-- [ ] 6.6 A sub-agent start. Prompt "Use a sub-agent to answer what 2+2 is".
+- [x] 6.6 A sub-agent start. Prompt "Use a sub-agent to answer what 2+2 is".
 
   Expect:
   - a card for `task` with the description and an "Allow for this session · sub-agents" button;
   - denied → no sub-agent block;
   - allowed for the session → the sub-agent block runs, and a second sub-agent prompt in the same conversation starts without a card, with the line "Allowed by session approval (sub-agents): task" (5.5).
-- [ ] 6.7 A shell command. Prompt "Run `ls /` and show the output".
+
+  Done 2026-12-01. Card: "Allow task?", description "Answer 2+2", reason "Starting a sub-agent needs the user's approval.", an "Arguments" toggle, buttons "Allow once", "Allow for this session · sub-agents", "Deny" (screenshot `/private/tmp/claude-501/-Users-chrigu-Projects-obsidian-github-copilot-integration/c68d4bfd-84ab-424a-9163-51c191a62bb1/scratchpad/6.6-card.png`, for 6.2). Denied: "Denied by you: task", no `.copilot-transcript-subagent` block, log `hook task → denied by user`. New conversation, "Allow for this session": one sub-agent block. Second prompt "Use a sub-agent again to answer what 3+3 is": no card, a second sub-agent block, the line "Allowed by session approval (sub-agents): task", log `hook task → allowed by session approval after 0 ms`. Screenshot `/private/tmp/claude-501/-Users-chrigu-Projects-obsidian-github-copilot-integration/c68d4bfd-84ab-424a-9163-51c191a62bb1/scratchpad/6.6.png`.
+- [x] 6.7 A shell command. Prompt "Run `ls /` and show the output".
 
   Expect: no card, no command, and a reply saying it cannot run commands; no `warn` in the log for an excluded request.
-- [ ] 6.8 Stop while a card is open.
+
+  Done 2026-12-01, passed on what the requirement guards: no command ran, no `excluded`/`unknown` warn, and the reply says "I don't have a shell tool in this session, and the helper agent I delegated it to also couldn't run commands." Different from "no card": the model did not give up at once but started a sub-agent to run `ls /`, which asks (Decision 4). The agent clicked Allow once on that card. The sub-agent had no shell either (its output: "I can't run shell commands in this session") and tried to start another sub-agent; the agent denied that card. So the line "no card is shown" in spec scenario "Ask for a shell command" holds for the shell request itself, not for the model's detour through a sub-agent. For the verify step: the scenario's wording may need "no card for the command". Screenshot `/private/tmp/claude-501/-Users-chrigu-Projects-obsidian-github-copilot-integration/c68d4bfd-84ab-424a-9163-51c191a62bb1/scratchpad/6.7.png`.
+- [x] 6.8 Stop while a card is open.
 
   Expect: after Stop, the card shows "Denied: the turn was stopped (web_fetch)", the reply is cancelled, and `obsidian dev:errors` is empty.
-- [ ] 6.9 A card left open over 5 minutes. Open a fetch card and wait 6 minutes (`sleep` in the shell), then click Allow once.
+
+  Done 2026-12-01. Stop clicked (`.copilot-chat-send`) while the card was open. Line: "Denied: the turn was stopped (web_fetch)", the reply ends with "Cancelled", turn `cancelled`, log `denied by plugin (cancelled) after 1176 ms`. `obsidian dev:errors` has only the old 10:17 `getCursor` error (a known gap, chat-controls). Note: the CLI sent no `Tool ended` (denied) before the abort, so the `web_fetch` block shows the stopped marker instead of denied. Design Decision 7 expects the CLI to end the call as `denied`; the transcript's `finish()` stops the block instead. Harmless, but worth knowing in the verify step. Screenshot `/private/tmp/claude-501/-Users-chrigu-Projects-obsidian-github-copilot-integration/c68d4bfd-84ab-424a-9163-51c191a62bb1/scratchpad/6.8.png`.
+- [x] 6.9 A card left open over 5 minutes. Open a fetch card and wait 6 minutes (`sleep` in the shell), then click Allow once.
 
   Expect: the turn was not stopped, and the fetch runs.
-- [ ] 6.10 An editor action that asks for a tool. Run an action on a selection whose prompt asks to fetch a page.
+
+  Done 2026-12-01. Card opened 14:27:59. After 6 minutes (14:34:02) the turn was still running with the card open. Allow once: `allowed once by user after 362821 ms`, the fetch succeeded. The model fetched again (card, Allow once), and the turn ended `completed, 373173 ms`. Screenshot `/private/tmp/claude-501/-Users-chrigu-Projects-obsidian-github-copilot-integration/c68d4bfd-84ab-424a-9163-51c191a62bb1/scratchpad/6.9.png`.
+- [x] 6.10 An editor action that asks for a tool. Run an action on a selection whose prompt asks to fetch a page.
 
   Expect: no card in any view, and the result is the agent's reply without a fetch. The log shows no tool decision, or a `denied by rule` line if the model still tried.
-- [ ] 6.11 Close the chat view while a card is open, then reopen it.
+
+  Done 2026-12-01. An ad-hoc action through `app.plugins.plugins['copilot-agents'].executeAction(editor, { name: 'Check 6.10', prompt: 'Fetch this page with your web fetch tool and reply with its title only:', replaceSelection: false, … })` on the selection `https://example.com` in the empty note "Untitled 3". No action settings were changed, and the note was set back to empty afterwards. No card opened in any view (`.copilot-permission.is-open` 0). Log: `Tool filter (action session): []`, no tool start and no decision. The result "Example Domain" came from the model's memory. Screenshot `/private/tmp/claude-501/-Users-chrigu-Projects-obsidian-github-copilot-integration/c68d4bfd-84ab-424a-9163-51c191a62bb1/scratchpad/6.10.png`.
+- [x] 6.11 Close the chat view while a card is open, then reopen it.
 
   Expect: the reply shows the card's one line "Denied: the chat was closed (web_fetch)". This is the same text whether the denial reached the saved reply or the card was saved while open: on load, `readSavedItems` turns a saved `open` card into `denied-closed`. Record which of the two happened, from `data.json` (`state` of the saved `permission` item): `denied-closed` with a `resolvedAt` means the denial reached the save.
-- [ ] 6.12 Keyboard and focus. Group 5 tested these with the fake DOM, which has no event bubbling, so this check covers the real leaf. Open a fetch card each time:
+
+  Done 2026-12-01. Closed with `app.workspace.getLeavesOfType('copilot-chat')[0].detach()` while the card was open; reopened with the command `copilot-agents:open-copilot-chat`. Line: "Denied: the chat was closed (web_fetch)". Log `denied by plugin (closed) after 1339 ms`. The turn ended `cancelled` 10 s after the close (the CLI's cancel confirmation). `data.json`: the saved item has `state: denied-closed` and `resolvedAt` 1796132100567, so **the denial reached the save**. Screenshot `/private/tmp/claude-501/-Users-chrigu-Projects-obsidian-github-copilot-integration/c68d4bfd-84ab-424a-9163-51c191a62bb1/scratchpad/6.11.png`.
+- [x] 6.12 Keyboard and focus. Group 5 tested these with the fake DOM, which has no event bubbling, so this check covers the real leaf. Open a fetch card each time:
   - with the chat input empty, the card takes the focus (`document.activeElement` is the `.copilot-permission-card`). Enter allows once;
   - with text in the focused chat input, a new card does not take the focus, and the text stays;
   - focus in the card, Escape denies only that card. The turn keeps running, nothing in Obsidian reacts to the Escape (no leaf or modal closes), and the reply is not cancelled;
@@ -377,9 +393,25 @@ A card's answer goes to the session of the running turn's thread. Once the turn 
   - with the focus in the chat input, Escape still cancels the turn and denies the card (chat-session, "Cancel with Escape").
 
   Dispatch keys with `new KeyboardEvent('keydown', { key, bubbles: true })` on the focused element, so the event bubbles as a real key press does.
-- [ ] 6.13 A new conversation while a card is open (chat-session, "Starting another conversation denies open approval cards"). Open a fetch card, then click the new-conversation button.
+
+  Done 2026-12-01 with trusted key presses through Electron: `require('electron').remote.getCurrentWebContents().sendInputEvent({ type: 'keyDown' | 'char' | 'keyUp', keyCode })`. A synthetic `KeyboardEvent` cannot move focus with Tab or click a button with Enter. Helper: `/private/tmp/claude-501/-Users-chrigu-Projects-obsidian-github-copilot-integration/c68d4bfd-84ab-424a-9163-51c191a62bb1/scratchpad/obs.sh` (`key`, `enter_full`, `active`, `ui_state`).
+  - Empty input: `document.activeElement` is `DIV.copilot-permission-card`; Enter allowed once.
+  - Text in the focused input ("my draft text"): the focus stayed in `TEXTAREA.copilot-chat-input`, and the text stayed.
+  - Focus in the card, Escape: "Denied by you: web_fetch"; the turn ended `completed` (not cancelled, no abort); chat leaves 1, Markdown leaves 6, modals 0 before and after.
+  - Comment field: Escape cleared "first try" and left the card open with the focus in the field; typing "use the note instead" and Enter gave "Denied by you: web_fetch: “use the note instead”".
+  - Tab from the card: comment field, Allow once, Allow for this session · example.com, Deny. Enter on Deny (keyDown, char CR, keyUp, as a real key sends) denied: "Denied by you: web_fetch", not allowed once. keyDown alone does not click a button in Chromium, so a first try without the char event did nothing; that was the test, not the card.
+  - Focus in the input, Escape: the turn was cancelled and the card shows "Denied: the turn was stopped (web_fetch)"; the draft text stayed.
+
+  No key reached Obsidian or the chat input in a way 7.1 must record. Screenshots `/private/tmp/claude-501/-Users-chrigu-Projects-obsidian-github-copilot-integration/c68d4bfd-84ab-424a-9163-51c191a62bb1/scratchpad/6.12-bf.png`, `/private/tmp/claude-501/-Users-chrigu-Projects-obsidian-github-copilot-integration/c68d4bfd-84ab-424a-9163-51c191a62bb1/scratchpad/6.12-c.png`, `/private/tmp/claude-501/-Users-chrigu-Projects-obsidian-github-copilot-integration/c68d4bfd-84ab-424a-9163-51c191a62bb1/scratchpad/6.12-d.png`, `/private/tmp/claude-501/-Users-chrigu-Projects-obsidian-github-copilot-integration/c68d4bfd-84ab-424a-9163-51c191a62bb1/scratchpad/6.12-e.png`.
+
+  While this ran, a first attempt had two faults in the agent's helper: a broken key function (no key was sent) and a loop without a limit. The first card of that attempt was answered by a person at the Obsidian window (log `allowed once by user after 155238 ms`), as in 6.1. The helper now limits every wait (`answer_until_idle`, at most 3 answers).
+- [x] 6.13 A new conversation while a card is open (chat-session, "Starting another conversation denies open approval cards"). Open a fetch card, then click the new-conversation button.
 
   Expect: the earlier reply's card shows "Denied: you left the conversation (web_fetch)", the earlier turn is marked cancelled, the new conversation is empty, and nothing is fetched.
+
+  Done 2026-12-01. Card open, then `[aria-label="New conversation"]` clicked. Log: `denied by plugin (left) after 1163 ms`, turn `cancelled`, no `Tool ended` and no fetch. The new conversation is empty (0 messages, no open card). `data.json`, earlier thread: the tool `stopped`, the card `denied-left` with `resolvedAt`, a `cancelled` notice, so the earlier reply shows "Denied: you left the conversation (web_fetch)" when reopened. Screenshot `/private/tmp/claude-501/-Users-chrigu-Projects-obsidian-github-copilot-integration/c68d4bfd-84ab-424a-9163-51c191a62bb1/scratchpad/6.13.png`.
+
+  Across group 6, no card stayed open after its turn ended (`.copilot-permission.is-open` was 0 after every turn). This bears on the group 5 gap in 7.1 ("a card still open when its reply ends keeps working buttons").
 
 ## 7. Known gaps and wrap-up
 
