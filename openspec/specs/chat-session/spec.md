@@ -207,14 +207,20 @@ The plugin SHALL create one Copilot session per conversation when the conversati
 - **THEN** that message runs in a new session
 
 ### Requirement: Chat sessions are told to suggest content, not change files
-Every chat session SHALL get a system message saying that it is an assistant inside Obsidian, that it provides suggestions, explanations and content the user can use, and that it never creates, modifies or saves files itself but provides modified content for the user to review and apply. The system message SHALL also tell the model that when it mentions a note in the vault, it links it as a wikilink with the note's vault path.
+Every chat session SHALL get a system message saying that it is an assistant inside Obsidian, that it provides suggestions, explanations and content the user can use, and that it never creates, modifies or saves files itself but provides modified content for the user to review and apply. When "Vault tools in chat" is on as the session is created, the message SHALL also say that it can read, list and search the user's notes with the vault tools. Whether the vault tools are on or off, the system message SHALL also tell the model that when it mentions a note in the vault, it links it as a wikilink with the note's vault path.
 
 #### Scenario: Ask for an edit
+- **GIVEN** "Vault tools in chat" is off
 - **WHEN** a chat session is created
-- **THEN** its system message tells the model to provide the changed content for the user to apply instead of changing files
+- **THEN** its system message tells the model to provide the changed content for the user to apply instead of changing files, and names no vault tools
+
+#### Scenario: Vault tools on
+- **GIVEN** "Vault tools in chat" is on
+- **WHEN** a chat session is created
+- **THEN** its system message tells the model that it can read, list and search notes with the vault tools, and still to provide changed content for the user to apply instead of changing notes
 
 #### Scenario: Notes are named by links
-- **WHEN** a chat session is created
+- **WHEN** a chat session is created, with "Vault tools in chat" on or off
 - **THEN** its system message tells the model to link each vault note it mentions as a wikilink with the note's vault path
 
 ### Requirement: The user picks the model per conversation
