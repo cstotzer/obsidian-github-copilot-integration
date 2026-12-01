@@ -1,0 +1,238 @@
+# Tasks
+
+Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm run build:release` passing. Design references are to `design.md`. Tests use the `node:test` harness in `tests/` and `loadSource`; log points are tested with the recording `Log` fake (source, level, text, redaction).
+
+## 1. Baseline tests, fixtures and the integration test
+
+- [ ] 1.1 List the existing tests for the requirements this change modifies or removes, run them green against the current code, and record them here with `file:line`:
+  - tool-permissions: "Tool requests are denied while no approval dialog exists", "The model is told why a tool was denied";
+  - chat-session: "A chat turn ends after 5 minutes without activity", "Cancel stops the chat turn on the CLI", "Closing the chat view ends its sessions", "A denied tool call shows as denied, with the reason";
+  - editor-actions: "An action runs in its own session".
+
+  Verify: `npm test`; the list recorded below this task.
+- [ ] 1.2 Add the missing baseline tests against the current code, before any code changes:
+  - every session from `SdkCopilotRuntime.sessionConfig()` gets the deny-all handler with its feedback, for chat and for action options (SDK stub);
+  - `runTurn` ends as `inactive` after 5 minutes without events and is not stopped by regular events (fake timers);
+  - a cancel calls `abort()` and keeps the timeline;
+  - `ChatSessionManager.closeAll()` disconnects every session and cancels a running turn;
+  - an action run creates a new session, sends one prompt and closes the session.
+
+  Verify: `npm test` green on the unchanged code.
+- [ ] 1.3 Record redacted `permission.requested` fixtures with a recorder script kept outside the repo, as `tests/fixtures/permission-requests/<case>.json`: `url`, `mcp-readonly`, `mcp`, `custom-tool`, `hook-task`, `shell` and `write` (from an unfiltered session), each with the handler's `invocation` (`requestId`, `promptRequest`). Replace URLs, arguments, prompts, commands, file contents and paths with placeholders of the same shape, and keep kinds, ids, field names and order.
+
+  Verify: `grep` for the user's home path, user name and the probe prompts in the fixtures finds nothing; the agent reads each file.
+- [ ] 1.4 Rewrite `tests-integration/tool-permissions.test.cjs` for the new policy. With the plugin's session config for `chat`, check against the installed CLI:
+  - the offered tools (`session.rpc.tools.getCurrentMetadata()`) are exactly the allowlist plus MCP tools (fails on a difference);
+  - asked to run a shell command, no command runs and no `shell` request arrives;
+  - `task` raises a `hook` request, a rejected one starts no sub-agent, and after "allow for this session" a second `task` in the same session still reaches the handler, which allows it without a card;
+  - an MCP tool allowed for the session reaches the handler again on its next call and is answered with `approve-once`: the CLI keeps no approval. This uses a session-level stdio test server under `tests-integration/fixtures/`.
+  - a `url` request waiting 6 minutes gets no CLI event and is accepted late.
+
+  With the `action` config: no tools are offered. Mark the 6-minute case as opt-in (`COPILOT_IT_SLOW=1`).
+
+  Verify: `npm run test:integration` on this Mac; the result and CLI version recorded here. The new checks fail against the current code (before group 3), and that failure is recorded.
+
+## 2. Core: policy, session approvals, rules and broker
+
+- [ ] 2.1 Add `src/core/permissions/types.ts` and `feedback.ts`:
+  - `PermissionAsk`, `PermissionAnswer`, `PolicyOutcome`, `SessionScope`, `ToolRule`;
+  - the feedback texts (not available, denied by the user with and without a comment, turn stopped, chat closed, card failed).
+
+  Move `TOOL_DENIED_FEEDBACK` here and re-export it from `src/sessionPolicy.ts` until group 3 removes the old handler.
+
+  Verify: `npm run typecheck`; `npm run lint` (no SDK, Obsidian or Node imports in `core/`).
+- [ ] 2.2 Implement `approvals.ts` (`SessionApprovals`) per design.md Decision 3:
+  - the scopes `url` (host, covering subdomains), `mcp` (server and raw tool) and `subagent`;
+  - `add`, `covers`, and no scope for writes.
+
+  Verify: unit tests in `tests/permission-approvals.test.cjs`:
+  - `example.com` covers `www.example.com` but not `example.org` or `notexample.com`;
+  - an MCP scope covers only its tool of its server;
+  - `subagent` covers `hook`/`task` only.
+- [ ] 2.3 Implement `policy.ts` (`decide`) per Decision 3, pure. Unit tests, one per row of the policy table for `chat`:
+  - `url`, `mcp` and `hook`/`task` ask with their session scope, and an MCP tool with `readOnlyHint` still asks;
+  - `hook` for another tool is denied;
+  - a registered read rule is allowed; a registered write rule asks without a session option;
+  - a custom tool without a rule is denied as unknown;
+  - `shell`/`read`/`write`/`memory`/`workflow`/`extension-*` are denied as excluded;
+  - an unknown `rawKind` is denied as unknown;
+  - a request a session approval covers is allowed by `session-approval`, and one it doesn't cover asks;
+  - for `action`, every kind is denied with the old feedback.
+
+  Verify: `node --test tests/permission-policy.test.cjs`.
+- [ ] 2.4 Implement `rules.ts` (`ToolRuleRegistry`): register, lookup, `describe`, and a second registration of a name throws.
+
+  Verify: unit tests in `tests/permission-rules.test.cjs`.
+- [ ] 2.5 Implement `broker.ts` (`PermissionBroker`) per Decision 6:
+  - `handle`, `answer`, `denyOpen` and the open/resolved events;
+  - "allow for this session" adds the scope to the session's `SessionApprovals`;
+  - wait times from an injected clock;
+  - fail closed when `decide` throws.
+
+  Unit tests:
+  - two open requests answered in either order;
+  - an answer after `denyOpen` is ignored;
+  - `denyOpen` resolves all open requests with the matching feedback;
+  - after "allow for this session", the next matching request resolves at once as allowed by session approval, without an event;
+  - a new broker (a new session) has no approvals.
+
+  Verify: `node --test tests/permission-broker.test.cjs`.
+- [ ] 2.6 Add the broker's log points (Decision 10) and a test for each with the recording `Log` fake:
+  - info decision line for each outcome and decider (user, session approval, rule, hook), with the wait time and without arguments or the comment;
+  - debug arguments, redacted and cut to 500 characters;
+  - warn for an unknown kind, an excluded tool, and a late answer;
+  - error for a throwing policy.
+
+  Verify: `node --test tests/permission-log.test.cjs`; a test passes an argument with a `token` key and checks it is redacted.
+
+## 3. SDK adapter: mapping, filter and hook
+
+- [ ] 3.1 Add `src/adapters/sdk/permissions.ts`:
+  - `toAsk(request, invocation)` per Decision 5, with the raw MCP tool name from `promptRequest.toolName`, then `toolTitle`, then the name without the `<server>-` prefix;
+  - `toDecision(...)`: `approve-once` for every allow, `reject` with feedback for every deny, and the `human_response` attribution only for the user's own answers;
+  - the filter constants and the `onPreToolUse` hook (Decisions 2 and 4).
+
+  Unit tests from the fixtures of 1.3:
+  - each kind maps to the expected `PermissionAsk`;
+  - a user's "allow for this session" maps to an attributed `approve-once`;
+  - allows by session approval and by rule are not attributed;
+  - no result is ever `approve-for-session`, `approve-for-location` or `approve-permanently`;
+  - the hook returns `ask` for `task`, `allow` for `sql` and `update_todo`, and nothing for others;
+  - a throwing hook denies `task`.
+
+  Verify: `node --test tests/sdk-permissions.test.cjs`.
+- [ ] 3.2 Add `kind: 'chat' | 'action'` to `SessionOptions`. In `SdkCopilotRuntime.sessionConfig()`, set `tools.availableTools`, the hook (chat only) and `permissions.onRequest`, which calls the session's broker with fail-closed wrapping. `SdkSession` owns its broker and emits `permission-request`/`permission-resolved` to its listeners. Add `answerPermission` and `denyOpenPermissions` to the `CopilotSession` port and the adapter. Log the filter at debug and the hook decisions at debug.
+
+  Verify: unit tests with an SDK stub:
+  - a chat config has the allowlist (without `update_todo`) and the hook; an action config has `[]` and no hook;
+  - a request reaches the broker, and its answer returns the mapped decision;
+  - a throwing broker returns a reject;
+  - the debug log points are tested.
+
+  The baseline test from 1.2 for action sessions is updated: no tools, deny-all.
+- [ ] 3.3 Set `kind: 'chat'` in `ChatSessionManager` and `kind: 'action'` for editor actions and inline edit in `src/main.ts`. Remove `denyAllTools` from `src/sessionPolicy.ts` (it is now the `action` policy).
+
+  Verify: `npm test`; `grep -rn denyAllTools src` finds nothing; editor-actions tests for "An action runs in its own session" pass, including the new scenario "An action that asks for a tool" (stub: a request from an action session is denied and no event reaches the editor).
+- [ ] 3.4 Add the warn for CLI-saved approvals (Decision 11): `src/adapters/node/cli-approvals.ts` reads `permissions-config.json` from `COPILOT_HOME` or `~/.copilot` at CLI start. Warn with the path and the number of approvals when `locations` has an entry for the working directory; log a missing or unreadable file at debug. Never log the approvals' contents.
+
+  Verify: unit tests with a fake file reader for an entry present (warn with the count, no tool names in the line), absent, and an unreadable file.
+- [ ] 3.5 Run `npm run test:integration` (1.4) again.
+
+  Verify: all checks pass on this Mac; the result and CLI version recorded here.
+
+## 4. Turn rules and sessions
+
+- [ ] 4.1 Add the `permission-request` and `permission-resolved` turn events. In `runTurn`:
+  - pause the inactivity timer while requests are open, and re-arm it with the full limit when the last one resolves;
+  - call `denyOpenPermissions('cancelled')` before `abort()` on cancel;
+  - call `denyOpenPermissions('turn-ended')` when the turn ends otherwise.
+
+  Verify: unit tests with fake timers:
+  - a card open for 6 minutes does not end the turn;
+  - 5 minutes of silence after the last answer ends it as `inactive`;
+  - two cards: the timer resumes only after both;
+  - on cancel, the deny comes before the abort;
+  - an error ends open cards.
+
+  The baseline tests from 1.2 still pass.
+- [ ] 4.2 In `ChatSessionManager`, deny open requests (`'closed'`, `'left'`) before a session is closed or replaced: close, new conversation, model change, Reconnect.
+
+  Verify:
+  - unit tests for each path (the fake session records the deny before `disconnect`);
+  - chat-session "Closing the chat view ends its sessions" and the new "Starting another conversation denies open approval cards" are covered;
+  - a replaced session's approvals are gone: the new session's first matching request asks.
+
+## 5. Transcript item, approval card and docs
+
+- [ ] 5.1 Replace the reserved `PermissionItem` (Decision 8). Add:
+  - the reducer cases: placement after the tool item, in the sub-agent's list, or at the end without a tool item; the resolved state; an anomaly for a resolved event without a request;
+  - the fold rule: a resolved card joins its call's run, an open card ends it;
+  - the saved form: one-line fields only, and `open` loads as `denied-closed`.
+
+  Verify:
+  - reducer and fold tests from a fixture turn with two parallel MCP calls and one sub-agent call;
+  - saved-form tests showing that arguments and reason are dropped and the comment is cut at 200 characters;
+  - `npm test`.
+- [ ] 5.2 Add `src/ui/chat/renderers/permission.ts`:
+  - the open card, built from sections: header (title, name, server tag, read-only label), main argument, reason, collapsed arguments, an empty detail section reserved for the diff, comment field, and the buttons (Allow once as `mod-cta`; the session button only with a scope label);
+  - the one-line outcome.
+
+  Wire answers to `session.answerPermission`. Implement the keyboard rules of Decisions 7 and 8: Enter, Escape, Enter in the comment field, and no focus taken while the chat input is focused and holds text. A render failure denies the request with `render-failed` and logs an error.
+
+  Verify: renderer tests with `tests/helpers/fake-dom.cjs`:
+  - buttons per scope (session button for url, mcp and sub-agent start; none for writes);
+  - Enter allows once, Escape denies, and Enter in the comment field denies with the comment;
+  - Escape in a card does not cancel the turn;
+  - the detail section exists and is empty;
+  - a throwing render denies and shows the error line, and the error log point is tested.
+- [ ] 5.3 Add the card's styles to `styles.css`, with Obsidian CSS variables only: the open card, the attention marker, the one-line outcome.
+
+  Verify: `npm run build:release`; the look is checked in 6.2.
+- [ ] 5.4 Update docs for groups 2–5:
+  - `docs/architecture.md`: the modules table (`tool-permissions`: `core/permissions/`, `adapters/sdk/permissions.ts`, `adapters/node/cli-approvals.ts`, `ui/chat/renderers/permission.ts`; no `PermissionPrompt` port, design.md Decision 1), the session policy section, the migration line for `src/sessionPolicy.ts`, and the integration test description;
+  - `AGENTS.md` pitfalls: the chat allowlist and the hook are re-checked on every CLI update; session approvals live in core and the plugin never sends `approve-for-session`;
+  - `docs/product-spec.md` FR-10: drop "Until the approval dialog exists…".
+
+  Verify: a reviewer reads the diff; `npm run lint`.
+
+## 6. Manual checks in Obsidian
+
+Run against the dev vault only (AGENTS.md). Each check: `npm run build` → `obsidian plugin:reload id=copilot-agents` → confirm the vault with `obsidian eval code="app.vault.getName()"` → act through `obsidian eval` (fill the chat input and send, click buttons through DOM queries) → verify with DOM queries, `obsidian dev:errors`, `obsidian dev:console level=error` and `obsidian dev:screenshot path=…`. Record the command, the result and the screenshot path under each task.
+
+- [ ] 6.1 Web fetch, allowed once. Prompt "Fetch https://example.com and tell me its title".
+
+  Expect:
+  - a card below the `web_fetch` block with `https://example.com` first;
+  - after clicking Allow once, the card shows "Allowed once", and the reply gives the title;
+  - a `tool-permissions` info line in the log with `allowed once`, `user` and a wait time, but no URL.
+- [ ] 6.2 (human) The card's look in light and dark theme, from the screenshots of 6.1 and 6.6: layout, marker and buttons.
+- [ ] 6.3 Web fetch, allowed for the session. Same prompt twice in one conversation; click "Allow for this session · example.com" on the first card.
+
+  Expect: no card for the second fetch, the second block succeeds, and the log has a line for the second call with `allowed by session approval`.
+- [ ] 6.4 Web fetch, denied with a comment. Type "use the note instead" and click Deny.
+
+  Expect: the block shows denied with that reason, and the card's one line includes the comment.
+- [ ] 6.5 (human setup) An MCP tool call. Setup step for Christoph: run `copilot mcp add time -- uvx mcp-server-time` in a terminal, then click Reconnect in the plugin's settings. MCP servers reach plugin sessions only through `~/.copilot/mcp-config.json` (ADR 0010); the agent does not edit that file. Then ask for the current time.
+
+  Expect:
+  - a card with the `time` server tag and the read-only label if the server sets it;
+  - after Allow for this session, a second call of the same tool has no card and a log line `allowed by session approval`;
+  - a call of another tool of that server has a card.
+- [ ] 6.6 A sub-agent start. Prompt "Use a sub-agent to answer what 2+2 is".
+
+  Expect:
+  - a card for `task` with the description and an "Allow for this session · sub-agents" button;
+  - denied → no sub-agent block;
+  - allowed for the session → the sub-agent block runs, and a second sub-agent prompt in the same conversation starts without a card.
+- [ ] 6.7 A shell command. Prompt "Run `ls /` and show the output".
+
+  Expect: no card, no command, and a reply saying it cannot run commands; no `warn` in the log for an excluded request.
+- [ ] 6.8 Stop while a card is open.
+
+  Expect: after Stop, the card shows "Denied: the turn was stopped", the reply is cancelled, and `obsidian dev:errors` is empty.
+- [ ] 6.9 A card left open over 5 minutes. Open a fetch card and wait 6 minutes (`sleep` in the shell), then click Allow once.
+
+  Expect: the turn was not stopped, and the fetch runs.
+- [ ] 6.10 An editor action that asks for a tool. Run an action on a selection whose prompt asks to fetch a page.
+
+  Expect: no card in any view, and the result is the agent's reply without a fetch. The log shows no tool decision, or a `denied by rule` line if the model still tried.
+- [ ] 6.11 Close the chat view while a card is open, then reopen it.
+
+  Expect: the reply shows the card's one line "Denied: the chat was closed".
+
+## 7. Known gaps and wrap-up
+
+- [ ] 7.1 Update `docs/known-gaps.md`:
+  - the `task`/`sql` row to `fixed (tool-permissions)`, with the integration test result;
+  - re-check the rows this change added against what was built.
+
+  Verify: a reviewer reads the rows.
+- [ ] 7.2 Check `docs/product-spec.md`: the capability table row for `tool-permissions` ("Interim deny-all policy (ADR 0009); the rest new") and the Build order status line. Update both, and note that the diff moved to the vault write change.
+
+  Verify: a reviewer reads the diff.
+
+## Workflow follow-up
+
+- Run `openspec-verify-change`; fix critical issues and warnings, or record those the human accepts here.
+- Set ADR 0021 to Accepted and ADR 0009 to "Partly superseded by 0021" (status lines and `docs/adr/README.md`) when the human accepts the change.
+- Archive with `openspec-archive-change`.

@@ -27,3 +27,4 @@ Decisions that span more than one capability or constrain future changes. Per-ch
 | [0018](0018-end-only-processes-the-plugin-can-prove-it-started.md) | The plugin ends only processes it can prove it started | Accepted |
 | [0019](0019-chat-transcript-as-a-timeline-of-typed-items.md) | The chat transcript is a timeline of typed items, built in core from core turn events | Accepted |
 | [0020](0020-the-chat-transcript-is-one-column-on-a-line-of-markers.md) | The chat transcript is one column on a line of markers | Accepted |
+| [0021](0021-tool-permission-policy-filter-and-approval-card.md) | Tool requests go through a policy in core, a tool filter per session kind and an approval card | Proposed |
