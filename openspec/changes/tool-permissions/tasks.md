@@ -278,27 +278,46 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 Run against the dev vault only (AGENTS.md). Each check: `npm run build` → `obsidian plugin:reload id=copilot-agents` → confirm the vault with `obsidian eval code="app.vault.getName()"` → act through `obsidian eval` (fill the chat input and send, click buttons through DOM queries) → verify with DOM queries, `obsidian dev:errors`, `obsidian dev:console level=error` and `obsidian dev:screenshot path=…`. Record the command, the result and the screenshot path under each task.
 
-Log lines to look for (`tool-permissions`, design.md Decision 10): `Decision: <kind> <tool>[ [server]] → <outcome> after <n> ms` (info), `Hook: task → ask` and `Tool filter (chat session): […]` (debug, with "Log level" debug), and at CLI start either nothing at info or the CLI-saved approvals warn.
+Log lines to look for (`tool-permissions`, design.md Decision 10): `Decision: <kind> <tool>[ [server]] → <outcome> after <n> ms` (info), `Hook: task → ask` and `Tool filter (chat session): […]` (debug, with "Log level" debug), and at CLI start either nothing at info or the CLI-saved approvals warn. Lines that must not appear in a normal run (from group 5): `The approval card could not be shown, denied` (error, `tool-permissions`), `Approval card answer without a matching request` (warn, `chat-session`), `Approval card answered, but its conversation has no session` (warn, `chat-session`).
+
+Driving the card through `obsidian eval` (from group 5, `src/ui/chat/renderers/permission.ts`):
+- the open card: `.copilot-permission-card` (focusable, `tabindex=0`) inside the entry `.copilot-permission.is-open`; its marker `.copilot-transcript-dot.is-attention`;
+- the buttons: `.copilot-permission-button`, with the texts "Allow once" (`mod-cta`), "Allow for this session · <scope>" and "Deny";
+- the comment field: `input.copilot-permission-comment`; set `.value`, then click Deny;
+- the arguments: `.copilot-permission-args-toggle` shows `.copilot-permission-args-text`; the empty diff slot is `.copilot-permission-detail`;
+- the answered line: `.copilot-permission-outcome`.
+
+Expected one-line texts (design.md Decision 8, updated in group 5): the plugin's denials name the tool in parentheses. The name is the tool's title when the CLI sends one, else its name. Examples: "Allowed once: web_fetch https://example.com", "Allowed for this session (example.com): web_fetch", "Denied by you: web_fetch: “use the note instead”", "Denied: the turn was stopped (web_fetch)", "Denied: the chat was closed (web_fetch)", "Denied: you left the conversation (web_fetch)". The main argument is not saved, so after a reload "Allowed once" names the tool only.
+
+A card's answer goes to the session of the running turn's thread. Once the turn has ended, the chat view drops a click without a log line. Each card answers once: its buttons are disabled after the first click.
 
 - [ ] 6.1 Web fetch, allowed once. Prompt "Fetch https://example.com and tell me its title".
 
   Expect:
   - a card below the `web_fetch` block with `https://example.com` first;
-  - after clicking Allow once, the card shows "Allowed once", and the reply gives the title;
+  - after clicking Allow once, the card shows "Allowed once: web_fetch https://example.com", and the reply gives the title;
   - a `tool-permissions` info line in the log with `allowed once`, `user` and a wait time, but no URL.
-- [ ] 6.2 (human) The card's look in light and dark theme, from the screenshots of 6.1 and 6.6: layout, marker and buttons.
+- [ ] 6.2 (human) The card's look in light and dark theme, from the screenshots of 6.1, 6.6 and 6.12: layout, marker and buttons. From group 5, also look at:
+  - the open marker in the accent colour (`--text-accent`), and that it sits on the reply's line like the other markers (the header is the card's first line);
+  - the focus outline of the card;
+  - the "▸ Arguments" toggle (▾ when open);
+  - the comment field's width;
+  - the button row wrapping in a narrow sidebar;
+  - the answered line's marker: check for allowed, ban for denied, x for a render failure.
 - [ ] 6.3 Web fetch, allowed for the session. Same prompt twice in one conversation; click "Allow for this session · example.com" on the first card.
 
-  Expect: no card for the second fetch, the second block succeeds, and the log has a line for the second call with `allowed by session approval`.
+  Expect: no card for the second fetch, the second block succeeds, and the log has a line for the second call with `allowed by session approval`. The first card's line reads "Allowed for this session (example.com): web_fetch".
 - [ ] 6.4 Web fetch, denied with a comment. Type "use the note instead" and click Deny.
 
-  Expect: the block shows denied with that reason, and the card's one line includes the comment.
+  Expect: the block shows denied with that reason, and the card's one line reads "Denied by you: web_fetch: “use the note instead”".
 - [ ] 6.5 (human setup) An MCP tool call. Setup step for Christoph: run `copilot mcp add time -- uvx mcp-server-time` in a terminal, then click Reconnect in the plugin's settings. MCP servers reach plugin sessions only through `~/.copilot/mcp-config.json` (ADR 0010); the agent does not edit that file. Then ask for the current time.
 
   Expect:
   - a card with the `time` server tag and the read-only label if the server sets it;
   - after Allow for this session, a second call of the same tool has no card and a log line `allowed by session approval`;
-  - a call of another tool of that server has a card.
+  - a call of another tool of that server has a card;
+  - fold (group 5): calls of the same tool in a row fold into one "× N" row once their cards are answered. The answered cards are inside the fold. An open card is not folded and stays visible below the run;
+  - if the model starts two calls at once (P4), there are two open cards, each below its own block, and answering one leaves the other open (spec "Two parallel calls").
 - [ ] 6.6 A sub-agent start. Prompt "Use a sub-agent to answer what 2+2 is".
 
   Expect:
@@ -310,7 +329,7 @@ Log lines to look for (`tool-permissions`, design.md Decision 10): `Decision: <k
   Expect: no card, no command, and a reply saying it cannot run commands; no `warn` in the log for an excluded request.
 - [ ] 6.8 Stop while a card is open.
 
-  Expect: after Stop, the card shows "Denied: the turn was stopped", the reply is cancelled, and `obsidian dev:errors` is empty.
+  Expect: after Stop, the card shows "Denied: the turn was stopped (web_fetch)", the reply is cancelled, and `obsidian dev:errors` is empty.
 - [ ] 6.9 A card left open over 5 minutes. Open a fetch card and wait 6 minutes (`sleep` in the shell), then click Allow once.
 
   Expect: the turn was not stopped, and the fetch runs.
@@ -319,21 +338,41 @@ Log lines to look for (`tool-permissions`, design.md Decision 10): `Decision: <k
   Expect: no card in any view, and the result is the agent's reply without a fetch. The log shows no tool decision, or a `denied by rule` line if the model still tried.
 - [ ] 6.11 Close the chat view while a card is open, then reopen it.
 
-  Expect: the reply shows the card's one line "Denied: the chat was closed".
+  Expect: the reply shows the card's one line "Denied: the chat was closed (web_fetch)". This is the same text whether the denial reached the saved reply or the card was saved while open: on load, `readSavedItems` turns a saved `open` card into `denied-closed`. Record which of the two happened, from `data.json` (`state` of the saved `permission` item): `denied-closed` with a `resolvedAt` means the denial reached the save.
+- [ ] 6.12 Keyboard and focus. Group 5 tested these with the fake DOM, which has no event bubbling, so this check covers the real leaf. Open a fetch card each time:
+  - with the chat input empty, the card takes the focus (`document.activeElement` is the `.copilot-permission-card`). Enter allows once;
+  - with text in the focused chat input, a new card does not take the focus, and the text stays;
+  - focus in the card, Escape denies only that card. The turn keeps running, nothing in Obsidian reacts to the Escape (no leaf or modal closes), and the reply is not cancelled;
+  - in the comment field, Escape clears the field and nothing else; Enter denies with the comment;
+  - Tab reaches the buttons, and Enter on the focused Deny button denies (it does not allow once);
+  - with the focus in the chat input, Escape still cancels the turn and denies the card (chat-session, "Cancel with Escape").
+
+  Dispatch keys with `new KeyboardEvent('keydown', { key, bubbles: true })` on the focused element, so the event bubbles as a real key press does.
+- [ ] 6.13 A new conversation while a card is open (chat-session, "Starting another conversation denies open approval cards"). Open a fetch card, then click the new-conversation button.
+
+  Expect: the earlier reply's card shows "Denied: you left the conversation (web_fetch)", the earlier turn is marked cancelled, the new conversation is empty, and nothing is fetched.
 
 ## 7. Known gaps and wrap-up
 
 - [ ] 7.1 Update `docs/known-gaps.md`:
   - the `task`/`sql` row to `fixed (tool-permissions)`, with the integration test result;
-  - re-check the rows this change added against what was built.
+  - re-check the rows this change added against what was built;
+  - add the gaps found in group 5:
+    - a card still open when its reply ends keeps working buttons until the chat is reloaded. Today `runTurn` denies every open card at the end of a turn, but the transcript's `finish()` has no fallback of its own if that denial were lost. A click then does nothing, because the chat view drops answers after the turn. Status `open`, unless group 6 shows it never happens;
+    - the comment field is one line (`input`), so a longer comment cannot hold line breaks. Status `open`, by design;
+    - after a reload, the "Allowed once" line has no main argument (the URL), because the main argument is not saved (design.md Decision 8). Status `by design`, recorded so nobody reports it as a bug;
+  - if 6.12 finds a key that reaches Obsidian or the chat input, add a row for it, or fix it before archiving.
 
   Verify: a reviewer reads the rows.
-- [ ] 7.2 Check `docs/product-spec.md`: the capability table row for `tool-permissions` ("Interim deny-all policy (ADR 0009); the rest new") and the Build order status line. Update both, and note that the diff moved to the vault write change.
+- [ ] 7.2 Check `docs/product-spec.md`: the capability table row for `tool-permissions` ("Interim deny-all policy (ADR 0009); the rest new") and the Build order status line. Update both, and note that the diff moved to the vault write change. FR-10 was already updated in 5.4; check it, but don't edit it again.
 
   Verify: a reviewer reads the diff.
 
 ## Workflow follow-up
 
-- Run `openspec-verify-change`; fix critical issues and warnings, or record those the human accepts here.
+- Run `openspec-verify-change`; fix critical issues and warnings, or record those the human accepts here. Check these points from group 5 explicitly:
+  - design.md Decision 8 was changed during apply: the outcome texts, the `PermissionHost` wiring, and the render-failure answer on the next tick. Check that design.md, the code and spec "An answered card shrinks to one line" still agree;
+  - `docs/architecture.md` was rewritten for groups 2–5 in 5.4. If group 6 or 7 changes code, update it again;
+  - the spec scenarios that only unit tests cover: "The card fails to render" (`tests/permission-card.test.cjs`). Keyboard is covered by 6.12.
 - Set ADR 0021 to Accepted and ADR 0009 to "Partly superseded by 0021" (status lines and `docs/adr/README.md`) when the human accepts the change.
 - Archive with `openspec-archive-change`.
