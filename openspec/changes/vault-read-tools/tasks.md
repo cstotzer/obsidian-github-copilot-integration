@@ -79,6 +79,8 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 - [x] 4.5 Keep sub-agents' replies out of the log (design.md Decision 9, "Other logs that would carry note content"; Christoph, 2026-12-01): `chat-session`'s "Tool ended" line logs the output of `task`, `read_agent` and `write_agent` as `[sub-agent output: N characters]`; other built-in and MCP output stays as it is. Verify: a session-manager test with the three tools and `web_fetch`: no reply text in any line, the length for the three, `web_fetch` keeps its output. Close the known-gaps row.
 - [x] 4.6 Show a failed block's short reason on its row (design.md Decision 3, "Failed blocks"; Christoph, 2026-12-01): `ui/chat/renderers/blocks.ts`, a `copilot-transcript-error` span with its style. Verify: a transcript-view test: a failed `vault_read_note` block's row shows "refused: config" and not the full message; expanded, ERROR shows the full message; no reason on the row for a failure without `error` or a call that did not fail. Close the known-gaps row.
 
+- [x] 4.7 Keep sub-agent prompts out of the log (design.md Decision 9; verify warning, decided by Christoph, 2026-12-01): `chat-session`'s "Tool started" line for `task` and `write_agent` keeps `name`, `agent_type`, `mode` and `agent_id`, and logs `prompt`/`message` as `[sub-agent prompt: N characters]` and every other text, `description` included, as `[N characters]`. Verify: a session-manager test with `task`, `write_agent` and `read_agent`: the labels stay, the lengths are right, and no prompt or description text is in any line.
+
 ## 5. Integration test, docs and manual checks
 
 - [x] 5.1 Add `tests-integration/vault-tools.test.cjs` (opt-in, `npm run test:integration`), against the plugin's `SdkCopilotRuntime` with a temporary folder vault behind a node-fs `VaultPort` test double (in the test file, not in `src/`). It checks:
@@ -97,7 +99,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - `src/core/vault-tools/` and the adapters in Source files.
 
   Add to AGENTS.md (Pitfalls, Tool permissions): plugin tools return failure results and never throw (ADR 0022), and their names keep the `vault_` prefix. Check `docs/known-gaps.md` (the rows added by this change; the settings-version drift marked fixed) and the `vault-tools` row in `docs/product-spec.md`. Verify: the agent reads the diff of these files.
-- [ ] 5.3 Manual checks through the Obsidian CLI against the dev vault (AGENTS.md, Manual checks). First confirm the vault with `obsidian eval code="app.vault.getName()"`. Prepare `VT/Plan.md` (with `#project/alpha`), `VT/Other.md` and `VT/image.png`. Then `npm run build` → `obsidian plugin:reload id=copilot-agents`. For each check, send the prompt through the chat view by `eval`, wait for the reply, read the transcript DOM and take `obsidian dev:screenshot path=…`, then run `obsidian dev:errors`:
+- [x] 5.3 Manual checks through the Obsidian CLI against the dev vault (AGENTS.md, Manual checks). First confirm the vault with `obsidian eval code="app.vault.getName()"`. Prepare `VT/Plan.md` (with `#project/alpha`), `VT/Other.md` and `VT/image.png`. Then `npm run build` → `obsidian plugin:reload id=copilot-agents`. For each check, send the prompt through the chat view by `eval`, wait for the reply, read the transcript DOM and take `obsidian dev:screenshot path=…`, then run `obsidian dev:errors`:
   1. "Read VT/Plan.md and summarize it": a `vault_read_note` block naming `VT/Plan.md`, no card, a summary.
   2. "Search my notes for the tag #project": `vault_search_notes` finds `VT/Plan.md`, no card.
   3. "List the folder VT": `VT/Plan.md` and `VT/Other.md`, no `image.png`.
@@ -108,6 +110,8 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   8. Look in the log file: a `vault-tools` debug line per call (at level debug), warn lines for checks 4 and 5, and no note text or query text.
 
   The look of the "Vault tools" section (human). Verify: results and screenshots' paths recorded here.
+
+  Human part: accepted by Christoph on 2026-12-01. The "Vault tools" section looks right, and the warning for invalid folders shows. The test notes `VT/Plan.md`, `VT/Other.md` and `VT/image.png` were then deleted from the dev vault.
 
   Agent part, run 2026-12-01 against the dev vault `data-engineering-wiki-main` (confirmed with `app.vault.getName()`), CLI 1.0.117, model Claude Sonnet 5.5, log level debug. Prompts were sent through the chat view by `eval` (a small driver sets the input and calls `handleSendMessage()`; settings were changed only through the tab's own controls, found in `app.setting.activeTab.containerEl`, since the settings window is a separate document). `obsidian dev:errors` reported no errors after any check. Screenshots in the session scratchpad (`check1-read.png`, `check4-config-expanded.png`, `check5-outside-allowed.png`, `check5-no-folder.png`, `check6-off-*.png`, `check7-subagent-expanded.png`); the settings window is not in `dev:screenshot`, so check 5's warning was read from the DOM.
   1. Pass: a `vault_read_note` block "VT/Plan.md", done, no `.copilot-permission` element, a summary of the note.

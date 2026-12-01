@@ -346,3 +346,25 @@ test('log: the output of task, read_agent and write_agent is logged as its lengt
   assert.ok(!entries.some((e) => /Milestones|kickoff/.test(e.text)), 'no sub-agent reply text');
   assert.ok(ended.some((e) => /"tool":"web_fetch"/.test(e.text) && /Example Domain page/.test(e.text)), 'other built-ins keep their output');
 });
+
+test('log: task and write_agent arguments keep their labels; the prompt, the description and other text are logged as lengths', async () => {
+  const { manager, sessions, entries } = providerSetup();
+  const turn = manager.sendMessage(thread('a'), 'hi', () => {});
+  await flush();
+  const s = sessions[0];
+  const prompt = `Read VT/Plan.md. The plan says the salary review is due in March. ${'y'.repeat(1100)}`;
+  s.emitEvent({ type: 'tool-start', toolCallId: 't1', toolName: 'task', arguments: { name: 'read-plan', agent_type: 'general-purpose', mode: 'sync', description: 'Salary review summary', prompt }, at: 0 });
+  s.emitEvent({ type: 'tool-start', toolCallId: 't2', toolName: 'write_agent', arguments: { agent_id: 'agent-7', message: 'The salary review moved to April.', priority: 2 }, at: 0 });
+  s.emitEvent({ type: 'tool-start', toolCallId: 't3', toolName: 'read_agent', arguments: { agent_id: 'agent-7' }, at: 0 });
+  s.emit('session.idle');
+  await turn;
+  const started = (tool) => JSON.parse(entries.find((e) => e.text.startsWith('Tool started') && e.text.includes(`"tool":"${tool}"`)).text.slice('Tool started '.length)).arguments;
+  assert.deepEqual(started('task'), {
+    name: 'read-plan', agent_type: 'general-purpose', mode: 'sync',
+    description: '[21 characters]',
+    prompt: `[sub-agent prompt: ${prompt.length.toLocaleString('en-US')} characters]`,
+  });
+  assert.deepEqual(started('write_agent'), { agent_id: 'agent-7', message: '[sub-agent prompt: 33 characters]', priority: 2 });
+  assert.deepEqual(started('read_agent'), { agent_id: 'agent-7' }, 'read_agent sends no text; its arguments stay');
+  assert.ok(!entries.some((e) => /salary|Salary/.test(e.text)), 'no prompt or description text');
+});

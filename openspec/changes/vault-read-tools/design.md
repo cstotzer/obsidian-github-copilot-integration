@@ -180,7 +180,7 @@ Descriptions for the model (the full text is in `read-tools.ts` and `search.ts`;
 
 Examples:
 
-- Not found: "Note not found: `<path>`. Use vault_list_folder or vault_search_notes to find it." / "not found".
+- Not found: "Note not found: <path>. Use vault_list_folder or vault_search_notes to find it." / "not found". The path is written without backticks, as in the spec's scenario.
 - Not a note: "`<path>` is a folder; use vault_list_folder." / "is a folder".
 - Turned off: "Not a user decision: the plugin refused this call because vault tools are turned off in the plugin settings." / "vault tools off".
 - Scope: `refusal(<the rule's message>)` (Decision 4), e.g. "Not a user decision: the plugin refused this call because the config folder `.obsidian` is not available to vault tools." / "refused: <rule>".
@@ -247,6 +247,7 @@ Never note content or the query's text, at any level. The `tool-permissions` log
 |---|---|---|
 | `chat-session` debug "Tool started" / "Tool ended" for a plugin tool (the tool names of the session's `tools`) | arguments and output (up to 2,048 characters): queries and note text | `[plugin tool: not logged]` for both |
 | `chat-session` debug "Tool ended" for `task`, `read_agent`, `write_agent` | the sub-agent's reply, which can quote or paraphrase notes it read with the vault tools (seen in manual check 8) | its length only: `[sub-agent output: 1,234 characters]` |
+| `chat-session` debug "Tool started" for `task`, `write_agent` | the arguments, with the prompt the main agent writes for the sub-agent; it can quote notes the main agent read (found by verify) | `name`, `agent_type`, `mode` and `agent_id` as they are; `prompt` and `message` as `[sub-agent prompt: N characters]`; any other text as `[N characters]`. That includes `description`: the main agent writes it freely ("Answer 2+2", "Read VT/Plan.md"), so it can carry note content. `read_agent` sends no text; its arguments stay |
 | `chat-session` debug lines for other built-in and MCP tools | arguments and output, redacted | unchanged: they do not read the vault |
 | `tool-permissions` debug "Arguments: …" for a plugin tool's request | redacted arguments | unchanged here: read tools raise no request. A write tool's request carries note text; `vault-write-tools` task 3.3 logs `[plugin tool: not logged]` for it |
 
