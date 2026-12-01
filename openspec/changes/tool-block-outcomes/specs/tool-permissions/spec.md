@@ -12,7 +12,7 @@ Once a card is answered, or denied because the turn ended, it SHALL shrink to on
 #### Scenario: After Stop
 - **GIVEN** a card is open
 - **WHEN** the user presses Stop
-- **THEN** the card becomes the line "Cancelled: <tool>", and the call's block reads "cancelled"
+- **THEN** the card becomes the line "Cancelled: <tool>", and the call's block reads "cancelled: turn stopped"
 
 #### Scenario: After a restart
 - **GIVEN** a reply with an answered card was saved

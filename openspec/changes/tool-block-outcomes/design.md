@@ -82,13 +82,15 @@ Audit rows refer to the archived `vault-write-tools` design.md, Decision 13.
 | Ending | Audit rows | Icon, colour | Short reason on the row | Expanded |
 |---|---|---|---|---|
 | succeeded | 1, 16 | ✓ `check`, green | — | IN, OUT |
-| failed | 2, 3, 8, 10, 15; sub-agent failed | ✕ `x`, red (`--text-error`) | the plugin tool's short reason ("failed inside the plugin", "write failed"); "card could not be shown"; for MCP, built-in tools and sub-agents, the error's first line, cut to 80 characters | ERROR: the full text |
+| failed | 2, 3, 8, 10, 11, 15; sub-agent failed | ✕ `x`, red (`--text-error`) | the plugin tool's short reason ("failed inside the plugin", "write failed"); "card could not be shown"; for MCP, built-in tools and sub-agents, the error's first line, cut to 80 characters | ERROR: the full text |
 | refused | 4, 5, 7 | ✕ `x`, red | "refused: <reason>" ("refused: config", "refused: old text found 2 times", "refused: note changed", "refused: vault tools off") | REFUSED: the refusal ("Not a user decision: …"), without the CLI's "The user rejected this tool call. User feedback:" prefix |
 | denied-user | 6 | `ban`, orange (`--color-orange`) | "denied by you" | DENIED: the comment, or "No comment." |
-| denied-policy | 9, 11 | `ban`, orange | "not allowed: <reason>" ("not allowed: excluded tool", "not allowed: unknown request", "not allowed: sub-agent start") | DENIED: the feedback the agent got, without the CLI prefix |
-| cancelled | 12, 13, 14, 17; sub-agent cancelled | `square`, faint (`--text-faint`) | "cancelled" | CANCELLED: "The turn was stopped before you answered.", "… before the call finished.", "The chat was closed.", "You left the conversation." |
+| denied-policy | 9 (and a policy rule that denies a sub-agent start without asking, which no rule does today) | `ban`, orange | "not allowed: <reason>" ("not allowed: excluded tool", "not allowed: unknown request") | DENIED: the feedback the agent got, without the CLI prefix |
+| cancelled | 12, 13, 14, 17; sub-agent cancelled | `square`, faint (`--text-faint`) | "cancelled: turn stopped" (Stop, Escape, a turn that ends while the call runs or its card is open), "cancelled: chat closed" (view closed, model change, Reconnect, unload), "cancelled: conversation switched" (a new conversation); a cancelled sub-agent: "cancelled: sub-agent stopped" | CANCELLED: "The turn was stopped before you answered.", "The turn ended before the call finished.", "The chat was closed.", "You started another conversation.", "The sub-agent was stopped." |
 
 - A call while vault tools are off is *refused* on both routes: a read through its result, a write through the broker.
+- **The ending follows who decided** (Christoph, 2026-12-01). A sub-agent start asks through the hook, so a denied start normally has a card: *denied by you*. If the hook itself throws, the start is denied by the plugin: *failed*, "failed inside the plugin". *Denied by policy* is kept for a policy rule that denies without asking; for sub-agent starts no such rule exists today.
+- **The vault path stays as it is.** On a tool row the main argument (a vault path such as `VT/Plan.md`) is plain text today: note links exist only in rendered reply text (chat-session, "Links in a reply open their note"), and a click on the row expands the block. The reason is its own element after the path and the extra text; it never replaces, shortens or restyles the path element, and the row's ellipsis cuts the reason before the path. Making row paths into note links is not part of this change.
 - The short reason shows once, on the row, in the ending's colour. Expanding adds the full text. The row's reason and the expanded text are never the same string twice on the collapsed row.
 - **Inside a sub-agent block**, the same table applies to its tool blocks and cards. The sub-agent's own row shows its reason on the row (failed: the error's first line; cancelled: "cancelled"). The full error shows first in its expanded body.
 
@@ -96,17 +98,17 @@ Audit rows refer to the archived `vault-write-tools` design.md, Decision 13.
 
 | Route | Source | Ending, reason, detail |
 |---|---|---|
-| Card answered | `permission-resolved` (exists), applied by the reducer to the card's tool item (by `toolCallId`) | `denied-user` → denied-user, "denied by you", the comment or "No comment."; `denied-stopped` → cancelled, "cancelled", "The turn was stopped before you answered."; `denied-closed` / `denied-left` → cancelled, with "The chat was closed." / "You left the conversation."; `denied-error` → failed, "card could not be shown"; allowed → none (the tool's own ending follows) |
-| Denied without a card | new broker event `ended` → `tool-ending` | rule `excluded` / `unknown` / `action-session` → denied-policy, "not allowed: excluded tool" / "unknown request" / "editor action"; rule `refused` → refused, "refused: <rule reason>" (the prefix added when missing), detail the feedback; plugin (deciding threw, prepare threw, no tool call id) → failed, "failed inside the plugin"; a `denyOpen` during prepare → cancelled |
-| Hook denies `task` (the hook threw) | `noteHookDecision(toolName, 'deny', toolCallId)` → `ended` | denied-policy, "not allowed: sub-agent start" |
+| Card answered | `permission-resolved` (exists), applied by the reducer to the card's tool item (by `toolCallId`) | `denied-user` → denied-user, "denied by you", the comment or "No comment."; `denied-stopped` → cancelled, "cancelled: turn stopped", "The turn was stopped before you answered."; `denied-closed` → cancelled, "cancelled: chat closed", "The chat was closed."; `denied-left` → cancelled, "cancelled: conversation switched", "You started another conversation."; `denied-error` → failed, "card could not be shown"; allowed → none (the tool's own ending follows). A denied sub-agent start is a card like any other: *denied by you* |
+| Denied without a card | new broker event `ended` → `tool-ending` | rule `excluded` / `unknown` / `action-session` → denied-policy, "not allowed: excluded tool" / "unknown request" / "editor action"; rule `refused` → refused, "refused: <rule reason>" (the prefix added when missing), detail the feedback; plugin (deciding threw, prepare threw, no tool call id) → failed, "failed inside the plugin"; a `denyOpen` during prepare → cancelled, with the reason of that `denyOpen` (`cancelled`/`turn-ended` → "cancelled: turn stopped", `closed` → "cancelled: chat closed", `left` → "cancelled: conversation switched") |
+| Hook denies `task` (the hook threw) | `noteHookDecision(toolName, 'deny', toolCallId)` → `ended` | failed, "failed inside the plugin" (the plugin denied it by failing, not by a rule) |
 | Plugin tool result | the per-session endings sink, fed by `toSdkTool` → `tool-ending` | `ok: false, refused: true` → refused, the result's reason (already "refused: …"), detail `forModel`; `ok: false` otherwise → failed, the reason, detail `forModel`; success → none |
 | CLI `tool-complete` | reducer, only when the item has no ending | success → succeeded; a failure code → failed, the error's first line, detail the full message; `denied` → failed with "ended without a known reason", and a warn line (Decision 8) |
-| Turn ends while running | `finish()` | cancelled, "cancelled", "The turn ended before the call finished." |
-| Sub-agent ends | `subagent-end` | completed → succeeded; failed → failed, the error's first line, detail the error; cancelled → cancelled |
+| Turn ends while running | `finish()` | cancelled, "cancelled: turn stopped", "The turn ended before the call finished." |
+| Sub-agent ends | `subagent-end` | completed → succeeded; failed → failed, the error's first line, detail the error; cancelled → cancelled, "cancelled: sub-agent stopped", "The sub-agent was stopped." |
 
 - **The broker's `ended` event** carries `{ requestId, toolCallId?, kind, ending, reasonCode, reason, detail? }`. Without a tool call id it still logs, but the session drops it: there is no item to attach it to.
 - **The order** (probe 2 of `vault-write-tools`): the permission request, and so the broker's decision, comes after `tool.execution_start` and before `tool.execution_complete`. A plugin tool's handler returns before the CLI emits `tool.execution_complete`. So the ending is normally there when the CLI's event arrives. A `tool-ending` for an unknown call creates the item as other early events do (an anomaly).
-- **`reasonCode`** is a fixed token (`excluded`, `unknown`, `action-session`, `refused`, `plugin-error`, `cancelled`, `hook`) for the log line. `reason` and `detail` are display text.
+- **`reasonCode`** is a fixed token (`excluded`, `unknown`, `action-session`, `refused`, `plugin-error`, `hook-error`, `cancelled`, `turn-ended`, `closed`, `left`) for the log line. `reason` and `detail` are display text.
 
 *Alternative:* map the ending in the SDK adapter from `BrokerResult` and the CLI event. Rejected: the cancel race and the card answers live in core, and core tests could not cover the routes.
 
@@ -122,12 +124,12 @@ The card line uses the block's words. `outcomeText(item)`:
 | allowed-session | "Allowed for this session (<scope>): <tool>" | the tool's own ending |
 | allowed-by-session | "Allowed by session approval (<scope>): <tool>" | the tool's own ending |
 | denied-user | "Denied by you: <tool>" / "… : “<comment>”" | "denied by you" |
-| denied-stopped | "Cancelled: <tool>" | "cancelled" |
-| denied-closed | "Cancelled: <tool> (the chat was closed)" | "cancelled" |
-| denied-left | "Cancelled: <tool> (you left the conversation)" | "cancelled" |
+| denied-stopped | "Cancelled: <tool>" | "cancelled: turn stopped" |
+| denied-closed | "Cancelled: <tool> (the chat was closed)" | "cancelled: chat closed" |
+| denied-left | "Cancelled: <tool> (you left the conversation)" | "cancelled: conversation switched" |
 | denied-error | "Failed: <tool> (card could not be shown)" | "card could not be shown" |
 
-The sub-agent suffix ("· from sub-agent <label>") stays. The card's saved states are unchanged, so saved card lines from earlier versions show with the new words.
+The card line keeps this wording (Christoph, 2026-12-01); the reason on the row is the shorter form. The sub-agent suffix ("· from sub-agent <label>") stays. The card's saved states are unchanged, so saved card lines from earlier versions show with the new words.
 
 ### 6. The saved form
 

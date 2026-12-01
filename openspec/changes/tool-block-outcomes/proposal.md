@@ -15,7 +15,9 @@ Christoph, 2026-12-01 (as given in the request):
 - **Six endings:** succeeded, failed, refused by the plugin, denied by the user, denied by policy, cancelled. No other kinds.
 - **The look is fixed per ending** (design.md, Decision 3). Every ending other than a success shows a short reason on its row. The full text shows only when the block is expanded, and never twice on the collapsed row.
 - **A call while vault tools are off is a refusal by the plugin**, on both routes.
-- **Cancelled looks the same whatever the CLI's timing.**
+- **Cancelled looks the same whatever the CLI's timing**, and names why on the row (follow-up answer, 2026-12-01).
+- **The ending follows who decided, not the route** (follow-up answer, 2026-12-01): a hook that throws is *failed*; *denied by policy* only for a rule that denies without asking.
+- **A tool row's vault path is left as it is;** the reason sits beside it.
 - **The card line uses the same words as the block.**
 
 ## What Changes
@@ -30,7 +32,8 @@ Christoph, 2026-12-01 (as given in the request):
 - **Sub-agent blocks** show their reason on the row, as tool blocks do. The blocks inside a sub-agent block follow the same rules.
 - **Vault refusal reasons** take the form "refused: <reason>" everywhere: "refused: vault tools off", "refused: note changed", "refused: no approved change", and the reasons of a write refused before its card ("refused: old text found 2 times").
 - **Saved replies keep the ending, the short reason and the detail** as optional fields, so a block looks the same after a restart. Replies saved without them keep today's look. No settings version raise (design.md, Decision 6).
-- **Cancels:** a block whose call was cancelled shows "cancelled", in a muted colour. This covers Stop or Escape with a card open, a cancel while a write is being prepared, a new conversation, a closed view, and a turn that ends while the call runs.
+- **Cancels:** a block whose call was cancelled shows a muted marker and its reason on the row: "cancelled: turn stopped" (Stop, Escape, a turn that ends while the call runs or is being prepared), "cancelled: chat closed", "cancelled: conversation switched". The card line keeps its wording.
+- **The ending follows who decided:** a denied sub-agent start is *denied by you* (it has a card); a hook that throws is *failed*. *Denied by policy* is for a policy rule that denies without asking.
 
 ## Capabilities
 

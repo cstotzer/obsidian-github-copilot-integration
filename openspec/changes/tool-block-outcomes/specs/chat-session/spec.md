@@ -31,7 +31,20 @@ A finished tool call or sub-agent SHALL show how it ended: succeeded, failed, re
 #### Scenario: Cancelled with a card open
 - **GIVEN** a card is open
 - **WHEN** the user presses Stop
-- **THEN** the call's block shows a muted marker and "cancelled", however the Copilot CLI reports the end of the call
+- **THEN** the call's block shows a muted marker and "cancelled: turn stopped", however the Copilot CLI reports the end of the call
+
+#### Scenario: Cancelled by another conversation
+- **GIVEN** a card is open
+- **WHEN** the user starts a new conversation
+- **THEN** the call's block in the earlier conversation shows "cancelled: conversation switched"
+
+#### Scenario: A denied sub-agent start
+- **WHEN** the user denies the card for starting a sub-agent
+- **THEN** the call's block shows the denied icon and "denied by you"
+
+#### Scenario: The path stays beside the reason
+- **WHEN** a call on `VT/Plan.md` is refused
+- **THEN** its row shows `VT/Plan.md` as before, followed by "refused: <reason>"
 
 #### Scenario: Vault tools off
 - **GIVEN** "Vault tools in chat" was turned off while the conversation was open

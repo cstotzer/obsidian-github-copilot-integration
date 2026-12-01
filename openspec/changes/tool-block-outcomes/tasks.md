@@ -21,9 +21,9 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - `endingFromComplete`: success, a failure code (first line), and `denied` (falls back to failed, flagged as unknown);
   - `shortReason` on a long multi-line message.
 - [ ] 2.2 Reducer (Decision 4): `tool-ending` sets the ending; `permission-resolved` sets its call's ending; `tool-complete` sets one only when the item has none; `finish()` cancels running items; `subagent-end` sets the sub-agent's ending; an unexplained `denied` adds the anomaly. Write the tests first, one per audit route:
-  - success; tool failure result; plugin throw; refusal through a result; refusal through the broker; user denial with and without a comment; note changed after approval; policy deny; hook deny; cancel with a card open, with the CLI's `denied` arriving before and after the card's resolution (same ending both ways); cancel while preparing; left and closed; render failure; a covered call; turn end while running;
+  - success; tool failure result; plugin throw; refusal through a result; refusal through the broker; user denial with and without a comment; a denied sub-agent start (denied by you); note changed after approval; policy deny; a hook that throws (failed, "failed inside the plugin"); cancel with a card open, with the CLI's `denied` arriving before and after the card's resolution (same ending both ways, "cancelled: turn stopped"); cancel while preparing (its reason per `denyOpen`); left ("cancelled: conversation switched") and closed ("cancelled: chat closed"); render failure; a covered call; turn end while running;
   - the same route inside a sub-agent's list (refused, and cancelled);
-  - a failed and a cancelled sub-agent;
+  - a failed sub-agent, simulated by a `subagent-end` event with `outcome: 'failed'` and a multi-line error (the CLI may not produce one on request), and a cancelled sub-agent ("cancelled: sub-agent stopped");
   - a later `tool-ending` replacing a fallback.
 - [ ] 2.3 Saved form (Decision 6): save the three fields, cut `endingDetail` at 500 characters, drop malformed ones on read. Tests:
   - round trip of each ending;
@@ -32,7 +32,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## 3. Sources of the ending
 
-- [ ] 3.1 Broker (Decision 4): emit `ended` for every denial without a card (rule `excluded`/`unknown`/`action-session`, `refused`, plugin failures, a `denyOpen` during prepare); `noteHookDecision` takes the tool call id and emits `ended` for a hook deny. Verify with broker tests: one per kind, with ending, `reasonCode`, reason and detail; the "refused: " prefix added when missing and not doubled; no event for an allow or for a card.
+- [ ] 3.1 Broker (Decision 4): emit `ended` for every denial without a card (rule `excluded`/`unknown`/`action-session`, `refused`, plugin failures, a `denyOpen` during prepare with its reason); `noteHookDecision` takes the tool call id and emits `ended` as *failed* ("failed inside the plugin", `hook-error`) when the hook throws. Verify with broker tests: one per kind, with ending, `reasonCode`, reason and detail; the "refused: " prefix added when missing and not doubled; the three cancel reasons; no event for an allow or for a card.
 - [ ] 3.2 Plugin tools and the SDK adapter: add `refused?: true` to `PluginToolResult` failures. Add a per-session endings sink, created next to the broker in `copilot-runtime.ts`, and pass it to `toSdkTool`. `SdkSession` maps the broker's `ended` and the sink to `tool-ending`, and the pre-tool hook passes `input.toolCallId`. Verify with tests in `tests/sdk-plugin-tools.test.cjs` and `tests/sdk-session.test.cjs`:
   - a refused, a failed and a successful result;
   - a throw in the handler is *failed*;
@@ -45,9 +45,9 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 - [ ] 4.1 Tool row and body (`blocks.ts`, `styles.css`, Decisions 3, 5): `Row.set` shows the short reason for every ending other than succeeded, in the ending's colour (red for failed and refused, orange for denied, faint for cancelled). The expanded body uses the section ERROR, REFUSED, DENIED or CANCELLED with the detail, never the CLI's "The user rejected this tool call. User feedback:" text. Items without an ending keep today's look. Verify with renderer tests, one per ending:
   - icon class, row reason, and the expanded section and text;
-  - the row's reason shown once;
+  - the row's reason shown once, in its own element after the path and the extra text; the path element's text and class are unchanged;
   - an old item without an ending.
-- [ ] 4.2 Sub-agent row (`SubagentView`): its reason on the row; the full error first in its expanded body; no line below the row. Verify with tests for a failed and a cancelled sub-agent, and a refused call inside one.
+- [ ] 4.2 Sub-agent row (`SubagentView`): its reason on the row; the full error first in its expanded body; no line below the row. Verify with tests that feed a simulated failed `subagent-end` (multi-line error) through the reducer and render the result: red ✕, the first line on the row, the whole error first when expanded. Also a cancelled sub-agent, and a refused call inside one.
 - [ ] 4.3 Card line (`permission.ts`, Decision 5): `outcomeText` uses the block's words. Update `tests/permission-card.test.cjs` with one line per state, including the sub-agent suffix, and a saved card line from an earlier version.
 
 ## 5. Integration, docs and manual checks
@@ -69,10 +69,11 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   2. Refused write: "Create .obsidian/Notes.md with one line". Expected: no card; red ✕, row "refused: config", the same look as check 1.
   3. User denial with a comment: an edit of `VT/Plan.md`, Deny with "keep it". Expected: denied icon, row "denied by you"; expanded DENIED "keep it"; card line "Denied by you: vault_edit_note: “keep it”".
   4. Note changed after approval: as `vault-write-tools` check 4 (`app.vault.process` while the card is open, then Allow once). Expected: red ✕, row "refused: note changed".
-  5. Cancel with a card open: an edit, then Stop. Expected: muted marker, row "cancelled"; card line "Cancelled: vault_edit_note".
+  5. Cancel with a card open: an edit, then Stop. Expected: muted marker, row "cancelled: turn stopped"; card line "Cancelled: vault_edit_note". Then open a card again and start a new conversation; back in the earlier conversation the block reads "cancelled: conversation switched".
   6. Vault tools off: turn "Vault tools in chat" off in the tab while the conversation stays open, then ask to read and to edit `VT/Plan.md`. Expected: both blocks red ✕, "refused: vault tools off". Turn it on again.
-  7. A failed sub-agent: ask a general-purpose sub-agent to call a tool that does not exist, or to read a missing note and report failure. If the CLI does not end a sub-agent as failed on request, record that and check a failed tool call inside a sub-agent instead. Expected: the sub-agent's row carries its reason, with no line below it.
-  8. A saved reply after reload: `obsidian plugin:reload id=copilot-agents`, reopen the conversation of checks 1–5. Expected: every block and card line looks as before the reload.
+  7. A failed sub-agent: ask a general-purpose sub-agent to call a tool that does not exist, or to read a missing note and report failure. If the CLI does not end a sub-agent as failed on request, record that and check a failed tool call inside a sub-agent instead (accepted by Christoph, 2026-12-01; the failed sub-agent row is covered by the unit test of 4.2). Expected: the sub-agent's row carries its reason, with no line below it.
+  8. The path beside the reason: on the rows of checks 1–5, read the row's DOM. Expected: the path (`VT/Plan.md`, `.obsidian/app.json`) is the same element and text as on a successful call, followed by the reason element; nothing replaced the path. (Row paths are plain text today, not note links; a click on the row expands it, as before.)
+  9. A saved reply after reload: `obsidian plugin:reload id=copilot-agents`, reopen the conversation of checks 1–5. Expected: every block and card line looks as before the reload.
 
   The look of the endings (colours, muted marker) is judged by the human. Verify: results and screenshot paths recorded here; delete `VT/Plan.md` afterwards.
 
