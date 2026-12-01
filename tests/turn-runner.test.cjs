@@ -3,34 +3,11 @@ const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { fakeTimers } = require('./helpers/fake-timers.cjs');
 
-const { runTurn, INACTIVITY_LIMIT_MS, ABORT_CONFIRM_MS, INACTIVITY_MESSAGE } = loadSource('turnRunner.ts');
+const { fakeSession } = require('./helpers/fake-session.cjs');
 
-function fakeSession({ sendError } = {}) {
-  const handlers = new Set();
-  const session = {
-    sent: [],
-    aborts: 0,
-    on(handler) {
-      handlers.add(handler);
-      return () => handlers.delete(handler);
-    },
-    async send(options) {
-      session.sent.push(options.prompt);
-      if (sendError) throw sendError;
-      return 'message-id';
-    },
-    async abort() {
-      session.aborts++;
-    },
-    emit(type, data = {}) {
-      for (const handler of [...handlers]) handler({ type, data });
-    },
-    get subscriberCount() {
-      return handlers.size;
-    },
-  };
-  return session;
-}
+// runTurn on the CopilotSession port (chat-transcript moved it to core/turn).
+// The fake session delivers SDK-shaped events through the real adapter mapping.
+const { runTurn, INACTIVITY_LIMIT_MS, ABORT_CONFIRM_MS, INACTIVITY_MESSAGE } = loadSource('core/turn/run-turn.ts');
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -179,4 +156,55 @@ test('an abort that throws still ends the turn after the confirm time', async ()
   await flush();
   timers.advance(ABORT_CONFIRM_MS);
   assert.deepEqual(await turn, { status: 'cancelled', text: '', cancelConfirmed: false });
+});
+
+// ── chat-transcript task 2.2 ─────────────────────────────────────────────────
+
+test('onEvent gets every event while the turn runs, and none after it ended', async () => {
+  const session = fakeSession();
+  const events = [];
+  const turn = runTurn(session, 'hi', { timers: fakeTimers(), onEvent: (e) => events.push(e.type) });
+  session.emit('assistant.message_delta', { messageId: 'm1', deltaContent: 'a' });
+  session.emit('tool.execution_start', { toolCallId: 't1', toolName: 'view' });
+  session.emit('model.telemetry', {});
+  session.emit('session.idle');
+  await turn;
+  session.emit('assistant.message_delta', { messageId: 'm1', deltaContent: 'late' });
+  assert.deepEqual(events, ['message-delta', 'tool-start', 'activity', 'idle']);
+});
+
+test('an activity event (a type the adapter drops) re-arms the inactivity limit', async () => {
+  const session = fakeSession();
+  const timers = fakeTimers();
+  const turn = runTurn(session, 'hi', { timers });
+  for (let i = 0; i < 3; i++) {
+    timers.advance(INACTIVITY_LIMIT_MS - 1000);
+    session.emitEvent({ type: 'activity' });
+  }
+  assert.equal(session.aborts, 0);
+  session.emit('session.idle');
+  assert.equal((await turn).status, 'completed');
+});
+
+test('a sub-agent\'s text never becomes the reply text, and its deltas do not reach onDelta', async () => {
+  const session = fakeSession();
+  const deltas = [];
+  const turn = runTurn(session, 'hi', { timers: fakeTimers(), onDelta: (d) => deltas.push(d) });
+  session.emit('assistant.message_delta', { messageId: 's1', deltaContent: 'sub' }, { agentId: 'child' });
+  session.emit('assistant.message', { messageId: 's1', content: 'Sub-agent answer' }, { agentId: 'child' });
+  session.emit('session.idle');
+  assert.deepEqual(await turn, { status: 'completed', text: '' });
+  assert.deepEqual(deltas, []);
+});
+
+test('a sub-agent\'s session.idle does not end the turn', async () => {
+  const session = fakeSession();
+  const turn = runTurn(session, 'hi', { timers: fakeTimers() });
+  let settled = false;
+  turn.then(() => { settled = true; });
+  session.emit('session.idle', {}, { agentId: 'child' });
+  await flush();
+  assert.equal(settled, false);
+  session.emit('session.idle');
+  assert.equal((await turn).status, 'completed');
 });

@@ -1,0 +1,113 @@
+// The saved form of a reply's timeline (conversation-history; chat-transcript
+// design.md Decision 7). Reasoning is not saved; a tool's output and arguments
+// are cut at fixed limits, sub-agents nest at most SAVED_MAX_DEPTH levels, and
+// a reply keeps at most SAVED_MAX_ITEMS items, nested ones included.
+
+import { ITEM_KINDS, type SavedItem, type ToolItem, type TranscriptItem } from './items';
+import { omit } from './omit';
+
+export const SAVED_OUTPUT_MAX = 2_000;
+export const SAVED_ARGS_MAX = 1_000;
+export const SAVED_MAX_ITEMS = 200;
+export const SAVED_MAX_DEPTH = 3;
+
+/** Cuts `text` at `max` characters; returns the kept text and the number of characters dropped. */
+function cut(text: string | undefined, max: number): { text?: string; dropped: number } {
+  if (text === undefined) return { dropped: 0 };
+  return text.length > max ? { text: text.slice(0, max), dropped: text.length - max } : { text, dropped: 0 };
+}
+
+function savedTool(item: ToolItem): ToolItem {
+  // What the user saw: the detailed result when it differs, else the concise one.
+  const shown = item.detail !== undefined && item.detail !== item.output ? item.detail : item.output;
+  const output = cut(shown, SAVED_OUTPUT_MAX);
+  const args = cut(item.argsText, SAVED_ARGS_MAX);
+  const rest = omit(item, ['detail', 'progress', 'output', 'argsText', 'truncated']);
+  const truncated = {
+    ...(output.dropped ? { output: output.dropped + (item.truncated?.output ?? 0) } : item.truncated?.output ? { output: item.truncated.output } : {}),
+    ...(args.dropped ? { args: args.dropped + (item.truncated?.args ?? 0) } : item.truncated?.args ? { args: item.truncated.args } : {}),
+  };
+  return {
+    ...rest,
+    ...(output.text !== undefined ? { output: output.text } : {}),
+    ...(args.text !== undefined ? { argsText: args.text } : {}),
+    ...(Object.keys(truncated).length ? { truncated } : {}),
+  };
+}
+
+/** The compact form of a reply's items (the tree from transcriptTree, or saved items). */
+export function toSavedItems(items: readonly TranscriptItem[]): SavedItem[] {
+  let budget = SAVED_MAX_ITEMS;
+  let left = 0;
+
+  const walk = (list: readonly TranscriptItem[], depth: number): SavedItem[] => {
+    const out: SavedItem[] = [];
+    for (const item of list) {
+      if (item.kind === 'reasoning') continue;
+      if (budget <= 0) {
+        left += 1 + (item.kind === 'subagent' ? countItems(item.items) : 0);
+        continue;
+      }
+      budget--;
+      if (item.kind === 'tool') {
+        out.push(savedTool(item));
+      } else if (item.kind === 'subagent') {
+        if (depth >= SAVED_MAX_DEPTH) {
+          const dropped = countItems(item.items) + (item.droppedItems ?? 0);
+          out.push({ ...item, items: [], ...(dropped ? { droppedItems: dropped } : {}) });
+        } else {
+          out.push({ ...item, items: walk(item.items, depth + 1) });
+        }
+      } else {
+        out.push(item);
+      }
+    }
+    return out;
+  };
+
+  const saved = walk(items, 1);
+  if (left > 0) {
+    saved.push({ kind: 'notice', id: 'not-saved', notice: 'not-saved', text: `${left} more steps not saved`, at: 0 });
+  }
+  return saved;
+}
+
+function countItems(items: readonly TranscriptItem[]): number {
+  return items.reduce((n, item) => n + (item.kind === 'reasoning' ? 0 : 1) + (item.kind === 'subagent' ? countItems(item.items) : 0), 0);
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * Whether a stored value can be shown as a saved item: it has a string kind
+ * and id and the fields its kind needs. A kind this version does not know
+ * (from a newer version) passes, so it is kept; it is shown as nothing.
+ */
+export function isSavedItem(value: unknown): value is SavedItem {
+  if (!isRecord(value) || typeof value.kind !== 'string' || typeof value.id !== 'string') return false;
+  switch (value.kind) {
+    case 'text':
+      return typeof value.markdown === 'string';
+    case 'tool':
+      return typeof value.name === 'string' && typeof value.status === 'string' && typeof value.summary === 'string';
+    case 'subagent':
+      return typeof value.agentId === 'string' && typeof value.name === 'string' && typeof value.status === 'string' && Array.isArray(value.items);
+    case 'notice':
+      return typeof value.notice === 'string' && typeof value.text === 'string';
+    case 'user':
+      return typeof value.text === 'string';
+    case 'reasoning':
+      return false;
+    default:
+      return !(ITEM_KINDS as readonly string[]).includes(value.kind);
+  }
+}
+
+/** Saved items with every malformed item dropped on its own, also inside sub-agents. */
+export function readSavedItems(value: unknown): SavedItem[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(isSavedItem).map((item) =>
+    item.kind === 'subagent' ? { ...item, items: readSavedItems(item.items) } : { ...item },
+  );
+}

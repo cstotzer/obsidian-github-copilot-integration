@@ -571,3 +571,327 @@
     transform: translateY(0);
   }
 }
+
+/* ── Chat transcript (chat-transcript) ───────────────────────────────────── */
+
+/* A reply with a timeline uses the full width of the chat. */
+.copilot-message.assistant:has(.copilot-transcript-tool, .copilot-transcript-subagent, .copilot-transcript-fold) {
+  max-width: 100%;
+}
+
+.copilot-transcript {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-2-2);
+}
+
+/* Blocks sit on a vertical line of status dots. */
+.copilot-transcript-tool,
+.copilot-transcript-subagent,
+.copilot-transcript-fold,
+.copilot-transcript-reasoning {
+  position: relative;
+  padding-left: var(--size-4-5);
+}
+
+.copilot-transcript-tool::before,
+.copilot-transcript-subagent::before,
+.copilot-transcript-fold::before,
+.copilot-transcript-reasoning::before {
+  content: '';
+  position: absolute;
+  left: calc(var(--size-4-2) - 1px);
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--background-modifier-border);
+}
+
+.copilot-transcript-row {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2-3);
+  min-height: 1.6em;
+  font-size: var(--font-ui-small);
+  line-height: 1.4;
+}
+
+.copilot-transcript-row.is-clickable {
+  cursor: pointer;
+}
+
+.copilot-transcript-row.is-clickable:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+  border-radius: var(--radius-s);
+}
+
+.copilot-transcript-dot {
+  position: absolute;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-4-4);
+  height: var(--size-4-4);
+  background: var(--background-secondary);
+  color: var(--text-muted);
+}
+
+.copilot-transcript-dot svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.copilot-transcript-dot.is-running svg,
+.copilot-status-spinner svg {
+  animation: copilot-spin 1s linear infinite;
+}
+
+.copilot-transcript-dot.is-succeeded {
+  color: var(--color-green);
+}
+
+.copilot-transcript-dot.is-failed {
+  color: var(--text-error);
+}
+
+.copilot-transcript-dot.is-denied {
+  color: var(--color-orange);
+}
+
+.copilot-transcript-dot.is-stopped {
+  color: var(--text-faint);
+}
+
+@keyframes copilot-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.copilot-transcript-name {
+  font-weight: var(--font-semibold);
+  color: var(--text-normal);
+  white-space: nowrap;
+}
+
+.copilot-transcript-summary,
+.copilot-transcript-arg {
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.copilot-transcript-arg {
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+}
+
+.copilot-transcript-tag {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-accent);
+  background: var(--background-modifier-hover);
+  border-radius: var(--radius-s);
+  padding: 0 var(--size-2-2);
+  white-space: nowrap;
+}
+
+.copilot-transcript-duration {
+  margin-left: auto;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+/* Block start times only in verbose. */
+.copilot-transcript-time,
+.copilot-message-meta:empty {
+  display: none;
+}
+
+.is-verbose .copilot-transcript-time {
+  display: inline;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.copilot-transcript-progress:empty {
+  display: none;
+}
+
+.copilot-transcript-progress {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+}
+
+.copilot-transcript-body {
+  margin: var(--size-2-2) 0 var(--size-4-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-2-3);
+}
+
+.copilot-transcript-section-label {
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+  color: var(--text-faint);
+  letter-spacing: 0.05em;
+}
+
+.copilot-transcript-code {
+  margin: var(--size-2-1) 0 0;
+  padding: var(--size-2-3);
+  max-height: 24em;
+  overflow: auto;
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--background-primary-alt);
+  border-radius: var(--radius-s);
+}
+
+.copilot-transcript-reason {
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+
+.copilot-transcript-reason:empty,
+.copilot-transcript-reason.is-hidden,
+.copilot-transcript-tag.is-hidden,
+.copilot-transcript-nested.is-hidden,
+.copilot-transcript-hidden {
+  display: none;
+}
+
+.copilot-transcript-truncated {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  font-style: italic;
+}
+
+.copilot-transcript-show-all {
+  align-self: flex-start;
+  margin-top: var(--size-2-2);
+  font-size: var(--font-ui-smaller);
+}
+
+.copilot-transcript-nested {
+  margin: var(--size-2-2) 0 var(--size-2-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-2-2);
+}
+
+.copilot-transcript-reasoning-text {
+  white-space: pre-wrap;
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+
+.copilot-transcript-notice {
+  font-size: var(--font-ui-small);
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+.copilot-transcript-notice.is-error {
+  color: var(--text-error);
+}
+
+.copilot-transcript-render-error {
+  font-size: var(--font-ui-small);
+  color: var(--text-error);
+}
+
+.copilot-md-plain {
+  white-space: pre-wrap;
+}
+
+.copilot-message-starting:empty {
+  display: none;
+}
+
+.copilot-message-starting {
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+/* Verbose: the reply's duration and tokens next to its time. */
+.copilot-message-meta {
+  display: none;
+  margin-left: var(--size-2-3);
+}
+
+.is-verbose .copilot-message-meta:not(:empty) {
+  display: inline;
+}
+
+/* The agent's todo list and the status line, between the messages and the input. */
+.copilot-todo-list {
+  padding: var(--size-2-3) var(--size-4-4) 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-2-1);
+  font-size: var(--font-ui-small);
+}
+
+.copilot-todo-list.is-hidden,
+.copilot-status-line .is-hidden {
+  display: none;
+}
+
+.copilot-todo {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2-3);
+  color: var(--text-muted);
+}
+
+.copilot-todo.is-done .copilot-todo-title {
+  text-decoration: line-through;
+  color: var(--text-faint);
+}
+
+.copilot-todo.is-in-progress {
+  color: var(--text-normal);
+}
+
+.copilot-todo-icon svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.copilot-status-line {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2-3);
+  padding: var(--size-2-2) var(--size-4-4);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.copilot-status-spinner {
+  display: inline-flex;
+  color: var(--text-accent);
+}
+
+.copilot-status-spinner svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.copilot-status-activity {
+  color: var(--text-normal);
+}
+
+.copilot-status-hint,
+.copilot-status-context {
+  margin-left: auto;
+  color: var(--text-faint);
+}

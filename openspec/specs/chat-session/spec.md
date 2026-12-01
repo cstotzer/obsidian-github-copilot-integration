@@ -54,7 +54,7 @@ When the CLI has sent no event for a running turn for 5 minutes, the plugin SHAL
 - **THEN** the turn is not stopped
 
 ### Requirement: Cancel stops the chat turn on the CLI
-When the user cancels a running chat turn, with the Stop button or with Escape in the chat input, the plugin SHALL stop the turn on the CLI, keep the text received so far, mark the message as cancelled, and add no further text to it.
+When the user cancels a running chat turn, with the Stop button or with Escape in the chat input, the plugin SHALL stop the turn on the CLI, keep the text and the blocks received so far, show tool calls and sub-agents that were still running as stopped, mark the message as cancelled, and add nothing further to it.
 
 #### Scenario: Cancel with the Stop button
 - **GIVEN** a reply is streaming
@@ -67,6 +67,11 @@ When the user cancels a running chat turn, with the Stop button or with Escape i
 - **WHEN** the user presses Escape in the chat input
 - **THEN** the CLI is told to stop the turn
 - **AND** the message keeps the text received so far, is marked as cancelled, and does not grow afterwards
+
+#### Scenario: Cancel while a tool runs
+- **GIVEN** a tool call of the reply is running
+- **WHEN** the user cancels the turn
+- **THEN** the tool's block shows it as stopped, the earlier blocks keep their status, and the message is marked as cancelled
 
 ### Requirement: The chat shows a Stop button while a turn runs
 While a chat turn runs, the button next to the chat input SHALL read Stop instead of Send and cancel the turn when clicked. After a cancel it SHALL stay disabled until the turn has ended, and then read Send again.
@@ -106,13 +111,18 @@ When the CLI does not confirm a cancel within 10 seconds, the plugin SHALL end t
 - **AND** the next message in that conversation runs in a new session
 
 ### Requirement: A failed chat turn shows the error and stays final
-When the CLI reports an error for a running turn, the plugin SHALL keep the text received so far, show the error in the message, and ignore any later output for that turn.
+When the CLI reports an error for a running turn, the plugin SHALL keep the text and the blocks received so far, show the error below them, and ignore any later output for that turn.
 
 #### Scenario: Error mid-reply
 - **GIVEN** part of a reply has streamed
 - **WHEN** the CLI reports an error for the turn
 - **THEN** the message shows the partial text and the error
 - **AND** the message does not change afterwards
+
+#### Scenario: Error after a tool call
+- **GIVEN** a reply shows a finished tool call
+- **WHEN** the CLI reports an error for the turn
+- **THEN** the tool's block stays, and the error is shown below it
 
 ### Requirement: The chat opens from the ribbon and commands
 The plugin SHALL offer a ribbon icon and an "Open chat" command that open the chat view in the right sidebar, or focus it when it is already open, and a "Toggle chat" command that closes every open chat view, or opens one when none is open.
@@ -148,12 +158,21 @@ Pressing Enter in the chat input, or clicking Send, SHALL send the input's text 
 - **THEN** nothing is sent and no message appears
 
 ### Requirement: The reply streams into the chat
-While a reply streams, the chat SHALL show the text received so far as plain text and grow it as more arrives. When the reply completes, the chat SHALL show it rendered as Markdown. A reply that completes without streamed text SHALL show the CLI's final message.
+While a reply streams, the chat SHALL show the text received so far rendered as Markdown and grow it as more arrives. Finished parts of the text, such as completed paragraphs and code blocks, SHALL keep their rendered form while later text arrives. When the reply completes, the chat SHALL show it rendered as Markdown. A reply that completes without streamed text SHALL show the CLI's final message.
 
 #### Scenario: Streaming reply
 - **WHEN** the CLI streams a reply in several chunks
-- **THEN** the reply message shows the text received so far after each chunk
+- **THEN** the reply message shows the text received so far after each chunk, rendered as Markdown
 - **AND** once the reply completes it is shown rendered as Markdown
+
+#### Scenario: A finished paragraph stays rendered
+- **GIVEN** a reply has streamed a heading and a finished paragraph, and a second paragraph is still arriving
+- **WHEN** more text arrives for the second paragraph
+- **THEN** the heading and the first paragraph keep their rendered form, and only the second paragraph changes
+
+#### Scenario: An open code block
+- **WHEN** a reply streams a code block whose closing fence has not arrived yet
+- **THEN** the received lines show as a code block
 
 #### Scenario: Reply without streamed chunks
 - **WHEN** the CLI completes a turn with a final message but sent no streamed text
@@ -255,3 +274,180 @@ When a chat view closes, including when the plugin unloads, the plugin SHALL clo
 - **GIVEN** a reply is streaming in a chat view
 - **WHEN** the user closes that chat view
 - **THEN** the view's sessions are closed and the running turn is cancelled
+
+### Requirement: The reply shows the agent's work as a timeline
+A reply SHALL show what the agent does, in the order it happens: its text, its tool calls, its sub-agents, its reasoning when the model sends any, and notes about how the turn went. Each part SHALL appear while the turn runs, as soon as the CLI reports it, and SHALL keep its place when later parts arrive. Text written in separate model steps SHALL show as separate paragraphs, not run together.
+
+#### Scenario: Text, a tool call, then more text
+- **GIVEN** the user asks something the agent first comments on, then tries to read a file for, then answers
+- **WHEN** the turn runs
+- **THEN** the reply shows the first text, then a block for the file read, then the answer below it, in that order
+
+#### Scenario: Activity before the first text
+- **WHEN** the agent calls a tool before it writes any text
+- **THEN** the tool's block appears while it runs, before any text is shown
+
+#### Scenario: A tool result the CLI reports without its start
+- **WHEN** the CLI reports the end of a tool call the chat has not seen start
+- **THEN** the reply still shows a block for that call, with its result
+
+### Requirement: Tool calls show as compact blocks that expand
+Each tool call SHALL show as one row with its status (running, succeeded, failed, denied, stopped), its name, its title or a short summary of its arguments, the MCP server for an MCP tool, and its duration once it ends. Clicking the row SHALL expand it to show the arguments, with the main argument first, and the output. Output longer than the display limit SHALL be cut and offer "Show all". Output that is a diff SHALL show as a diff.
+
+#### Scenario: A running tool
+- **WHEN** the agent starts a tool call
+- **THEN** a row with a running status, the tool's name and its title appears in the reply
+
+#### Scenario: Expand a finished call
+- **GIVEN** a tool call has succeeded
+- **WHEN** the user clicks its row
+- **THEN** the row expands and shows the call's arguments and its output
+- **AND** clicking the row again collapses it
+
+#### Scenario: Long output
+- **GIVEN** an expanded tool call whose output is longer than the display limit
+- **THEN** the output is cut and a "Show all" control is shown
+- **AND** clicking "Show all" shows the whole output
+
+#### Scenario: An MCP tool
+- **WHEN** the agent calls a tool of an MCP server
+- **THEN** the row names the MCP server next to the tool
+
+### Requirement: A denied tool call shows as denied, with the reason
+A tool call that was not allowed to run SHALL show as denied, not as failed, and its expanded view SHALL show the reason it was denied.
+
+#### Scenario: A file read under the deny-all policy
+- **GIVEN** no tool may run (the interim policy of tool-permissions)
+- **WHEN** the agent tries to read a file
+- **THEN** the reply shows the file read as denied
+- **AND** expanding it shows that tools are not available in this plugin
+
+### Requirement: Calls in a row of the same MCP tool fold into one row
+Two or more calls of the same tool of the same MCP server, with nothing else between them, SHALL show as one row with the tool's name and the number of calls. Expanding that row SHALL show each call as its own block.
+
+#### Scenario: Three searches in a row
+- **WHEN** the agent calls the same MCP search tool three times in a row
+- **THEN** the reply shows one row for that tool with the count 3
+- **AND** expanding it shows the three calls
+
+#### Scenario: A call in between
+- **WHEN** the agent calls an MCP tool, then another tool, then the first MCP tool again
+- **THEN** the reply shows three rows
+
+### Requirement: Sub-agent work is grouped under its sub-agent
+When the agent hands work to a sub-agent, the reply SHALL show one block for the sub-agent with its name, its status and its duration, and the sub-agent's own text and tool calls SHALL show nested inside that block, not in the main timeline.
+
+#### Scenario: A delegated task
+- **WHEN** the agent starts a sub-agent that writes a short answer
+- **THEN** the reply shows a block with the sub-agent's name and a running status
+- **AND** the sub-agent's answer shows inside that block when it arrives
+- **AND** the block shows the sub-agent as finished, with its duration, when it ends
+
+#### Scenario: A sub-agent that fails
+- **WHEN** a sub-agent ends with an error
+- **THEN** its block shows it as failed, and expanding it shows the error
+
+### Requirement: Reasoning shows collapsed, only when the model sends it
+When the model sends reasoning, the reply SHALL show one collapsed line "Thought for N s", where N is the time from the first to the last piece of that reasoning in whole seconds, and at least 1. Expanding it SHALL show the reasoning text. A reply whose model sends no reasoning SHALL show no reasoning line.
+
+#### Scenario: A reasoning model
+- **WHEN** the model sends reasoning for 3 seconds before it answers
+- **THEN** the reply shows the line "Thought for 3 s" above the answer, collapsed
+- **AND** clicking it shows the reasoning text
+
+#### Scenario: No reasoning
+- **WHEN** the model answers without sending reasoning
+- **THEN** the reply shows no reasoning line
+
+### Requirement: The chat shows a status line
+Below the conversation the chat SHALL show a status line. While a turn runs it SHALL show that the turn is working, what the agent says it is doing ("Working" when it says nothing), the time since the message was sent, and "Esc to stop". When no turn runs it SHALL show the conversation's model and, once known, the share of the model's context window the conversation uses. A part the CLI gave no data for SHALL be hidden.
+
+#### Scenario: A running turn
+- **WHEN** a turn has run for 12 seconds and the agent reported that it is reading files
+- **THEN** the status line shows a working indicator, what the agent is doing, "12 s" and "Esc to stop"
+
+#### Scenario: Nothing reported
+- **WHEN** a turn runs and the agent has reported nothing about what it is doing
+- **THEN** the status line shows "Working"
+
+#### Scenario: Idle after a turn
+- **GIVEN** a turn ended and the CLI reported that the conversation uses 30,000 of 200,000 tokens
+- **THEN** the status line shows the conversation's model and "15%" context use
+
+#### Scenario: Context use not known
+- **GIVEN** the chat has just opened and no turn has run in this session
+- **THEN** the status line shows the model and no context use
+
+### Requirement: The chat shows the agent's todo list
+When the agent keeps a todo list in a conversation, the chat SHALL show it as a checklist above the status line, with each item's title and whether it is pending, in progress or done, and SHALL update it when the agent changes the list. When the list cannot be read, the chat SHALL hide the checklist for that conversation's session and go on without it.
+
+#### Scenario: A three-step task
+- **WHEN** the agent creates a todo list with three items and later marks them done
+- **THEN** the checklist shows the three items, first unchecked, then checked
+
+#### Scenario: The list cannot be read
+- **WHEN** reading the todo list fails
+- **THEN** no checklist is shown for the rest of that session, the reply is not affected, and the failure is logged
+
+### Requirement: The user switches the transcript between compact and verbose
+The chat SHALL show the transcript compact by default. A toolbar button and the command "Toggle verbose transcript" (no default hotkey) SHALL switch the chat view between compact and verbose. Both modes SHALL show each message's time. Verbose SHALL also show the start time of each block, each reply's duration and tokens when known, all of a tool call's arguments, and reasoning expanded. The choice SHALL apply to that chat view until it closes, and SHALL NOT be saved.
+
+#### Scenario: Switch to verbose
+- **GIVEN** the chat shows a reply with a tool call and reasoning in compact form
+- **WHEN** the user clicks the verbose button in the toolbar
+- **THEN** the reply shows the start time of each block, its duration and tokens, the reasoning text and every argument of the tool call
+
+#### Scenario: Message times in compact
+- **GIVEN** the chat shows the transcript compact
+- **THEN** the user's message and the reply each show the time they were sent or started
+
+#### Scenario: Command
+- **WHEN** the user runs "Toggle verbose transcript" from the command palette
+- **THEN** the chat view switches between compact and verbose
+
+#### Scenario: Reopen the chat
+- **GIVEN** the user switched a chat view to verbose
+- **WHEN** the chat view is closed and opened again
+- **THEN** it shows the transcript compact
+
+### Requirement: A part of the transcript that fails to render does not break the chat
+When one part of a reply cannot be shown, the chat SHALL show an error line in its place, keep showing every other part, and keep accepting messages. When Markdown cannot be rendered, the text SHALL show as plain text instead.
+
+#### Scenario: One block fails
+- **WHEN** showing one tool block throws an error
+- **THEN** that block shows an error line, the rest of the reply is shown, and the next message can be sent
+
+#### Scenario: Markdown fails
+- **WHEN** rendering a text part as Markdown fails
+- **THEN** the text shows as plain text
+
+### Requirement: Chat turns are logged without their content
+For each chat turn the plugin SHALL log, from `chat-session` at info, that it started and how it ended: its status, its duration, the number of tool calls and of denied calls, and the tokens when known. Prompt text, reply text, reasoning, tool arguments and tool output SHALL NOT be logged at info; tool arguments and output MAY be logged at debug, after redaction.
+
+#### Scenario: A turn at level info
+- **GIVEN** "Log level" is info
+- **WHEN** a turn with two tool calls, one of them denied, completes
+- **THEN** the log has a `chat-session` line that the turn started and one that it completed, with its duration, "2 tool calls" and "1 denied"
+- **AND** the log holds neither the prompt nor the reply text
+
+#### Scenario: A tool event out of order
+- **WHEN** the CLI reports progress for a tool call the chat has not seen start
+- **THEN** the log has a `chat-session` warning naming the tool call id
+
+### Requirement: Links in a reply open their note
+A link to a note in a reply SHALL open that note when the user clicks it, resolved from the active note. A click with Cmd/Ctrl, or with the middle mouse button, SHALL open the note in a new tab. When Obsidian's page preview is on, hovering a note link SHALL show its preview under the same rule as in Obsidian's own views (with Cmd/Ctrl by default).
+
+#### Scenario: Click a note link
+- **GIVEN** a reply contains a link to the note "SQL Guide"
+- **WHEN** the user clicks the link
+- **THEN** the note "SQL Guide" opens
+
+#### Scenario: Open in a new tab
+- **GIVEN** a reply contains a link to a note
+- **WHEN** the user clicks it with Cmd/Ctrl held, or with the middle mouse button
+- **THEN** the note opens in a new tab
+
+#### Scenario: Preview on hover
+- **GIVEN** page preview is on and a reply contains a link to a note
+- **WHEN** the user hovers the link with Cmd/Ctrl held
+- **THEN** the note's preview is shown

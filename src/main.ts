@@ -1,11 +1,11 @@
 import { App, Editor, FileSystemAdapter, MarkdownView, Menu, Plugin, PluginManifest, Notice, FuzzySuggestModal, type EventRef } from 'obsidian';
-import type { CopilotSession } from '@microsoft/copilot-sdk';
+import type { CopilotSession } from './core/ports/copilot-session';
 import type { EditorView } from '@codemirror/view';
 import { existsSync } from 'fs';
 import { homedir } from 'os';
 import { dirname } from 'path';
 import { spinnerPlugin, SpinnerPlugin } from './spinnerPlugin';
-import { RuntimeLost, runTurn, type TurnResult } from './turnRunner';
+import { RuntimeLost, runTurn, type TurnResult } from './core/turn/run-turn';
 import {
   requestPositionTracker,
   trackSelectionRange,
@@ -173,6 +173,8 @@ export default class CopilotPlugin extends Plugin {
       VIEW_TYPE_COPILOT_CHAT,
       (leaf) => new CopilotChatView(leaf, this)
     );
+    // Links in chat replies show a page preview on hover (with Ctrl/Cmd, like other views).
+    this.registerHoverLinkSource?.(VIEW_TYPE_COPILOT_CHAT, { display: 'Copilot Chat', defaultMod: true });
 
     // Add ribbon icon for chat
     this.addRibbonIcon('message-square', 'Open Copilot Chat', () => {
@@ -196,6 +198,15 @@ export default class CopilotPlugin extends Plugin {
       name: 'Toggle chat',
       callback: () => {
         void this.toggleChatView();
+      },
+    });
+
+    // Compact or verbose transcript, per chat view (chat-transcript); no default hotkey.
+    this.addCommand({
+      id: 'toggle-verbose-transcript',
+      name: 'Toggle verbose transcript',
+      callback: () => {
+        this.toggleVerboseTranscript();
       },
     });
 
@@ -264,7 +275,7 @@ export default class CopilotPlugin extends Plugin {
         ...(processes ? { pidFile: processes.pidFile, processTable: processes.processTable } : {}),
         ...ports.launcherOptions,
       }),
-      factory: ports.factory ?? new SdkCopilotRuntimeFactory(log, process.platform, processes ? { pidFile: processes.pidFile, vaultId: processes.vaultId } : {}),
+      factory: ports.factory ?? new SdkCopilotRuntimeFactory(log, process.platform, { sessionLog: this.logger.forSource('chat-session'), ...(processes ? { pidFile: processes.pidFile, vaultId: processes.vaultId } : {}) }),
       store: this.settingsStore,
       log,
       platform: process.platform,
@@ -396,6 +407,13 @@ export default class CopilotPlugin extends Plugin {
   onRuntimeLost(reason: string): void {
     for (const view of this.getChatViews()) view.endRunningTurn(reason);
     for (const controller of this.abortControllers) controller.abort(new RuntimeLost(reason));
+  }
+
+  /** Switches the active chat view, else the first one, between compact and verbose. */
+  toggleVerboseTranscript(): void {
+    const active = this.app.workspace.getActiveViewOfType(CopilotChatView);
+    const view = active ?? this.getChatViews()[0];
+    view?.toggleVerbose();
   }
 
   private getChatViews(): CopilotChatView[] {

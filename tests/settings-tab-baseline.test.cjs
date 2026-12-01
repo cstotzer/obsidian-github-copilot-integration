@@ -31,8 +31,8 @@ const mocks = {
   fs: { existsSync: () => false, mkdirSync: () => {} },
 };
 mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
-mocks['./turnRunner'] = loadSource('turnRunner.ts', mocks);
-mocks['./chatSession'] = loadSource('chatSession.ts', mocks);
+mocks['./core/turn/run-turn'] = loadSource('core/turn/run-turn.ts', mocks);
+mocks['./core/chat-session/session-manager'] = loadSource('core/chat-session/session-manager.ts', mocks);
 const { CopilotChatView } = loadSource('chatView.ts', mocks);
 mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
 const main = loadSource('main.ts', mocks);

@@ -12,14 +12,14 @@ const mocks = {
     Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice: class {},
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
-  './chatSession': { ChatSessionManager: class {} },
+  './core/chat-session/session-manager': { ChatSessionManager: class {} },
   './chatTypes': { VIEW_TYPE_COPILOT_CHAT: 'copilot-chat', DEFAULT_CHAT_SETTINGS: {} },
   './spinnerPlugin': {},
   './requestPositionTracker': {},
   './inlineEditPopup': {},
   './inlineDiffView': {},
   './sessionPolicy': {},
-  './turnRunner': {},
+  './core/turn/run-turn': {},
   fs: { existsSync: () => false, mkdirSync: () => {} },
 };
 
@@ -86,7 +86,7 @@ test('saving plugin options keeps the saved conversations', async () => {
 test('saving plugin options on an empty file writes just the options', async () => {
   const { plugin, file } = await createPlugin();
   await setOption(plugin, 'cliPath', '');
-  assert.deepEqual(file.data, { ...runtimeOptions(plugin), settingsVersion: 2 });
+  assert.deepEqual(file.data, { ...runtimeOptions(plugin), settingsVersion: 3 });
 });
 
 test('saving conversations keeps the plugin options', async () => {

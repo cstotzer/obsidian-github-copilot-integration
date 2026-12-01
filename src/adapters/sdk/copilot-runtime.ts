@@ -11,7 +11,6 @@
 
 import {
   CopilotClient,
-  CopilotSession,
   RuntimeConnection,
   type CopilotClientOptions,
   type CreateSessionOptions,
@@ -30,6 +29,8 @@ import {
   type SessionOptions,
 } from '../../core/ports/copilot-runtime';
 import type { AuthKind, AuthStatus } from '../../core/runtime/auth';
+import type { CopilotSession } from '../../core/ports/copilot-session';
+import { SdkSession } from './session';
 import { denyAllTools } from '../../sessionPolicy';
 
 /** The SDK's COPILOT_CLI_VERSION, put in by build.js (esbuild define); tests set the global. */
@@ -158,6 +159,8 @@ export interface SdkCopilotRuntimeOptions {
   pidFile?: PidFile;
   /** The vault the records belong to. */
   vaultId?: string;
+  /** The log of the sessions (chat-session): dropped SDK event types (chat-transcript). Defaults to the runtime's log. */
+  sessionLog?: Log;
 }
 
 export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
@@ -173,6 +176,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
   private readonly exitWaitMs: number;
   private readonly pidFile: PidFile | null;
   private readonly vaultId: string;
+  private readonly sessionLog: Log;
   /** Set by stop() and forceStop() before they act: the exit that follows is not a crash. */
   private stopping = false;
 
@@ -186,6 +190,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
     this.exitWaitMs = options.exitWaitMs ?? EXIT_WAIT_MS;
     this.pidFile = options.pidFile ?? null;
     this.vaultId = options.vaultId ?? '';
+    this.sessionLog = options.sessionLog ?? log;
   }
 
   get status(): RuntimeConnectionStatus {
@@ -271,12 +276,15 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
     if (client) await client.forceStop();
   }
 
+  /** A new session behind the CopilotSession port, which maps the SDK's events (chat-transcript). */
   async createSession(options: SessionOptions): Promise<CopilotSession> {
-    return this.requireClient().createSession(this.sessionConfig(options));
+    const session = await this.requireClient().createSession(this.sessionConfig(options));
+    return new SdkSession(session, this.sessionLog, this.now);
   }
 
   async resumeSession(sessionId: string, options: SessionOptions): Promise<CopilotSession> {
-    return this.requireClient().resumeSession(sessionId, this.sessionConfig(options));
+    const session = await this.requireClient().resumeSession(sessionId, this.sessionConfig(options));
+    return new SdkSession(session, this.sessionLog, this.now);
   }
 
   async listModels(): Promise<ModelInfo[]> {

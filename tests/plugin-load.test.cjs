@@ -27,8 +27,8 @@ const mocks = {
   './requestPositionTracker': { requestPositionTracker: {} },
   './inlineEditPopup': {},
   './inlineDiffView': { inlineDiffField: {} },
-  './turnRunner': {},
-  './chatSession': {},
+  './core/turn/run-turn': {},
+  './core/chat-session/session-manager': {},
   './chatView': { CopilotChatView: class {}, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
   fs: { existsSync: () => false, mkdirSync: () => {} },
 };
@@ -76,7 +76,7 @@ test('commands, the chat view and the settings tab exist while the CLI is still 
   assert.equal(registered.tabs, 1);
   assert.deepEqual(registered.views, ['copilot-chat']);
   assert.equal(registered.ribbon, 1);
-  for (const id of ['open-copilot-chat', 'toggle-copilot-chat', 'copilot-action-palette', 'copilot-inline-edit']) {
+  for (const id of ['open-copilot-chat', 'toggle-copilot-chat', 'toggle-verbose-transcript', 'copilot-action-palette', 'copilot-inline-edit']) {
     assert.ok(registered.commands.includes(id), id);
   }
   assert.ok(registered.commands.some((id) => id.startsWith('copilot-') && id !== 'copilot-action-palette' && id !== 'copilot-inline-edit'), 'the action commands');

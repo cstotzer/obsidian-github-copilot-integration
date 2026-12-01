@@ -1,0 +1,228 @@
+// The CopilotSession port on the SDK's session (chat-transcript, design.md
+// Decisions 1, 2 and 8). mapSessionEvent() is the one place that reads SDK
+// session events: it maps each to a core TurnEvent, or to null when the
+// transcript does not use it. SdkSession delivers a dropped event as
+// `activity`, so the turn's inactivity rule still sees every CLI event, and
+// logs each dropped type once per session at debug.
+
+import type { CopilotSession as SdkCopilotSession, SessionEvent } from '@microsoft/copilot-sdk';
+import type { Log } from '../../core/diagnostics/logger';
+import { TodosUnavailable, type CopilotSession, type TodoItem } from '../../core/ports/copilot-session';
+import type { TurnEvent, TurnEventBody } from '../../core/turn/events';
+
+/** An SDK event as it arrives: the CLI also sends types outside the SDK's union (`model.*`). */
+type IncomingEvent = SessionEvent | { type: string; data?: unknown; agentId?: string; timestamp?: string };
+
+type Data = Record<string, unknown>;
+
+const str = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
+const num = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
+const obj = (value: unknown): Data => (value !== null && typeof value === 'object' ? (value as Data) : {});
+
+/** The event's time: the CLI's timestamp, else the receive time. */
+function eventTime(event: IncomingEvent, now: () => number): number {
+  const parsed = typeof event.timestamp === 'string' ? Date.parse(event.timestamp) : NaN;
+  return Number.isFinite(parsed) ? parsed : now();
+}
+
+/** The body of the core event for one SDK event, or null when it is not mapped. */
+function mapBody(type: string, data: Data, fromSubAgent: boolean): TurnEventBody | null {
+  switch (type) {
+    case 'assistant.turn_start':
+      return { type: 'step-start', stepId: str(data.turnId) ?? '' };
+    case 'assistant.message_start':
+      return { type: 'message-start', messageId: str(data.messageId) ?? '' };
+    case 'assistant.message_delta':
+      return { type: 'message-delta', messageId: str(data.messageId) ?? '', delta: str(data.deltaContent) ?? '' };
+    case 'assistant.message': {
+      const outputTokens = num(data.outputTokens);
+      return {
+        type: 'message',
+        messageId: str(data.messageId) ?? '',
+        content: str(data.content) ?? '',
+        ...(outputTokens !== undefined ? { outputTokens } : {}),
+      };
+    }
+    case 'assistant.reasoning_delta':
+      return { type: 'reasoning-delta', reasoningId: str(data.reasoningId) ?? '', delta: str(data.deltaContent) ?? '' };
+    case 'assistant.reasoning':
+      return { type: 'reasoning', reasoningId: str(data.reasoningId) ?? '', content: str(data.content) ?? '' };
+    case 'assistant.intent':
+      return { type: 'intent', text: str(data.intent) ?? '' };
+    case 'assistant.usage':
+      return {
+        type: 'usage',
+        ...optional('model', str(data.model)),
+        ...optional('inputTokens', num(data.inputTokens)),
+        ...optional('outputTokens', num(data.outputTokens)),
+        ...optional('durationMs', num(data.duration)),
+      };
+    case 'session.usage_info': {
+      const currentTokens = num(data.currentTokens);
+      const tokenLimit = num(data.tokenLimit);
+      return currentTokens !== undefined && tokenLimit !== undefined && tokenLimit > 0
+        ? { type: 'context', currentTokens, tokenLimit }
+        : null;
+    }
+    case 'tool.execution_start':
+      return {
+        type: 'tool-start',
+        toolCallId: str(data.toolCallId) ?? '',
+        toolName: str(data.toolName) ?? 'tool',
+        ...optional('title', str(data.toolTitle)),
+        ...(data.arguments !== undefined ? { arguments: data.arguments } : {}),
+        ...optional('mcpServer', str(data.mcpServerDisplayName) ?? str(data.mcpServerName)),
+        ...optional('mcpTool', str(data.mcpToolName)),
+        ...(typeof data.readOnly === 'boolean' ? { readOnly: data.readOnly } : {}),
+        ...optional('command', str(obj(data.shellToolInfo).displayCommand)),
+      };
+    case 'tool.execution_progress':
+      return { type: 'tool-progress', toolCallId: str(data.toolCallId) ?? '', message: str(data.progressMessage) ?? '' };
+    case 'tool.shell_output':
+      return { type: 'tool-output', toolCallId: str(data.toolCallId) ?? '', text: str(data.text) ?? '' };
+    case 'tool.execution_complete': {
+      const result = obj(data.result);
+      const error = obj(data.error);
+      return {
+        type: 'tool-complete',
+        toolCallId: str(data.toolCallId) ?? '',
+        success: data.success === true,
+        ...optional('output', str(result.content)),
+        ...optional('detail', str(result.detailedContent)),
+        ...optional('errorCode', str(error.code)),
+        ...optional('errorMessage', str(error.message)),
+      };
+    }
+    case 'subagent.completed':
+    case 'subagent.failed':
+      return {
+        type: 'subagent-end',
+        toolCallId: str(data.toolCallId) ?? '',
+        outcome: type === 'subagent.failed' ? 'failed' : data.cancelled === true ? 'cancelled' : 'completed',
+        ...optional('error', str(data.error)),
+        ...optional('durationMs', num(data.durationMs)),
+        ...optional('toolCalls', num(data.totalToolCalls)),
+      };
+    case 'session.compaction_start':
+      return { type: 'compaction', phase: 'start' };
+    case 'session.compaction_complete':
+      return { type: 'compaction', phase: 'end', ...(typeof data.success === 'boolean' ? { success: data.success } : {}) };
+    case 'session.todos_changed':
+      return fromSubAgent ? null : { type: 'todos-changed' };
+    // The turn's end belongs to the main agent; a sub-agent's never ends the turn.
+    case 'session.error':
+      return fromSubAgent ? null : { type: 'error', message: str(data.message) ?? 'Unknown error' };
+    case 'session.idle':
+      return fromSubAgent ? null : { type: 'idle' };
+    default:
+      return null;
+  }
+}
+
+function optional<K extends string, V>(key: K, value: V | undefined): { [P in K]?: V } {
+  return (value === undefined ? {} : { [key]: value }) as { [P in K]?: V };
+}
+
+/**
+ * Maps one SDK session event to a core TurnEvent, or null when the transcript
+ * does not use it (the table in chat-transcript design.md, Decision 2).
+ */
+export function mapSessionEvent(event: IncomingEvent, now: () => number = Date.now): TurnEvent | null {
+  const at = eventTime(event, now);
+  const data = obj((event as { data?: unknown }).data);
+  const agentId = typeof event.agentId === 'string' && event.agentId ? event.agentId : undefined;
+
+  // subagent.started carries the new sub-agent's id as its agentId; it belongs
+  // where its `task` tool call is, not inside the sub-agent.
+  if (event.type === 'subagent.started') {
+    if (!agentId) return null;
+    return {
+      at,
+      type: 'subagent-start',
+      toolCallId: str(data.toolCallId) ?? '',
+      childAgentId: agentId,
+      name: str(data.agentName) ?? 'agent',
+      ...optional('displayName', str(data.agentDisplayName)),
+      ...optional('description', str(data.agentDescription)),
+    };
+  }
+  // A sub-agent's end event also carries its own id; it updates the block where the task call is.
+  const body = mapBody(event.type, data, agentId !== undefined && !event.type.startsWith('subagent.'));
+  if (!body) return null;
+  if (event.type.startsWith('subagent.')) return { at, ...body };
+  return { at, ...(agentId ? { agentId } : {}), ...body };
+}
+
+/** The SDK session behind the port, as far as SdkSession uses it. */
+export type SdkSessionLike = Pick<SdkCopilotSession, 'send' | 'on' | 'abort' | 'disconnect'> & {
+  rpc: { plan: { readSqlTodosWithDependencies(): Promise<unknown> } };
+};
+
+const TODO_STATUSES = new Set(['pending', 'in_progress', 'done']);
+
+/** Checks the experimental todo read's answer; anything unexpected is TodosUnavailable. */
+export function readTodoRows(answer: unknown): TodoItem[] {
+  const rows = obj(answer).rows;
+  if (!Array.isArray(rows)) {
+    throw new TodosUnavailable(`unexpected answer (keys: ${Object.keys(obj(answer)).join(', ') || 'none'})`);
+  }
+  return rows.map((row: unknown) => {
+    const r = obj(row);
+    const id = str(r.id);
+    const title = str(r.title);
+    if (id === undefined || title === undefined) {
+      throw new TodosUnavailable(`unexpected row (keys: ${Object.keys(r).join(', ') || 'none'})`);
+    }
+    const status = str(r.status);
+    return { id, title, status: status && TODO_STATUSES.has(status) ? (status as TodoItem['status']) : 'pending' };
+  });
+}
+
+/** The CopilotSession port on one SDK session. */
+export class SdkSession implements CopilotSession {
+  private readonly dropped = new Set<string>();
+
+  constructor(
+    /** The SDK's session; only this adapter touches it. */
+    readonly sdk: SdkSessionLike,
+    private readonly log: Log,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  send(options: { prompt: string }): Promise<unknown> {
+    return this.sdk.send(options);
+  }
+
+  on(handler: (event: TurnEvent) => void): () => void {
+    return this.sdk.on((event: SessionEvent) => {
+      const mapped = mapSessionEvent(event as IncomingEvent, this.now);
+      if (mapped) {
+        handler(mapped);
+        return;
+      }
+      if (!this.dropped.has(event.type)) {
+        this.dropped.add(event.type);
+        this.log.debug('Dropped SDK event type', { type: event.type });
+      }
+      handler({ type: 'activity', at: eventTime(event as IncomingEvent, this.now) });
+    });
+  }
+
+  abort(): Promise<void> {
+    return this.sdk.abort();
+  }
+
+  disconnect(): Promise<void> {
+    return this.sdk.disconnect();
+  }
+
+  async readTodos(): Promise<TodoItem[]> {
+    let answer: unknown;
+    try {
+      answer = await this.sdk.rpc.plan.readSqlTodosWithDependencies();
+    } catch (error) {
+      throw new TodosUnavailable(error instanceof Error ? error.message : String(error));
+    }
+    return readTodoRows(answer);
+  }
+}
