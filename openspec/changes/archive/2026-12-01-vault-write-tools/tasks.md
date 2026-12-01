@@ -154,5 +154,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## Workflow follow-up
 
+- Verify (2026-12-01): no critical issues. Warning 1 (design Decisions 5 and 11 did not list the create path's parent-folder checks) fixed; suggestion (one helper for refusals in `plan.ts`) done. Warning 2 (Decision 13: tool blocks look different by route) resolved by Christoph's decision: the fix is drafted as a separate change; recorded in Decision 13 and `docs/known-gaps.md`.
+
 - Run `openspec-verify-change` before archiving.
 - `vault-undo` starts after this change is merged into `feat/vault-tools`.
