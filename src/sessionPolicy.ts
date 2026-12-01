@@ -1,5 +1,6 @@
 import * as path from 'path';
 import type { PermissionHandler } from '@microsoft/copilot-sdk';
+import { TOOL_DENIED_FEEDBACK } from './core/permissions/feedback';
 
 // Interim session policy (ADR 0009): no tool runs until the tool-permissions
 // approval dialog exists, and sessions run in an empty, plugin-owned directory.
@@ -7,9 +8,8 @@ import type { PermissionHandler } from '@microsoft/copilot-sdk';
 /** Plugin id from manifest.json; fixes the folder name in ADR 0009's paths. */
 export const PLUGIN_ID = 'copilot-agents';
 
-export const TOOL_DENIED_FEEDBACK =
-  'Tools are not available in this Obsidian plugin. Answer without running tools, ' +
-  'and tell the user if the request needs a tool.';
+// Moved to core/permissions; re-exported until group 3 removes denyAllTools.
+export { TOOL_DENIED_FEEDBACK };
 
 /** Rejects every tool permission request. Replaced by the approval dialog later. */
 export const denyAllTools: PermissionHandler = () => ({

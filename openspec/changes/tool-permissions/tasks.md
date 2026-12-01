@@ -66,7 +66,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## 2. Core: policy, session approvals, rules and broker
 
-- [ ] 2.1 Add `src/core/permissions/types.ts` and `feedback.ts`:
+- [x] 2.1 Add `src/core/permissions/types.ts` and `feedback.ts`:
   - `PermissionAsk`, `PermissionAnswer`, `PolicyOutcome`, `SessionScope`, `ToolRule`;
   - the feedback texts (not available, denied by the user with and without a comment, turn stopped, chat closed, card failed);
   - `PermissionAnswer` with the shapes of Decision 3, which the integration test of 1.4 already uses.
@@ -74,7 +74,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   Move `TOOL_DENIED_FEEDBACK` here and re-export it from `src/sessionPolicy.ts` until group 3 removes the old handler.
 
   Verify: `npm run typecheck`; `npm run lint` (no SDK, Obsidian or Node imports in `core/`).
-- [ ] 2.2 Implement `approvals.ts` (`SessionApprovals`) per design.md Decision 3:
+- [x] 2.2 Implement `approvals.ts` (`SessionApprovals`) per design.md Decision 3:
   - the scopes `url` (host, covering subdomains), `mcp` (server and raw tool) and `subagent`;
   - `add`, `covers`, and no scope for writes.
 
@@ -82,7 +82,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - `example.com` covers `www.example.com` but not `example.org` or `notexample.com`;
   - an MCP scope covers only its tool of its server;
   - `subagent` covers `hook`/`task` only.
-- [ ] 2.3 Implement `policy.ts` (`decide`) per Decision 3, pure. Unit tests, one per row of the policy table for `chat`:
+- [x] 2.3 Implement `policy.ts` (`decide`) per Decision 3, pure. Unit tests, one per row of the policy table for `chat`:
   - `url`, `mcp` and `hook`/`task` ask with their session scope, and an MCP tool with `readOnlyHint` still asks;
   - `hook` for another tool is denied;
   - a registered read rule is allowed; a registered write rule asks without a session option;
@@ -93,10 +93,10 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - for `action`, every kind is denied with the old feedback.
 
   Verify: `node --test tests/permission-policy.test.cjs`.
-- [ ] 2.4 Implement `rules.ts` (`ToolRuleRegistry`): register, lookup, `describe`, and a second registration of a name throws.
+- [x] 2.4 Implement `rules.ts` (`ToolRuleRegistry`): register, lookup, `describe`, and a second registration of a name throws.
 
   Verify: unit tests in `tests/permission-rules.test.cjs`.
-- [ ] 2.5 Implement `broker.ts` (`PermissionBroker`) per Decision 6:
+- [x] 2.5 Implement `broker.ts` (`PermissionBroker`) per Decision 6:
   - `handle`, `answer`, `denyOpen` and the open/resolved events;
   - "allow for this session" adds the scope to the session's `SessionApprovals`;
   - wait times from an injected clock;
@@ -110,13 +110,20 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - a new broker (a new session) has no approvals.
 
   Verify: `node --test tests/permission-broker.test.cjs`.
-- [ ] 2.6 Add the broker's log points (Decision 10) and a test for each with the recording `Log` fake:
+- [x] 2.6 Add the broker's log points (Decision 10) and a test for each with the recording `Log` fake:
   - info decision line for each outcome and decider (user, session approval, rule, hook), with the wait time and without arguments or the comment;
   - debug arguments, redacted and cut to 500 characters;
   - warn for an unknown kind, an excluded tool, and a late answer;
   - error for a throwing policy.
 
   Verify: `node --test tests/permission-log.test.cjs`; a test passes an argument with a `token` key and checks it is redacted.
+
+  Group 2 done 2026-12-01: `npm test` 801 pass (54 new in `tests/permission-{approvals,policy,rules,broker,log}.test.cjs`), `npm run lint`, `npm run typecheck` and `npm run build:release` pass. Details the design left open, decided here (groups 3–5 build on them):
+  - Feedback: chat denials by rule (excluded, unknown) and a failed decision send a new `TOOL_NOT_AVAILABLE_FEEDBACK` ("This tool is not available in this Obsidian plugin…"); action sessions keep `TOOL_DENIED_FEEDBACK`. A user's denial sends the comment as is, or "The user denied this tool call. Continue without it." `DENY_OPEN_FEEDBACK` has one text per `denyOpen` reason.
+  - `BrokerResult`: `{ type: 'allow', by: 'user' | 'session-approval' | 'rule' }` or `{ type: 'deny', by: 'user' | 'rule' | 'plugin', feedback }`. 3.1 attributes only `by: 'user'`.
+  - Broker events are `opened` (`requestId`, `ask`, `sessionScope?`, `scopeLabel?`, `openedAt`) and `resolved` (`requestId`, `toolCallId?`, `outcome`, `comment?`, `scopeLabel?`). `denyOpen` outcomes: `cancelled`/`turn-ended` → `denied-stopped`, `closed`/`left` → `denied-closed`, `render-failed` → `denied-error`.
+  - A `hook` request for a tool other than `task` is denied with reason `unknown` (warn).
+  - Log lines: `Decision: <kind> <tool>[ [server]] → <outcome> after <n> ms`, with the outcomes `allowed once by user`, `allowed for session by user`, `denied by user`, `allowed by session approval`, `allowed by rule`, `denied by rule (<reason>)` and `denied by plugin (<reason>)` for denials on the user's behalf and a failed decision. Hook decisions have no request, so the broker has `noteHookDecision(tool, 'allow' | 'deny')` → `Decision: hook <tool> → allowed by hook`; the adapter's hook (3.1/3.2) calls it, besides its own debug line.
 
 ## 3. SDK adapter: mapping, filter and hook
 
