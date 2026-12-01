@@ -1,0 +1,82 @@
+# Tasks
+
+Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm run build:release` passing. Design references are to `design.md`; audit rows are those of the archived `vault-write-tools` design.md, Decision 13. Tests use the `node:test` harness, `loadSource`, the recording `Log` fake, the fake session (`tests/helpers/fake-session.cjs`) and the fake DOM.
+
+## 1. Baseline tests
+
+- [ ] 1.1 Before any code change, record what covers the requirements this change modifies, and add tests only for what is missing, against the current code:
+  - chat-session, "A denied tool call shows as denied, with the reason" (`tests/transcript-reducer.test.cjs:30`);
+  - "Sub-agent work is grouped under its sub-agent" (a failed sub-agent shows the error);
+  - tool-permissions, "An answered card shrinks to one line" (`tests/permission-card.test.cjs`, one line per state);
+  - vault-tools, "A refused or failed vault tool call tells the agent why" (the read refusal's reason);
+  - conversation-history, "A saved reply keeps its timeline in compact form" (`tests/transcript-saved.test.cjs`).
+
+  Verify: `npm test` green on the unchanged code; the list recorded below this task.
+
+## 2. The ending model in core
+
+- [ ] 2.1 Add `src/core/chat/transcript/ending.ts` (Decisions 2, 3): `ToolEnding`, `EndingInfo`, `statusFor`, `endingFromCard`, `endingFromComplete`, `shortReason` (first line, 80 characters), and the six rows' reason and detail words. Add `ending`, `endingReason` and `endingDetail` to `ToolItem` and `SubagentItem`, and the `tool-ending` turn event. Verify with unit tests of `ending.ts`:
+  - `statusFor` for each ending;
+  - `endingFromCard` for every card state;
+  - `endingFromComplete`: success, a failure code (first line), and `denied` (falls back to failed, flagged as unknown);
+  - `shortReason` on a long multi-line message.
+- [ ] 2.2 Reducer (Decision 4): `tool-ending` sets the ending; `permission-resolved` sets its call's ending; `tool-complete` sets one only when the item has none; `finish()` cancels running items; `subagent-end` sets the sub-agent's ending; an unexplained `denied` adds the anomaly. Write the tests first, one per audit route:
+  - success; tool failure result; plugin throw; refusal through a result; refusal through the broker; user denial with and without a comment; note changed after approval; policy deny; hook deny; cancel with a card open, with the CLI's `denied` arriving before and after the card's resolution (same ending both ways); cancel while preparing; left and closed; render failure; a covered call; turn end while running;
+  - the same route inside a sub-agent's list (refused, and cancelled);
+  - a failed and a cancelled sub-agent;
+  - a later `tool-ending` replacing a fallback.
+- [ ] 2.3 Saved form (Decision 6): save the three fields, cut `endingDetail` at 500 characters, drop malformed ones on read. Tests:
+  - round trip of each ending;
+  - an item saved without endings keeps its status and shows as before;
+  - a malformed `ending` is dropped and the item kept.
+
+## 3. Sources of the ending
+
+- [ ] 3.1 Broker (Decision 4): emit `ended` for every denial without a card (rule `excluded`/`unknown`/`action-session`, `refused`, plugin failures, a `denyOpen` during prepare); `noteHookDecision` takes the tool call id and emits `ended` for a hook deny. Verify with broker tests: one per kind, with ending, `reasonCode`, reason and detail; the "refused: " prefix added when missing and not doubled; no event for an allow or for a card.
+- [ ] 3.2 Plugin tools and the SDK adapter: add `refused?: true` to `PluginToolResult` failures. Add a per-session endings sink, created next to the broker in `copilot-runtime.ts`, and pass it to `toSdkTool`. `SdkSession` maps the broker's `ended` and the sink to `tool-ending`, and the pre-tool hook passes `input.toolCallId`. Verify with tests in `tests/sdk-plugin-tools.test.cjs` and `tests/sdk-session.test.cjs`:
+  - a refused, a failed and a successful result;
+  - a throw in the handler is *failed*;
+  - the broker's `ended` becomes `tool-ending` with the same fields;
+  - an `ended` without a tool call id is dropped.
+- [ ] 3.3 Vault refusal reasons (Decision 7): `refused: true` on every refusal; "refused: vault tools off", "refused: note changed", "refused: no approved change". Update the tests that assert the old reasons (`tests/vault-*.test.cjs`, `tests/sdk-plugin-tools.test.cjs`, `tests-integration/vault-tools.test.cjs`). Add a test that every result built with `refusal()` carries `refused: true` and a reason starting "refused: ".
+- [ ] 3.4 Log points (Decision 8): the `chat-session` debug line `Tool ending` (tool call id, kind, ending, reason code), and the warn for an item that ended without a known ending (logged from the anomaly). Verify with the recording log: source, level, text, no arguments, no reason or detail text in the debug line.
+
+## 4. The look
+
+- [ ] 4.1 Tool row and body (`blocks.ts`, `styles.css`, Decisions 3, 5): `Row.set` shows the short reason for every ending other than succeeded, in the ending's colour (red for failed and refused, orange for denied, faint for cancelled). The expanded body uses the section ERROR, REFUSED, DENIED or CANCELLED with the detail, never the CLI's "The user rejected this tool call. User feedback:" text. Items without an ending keep today's look. Verify with renderer tests, one per ending:
+  - icon class, row reason, and the expanded section and text;
+  - the row's reason shown once;
+  - an old item without an ending.
+- [ ] 4.2 Sub-agent row (`SubagentView`): its reason on the row; the full error first in its expanded body; no line below the row. Verify with tests for a failed and a cancelled sub-agent, and a refused call inside one.
+- [ ] 4.3 Card line (`permission.ts`, Decision 5): `outcomeText` uses the block's words. Update `tests/permission-card.test.cjs` with one line per state, including the sub-agent suffix, and a saved card line from an earlier version.
+
+## 5. Integration, docs and manual checks
+
+- [ ] 5.1 Extend `tests-integration/vault-tools.test.cjs`:
+  - a write refused before its card raises `tool-ending` (refused, "refused: old text found 2 times") before `tool.execution_complete`;
+  - the transcript reducer fed with the session's events ends that block as *refused*;
+  - "note changed" now reads "refused: note changed".
+
+  Verify: `npm run test:integration` passes; record the CLI version here.
+- [ ] 5.2 Docs:
+  - `docs/architecture.md`: the transcript's endings (`ending.ts`), the broker's `ended` event, the endings sink in the SDK adapter;
+  - `docs/known-gaps.md`: the route-vs-outcome row set to fixed;
+  - ADR 0023 set to Accepted.
+
+  Verify: the agent reads the diff of these files.
+- [ ] 5.3 Manual checks through the Obsidian CLI against the dev vault (AGENTS.md, Manual checks). First confirm the vault with `obsidian eval code="app.vault.getName()"`, then `npm run build` → `obsidian plugin:reload id=copilot-agents`. Create a test note `VT/Plan.md` with "Status: draft". Send each prompt through the chat view by `eval` (the driver of `vault-write-tools` 5.4), read the block's row and expanded text from the DOM, take `obsidian dev:screenshot path=…`, then run `obsidian dev:errors`:
+  1. Refused read: "Read .obsidian/app.json". Expected: red ✕, row "refused: config"; expanded REFUSED with "Not a user decision: …".
+  2. Refused write: "Create .obsidian/Notes.md with one line". Expected: no card; red ✕, row "refused: config", the same look as check 1.
+  3. User denial with a comment: an edit of `VT/Plan.md`, Deny with "keep it". Expected: denied icon, row "denied by you"; expanded DENIED "keep it"; card line "Denied by you: vault_edit_note: “keep it”".
+  4. Note changed after approval: as `vault-write-tools` check 4 (`app.vault.process` while the card is open, then Allow once). Expected: red ✕, row "refused: note changed".
+  5. Cancel with a card open: an edit, then Stop. Expected: muted marker, row "cancelled"; card line "Cancelled: vault_edit_note".
+  6. Vault tools off: turn "Vault tools in chat" off in the tab while the conversation stays open, then ask to read and to edit `VT/Plan.md`. Expected: both blocks red ✕, "refused: vault tools off". Turn it on again.
+  7. A failed sub-agent: ask a general-purpose sub-agent to call a tool that does not exist, or to read a missing note and report failure. If the CLI does not end a sub-agent as failed on request, record that and check a failed tool call inside a sub-agent instead. Expected: the sub-agent's row carries its reason, with no line below it.
+  8. A saved reply after reload: `obsidian plugin:reload id=copilot-agents`, reopen the conversation of checks 1–5. Expected: every block and card line looks as before the reload.
+
+  The look of the endings (colours, muted marker) is judged by the human. Verify: results and screenshot paths recorded here; delete `VT/Plan.md` afterwards.
+
+## Workflow follow-up
+
+- Run `openspec-verify-change` before archiving.
+- `vault-undo` follows; its Undo button builds on the card line of Decision 5.
