@@ -1,0 +1,92 @@
+// One message of the chat (chat-transcript-layout, design.md Decision 4): the
+// user's prompt, or a reply with its transcript, its footer (time and, in
+// verbose, duration and tokens) and Copy and Insert once it is complete.
+
+import type { ChatMessage } from '../../core/chat/types';
+import type { TranscriptItem } from '../../core/chat/transcript/items';
+import type { RenderContext } from './context';
+import { formatReplyMeta, formatTime } from './format';
+import { TranscriptView } from './transcript-view';
+
+/** What Copy and Insert do with a reply's text; the chat view supplies them. */
+export interface MessageActions {
+  copy(text: string): void;
+  insert(text: string): void;
+}
+
+/** A reply's items to show: its saved timeline, or its text for a reply without one. */
+export function replyItems(message: ChatMessage): TranscriptItem[] {
+  if (message.items) return message.items;
+  return message.content ? [{ kind: 'text', id: `${message.id}-0`, markdown: message.content, streaming: false, at: message.timestamp }] : [];
+}
+
+export class MessageView {
+  readonly el: HTMLElement;
+  private readonly transcript: TranscriptView | null = null;
+
+  constructor(
+    private message: ChatMessage,
+    ctx: RenderContext,
+    private readonly actions: MessageActions,
+  ) {
+    this.el = createDiv();
+    this.el.addClass('copilot-message', message.role);
+    if (message.streaming) this.el.addClass('copilot-message-streaming');
+
+    if (message.role === 'assistant') {
+      // The reply's timeline (chat-transcript): text, tool and sub-agent blocks, notes.
+      const transcriptEl = this.el.createDiv({ cls: 'copilot-message-transcript' });
+      this.transcript = new TranscriptView(transcriptEl, ctx);
+      this.transcript.render(replyItems(message));
+      if (message.streaming) this.el.createDiv({ cls: 'copilot-message-starting' });
+      else if (message.content) this.addActions();
+    } else {
+      const contentEl = this.el.createDiv({ cls: 'copilot-message-content' });
+      contentEl.textContent = message.content;
+    }
+
+    // The message's time, small and muted, in compact and verbose alike.
+    const footer = this.el.createDiv({ cls: 'copilot-message-timestamp' });
+    footer.createSpan({ text: formatTime(message.timestamp) });
+    // Verbose adds the reply's duration and tokens (shown by the view's verbose class).
+    footer.createSpan({ cls: 'copilot-message-meta', text: formatReplyMeta(message.turn) });
+  }
+
+  /** While the reply waits or streams: its status line ("Copilot is starting…"; empty clears it). */
+  setStarting(text: string): void {
+    const starting = this.el.querySelector('.copilot-message-starting');
+    if (starting) starting.textContent = text;
+  }
+
+  /** The reply is final: ends the streaming look, sets the meta, adds Copy and Insert when it has text. */
+  finish(message: ChatMessage = this.message): void {
+    this.message = message;
+    this.el.querySelector('.copilot-message-starting')?.remove();
+    this.el.removeClass('copilot-message-streaming');
+    this.el.querySelector('.copilot-message-actions')?.remove();
+    const meta = this.el.querySelector('.copilot-message-meta');
+    if (meta) meta.textContent = formatReplyMeta(message.turn);
+    if (message.content) this.addActions();
+  }
+
+  /** Shows the reply's current items in its transcript. */
+  render(items: readonly TranscriptItem[]): void {
+    this.transcript?.render(items);
+  }
+
+  setVerbose(verbose: boolean): void {
+    this.transcript?.setVerbose(verbose);
+  }
+
+  destroy(): void {
+    this.transcript?.destroy();
+  }
+
+  private addActions(): void {
+    const actionsEl = this.el.createDiv({ cls: 'copilot-message-actions' });
+    const copyBtn = actionsEl.createEl('button', { cls: 'copilot-message-action-btn', text: 'Copy' });
+    copyBtn.addEventListener('click', () => this.actions.copy(this.message.content));
+    const insertBtn = actionsEl.createEl('button', { cls: 'copilot-message-action-btn mod-cta', text: 'Insert into document' });
+    insertBtn.addEventListener('click', () => this.actions.insert(this.message.content));
+  }
+}

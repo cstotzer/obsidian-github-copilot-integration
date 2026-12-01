@@ -62,11 +62,11 @@ async function openChat(plugin) {
   const chat = new CopilotChatView({}, plugin);
   chat.rendered = [];
   chat.messagesContainer = { empty() { chat.rendered = []; }, appendChild(el) { chat.rendered.push(el); } };
-  chat.messageElements = new Map();
+  chat.messageViews = new Map();
   chat.modelSelect = null;
   chat.inputElement = { value: '', setCssProps() {} };
   chat.sendButton = { setText() {}, setAttribute() {}, addClass() {}, removeClass() {} };
-  chat.renderMessage = (message) => ({ message, removeClass() {} });
+  chat.renderMessage = (message) => ({ el: { message }, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {} });
   chat.scrollToBottom = () => {};
   chat.updateMessageContent = () => {};
   chat.turns = [];

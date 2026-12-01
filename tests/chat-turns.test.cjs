@@ -151,9 +151,8 @@ function createChat() {
     removeClass(cls) { this.classes.delete(cls); },
   };
   chat.modelSelect = { disabled: false };
-  chat.messageElements = new Map();
-  // Fields of the transcript (chat-transcript); renderMessage is stubbed, so no reply views are made.
-  chat.replyViews = new Map();
+  // The shown messages (chat-transcript-layout); renderMessage is stubbed, so no message views are made.
+  chat.messageViews = new Map();
   chat.contextUse = new Map();
   chat.statusLine = null;
   chat.todoList = null;
@@ -162,7 +161,7 @@ function createChat() {
   chat.pendingSelectionContext = null;
   chat.selectionContextChip = null;
   chat.abortController = null;
-  chat.renderMessage = () => ({ removeClass() {} });
+  chat.renderMessage = () => ({ el: {}, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {} });
   chat.scrollToBottom = () => {};
   chat.saveCount = 0;
   chat.saveSettings = async () => { chat.saveCount++; };
@@ -325,8 +324,12 @@ test('chat view: a reply that completes, fails or is cancelled is saved with the
 // the clipboard" and "Insert puts the reply into an open note".
 
 test('chat view: Copy puts the reply\'s Markdown source on the clipboard; Insert puts it at the cursor on lines of its own', async () => {
-  const { FakeElement } = require('./helpers/fake-dom.cjs');
+  const { createDiv } = require('./helpers/fake-dom.cjs');
   const { chat } = createChat();
+  const originalCreateDiv = globalThis.createDiv;
+  globalThis.createDiv = createDiv;
+  delete chat.renderMessage; // the real one, on the fake DOM
+  chat.addChild = () => {};
   const copied = [];
   const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async (text) => { copied.push(text); } } }, configurable: true });
@@ -334,9 +337,8 @@ test('chat view: Copy puts the reply\'s Markdown source on the clipboard; Insert
   const editor = { getCursor: () => ({ line: 3, ch: 7 }), replaceRange: (text, at) => inserted.push({ text, at }) };
   chat.app = { workspace: { getActiveViewOfType: () => ({ editor }), getLeavesOfType: () => [] } };
   try {
-    const messageEl = new FakeElement();
     const message = { id: 'm', role: 'assistant', content: '# Title\n\n- one\n- two', timestamp: 0 };
-    chat.addMessageActions(messageEl, message);
+    const messageEl = chat.renderMessage(message).el;
     const [copy, insert] = messageEl.findAll('copilot-message-action-btn');
     copy.click();
     await flush();
@@ -346,6 +348,7 @@ test('chat view: Copy puts the reply\'s Markdown source on the clipboard; Insert
   } finally {
     if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
     else delete globalThis.navigator;
+    globalThis.createDiv = originalCreateDiv;
   }
 });
 
@@ -1000,8 +1003,8 @@ test('chat view: a reply with only a note shows no Copy or Insert; a reply with 
     const noteOnly = { id: 'n', role: 'assistant', content: '', timestamp: 0, items: [{ kind: 'notice', id: 'x', notice: 'cancelled', text: 'Cancelled', at: 0 }] };
     const withText = { id: 'w', role: 'assistant', content: 'Para', timestamp: 0, items: [{ kind: 'text', id: 'a', markdown: 'Para', streaming: false, at: 0 }, { kind: 'notice', id: 'y', notice: 'cancelled', text: 'Cancelled', at: 0 }] };
     t.messages.push(noteOnly, withText);
-    const noteEl = chat.renderMessage(noteOnly);
-    const textEl = chat.renderMessage(withText);
+    const noteEl = chat.renderMessage(noteOnly).el;
+    const textEl = chat.renderMessage(withText).el;
     assert.equal(noteEl.findAll('copilot-message-action-btn').length, 0);
     assert.equal(textEl.findAll('copilot-message-action-btn').length, 2);
     assert.match(noteEl.textContent, /Cancelled/);
@@ -1030,7 +1033,7 @@ test('verbose: the toggle switches this view only, logs at debug, and a new view
   const other = createChat().chat;
   chat.containerEl = new (require('./helpers/fake-dom.cjs').FakeElement)();
   const rendered = [];
-  chat.replyViews.set('r', { setVerbose: (v) => rendered.push(v) });
+  chat.messageViews.set('r', { setVerbose: (v) => rendered.push(v) });
   chat.toggleVerbose();
   assert.equal(chat.isVerbose, true);
   assert.equal(other.isVerbose, false);

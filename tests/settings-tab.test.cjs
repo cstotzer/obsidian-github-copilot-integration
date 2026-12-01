@@ -230,7 +230,7 @@ test('changing Default chat model applies to the next new conversation; the acti
 
   const chat = new CopilotChatView({}, plugin);
   Object.assign(chat, {
-    messagesContainer: { empty() {}, appendChild() {} }, messageElements: new Map(), modelSelect: null,
+    messagesContainer: { empty() {}, appendChild() {} }, messageViews: new Map(), modelSelect: null,
   });
   await chat.loadSettings();
   chat.createNewThread();

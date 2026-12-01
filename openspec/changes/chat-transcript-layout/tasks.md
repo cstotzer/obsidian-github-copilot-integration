@@ -2,18 +2,24 @@
 
 ## 1. Baseline tests and the move of message rendering to `src/ui/chat/`
 
-- [ ] 1.1 Run the existing chat-view tests that cover the requirements this change touches against the current code, and record them here as green:
+- [x] 1.1 Run the existing chat-view tests that cover the requirements this change touches against the current code, and record them here as green:
   - in `tests/chat-turns.test.cjs`: "Copy puts the reply's Markdown source on the clipboard; Insert puts it at the cursor", "Insert without an open note", "a reply with only a note shows no Copy or Insert; a reply with text does", and the message-time assertion;
   - in `tests/transcript-view.test.cjs`: all tests.
 
   Verify: `node --test tests/chat-turns.test.cjs tests/transcript-view.test.cjs` passes.
-- [ ] 1.2 Move `renderMessage`, `addMessageActions`, the footer and the finish branch of `updateMessageContent` from `src/chatView.ts` into `src/ui/chat/message-view.ts` (`MessageView`, design.md Decision 4), with no change to classes or look yet. Move `replyMeta` to `src/ui/chat/format.ts` as `formatReplyMeta`. The chat view keeps one `Map<string, MessageView>` and passes `copy` and `insert` callbacks.
+
+  Done 2026-12-01 against the code before the move: 74 tests, 74 pass, 0 fail.
+- [x] 1.2 Move `renderMessage`, `addMessageActions`, the footer and the finish branch of `updateMessageContent` from `src/chatView.ts` into `src/ui/chat/message-view.ts` (`MessageView`, design.md Decision 4), with no change to classes or look yet. Move `replyMeta` to `src/ui/chat/format.ts` as `formatReplyMeta`. The chat view keeps one `Map<string, MessageView>` and passes `copy` and `insert` callbacks.
 
   Verify: the tests of 1.1 pass, retargeted only where they called `chat.addMessageActions` or `chat.renderMessage` (same assertions); `npm run lint` passes (ADR 0011 rules).
-- [ ] 1.3 Update `docs/architecture.md`: `src/ui/chat/` lists `message-view.ts`, and the `src/chatView.ts` entry no longer renders messages.
+
+  Done 2026-12-01. `chatView.renderMessage(message)` now returns a `MessageView` (it stays as the seam tests stub); `showMessage()` adds it to the list and the `messageViews` map. `replyItems` moved to `message-view.ts` with it. Retargeted: the Copy/Insert test builds the reply with the real `chat.renderMessage(message).el` instead of `chat.addMessageActions`; the note-only test reads `.el`; the verbose test uses `messageViews`. The `renderMessage` stubs in `chat-turns`, `settings-plugin` and `settings-baseline` return a `MessageView`-shaped object (`el` holds what `appendChild` received before), and the fixtures set `messageViews` in place of `messageElements`/`replyViews`; assertions unchanged.
+- [x] 1.3 Update `docs/architecture.md`: `src/ui/chat/` lists `message-view.ts`, and the `src/chatView.ts` entry no longer renders messages.
 
   Verify: the file names `message-view.ts` and no longer says the chat view renders messages.
-- [ ] 1.4 `npm test`, `npm run typecheck`, `npm run lint` and `npm run build:release` pass.
+- [x] 1.4 `npm test`, `npm run typecheck`, `npm run lint` and `npm run build:release` pass.
+
+  Done 2026-12-01: `npm test` 724/724, typecheck, lint and build:release clean.
 
 ## 2. Markers on every row; Copy and Insert as icon buttons (tests first)
 
