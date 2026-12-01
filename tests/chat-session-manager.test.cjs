@@ -249,6 +249,7 @@ test('system message: the link guidance names the heading form and forbids Markd
 // ── Session options (vault-read-tools, task 1.1) ─────────────────────────────
 
 const TODAYS_CHAT_SYSTEM_MESSAGE = 'You are a helpful AI assistant integrated into Obsidian. When helping users with their documents, provide suggestions, explanations, and content they can use. Never attempt to create, modify, or save files yourself - only provide the content or suggestions. If the user asks you to make changes to their document, provide the modified content that they can review and apply. '
+  + 'Notes in this vault are Obsidian Flavored Markdown, not GitHub or plain Markdown, for everything you write into a note and for note content in a reply. Write a note\'s text as it should be saved, never wrapped in a ```markdown fence. Properties go in YAML frontmatter at the very top, between --- lines; tags and aliases are lists. Tags are #tag or #parent/child, without spaces. Embed with ![[Note]], ![[Note#Heading]] or ![[image.png]]. Callouts are > [!note] Title (or tip, warning, info; a - after the type folds it). Where they fit, use ==highlight==, %%comment%%, ^block-id at a block\'s end, $math$ or $$math$$, ```mermaid, - [ ] tasks, [^1] footnotes. When editing, keep the note\'s conventions: frontmatter keys, tag style, heading levels. '
   + 'When you link a note in the vault, use an Obsidian wikilink and always give the note\'s name, since the chat has no current note: [[Note]], or [[Folder/Note]] when the name is ambiguous. To link a heading, write [[Note#Heading]] with the heading text exactly as written in the note: no #-slug, no lower-casing, no hyphens. To link a block, write [[Note#^block-id]]. For other link text, write [[Note|shown text]]. Never write Markdown links such as [text](#anchor) or [text](Note.md) for notes. Link a heading or block only when you have seen it in the note\'s text.';
 
 test('a new chat session is created with kind chat, the thread\'s model, today\'s system message and no tools', async () => {
@@ -515,4 +516,60 @@ test('undo notes: a note queued while a turn runs is not in that turn and goes w
   assert.equal(session.sent[0], 'first');
   await turnWith(manager, sessions, t, 'second');
   assert.match(session.sent[1], /VT\/Plan\.md[\s\S]*\n\nsecond$/);
+});
+
+// ── Obsidian Markdown guidance (obsidian-markdown-guidance) ──────────────────
+
+test('system message: the Obsidian Markdown guidance is in both messages, before the link sentence, which still ends them', () => {
+  const { CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION, CHAT_NOTE_LINKS_INSTRUCTION, CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS } = loadSource('core/chat-session/session-manager.ts');
+  for (const message of [CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS]) {
+    const at = message.indexOf(CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION);
+    assert.ok(at > 0, 'the guidance is in the message');
+    assert.ok(at < message.indexOf(CHAT_NOTE_LINKS_INSTRUCTION), 'the guidance comes before the link sentence');
+    assert.ok(message.endsWith(` ${CHAT_NOTE_LINKS_INSTRUCTION}`), 'the link sentence still ends the message');
+  }
+});
+
+test('the Obsidian Markdown guidance names the dialect, the forms and the no-fence rule, and stays at or under 800 characters', () => {
+  const { CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION: text } = loadSource('core/chat-session/session-manager.ts');
+  assert.ok(text.includes('Obsidian Flavored Markdown'), 'the dialect');
+  assert.ok(text.includes('between --- lines'), 'frontmatter between --- lines');
+  assert.ok(text.includes('![['), 'embeds');
+  assert.ok(text.includes('> [!'), 'callouts');
+  assert.ok(text.includes('never wrapped in a ```markdown fence'), 'no code fence');
+  assert.ok(text.length <= 800, `length ${text.length}`);
+});
+
+test('log: a created chat session logs one debug "Session created" line with its message kind, length and tool count, never the message text', async () => {
+  const { manager, entries, created, state } = providerSetup();
+  await manager.getOrCreateSession(thread('on'));
+  state.on = false;
+  await manager.getOrCreateSession(thread('off'));
+  const { CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS } = loadSource('core/chat-session/session-manager.ts');
+  const lines = entries.filter((e) => e.text.includes('Session created'));
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0].level, 'debug');
+  assert.match(lines[0].text, /vault-tools/);
+  assert.ok(lines[0].text.includes(String(CHAT_SYSTEM_MESSAGE_VAULT_TOOLS.length)), 'the length');
+  assert.match(lines[1].text, /no-vault-tools/);
+  assert.ok(lines[1].text.includes(String(CHAT_SYSTEM_MESSAGE.length)), 'the length');
+  assert.equal(created.length, 2);
+  for (const entry of entries) {
+    assert.ok(!entry.text.includes('You may change notes only with'), 'no system message text in the log');
+  }
+});
+
+test('log: the message kind is "other" for any other system message, and there is no "Session created" line at level info', async () => {
+  const { logger, entries } = recordingLogger();
+  const runtime = { beginActivity: () => () => {}, createSession: async () => fakeSession() };
+  const manager = new ChatSessionManager(() => runtime, logger.forSource('chat-session'), { timers: fakeTimers(), systemMessage: () => 'Custom message.' });
+  await manager.getOrCreateSession(thread('x'));
+  const line = entries.find((e) => e.text.includes('Session created'));
+  assert.match(line.text, /other/);
+  assert.ok(!line.text.includes('Custom message.'), 'no message text');
+
+  const quiet = recordingLogger('info');
+  const infoManager = new ChatSessionManager(() => runtime, quiet.logger.forSource('chat-session'), { timers: fakeTimers() });
+  await infoManager.getOrCreateSession(thread('y'));
+  assert.equal(quiet.entries.filter((e) => e.text.includes('Session created')).length, 0);
 });
