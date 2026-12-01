@@ -39,14 +39,14 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## 3. Sources of the ending
 
-- [ ] 3.1 Broker (Decision 4): emit `ended` for every denial without a card (rule `excluded`/`unknown`/`action-session`, `refused`, plugin failures, a `denyOpen` during prepare with its reason); `noteHookDecision` takes the tool call id and emits `ended` as *failed* ("failed inside the plugin", `hook-error`) when the hook throws. Verify with broker tests: one per kind, with ending, `reasonCode`, reason and detail; the "refused: " prefix added when missing and not doubled; the three cancel reasons; no event for an allow or for a card.
-- [ ] 3.2 Plugin tools and the SDK adapter: add `refused?: true` to `PluginToolResult` failures. Add a per-session endings sink, created next to the broker in `copilot-runtime.ts`, and pass it to `toSdkTool`. `SdkSession` maps the broker's `ended` and the sink to `tool-ending`, and the pre-tool hook passes `input.toolCallId`. Verify with tests in `tests/sdk-plugin-tools.test.cjs` and `tests/sdk-session.test.cjs`:
+- [x] 3.1 Broker (Decision 4): emit `ended` for every denial without a card (rule `excluded`/`unknown`/`action-session`, `refused`, plugin failures, a `denyOpen` during prepare with its reason); `noteHookDecision` takes the tool call id and emits `ended` as *failed* ("failed inside the plugin", `hook-error`) when the hook throws. Verify with broker tests: one per kind, with ending, `reasonCode`, reason and detail; the "refused: " prefix added when missing and not doubled; the three cancel reasons; no event for an allow or for a card.
+- [x] 3.2 Plugin tools and the SDK adapter: add `refused?: true` to `PluginToolResult` failures. Add a per-session endings sink, created next to the broker in `copilot-runtime.ts`, and pass it to `toSdkTool`. `SdkSession` maps the broker's `ended` and the sink to `tool-ending`, and the pre-tool hook passes `input.toolCallId`. Verify with tests in `tests/sdk-plugin-tools.test.cjs` and `tests/sdk-session.test.cjs`:
   - a refused, a failed and a successful result;
   - a throw in the handler is *failed*;
   - the broker's `ended` becomes `tool-ending` with the same fields;
   - an `ended` without a tool call id is dropped.
-- [ ] 3.3 Vault refusal reasons (Decision 7): `refused: true` on every refusal; "refused: vault tools off", "refused: note changed", "refused: no approved change". Update the tests that assert the old reasons (`tests/vault-*.test.cjs`, `tests/sdk-plugin-tools.test.cjs`, `tests-integration/vault-tools.test.cjs`). Add a test that every result built with `refusal()` carries `refused: true` and a reason starting "refused: ".
-- [ ] 3.4 Log points (Decision 8): the `chat-session` debug line `Tool ending` (tool call id, kind, ending, reason code), and the warn for an item that ended without a known ending (logged from the anomaly). Verify with the recording log: source, level, text, no arguments, no reason or detail text in the debug line.
+- [x] 3.3 Vault refusal reasons (Decision 7): `refused: true` on every refusal; "refused: vault tools off", "refused: note changed", "refused: no approved change". Update the tests that assert the old reasons (`tests/vault-*.test.cjs`, `tests/sdk-plugin-tools.test.cjs`, `tests-integration/vault-tools.test.cjs`). Add a test that every result built with `refusal()` carries `refused: true` and a reason starting "refused: ".
+- [x] 3.4 Log points (Decision 8): the `chat-session` debug line `Tool ending` (tool call id, kind, ending, reason code), and the warn for an item that ended without a known ending (logged from the anomaly). Verify with the recording log: source, level, text, no arguments, no reason or detail text in the debug line.
 
 ## 4. The look
 

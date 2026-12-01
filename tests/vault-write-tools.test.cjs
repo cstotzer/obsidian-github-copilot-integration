@@ -86,7 +86,7 @@ test('no plan: the handler writes nothing and says there is no approved change',
   assert.equal(result.ok, false);
   assert.ok(result.forModel.startsWith(PREFIX));
   assert.match(result.forModel, /no approved change for this call/);
-  assert.equal(result.reason, 'no approved change');
+  assert.equal(result.reason, 'refused: no approved change');
   assert.equal(vault.textOf('VT/Plan.md'), PLAN);
   assert.match(logText(), /warn No approved change for unknown/);
 });
@@ -95,7 +95,7 @@ test('a plan for the other tool is not used', async () => {
   const { rules, tool, vault } = setup();
   await rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'c1' });
   const result = await tool('vault_create_note').handler({ path: 'VT/Plan.md', content: 'x' }, { toolCallId: 'c1' });
-  assert.equal(result.reason, 'no approved change');
+  assert.equal(result.reason, 'refused: no approved change');
   assert.equal(vault.textOf('VT/Plan.md'), PLAN);
 });
 
@@ -107,7 +107,7 @@ test('the note changed between plan and write: nothing written, "note changed", 
   assert.equal(result.ok, false);
   assert.ok(result.forModel.startsWith(PREFIX));
   assert.match(result.forModel, /`VT\/Plan\.md` changed after the change was proposed, so nothing was written\. Read the note again/);
-  assert.equal(result.reason, 'note changed');
+  assert.equal(result.reason, 'refused: note changed');
   assert.equal(vault.textOf('VT/Plan.md'), `${PLAN}typed by the user\n`);
   assert.match(logText(), /warn Write refused \(note changed\): vault_edit_note VT\/Plan\.md/);
 });
@@ -118,7 +118,7 @@ test('create: a note that appeared meanwhile is "note changed" too', async () =>
   await rules.lookup('vault_create_note').prepare(args, { toolCallId: 'c1' });
   vault.setText('VT/New.md', 'theirs');
   const result = await tool('vault_create_note').handler(args, { toolCallId: 'c1' });
-  assert.equal(result.reason, 'note changed');
+  assert.equal(result.reason, 'refused: note changed');
   assert.equal(vault.textOf('VT/New.md'), 'theirs');
 });
 
@@ -130,7 +130,7 @@ test('turned off after the plan: nothing written; the plan is gone', async () =>
   const result = await edit.handler(editArgs, { toolCallId: 'c1' });
   assert.ok(result.forModel.startsWith(PREFIX));
   assert.match(result.forModel, /turned off/);
-  assert.equal(result.reason, 'vault tools off');
+  assert.equal(result.reason, 'refused: vault tools off');
   assert.equal(vault.textOf('VT/Plan.md'), PLAN);
   assert.equal(tools.pendingWrites, 0, 'taken before the checks, so a refused call leaves no plan');
 });

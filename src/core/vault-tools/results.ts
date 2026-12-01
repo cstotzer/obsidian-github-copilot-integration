@@ -2,7 +2,9 @@
 // Decision 6). A refusal by the plugin starts with "Not a user decision", so
 // the model never takes it for the user's answer; a plain failure states the
 // problem directly. `forModel` is what the model gets, `reason` the short
-// text the transcript's block shows.
+// text the transcript's block shows. Every refusal is built by `refused()`:
+// `refused: true` and a reason "refused: <reason>" (tool-block-outcomes,
+// Decision 7), so its block shows as refused, not failed.
 
 import type { PluginToolResult } from '../ports/copilot-runtime';
 import { REFUSAL_PREFIX } from '../permissions/feedback';
@@ -15,15 +17,16 @@ export function refusal(reason: string): string {
   return `${REFUSAL_PREFIX}${reason}.`;
 }
 
-export function scopeRefused(rule: ScopeRule, message: string): ToolFailure {
-  return { ok: false, forModel: refusal(message), reason: `refused: ${rule}` };
+/** A refusal by the plugin: `reason` is short ("config", "note changed"), `message` the clause for the model. */
+export function refused(reason: string, message: string): ToolFailure {
+  return { ok: false, forModel: refusal(message), reason: `refused: ${reason}`, refused: true };
 }
 
-export const TURNED_OFF: ToolFailure = {
-  ok: false,
-  forModel: refusal('vault tools are turned off in the plugin settings'),
-  reason: 'vault tools off',
-};
+export function scopeRefused(rule: ScopeRule, message: string): ToolFailure {
+  return refused(rule, message);
+}
+
+export const TURNED_OFF: ToolFailure = refused('vault tools off', 'vault tools are turned off in the plugin settings');
 
 export function noteNotFound(path: string): ToolFailure {
   return { ok: false, forModel: `Note not found: ${path}. Use vault_list_folder or vault_search_notes to find it.`, reason: 'not found' };
@@ -54,19 +57,14 @@ export function readFailed(path: string): ToolFailure {
 // ── Writes (vault-write-tools design.md, Decision 6) ──
 
 /** The handler found no plan for its call: denied, cancelled, expired, or never prepared. */
-export const NO_APPROVED_CHANGE: ToolFailure = {
-  ok: false,
-  forModel: refusal('there is no approved change for this call (it was denied, cancelled or expired); nothing was written'),
-  reason: 'no approved change',
-};
+export const NO_APPROVED_CHANGE: ToolFailure = refused(
+  'no approved change',
+  'there is no approved change for this call (it was denied, cancelled or expired); nothing was written',
+);
 
 /** The note is no longer as the card showed it (or, for a new note, now exists). */
 export function noteChanged(path: string): ToolFailure {
-  return {
-    ok: false,
-    forModel: refusal(`\`${path}\` changed after the change was proposed, so nothing was written. Read the note again and propose the change again`),
-    reason: 'note changed',
-  };
+  return refused('note changed', `\`${path}\` changed after the change was proposed, so nothing was written. Read the note again and propose the change again`);
 }
 
 /** A vault write that threw inside the plugin. */

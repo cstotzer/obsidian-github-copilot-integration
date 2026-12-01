@@ -189,7 +189,7 @@ test('real tools: a cancel after Allow once releases the plan, so a late handler
   broker.denyOpen('cancelled');
   assert.equal(tools.pendingWrites, 0);
   const result = await handler(args, { toolCallId: 'c1' });
-  assert.equal(result.reason, 'no approved change');
+  assert.equal(result.reason, 'refused: no approved change');
   assert.equal(vault.textOf('VT/Plan.md'), 'Status: draft\n');
 });
 

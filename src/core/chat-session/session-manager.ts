@@ -330,6 +330,10 @@ class TurnStats {
         });
         break;
       }
+      case 'tool-ending':
+        // Never arguments, the reason text or the detail (tool-block-outcomes, Decision 8).
+        log.debug('Tool ending', { toolCallId: event.toolCallId, kind: event.kind, ending: event.ending, reasonCode: event.reasonCode });
+        break;
       case 'usage':
         this.inputTokens += event.inputTokens ?? 0;
         this.outputTokens += event.outputTokens ?? 0;

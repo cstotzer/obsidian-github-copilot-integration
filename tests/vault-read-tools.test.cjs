@@ -119,7 +119,7 @@ test('refusals start with "Not a user decision: the plugin refused this call bec
   const { read, list, entries } = setup({ enabled: false });
   for (const tool of [read, list]) {
     const off = await tool.handler({ path: 'Top.md' }, { toolCallId: 'c' });
-    assert.deepEqual(off, { ok: false, forModel: `${REFUSAL} vault tools are turned off in the plugin settings.`, reason: 'vault tools off' });
+    assert.deepEqual(off, { ok: false, forModel: `${REFUSAL} vault tools are turned off in the plugin settings.`, reason: 'refused: vault tools off', refused: true });
   }
   assert.deepEqual(entries.filter((e) => e.level === 'warn').map((e) => e.text), [
     'Called while vault tools are off: vault_read_note',
@@ -209,4 +209,35 @@ test('log: reads and lists at debug with path, counts and duration, refusals at 
   assert.deepEqual(warn, ['Path refused (config): vault_read_note .obsidian/app.json']);
   assert.ok(entries.every((e) => e.source === 'vault-tools'));
   assert.ok(!/secret plan text|# Plan|tags: x/.test(logText()), 'no note text');
+});
+
+// tool-block-outcomes, Decision 7: a refusal is marked, so its block shows as refused, not failed.
+test('every result built with refusal() carries refused: true and a reason starting "refused: "; plain failures do not', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const results = loadSource('core/vault-tools/results.ts');
+  const refusals = [
+    ...['config', 'trash', 'outside', 'allowed', 'invalid'].map((rule) => results.scopeRefused(rule, 'x')),
+    results.TURNED_OFF,
+    results.NO_APPROVED_CHANGE,
+    results.noteChanged('VT/Plan.md'),
+    results.refused('anything', 'y'),
+  ];
+  for (const r of refusals) {
+    assert.ok(r.forModel.startsWith(REFUSAL), r.reason);
+    assert.equal(r.refused, true, r.reason);
+    assert.match(r.reason, /^refused: /);
+  }
+  assert.deepEqual([results.TURNED_OFF.reason, results.NO_APPROVED_CHANGE.reason, results.noteChanged('a').reason],
+    ['refused: vault tools off', 'refused: no approved change', 'refused: note changed']);
+  const plain = [results.noteNotFound('a'), results.folderNotFound('a'), results.isAFolder('a'), results.isANote('a'),
+    results.invalidArguments('x'), results.readFailed('a'), results.writeFailed('a')];
+  for (const r of plain) {
+    assert.equal('refused' in r, false, r.reason);
+    assert.ok(!r.forModel.startsWith(REFUSAL), r.reason);
+  }
+  // Every refusal() in results.ts goes through refused(): its one use is there.
+  const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'core', 'vault-tools', 'results.ts'), 'utf8');
+  assert.equal(source.match(/forModel: refusal\(/g).length, 1);
+  assert.equal(source.match(/refusal\(/g).length, 2, 'the definition and its one use in refused()');
 });

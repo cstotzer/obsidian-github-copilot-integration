@@ -429,3 +429,21 @@ test('system message: with vault tools on or off, it ends with the wikilink sent
   assert.match(created[0].systemMessage, /vault_create_note/);
   assert.match(created[1].systemMessage, /provide the modified content/);
 });
+
+// tool-block-outcomes, Decision 8.
+test('log: a tool-ending is one debug line from chat-session with id, kind, ending and reason code; no arguments, reason or detail', async () => {
+  const { manager, sessions, entries } = providerSetup();
+  const turn = manager.sendMessage(thread('a'), 'hi', () => {});
+  await flush();
+  const s = sessions[0];
+  s.emitEvent({ type: 'tool-start', toolCallId: 'c1', toolName: 'vault_edit_note', arguments: { path: 'VT/Secret plan.md', old_text: 'hidden words' }, at: 0 });
+  s.emitEvent({ type: 'tool-ending', toolCallId: 'c1', kind: 'custom-tool', ending: 'refused', reason: 'refused: old text found 2 times', reasonCode: 'refused', detail: 'Not a user decision: old_text occurs 2 times in `VT/Secret plan.md`.', at: 0 });
+  s.emit('session.idle');
+  await turn;
+  const lines = entries.filter((e) => e.text.startsWith('Tool ending'));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].level, 'debug');
+  assert.equal(lines[0].source, 'chat-session');
+  assert.deepEqual(JSON.parse(lines[0].text.slice('Tool ending '.length)), { toolCallId: 'c1', kind: 'custom-tool', ending: 'refused', reasonCode: 'refused' });
+  assert.ok(!/old text found|occurs 2 times|Secret plan|hidden words/.test(lines[0].text));
+});

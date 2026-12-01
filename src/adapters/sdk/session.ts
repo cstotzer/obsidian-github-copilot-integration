@@ -6,15 +6,18 @@
 // logs each dropped type once per session at debug. It also passes its
 // permission broker's opened/resolved/covered events to the listeners as
 // `permission-request`/`permission-resolved`/`permission-covered`
-// (tool-permissions, Decision 6).
+// (tool-permissions, Decision 6). The broker's `ended` events and the plugin
+// tools' endings sink reach them as `tool-ending` (tool-block-outcomes,
+// Decision 4).
 
 import type { CopilotSession as SdkCopilotSession, SessionEvent } from '@microsoft/copilot-sdk';
 import type { Log } from '../../core/diagnostics/logger';
-import type { PermissionBroker, PermissionCovered, PermissionOpened, PermissionResolved } from '../../core/permissions/broker';
+import type { PermissionBroker, PermissionCovered, PermissionEnded, PermissionOpened, PermissionResolved } from '../../core/permissions/broker';
 import { toCardData } from '../../core/permissions/card';
 import type { DenyOpenReason, PermissionAnswer } from '../../core/permissions/types';
 import { TodosUnavailable, type CopilotSession, type TodoItem } from '../../core/ports/copilot-session';
 import type { TurnEvent, TurnEventBody } from '../../core/turn/events';
+import type { EndingsSink, PluginToolEnding } from './plugin-tools';
 
 /** An SDK event as it arrives: the CLI also sends types outside the SDK's union (`model.*`). */
 type IncomingEvent = SessionEvent | { type: string; data?: unknown; agentId?: string; timestamp?: string };
@@ -195,6 +198,8 @@ export class SdkSession implements CopilotSession {
     private readonly now: () => number = Date.now,
     /** The session's permission broker (tool-permissions); its requests reach the listeners as turn events. */
     private readonly broker: PermissionBroker | null = null,
+    /** The session's plugin tool endings (tool-block-outcomes). */
+    private readonly endings: EndingsSink | null = null,
   ) {}
 
   send(options: { prompt: string }): Promise<unknown> {
@@ -206,7 +211,13 @@ export class SdkSession implements CopilotSession {
       this.broker.subscribe('opened', (opened) => handler(this.permissionRequest(opened))),
       this.broker.subscribe('resolved', (resolved) => handler(this.permissionResolved(resolved))),
       this.broker.subscribe('covered', (covered) => handler(this.permissionCovered(covered))),
+      this.broker.subscribe('ended', (ended) => {
+        // Without a tool call id there is no block to attach it to; the broker logged the decision.
+        const event = this.brokerEnding(ended);
+        if (event) handler(event);
+      }),
     ] : [];
+    if (this.endings) offPermissions.push(this.endings.subscribe((ending) => handler(this.pluginToolEnding(ending))));
     const offSdk = this.sdk.on((event: SessionEvent) => {
       const mapped = mapSessionEvent(event as IncomingEvent, this.now);
       if (mapped) {
@@ -260,6 +271,33 @@ export class SdkSession implements CopilotSession {
       ...(covered.toolCallId !== undefined ? { toolCallId: covered.toolCallId } : {}),
       card: toCardData({ requestId: covered.requestId, ask: covered.ask, openedAt: covered.at }),
       scopeLabel: covered.scopeLabel,
+    };
+  }
+
+  private brokerEnding(ended: PermissionEnded): TurnEvent | null {
+    if (!ended.toolCallId) return null;
+    return {
+      type: 'tool-ending',
+      at: this.now(),
+      toolCallId: ended.toolCallId,
+      kind: ended.kind,
+      ending: ended.ending,
+      reason: ended.reason,
+      reasonCode: ended.reasonCode,
+      ...(ended.detail !== undefined ? { detail: ended.detail } : {}),
+    };
+  }
+
+  private pluginToolEnding(ending: PluginToolEnding): TurnEvent {
+    return {
+      type: 'tool-ending',
+      at: this.now(),
+      toolCallId: ending.toolCallId,
+      kind: 'custom-tool',
+      ending: ending.info.ending,
+      reason: ending.info.reason,
+      reasonCode: ending.reasonCode,
+      ...(ending.info.detail !== undefined ? { detail: ending.info.detail } : {}),
     };
   }
 

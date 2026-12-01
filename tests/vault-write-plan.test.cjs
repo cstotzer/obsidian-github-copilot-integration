@@ -135,7 +135,7 @@ test('edit and create: vault tools off is refused before anything is read', asyn
   const { ctx, vault, logText } = setup(undefined, { enabled: false });
   const edit = await P.planEdit(ctx, { path: 'VT/Plan.md', old_text: 'Status: draft', new_text: 'x' });
   refused(edit, /vault tools are turned off/);
-  assert.equal(edit.reason, 'vault tools off');
+  assert.equal(edit.reason, 'refused: vault tools off');
   refused(await P.planCreate(ctx, { path: 'VT/New.md', content: 'x' }), /turned off/);
   assert.equal(vault.freshReads, 0);
   assert.match(logText(), /Called while vault tools are off: vault_edit_note/);

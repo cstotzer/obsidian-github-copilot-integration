@@ -275,7 +275,9 @@ test('an action session denies every request with the old feedback, without a ca
     assert.deepEqual(await session.sdk.config.permissions.onRequest(f.request, f.invocation),
       { kind: 'reject', feedback: TOOL_DENIED_FEEDBACK }, name);
   }
-  assert.deepEqual(events, []);
+  // No card; each denial is reported as denied by policy (tool-block-outcomes).
+  assert.deepEqual(events.filter((e) => e.type !== 'tool-ending'), []);
+  assert.ok(events.every((e) => e.type !== 'tool-ending' || (e.ending === 'denied-policy' && e.reason === 'not allowed: editor action')));
 });
 
 test('a throwing broker returns a reject (fail closed)', async () => {

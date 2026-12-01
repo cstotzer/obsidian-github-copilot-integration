@@ -35,7 +35,7 @@ import { SdkSession } from './session';
 import { PermissionBroker } from '../../core/permissions/broker';
 import { ToolRuleRegistry, type ToolRuleLookup } from '../../core/permissions/rules';
 import { availableToolsFor, createPermissionHandler, createPreToolUseHook, type RuleDescriber } from './permissions';
-import { toSdkTool } from './plugin-tools';
+import { EndingsSink, toSdkTool } from './plugin-tools';
 
 /** The SDK's COPILOT_CLI_VERSION, put in by build.js (esbuild define); tests set the global. */
 declare const __COPILOT_SDK_CLI_VERSION__: string | undefined;
@@ -295,14 +295,16 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
   /** A new session behind the CopilotSession port, which maps the SDK's events (chat-transcript). */
   async createSession(options: SessionOptions): Promise<CopilotSession> {
     const broker = this.newBroker(options);
-    const session = await this.requireClient().createSession(this.sessionConfig(options, broker));
-    return new SdkSession(session, this.sessionLog, this.now, broker);
+    const endings = new EndingsSink(this.sessionLog);
+    const session = await this.requireClient().createSession(this.sessionConfig(options, broker, endings));
+    return new SdkSession(session, this.sessionLog, this.now, broker, endings);
   }
 
   async resumeSession(sessionId: string, options: SessionOptions): Promise<CopilotSession> {
     const broker = this.newBroker(options);
-    const session = await this.requireClient().resumeSession(sessionId, this.sessionConfig(options, broker));
-    return new SdkSession(session, this.sessionLog, this.now, broker);
+    const endings = new EndingsSink(this.sessionLog);
+    const session = await this.requireClient().resumeSession(sessionId, this.sessionConfig(options, broker, endings));
+    return new SdkSession(session, this.sessionLog, this.now, broker, endings);
   }
 
   async listModels(): Promise<ModelInfo[]> {
@@ -431,9 +433,10 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
    * The session's config: the plugin-owned working directory (ADR 0009) and,
    * per kind, the tool filter, the pre-tool hook (chat only) and the
    * permission handler, which asks the session's broker and fails closed.
-   * Chat sessions also get the plugin's tools as definitions (ADR 0022).
+   * Chat sessions also get the plugin's tools as definitions (ADR 0022),
+   * which report their endings to the session's sink (tool-block-outcomes).
    */
-  private sessionConfig(options: SessionOptions, broker: PermissionBroker): CreateSessionOptions {
+  private sessionConfig(options: SessionOptions, broker: PermissionBroker, endings: EndingsSink): CreateSessionOptions {
     const availableTools = availableToolsFor(options.kind);
     this.permissionLog.debug(`Tool filter (${options.kind} session): [${availableTools.join(', ')}]`);
     return {
@@ -445,7 +448,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
       tools: {
         availableTools: [...availableTools],
         ...(options.kind === 'chat' && options.tools && options.tools.length > 0
-          ? { definitions: options.tools.map((tool) => toSdkTool(tool, this.pluginToolLog)) }
+          ? { definitions: options.tools.map((tool) => toSdkTool(tool, this.pluginToolLog, endings)) }
           : {}),
       },
       ...(options.kind === 'chat' ? { hooks: { handlers: { onPreToolUse: createPreToolUseHook(broker, this.permissionLog) } } } : {}),

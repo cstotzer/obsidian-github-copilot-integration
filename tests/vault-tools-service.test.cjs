@@ -38,7 +38,7 @@ test('a tool taken while on fails with "turned off" once the setting is off, wit
   assert.equal((await read.handler({ path: 'a.md' }, { toolCallId: 'c' })).ok, true);
   settings.vaultToolsEnabled = false;
   const off = await read.handler({ path: 'a.md' }, { toolCallId: 'c' });
-  assert.equal(off.reason, 'vault tools off');
+  assert.equal(off.reason, 'refused: vault tools off');
   assert.equal(off.forModel, 'Not a user decision: the plugin refused this call because vault tools are turned off in the plugin settings.');
   assert.deepEqual(entries.filter((e) => e.level === 'warn').map((e) => e.text), ['Called while vault tools are off: vault_read_note']);
 });

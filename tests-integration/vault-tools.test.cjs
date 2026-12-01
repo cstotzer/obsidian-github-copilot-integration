@@ -431,7 +431,7 @@ test('write: the note changed between card and answer: nothing written, "note ch
     const end = endOf(raw, editStarts(raw)[0].data.toolCallId);
     t.diagnostic(`end ${JSON.stringify(end?.error)}`);
     assert.equal(end?.success, false);
-    assert.equal(end.error?.message, 'note changed');
+    assert.equal(end.error?.message, 'refused: note changed');
     assert.ok(String(end.result?.content ?? '').startsWith(REFUSAL));
     assert.equal(noteText(world, 'EditChanged'), typed);
   } finally {
