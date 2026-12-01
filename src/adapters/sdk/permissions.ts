@@ -185,13 +185,15 @@ export function createPermissionHandler(broker: PermissionDecider, log: Log, rul
 
 /** What the hook needs from the session's broker. */
 export interface HookDecisionNoter {
-  noteHookDecision(toolName: string, decision: 'allow' | 'deny'): void;
+  noteHookDecision(toolName: string, decision: 'allow' | 'deny', toolCallId?: string): void;
 }
 
 /**
  * The chat sessions' `hooks.onPreToolUse` (Decision 4): `task` asks (raising a
  * `hook` request), the todo tools are allowed, everything else is left to the
- * permission path. If the hook throws, `task` is denied.
+ * permission path. If the hook throws, `task` is denied, and the broker
+ * reports it with the tool call id so its block ends as failed
+ * (tool-block-outcomes, Decision 4).
  */
 export function createPreToolUseHook(broker: HookDecisionNoter, log: Log): PreToolUseHandler {
   return (input) => {
@@ -210,7 +212,7 @@ export function createPreToolUseHook(broker: HookDecisionNoter, log: Log): PreTo
       log.error(`The pre-tool hook failed for ${toolName}`, error);
       if (toolName !== 'task') return undefined;
       try {
-        broker.noteHookDecision(toolName, 'deny');
+        broker.noteHookDecision(toolName, 'deny', str(input?.toolCallId));
       } catch {
         // The deny stands without its log line.
       }

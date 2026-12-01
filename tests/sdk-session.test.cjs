@@ -141,3 +141,47 @@ test('readTodos: rows are read; an unknown status is pending; a bad shape or a f
   logger.forSource('chat-session'));
   await assert.rejects(failing.readTodos(), { name: 'TodosUnavailable' });
 });
+
+// ── Endings (tool-block-outcomes design.md, Decision 4) ──
+
+const { PermissionBroker } = loadSource('core/permissions/broker.ts');
+const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
+const { EndingsSink } = loadSource('adapters/sdk/plugin-tools.ts', { '@microsoft/copilot-sdk': {} });
+
+function endingSession() {
+  const { logger } = recordingLogger();
+  const log = logger.forSource('chat-session');
+  const sdk = { on: () => () => {}, send: async () => 'id', abort: async () => {}, disconnect: async () => {}, rpc: { plan: { readSqlTodosWithDependencies: async () => ({ rows: [] }) } } };
+  const broker = new PermissionBroker({ kind: 'chat', rules: new ToolRuleRegistry(), log: logger.forSource('tool-permissions'), now: () => 0 });
+  const endings = new EndingsSink(log);
+  const session = new SdkSession(sdk, log, () => 42, broker, endings);
+  const got = [];
+  const off = session.on((e) => got.push(e));
+  return { session, broker, endings, got, off };
+}
+
+test('SdkSession: the broker\'s ended becomes tool-ending with the same fields', async () => {
+  const { broker, got } = endingSession();
+  await broker.handle({ requestId: 'r1', toolCallId: 'c1', kind: 'shell', rawKind: 'shell', toolName: 'bash' });
+  assert.deepEqual(got, [{
+    type: 'tool-ending', at: 42, toolCallId: 'c1', kind: 'shell', ending: 'denied-policy', reason: 'not allowed: excluded tool',
+    reasonCode: 'excluded', detail: 'This tool is not available in this Obsidian plugin. Answer without it, and tell the user if the request needs it.',
+  }]);
+});
+
+test('SdkSession: an ended without a tool call id is dropped', async () => {
+  const { broker, got } = endingSession();
+  await broker.handle({ requestId: 'r1', kind: 'shell', rawKind: 'shell', toolName: 'bash' });
+  broker.noteHookDecision('task', 'deny');
+  assert.deepEqual(got, []);
+});
+
+test('SdkSession: a plugin tool\'s ending becomes tool-ending (custom-tool); unsubscribing stops both', () => {
+  const { endings, broker, got, off } = endingSession();
+  endings.report({ toolCallId: 'c2', info: { ending: 'refused', reason: 'refused: config', detail: 'd' }, reasonCode: 'refused' });
+  assert.deepEqual(got, [{ type: 'tool-ending', at: 42, toolCallId: 'c2', kind: 'custom-tool', ending: 'refused', reason: 'refused: config', reasonCode: 'refused', detail: 'd' }]);
+  off();
+  endings.report({ toolCallId: 'c3', info: { ending: 'failed', reason: 'x' }, reasonCode: 'tool-failed' });
+  broker.noteHookDecision('task', 'deny', 'c4');
+  assert.equal(got.length, 1);
+});

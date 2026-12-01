@@ -11,13 +11,22 @@ const { ReplyTranscript } = loadSource('core/chat/transcript/reply-transcript.ts
 
 const fixture = (name) => require(`./fixtures/turn-events/${name}.json`);
 
-/** Reduces every mapped event of a fixture; returns the final state and all anomalies. */
-function run(name) {
+/**
+ * Reduces every mapped event of a fixture; returns the final state and all
+ * anomalies. `before(event)` may return events to reduce before a mapped one
+ * (the broker's events, which a fixture of raw SDK events does not hold).
+ */
+function run(name, before = () => []) {
   let state = R.emptyTranscript();
   const anomalies = [];
   for (const raw of fixture(name).events) {
     const event = mapSessionEvent(raw);
     if (!event) continue;
+    for (const extra of before(event)) {
+      const r = R.reduce(state, extra);
+      state = r.state;
+      anomalies.push(...r.anomalies);
+    }
     const result = R.reduce(state, event);
     state = result.state;
     anomalies.push(...result.anomalies);
@@ -27,8 +36,13 @@ function run(name) {
 
 const kinds = (items) => items.map((i) => i.kind).join(' ');
 
-test('denied tool: text, the tool block, then text, in that order, the tool denied with the reason', () => {
-  const { state, anomalies } = run('denied-tool');
+/** The broker's denial of the fixture's `view` call, as the live session sends it before the CLI's end (tool-block-outcomes). */
+const policyDenial = (event) => event.type === 'tool-complete'
+  ? [{ type: 'tool-ending', at: event.at, toolCallId: event.toolCallId, kind: 'read', ending: 'denied-policy', reason: 'not allowed: excluded tool', reasonCode: 'excluded', detail: 'Tools are not available in this Obsidian plugin.' }]
+  : [];
+
+test('denied tool: text, the tool block, then text, in that order, the tool denied by policy with the reason', () => {
+  const { state, anomalies } = run('denied-tool', policyDenial);
   const items = R.listItems(state);
   assert.equal(kinds(items), 'reasoning text tool text');
   const tool = items[2];
@@ -36,6 +50,8 @@ test('denied tool: text, the tool block, then text, in that order, the tool deni
   assert.equal(tool.title, 'Viewing file');
   assert.equal(tool.summary, 'Viewing file');
   assert.equal(tool.status, 'denied');
+  assert.equal(tool.ending, 'denied-policy');
+  assert.equal(tool.endingReason, 'not allowed: excluded tool');
   assert.match(tool.error, /Tools are not available in this Obsidian plugin/);
   assert.ok(tool.endedAt >= tool.startedAt);
   assert.deepEqual(anomalies, []);
@@ -44,6 +60,15 @@ test('denied tool: text, the tool block, then text, in that order, the tool deni
   assert.ok(state.context.tokenLimit > 0);
   assert.equal(state.steps, 2);
   assert.ok(state.tokens.input > 0 && state.tokens.output > 0);
+});
+
+test('denied tool without the broker\'s event: the CLI\'s denied falls back to failed, as an anomaly', () => {
+  const { state, anomalies } = run('denied-tool');
+  const tool = R.listItems(state)[2];
+  assert.equal(tool.status, 'failed');
+  assert.equal(tool.ending, 'failed');
+  assert.equal(tool.endingReason, 'ended without a known reason');
+  assert.deepEqual(anomalies, [{ kind: 'unknown-ending', toolCallId: tool.id, code: 'denied' }]);
 });
 
 test('reasoning: one reasoning item with its first and last time, before the text', () => {
@@ -222,4 +247,18 @@ test('a tool whose main argument is a path carries mainArgIsPath; other tools do
   const [view, bash] = R.listItems(state);
   assert.equal(view.mainArgIsPath, true);
   assert.equal('mainArgIsPath' in bash, false);
+});
+
+// Baseline (tool-block-outcomes 1.1): a failed sub-agent keeps its error.
+test('baseline: a failed sub-agent shows as failed and keeps its error', () => {
+  let state = R.emptyTranscript();
+  for (const e of [
+    ev('tool-start', { toolCallId: 'task1', toolName: 'task' }),
+    ev('subagent-start', { toolCallId: 'task1', childAgentId: 'c1', name: 'general-purpose' }),
+    ev('subagent-end', { toolCallId: 'task1', outcome: 'failed', error: 'model unavailable\nretry later' }, 3000),
+  ]) state = R.reduce(state, e).state;
+  const [block] = R.listItems(state);
+  assert.equal(block.kind, 'subagent');
+  assert.equal(block.status, 'failed');
+  assert.equal(block.error, 'model unavailable\nretry later');
 });

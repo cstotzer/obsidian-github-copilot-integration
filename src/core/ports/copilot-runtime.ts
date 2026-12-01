@@ -54,6 +54,35 @@ export interface SessionOptions {
   kind: SessionKind;
   model: string;
   systemMessage: string;
+  /** The plugin's own tools (ADR 0022). Only chat sessions get them; an action session ignores them. */
+  tools?: readonly PluginTool[];
+}
+
+/** The call a plugin tool's handler runs for. */
+export interface PluginToolCall {
+  toolCallId: string;
+}
+
+/**
+ * What a plugin tool returns (ADR 0022). Handlers never throw: a refusal or
+ * failure is `ok: false` with the full text for the model and a short reason
+ * that the transcript's block shows. `refused` marks a refusal by the plugin
+ * (shown as refused, not failed; tool-block-outcomes, ADR 0023).
+ */
+export type PluginToolResult =
+  | { ok: true; text: string }
+  | { ok: false; forModel: string; reason: string; refused?: true };
+
+/** A tool the plugin defines in core and passes to chat sessions (ADR 0022). No SDK types. */
+export interface PluginTool {
+  name: string;
+  /** Written for the model. */
+  description: string;
+  /** JSON schema of the arguments, `type: 'object'`. */
+  parameters: Record<string, unknown>;
+  /** Read tools run without a card; write tools always ask (ADR 0021). */
+  access: 'read' | 'write';
+  handler(args: unknown, call: PluginToolCall): Promise<PluginToolResult>;
 }
 
 export interface ModelInfo {

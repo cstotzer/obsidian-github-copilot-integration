@@ -232,3 +232,83 @@ test('saved: a malformed card is dropped on load', () => {
   assert.equal(S.isSavedItem({ kind: 'permission', id: 'x' }), false);
   assert.equal(S.isSavedItem(card({ toolName: 3 })), false);
 });
+
+// ── The write preview and the sub-agent label (vault-write-tools, task 4.1) ──
+
+const { toCardData } = loadSource('core/permissions/card.ts');
+
+const writeAsk = (preview) => ({
+  requestId: 'w1', kind: 'custom-tool', rawKind: 'custom-tool', toolName: 'vault_edit_note', toolCallId: 'cw', mainArg: 'VT/Plan.md',
+  args: { path: 'VT/Plan.md' }, ...(preview ? { preview } : {}),
+});
+const DIFF = { path: 'VT/Plan.md', before: 'Status: draft\n', after: 'Status: final\n' };
+const writeCard = (extra = {}) => ({ requestKind: 'custom-tool', toolName: 'vault_edit_note', mainArg: 'VT/Plan.md', diff: DIFF, ...extra });
+
+test('card: a write\'s preview becomes the card\'s diff; other cards have none', () => {
+  assert.deepEqual(toCardData({ requestId: 'w1', ask: writeAsk(DIFF), openedAt: 0 }).diff, DIFF);
+  assert.deepEqual(toCardData({ requestId: 'w1', ask: writeAsk({ ...DIFF, before: null }), openedAt: 0 }).diff, { ...DIFF, before: null });
+  assert.equal('diff' in toCardData({ requestId: 'w1', ask: writeAsk(), openedAt: 0 }), false);
+});
+
+test('reducer: an open write card has the diff; once resolved it is dropped', () => {
+  const opened = run([
+    { type: 'tool-start', toolCallId: 'cw', toolName: 'vault_edit_note', at: 1 },
+    { type: 'permission-request', requestId: 'w1', toolCallId: 'cw', card: writeCard(), at: 2 },
+  ]);
+  assert.deepEqual(opened.state.byId.w1.diff, DIFF);
+  const resolved = R.reduce(opened.state, { type: 'permission-resolved', requestId: 'w1', toolCallId: 'cw', outcome: 'allowed-once', at: 3 }).state;
+  assert.equal(resolved.byId.w1.state, 'allowed-once');
+  assert.equal('diff' in resolved.byId.w1, false);
+});
+
+test('saved: the diff is never saved; an open write card loads as denied-closed without it', () => {
+  const opened = run([{ type: 'permission-request', requestId: 'w1', toolCallId: 'cw', card: writeCard(), at: 2 }]).state;
+  const saved = S.toSavedItems(R.transcriptTree(opened));
+  assert.equal('diff' in saved[0], false);
+  assert.ok(!JSON.stringify(saved).includes('Status: draft'));
+  const [loaded] = S.readSavedItems(saved);
+  assert.equal(loaded.state, 'denied-closed');
+  assert.equal(loaded.diff, undefined);
+});
+
+const SUBAGENT_WRITE = [
+  { type: 'tool-start', toolCallId: 't1', toolName: 'task', at: 1 },
+  { type: 'subagent-start', toolCallId: 't1', childAgentId: 'a1', name: 'general', description: 'Tidy notes', at: 2 },
+  { type: 'tool-start', toolCallId: 'cw', toolName: 'vault_edit_note', agentId: 'a1', at: 3 },
+  { type: 'permission-request', requestId: 'w1', toolCallId: 'cw', card: writeCard(), at: 4 },
+];
+
+test('reducer: a write card inside a sub-agent\'s block carries the sub-agent\'s label', () => {
+  const { state } = run(SUBAGENT_WRITE);
+  assert.equal(ids(R.listItems(state, 'a1')), 'cw w1');
+  assert.equal(state.byId.w1.subagentLabel, 'general: Tidy notes');
+});
+
+test('reducer: the label is cut at 80 characters; without a description it is the name', () => {
+  const long = SUBAGENT_WRITE.map((e) => (e.type === 'subagent-start' ? { ...e, description: 'd'.repeat(200) } : e));
+  const label = run(long).state.byId.w1.subagentLabel;
+  assert.equal(label.length, 80);
+  assert.ok(label.endsWith('…'));
+  const bare = SUBAGENT_WRITE.map((e) => (e.type === 'subagent-start' ? { ...e, description: undefined } : e));
+  assert.equal(run(bare).state.byId.w1.subagentLabel, 'general');
+});
+
+test('reducer: a main-agent card has no label', () => {
+  const { state } = run([
+    { type: 'tool-start', toolCallId: 'cw', toolName: 'vault_edit_note', at: 1 },
+    { type: 'permission-request', requestId: 'w1', toolCallId: 'cw', card: writeCard(), at: 2 },
+  ]);
+  assert.equal('subagentLabel' in state.byId.w1, false);
+});
+
+test('saved: the sub-agent label is kept through save and load, after the card is answered', () => {
+  let { state } = run(SUBAGENT_WRITE);
+  state = R.reduce(state, { type: 'permission-resolved', requestId: 'w1', toolCallId: 'cw', outcome: 'allowed-once', at: 5 }).state;
+  const [sub] = S.readSavedItems(S.toSavedItems(R.transcriptTree(state)));
+  const card = sub.items.find((i) => i.kind === 'permission');
+  assert.equal(card.subagentLabel, 'general: Tidy notes');
+  assert.equal(card.state, 'allowed-once');
+  const [bad] = S.readSavedItems([{ ...card, subagentLabel: 3 }]);
+  assert.equal(bad.state, 'allowed-once', 'a malformed label does not drop the card');
+  assert.equal(bad.subagentLabel, undefined);
+});

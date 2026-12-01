@@ -24,6 +24,8 @@ class MarkdownView {}
 
 const mocks = {
   ...diag.mocks,
+  // The write diff's CodeMirror view (vault-write-tools); renderer tests load the real one.
+  './diff-view': { mountDiffView: () => ({ destroy() {} }) },
   obsidian: {
     Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice,
     MarkdownView,
@@ -50,8 +52,8 @@ const mocks = {
 mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
 const turnRunner = loadSource('core/turn/run-turn.ts', mocks);
 mocks['./core/turn/run-turn'] = turnRunner;
-const { ChatSessionManager } = loadSource('core/chat-session/session-manager.ts', mocks);
-mocks['./core/chat-session/session-manager'] = { ChatSessionManager };
+const { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS } = loadSource('core/chat-session/session-manager.ts', mocks);
+mocks['./core/chat-session/session-manager'] = { ChatSessionManager, chatSystemMessage };
 const { CopilotChatView } = loadSource('chatView.ts', mocks);
 mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
 const Plugin = loadSource('main.ts', mocks).default;
@@ -988,6 +990,8 @@ test('chat view: Copy and Insert use the reply text: two texts around a tool blo
   onEvent(ev('message-delta', { messageId: 'a', delta: 'First.' }));
   onEvent(ev('message', { messageId: 'a', content: 'First.' }));
   onEvent(ev('tool-start', { toolCallId: 't', toolName: 'view', title: 'Viewing file' }));
+  // The broker's denial (tool-block-outcomes), then the CLI's end.
+  onEvent(ev('tool-ending', { toolCallId: 't', kind: 'read', ending: 'denied-policy', reason: 'not allowed: excluded tool', reasonCode: 'excluded', detail: 'no tools' }));
   onEvent(ev('tool-complete', { toolCallId: 't', success: false, errorCode: 'denied', errorMessage: 'no tools' }));
   onEvent(ev('message-delta', { messageId: 'b', delta: 'Second.' }));
   chat.turns[0].finish({ status: 'completed', text: 'First.Second.' });
@@ -996,6 +1000,7 @@ test('chat view: Copy and Insert use the reply text: two texts around a tool blo
   assert.equal(reply.content, 'First.\n\nSecond.');
   assert.deepEqual(reply.items.map((i) => i.kind), ['text', 'tool', 'text']);
   assert.equal(reply.items[1].status, 'denied');
+  assert.equal(reply.items[1].ending, 'denied-policy');
   assert.equal(reply.turn.status, 'completed');
 });
 
@@ -1461,4 +1466,60 @@ test('approval cards: the chat input is busy only while it is focused and holds 
   assert.equal(host.chatInputBusy(), true);
   chat.inputElement.value = '  ';
   assert.equal(host.chatInputBusy(), false, 'focused but empty');
+});
+
+// ── vault-tools: the chat view passes the plugin's vault tools and system message (vault-read-tools, tasks 4.3 and 4.4) ──
+
+test('the chat view gives new sessions plugin.vaultTools.tools() and the system message for its setting, read per call', () => {
+  const tools = [{ name: 'vault_read_note' }];
+  const vaultTools = { enabled: true, tools: () => (vaultTools.enabled ? tools : []) };
+  const view = new CopilotChatView({}, { logger: testLogger, vaultTools });
+  const options = view.sessionManager.options;
+  assert.deepEqual(options.tools(), tools);
+  assert.equal(options.systemMessage(), CHAT_SYSTEM_MESSAGE_VAULT_TOOLS);
+  vaultTools.enabled = false;
+  assert.deepEqual(options.tools(), []);
+  assert.equal(options.systemMessage(), CHAT_SYSTEM_MESSAGE);
+  const before = new CopilotChatView({}, { logger: testLogger });
+  assert.deepEqual(before.sessionManager.options.tools(), [], 'no vault tools before onload');
+  assert.equal(before.sessionManager.options.systemMessage(), CHAT_SYSTEM_MESSAGE);
+  assert.equal(chatSystemMessage(true), CHAT_SYSTEM_MESSAGE_VAULT_TOOLS);
+});
+
+// ── vault-undo: the undo note goes to the agent, not into the shown or saved user message (task 3.5, suggestion) ──
+
+test('chat view: an undo note reaches the agent with the next message, but not the shown or the saved user message', async () => {
+  const { UndoNotes } = loadSource('core/vault-tools/undo-notes.ts');
+  const { manager, sessions } = managerWorld();
+  void manager.start();
+  for (let i = 0; i < 10; i++) await flush();
+  const undoNotes = new UndoNotes({ log: testLogger.forSource('vault-tools'), conversationExists: () => true });
+  const { chat, thread: t } = createChat();
+  chat.plugin = { runtime: manager, logger: testLogger };
+  chat.sessionManager = new ChatSessionManager(() => manager, chatLog, { undoNotes });
+  const shown = [];
+  chat.renderMessage = (message) => {
+    shown.push(message);
+    return { el: {}, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {} };
+  };
+
+  undoNotes.bind('c1', t.id);
+  undoNotes.queue({ id: 'c1', tool: 'vault_edit_note', path: 'VT/Plan.md', before: 'Status: draft', after: 'Status: final', at: 1, state: 'undone' });
+
+  const pending = chat.send('What did you change?');
+  for (let i = 0; i < 10; i++) await flush();
+  assert.equal(sessions.length, 1);
+  sessions[0].emit('session.idle');
+  await pending;
+
+  const [prompt] = sessions[0].sent;
+  assert.match(prompt, /^\[Copilot Agents plugin note, not written by the user\]\n- The user undid your vault_edit_note of VT\/Plan\.md\./);
+  assert.ok(prompt.endsWith('\n\nWhat did you change?'), 'the user\'s text comes after the note');
+
+  const userShown = shown.find((m) => m.role === 'user');
+  assert.equal(userShown.content, 'What did you change?', 'the shown message is the user\'s text only');
+  const userSaved = t.messages.find((m) => m.role === 'user');
+  assert.equal(userSaved.content, 'What did you change?', 'the saved message is the user\'s text only');
+  assert.ok(!JSON.stringify(t.messages).includes('plugin note'), 'no note in the saved conversation');
+  assert.equal(undoNotes.take(t.id), null, 'the note was sent once, and is gone');
 });

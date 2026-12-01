@@ -3,6 +3,8 @@
 // saved replies use the same model; the saved form drops reasoning and cuts
 // long fields (saved.ts).
 
+import type { ToolEnding } from './ending';
+
 export type ItemStatus = 'running' | 'succeeded' | 'failed' | 'denied' | 'stopped';
 
 export type NoticeKind = 'error' | 'cancelled' | 'inactive' | 'stopped-unexpectedly' | 'compaction' | 'interrupted' | 'not-saved';
@@ -54,6 +56,12 @@ export interface ToolItem {
   output?: string;
   detail?: string;
   error?: string;
+  /** How the call ended (tool-block-outcomes, ending.ts); absent while running and in replies saved before endings. */
+  ending?: ToolEnding;
+  /** The short reason the row shows; empty for succeeded. */
+  endingReason?: string;
+  /** The full text the expanded body shows. */
+  endingDetail?: string;
   startedAt: number;
   endedAt?: number;
   /** Characters not saved (saved replies only). */
@@ -71,6 +79,12 @@ export interface SubagentItem {
   /** The sub-agent's own items. Empty in the live reducer state, which keeps them in its lists. */
   items: TranscriptItem[];
   error?: string;
+  /** How the call ended (tool-block-outcomes, ending.ts); absent while running and in replies saved before endings. */
+  ending?: ToolEnding;
+  /** The short reason the row shows; empty for succeeded. */
+  endingReason?: string;
+  /** The full text the expanded body shows. */
+  endingDetail?: string;
   startedAt: number;
   endedAt?: number;
   toolCalls?: number;
@@ -122,6 +136,10 @@ export interface PermissionItem {
   sessionScopeLabel?: string;
   /** The user's comment sent with a denial. */
   comment?: string;
+  /** A plugin write's change, shown as a diff while open; dropped when answered, never saved (vault-write-tools). */
+  diff?: { path: string; before: string | null; after: string };
+  /** The sub-agent that made the call: its name, and description when there is one, cut to 80 characters. Saved. */
+  subagentLabel?: string;
   openedAt: number;
   resolvedAt?: number;
 }

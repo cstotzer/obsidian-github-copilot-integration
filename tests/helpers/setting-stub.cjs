@@ -3,6 +3,19 @@
 // control (kind, button text and style, dropdown options, value, handler), so
 // tests can find them by setting name and drive their handlers.
 
+/** A text input or area: records its event listeners; `fire(type)` runs them. */
+function inputEl() {
+  const el = {
+    style: {},
+    rows: 0,
+    listeners: {},
+    addClass() {},
+    addEventListener(type, fn) { (el.listeners[type] ??= []).push(fn); },
+    fire(type) { for (const fn of el.listeners[type] ?? []) fn({ type }); },
+  };
+  return el;
+}
+
 function createSettingStub() {
   const settings = [];
 
@@ -19,7 +32,7 @@ function createSettingStub() {
       destructive: false,
       disabled: false,
       classes: [],
-      inputEl: { style: {}, rows: 0, addClass() {} },
+      inputEl: inputEl(),
       buttonEl: null,
       setValue(v) { c.value = v; return c; },
       getValue() { return c.value; },
@@ -68,9 +81,30 @@ function createSettingStub() {
   /** The document a button's `buttonEl.ownerDocument` points to (a fake, see fakeDocument). */
   Setting.document = null;
 
-  /** A container element that accepts settings and nested blocks. */
-  function container() {
-    return { empty() { settings.length = 0; }, createDiv: () => container(), createEl: () => container() };
+  /**
+   * A container element that accepts settings and nested blocks. Blocks made with
+   * createDiv/createEl record their class and text in `children`; `empty()` on the
+   * tab's own container drops the settings, on a block only its children.
+   */
+  function container(isRoot = true) {
+    const el = {
+      cls: '',
+      text: '',
+      children: [],
+      empty() {
+        if (isRoot) settings.length = 0;
+        el.children.length = 0;
+      },
+      createDiv(options = {}) {
+        const child = container(false);
+        child.cls = options.cls ?? '';
+        child.text = options.text ?? '';
+        el.children.push(child);
+        return child;
+      },
+      createEl(tag, options = {}) { return el.createDiv(options); },
+    };
+    return el;
   }
 
   /** The settings rendered since the last empty(), optionally only those named `name`. */
@@ -102,4 +136,4 @@ function fakeDocument(pickedPath) {
   return doc;
 }
 
-module.exports = { createSettingStub, fakeDocument };
+module.exports = { createSettingStub, fakeDocument, inputEl };

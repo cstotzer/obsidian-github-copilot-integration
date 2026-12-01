@@ -5,6 +5,7 @@
 
 import type { PermissionCardData } from '../permissions/card';
 import type { PermissionOutcome } from '../permissions/types';
+import type { EndingReasonCode, ToolEnding } from '../chat/transcript/ending';
 
 interface TurnEventBase {
   at: number;
@@ -92,6 +93,20 @@ export type TurnEventBody =
       card: PermissionCardData;
       /** The label of the approval that covers the call, e.g. "example.com". */
       scopeLabel: string;
+    }
+  | {
+      /** How a call ended, from the part that knows it: the broker or a plugin tool's result (tool-block-outcomes, ADR 0023). */
+      type: 'tool-ending';
+      toolCallId: string;
+      /** The request kind (`custom-tool`, `hook`, `url`, …), for the log line. */
+      kind: string;
+      ending: ToolEnding;
+      /** Short, for the row. */
+      reason: string;
+      /** A fixed token for the log line. */
+      reasonCode: EndingReasonCode;
+      /** The full text for the expanded body. */
+      detail?: string;
     }
   | { type: 'compaction'; phase: 'start' | 'end'; success?: boolean }
   | { type: 'todos-changed' }

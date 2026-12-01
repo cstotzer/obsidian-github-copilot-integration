@@ -146,6 +146,29 @@ test('tool: a denied call shows as denied, and expanding it shows the reason', (
   assert.match(container.find('copilot-transcript-reason').textContent, /Tools are not available in this Obsidian plugin/);
 });
 
+test('tool: a failed call shows its short reason on the row; expanding it shows the full message (vault-read-tools)', () => {
+  const { ctx } = context();
+  const container = new FakeElement();
+  const full = 'Not a user decision: the plugin refused this call because the config folder `.obsidian` is not available to vault tools.';
+  const view = new TranscriptView(container, ctx);
+  const failed = tool('t', { name: 'vault_read_note', summary: '.obsidian/app.json', mainArg: '.obsidian/app.json', status: 'failed', error: 'refused: config', output: full });
+  view.render([failed]);
+  const row = rows(container)[0];
+  assert.equal(row.find('copilot-transcript-dot').attributes['aria-label'], 'Failed');
+  assert.equal(row.find('copilot-transcript-error').textContent, 'refused: config');
+  assert.ok(!row.textContent.includes('Not a user decision'), 'the full message is not on the row');
+  row.click();
+  const body = container.find('copilot-transcript-body');
+  assert.deepEqual(body.findAll('copilot-transcript-section-label').map((l) => l.textContent), ['IN', 'ERROR']);
+  assert.equal(body.findAll('copilot-transcript-code').at(-1).textContent, full);
+  // A failed call without a short reason, and calls that did not fail, show none on the row.
+  view.render([{ ...failed, error: undefined }]);
+  assert.equal(row.find('copilot-transcript-error').textContent, '');
+  assert.ok(row.find('copilot-transcript-error').classes.has('is-hidden'));
+  view.render([{ ...failed, status: 'succeeded', error: undefined, output: 'ok' }]);
+  assert.ok(row.find('copilot-transcript-error').classes.has('is-hidden'));
+});
+
 test('tool: a saved block that was cut says how much was not saved', () => {
   const { ctx } = context();
   const container = new FakeElement();
@@ -347,7 +370,12 @@ test('the denied-tool fixture renders as reasoning, text, the denied block, text
   let state = R.emptyTranscript();
   for (const e of require('./fixtures/turn-events/denied-tool.json').events) {
     const m = mapSessionEvent(e);
-    if (m) state = R.reduce(state, m).state;
+    if (!m) continue;
+    // The broker's denial, which the live session sends before the CLI's end (tool-block-outcomes).
+    if (m.type === 'tool-complete') {
+      state = R.reduce(state, { type: 'tool-ending', at: m.at, toolCallId: m.toolCallId, kind: 'read', ending: 'denied-policy', reason: 'not allowed: excluded tool', reasonCode: 'excluded' }).state;
+    }
+    state = R.reduce(state, m).state;
   }
   const container = new FakeElement();
   new TranscriptView(container, ctx).render(R.transcriptTree(state));

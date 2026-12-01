@@ -184,10 +184,10 @@ function hookSetup({ noteThrows = false, debugThrows = false } = {}) {
   const log = logger.forSource('tool-permissions');
   if (debugThrows) log.debug = () => { throw new Error('log broken'); };
   const notes = [];
-  const broker = { noteHookDecision: (tool, decision) => { notes.push([tool, decision]); if (noteThrows) throw new Error('note broken'); } };
+  const broker = { noteHookDecision: (tool, decision, toolCallId) => { notes.push(toolCallId === undefined ? [tool, decision] : [tool, decision, toolCallId]); if (noteThrows) throw new Error('note broken'); } };
   return { hook: createPreToolUseHook(broker, log), notes, entries };
 }
-const input = (toolName) => ({ toolName, toolArgs: {}, sessionId: 's', timestamp: new Date(0), workingDirectory: '/w' });
+const input = (toolName, extra = {}) => ({ toolName, toolArgs: {}, sessionId: 's', timestamp: new Date(0), workingDirectory: '/w', ...extra });
 
 test('the hook asks for task, allows sql and update_todo, and has no opinion on others', async () => {
   const { hook, notes } = hookSetup();
@@ -215,6 +215,12 @@ test('a throwing hook denies task, notes the deny and logs an error; other tools
   assert.deepEqual(notes, [['task', 'deny']]);
   assert.ok(entries.some((e) => e.level === 'error' && /hook failed/i.test(e.text) && e.text.includes('task')));
   assert.equal(await hook(input('web_fetch'), { sessionId: 's' }), undefined);
+});
+
+test('a throwing hook passes the tool call id with its deny (tool-block-outcomes)', async () => {
+  const { hook, notes } = hookSetup({ debugThrows: true });
+  assert.deepEqual(await hook(input('task', { toolCallId: 'call-9' }), { sessionId: 's' }), { permissionDecision: 'deny' });
+  assert.deepEqual(notes, [['task', 'deny', 'call-9']]);
 });
 
 test('a hook whose note throws still answers', async () => {

@@ -1,0 +1,159 @@
+// vault_search_notes (vault-tools; design.md of vault-read-tools, Decisions 5,
+// 6 and 9): Obsidian's simple search on the paths, then the text, of the notes
+// inside the scope, optionally filtered by tag and folder. Bounded by a result
+// limit and a time limit; logs the query's length, never its text.
+
+import type { PluginTool, PluginToolResult } from '../ports/copilot-runtime';
+import { argsObject, checkScoped, failed, refuseWhenOff, scopeOf, type VaultToolContext } from './context';
+import { invalidArguments, readFailed } from './results';
+import { checkPath, isWithin } from './scope';
+
+export const SEARCH_NOTES = 'vault_search_notes';
+
+export const QUERY_MAX_CHARS = 200;
+export const DEFAULT_LIMIT = 20;
+export const MAX_LIMIT = 50;
+export const EXCERPT_MAX_CHARS = 160;
+/** Scanning stops after this long; the result says how many notes were searched. */
+export const SEARCH_TIME_LIMIT_MS = 3_000;
+/** The scan yields to the event loop every this many notes. */
+export const YIELD_EVERY = 50;
+
+const DESCRIPTION =
+  'Search the Markdown notes of the user\'s Obsidian vault by text (matches paths and content; all words must appear), by tag, or both, '
+  + 'optionally inside one folder. Returns one path per line, with a short excerpt for a content match. '
+  + 'Use vault_read_note to read a result.';
+
+interface Hit {
+  path: string;
+  score: number;
+  excerpt?: string;
+}
+
+/** A one-line excerpt of at most EXCERPT_MAX_CHARS around [start, end). */
+export function excerptAround(text: string, start: number, end: number): string {
+  const matchLength = Math.min(end - start, EXCERPT_MAX_CHARS);
+  let from = Math.max(0, start - Math.floor((EXCERPT_MAX_CHARS - matchLength) / 2));
+  const to = Math.min(text.length, from + EXCERPT_MAX_CHARS);
+  from = Math.max(0, to - EXCERPT_MAX_CHARS);
+  return text.slice(from, to).replace(/\r\n|\r|\n/g, ' ').trim();
+}
+
+/** `#project` matches `#project` and `#project/…`, ignoring case, as Obsidian's tag search does. */
+function hasTag(tags: readonly string[], wanted: string): boolean {
+  return tags.some((tag) => {
+    const lower = tag.toLowerCase();
+    return lower === wanted || lower.startsWith(`${wanted}/`);
+  });
+}
+
+export function searchNotesTool(ctx: VaultToolContext): PluginTool {
+  return {
+    name: SEARCH_NOTES,
+    description: DESCRIPTION,
+    access: 'read',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', minLength: 1, maxLength: QUERY_MAX_CHARS, description: 'Words to find in note paths and content.' },
+        tag: { type: 'string', description: 'A tag, with or without `#`; nested tags match too (`#project` finds `#project/alpha`).' },
+        folder: { type: 'string', description: 'Search only this vault folder and below.' },
+        limit: { type: 'integer', minimum: 1, maximum: MAX_LIMIT, description: `Most results to return. Default: ${DEFAULT_LIMIT}.` },
+      },
+      additionalProperties: false,
+    },
+    handler: (args) => searchNotes(ctx, args),
+  };
+}
+
+async function searchNotes(ctx: VaultToolContext, rawArgs: unknown): Promise<PluginToolResult> {
+  const off = refuseWhenOff(ctx, SEARCH_NOTES);
+  if (off) return off;
+  const started = ctx.now();
+  const args = argsObject(rawArgs);
+
+  const { query: queryArg, tag: tagArg, folder: folderArg, limit: limitArg } = args;
+  if (queryArg !== undefined && typeof queryArg !== 'string') return failed(ctx, SEARCH_NOTES, invalidArguments('query must be a text.'));
+  if (tagArg !== undefined && typeof tagArg !== 'string') return failed(ctx, SEARCH_NOTES, invalidArguments('tag must be a text.'));
+  const query = typeof queryArg === 'string' ? queryArg.trim() : '';
+  const tagName = typeof tagArg === 'string' ? tagArg.trim().replace(/^#+/, '') : '';
+  const tag = tagName === '' ? null : `#${tagName.toLowerCase()}`;
+  if (query === '' && !tag) return failed(ctx, SEARCH_NOTES, invalidArguments('give a query, a tag or both.'));
+  if (query.length > QUERY_MAX_CHARS) {
+    return failed(ctx, SEARCH_NOTES, invalidArguments(`the query has ${query.length} characters; at most ${QUERY_MAX_CHARS} are allowed.`));
+  }
+  if (limitArg !== undefined && !(typeof limitArg === 'number' && Number.isInteger(limitArg) && limitArg >= 1 && limitArg <= MAX_LIMIT)) {
+    return failed(ctx, SEARCH_NOTES, invalidArguments(`limit must be a whole number from 1 to ${MAX_LIMIT}.`));
+  }
+  const limit = typeof limitArg === 'number' ? limitArg : DEFAULT_LIMIT;
+
+  const scope = scopeOf(ctx);
+  let folder: string | null = null;
+  if (folderArg !== undefined && folderArg !== '') {
+    const checked = checkScoped(ctx, scope, SEARCH_NOTES, folderArg, 'folder');
+    if (!checked.ok) return checked.result;
+    folder = checked.path === '' ? null : checked.path;
+  }
+  // Rule 9 (every allowed-folder entry invalid) refuses the search as a whole, not note by note.
+  if (scope.allowed.hadEntries && scope.allowed.folders.length === 0) {
+    const checked = checkScoped(ctx, scope, SEARCH_NOTES, '', 'folder');
+    if (!checked.ok) return checked.result;
+  }
+
+  // Only notes inside the scope (and the folder) are candidates; nothing else is read.
+  let candidates = ctx.port.notes().filter((path) => checkPath(path, 'note', scope).ok && (!folder || isWithin(path, folder)));
+  if (tag) candidates = candidates.filter((path) => hasTag(ctx.port.tagsOf(path), tag));
+  candidates.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const total = candidates.length;
+
+  let hits: Hit[];
+  let scanned = total;
+  let timedOut = false;
+  if (query === '') {
+    hits = candidates.map((path) => ({ path, score: 0 }));
+  } else {
+    const match = ctx.port.prepareSearch(query);
+    const pathHits: Hit[] = [];
+    const contentHits: Hit[] = [];
+    scanned = 0;
+    for (const path of candidates) {
+      if (ctx.now() - started >= SEARCH_TIME_LIMIT_MS) {
+        timedOut = true;
+        break;
+      }
+      if (scanned > 0 && scanned % YIELD_EVERY === 0) await ctx.yieldNow();
+      scanned++;
+      const onPath = match(path);
+      if (onPath) {
+        pathHits.push({ path, score: onPath.score });
+        continue;
+      }
+      let text: string;
+      try {
+        text = await ctx.port.readNote(path);
+      } catch (error) {
+        ctx.log.error(`Reading ${path} failed`, error);
+        return readFailed(path);
+      }
+      const inText = match(text);
+      if (inText && inText.matches.length > 0) {
+        const [start, end] = inText.matches.reduce((first, m) => (m[0] < first[0] ? m : first));
+        contentHits.push({ path, score: inText.score, excerpt: excerptAround(text, start, end) });
+      }
+    }
+    const byScore = (a: Hit, b: Hit) => b.score - a.score;
+    hits = [...pathHits.sort(byScore), ...contentHits.sort(byScore)];
+  }
+
+  const shown = hits.slice(0, limit);
+  const lines = shown.map((hit) => (hit.excerpt === undefined ? hit.path : `${hit.path} — "${hit.excerpt}"`));
+  if (lines.length === 0) lines.push('No notes found.');
+  if (hits.length > shown.length) lines.push(`… and ${hits.length - shown.length} more (limit ${limit})`);
+  if (timedOut) lines.push(`searched ${scanned} of ${total} notes (time limit)`);
+
+  ctx.log.debug(
+    `${SEARCH_NOTES}: query of ${query.length} characters, tag ${tag ? 'yes' : 'no'}, folder ${folder ? 'yes' : 'no'}: `
+    + `${shown.length} results, ${scanned} of ${total} notes scanned${timedOut ? ', time limit' : ''}, ${ctx.now() - started} ms`,
+  );
+  return { ok: true, text: lines.join('\n') };
+}

@@ -18,6 +18,12 @@ import type { CopilotAction } from './core/actions/actions';
 import { actionsSection, type ActionSettings } from './core/actions/settings';
 import { chatSection } from './core/chat/settings';
 import { chatSessionSection, type ChatSessionSettings } from './core/chat-session/settings';
+import { vaultToolsSection, type VaultToolsSettings } from './core/vault-tools/settings';
+import { undoNoticeText } from './core/vault-tools/journal';
+import { effectiveFolders } from './core/vault-tools/scope';
+import { VaultTools } from './core/vault-tools/service';
+import { ObsidianVault } from './adapters/obsidian/vault';
+import { vaultToolsSettingsSection } from './ui/settings/vault-tools-section';
 import type { ChatData } from './core/chat/types';
 import { CLI_ENVIRONMENT_SECRET_ID, runtimeSection, type RuntimeSettings } from './core/runtime/settings';
 import { SettingsStore, type SettingsIssue } from './core/settings/store';
@@ -71,17 +77,19 @@ async function disconnectSession(session: CopilotSession): Promise<void> {
 const SETTINGS_SECTIONS = {
   runtime: runtimeSection,
   chatSession: chatSessionSection,
+  vaultTools: vaultToolsSection,
   actions: actionsSection,
   chat: chatSection,
   diagnostics: diagnosticsSection,
 };
 
 /** The settings tab sections (ADR 0014); a capability with settings in the tab adds its section here. */
-const SETTINGS_TAB_SECTIONS = [runtimeSettingsSection, chatSettingsSection, actionsSettingsSection, diagnosticsSettingsSection];
+const SETTINGS_TAB_SECTIONS = [runtimeSettingsSection, chatSettingsSection, vaultToolsSettingsSection, actionsSettingsSection, diagnosticsSettingsSection];
 
 export type PluginSettings = {
   runtime: RuntimeSettings;
   chatSession: ChatSessionSettings;
+  vaultTools: VaultToolsSettings;
   actions: ActionSettings;
   chat: ChatData;
   diagnostics: DiagnosticsSettings;
@@ -125,6 +133,9 @@ export default class CopilotPlugin extends Plugin {
   runtime: RuntimeManager<CopilotSession> | null = null;
   /** Rules for the plugin's own tools (tool-permissions); vault-tools and semantic-context register theirs. */
   readonly toolRules = new ToolRuleRegistry();
+  /** The vault tools of chat sessions (vault-tools); null before onload(). */
+  vaultTools: VaultTools | null = null;
+  private obsidianVault?: ObsidianVault;
   availableModels: { id: string; name: string }[] = [];
   private abortControllers: AbortController[] = [];
   private escapeHandler: (event: KeyboardEvent) => void;
@@ -140,6 +151,11 @@ export default class CopilotPlugin extends Plugin {
   /** The developer console sink of the logger (warn and error, or everything when the file fails). */
   get consoleSink(): ConsoleSink {
     return (this.diagnosticsConsole ??= new ConsoleSink());
+  }
+
+  /** The vault behind the vault tools (vault-tools); reads Obsidian's vault only when used. */
+  get vaultPort(): ObsidianVault {
+    return (this.obsidianVault ??= new ObsidianVault(this.app));
   }
 
   /** The plugin's one logger (diagnostics-logging, ADR 0015). Exists before the settings load. */
@@ -163,6 +179,7 @@ export default class CopilotPlugin extends Plugin {
     this.startDiagnostics();
     // "Environment variables" live in Obsidian's secret storage, not in data.json.
     this.useSecretStore(new ObsidianSecretStore(this.app));
+    this.startVaultTools();
     this.runtime = this.createRuntime();
     this.addSettingTab(this.createSettingTab());
 
@@ -233,6 +250,15 @@ export default class CopilotPlugin extends Plugin {
       },
     });
 
+    // Undo of agent writes for this Obsidian run (vault-undo, design.md Decision 5); no default hotkey (Ctrl+Z is the editor's).
+    this.addCommand({
+      id: 'undo-last-agent-edit',
+      name: 'Undo last agent edit',
+      callback: () => {
+        void this.undoLastAgentEdit();
+      },
+    });
+
     // Right-click context menu: send selection to chat
     this.registerEvent(
       (this.app.workspace as unknown as WorkspaceWithEditorMenu).on('editor-menu', (menu, editor, view) => {
@@ -279,7 +305,7 @@ export default class CopilotPlugin extends Plugin {
         ...(processes ? { pidFile: processes.pidFile, processTable: processes.processTable } : {}),
         ...ports.launcherOptions,
       }),
-      factory: ports.factory ?? new SdkCopilotRuntimeFactory(log, process.platform, { sessionLog: this.logger.forSource('chat-session'), permissionLog: this.logger.forSource('tool-permissions'), toolRules: this.toolRules, ...(processes ? { pidFile: processes.pidFile, vaultId: processes.vaultId } : {}) }),
+      factory: ports.factory ?? new SdkCopilotRuntimeFactory(log, process.platform, { sessionLog: this.logger.forSource('chat-session'), permissionLog: this.logger.forSource('tool-permissions'), toolRules: this.toolRules, pluginToolLog: this.logger.forSource('vault-tools'), ...(processes ? { pidFile: processes.pidFile, vaultId: processes.vaultId } : {}) }),
       store: this.settingsStore,
       log,
       platform: process.platform,
@@ -760,6 +786,23 @@ export default class CopilotPlugin extends Plugin {
     this.settingsStore.onIssue((issue) => this.reportSettingsIssue(issue));
   }
 
+  /** Undoes the newest applied agent write not undone yet, and says how it went (vault-undo). */
+  async undoLastAgentEdit(): Promise<void> {
+    const outcome = (await this.vaultTools?.journal.undoLast('command')) ?? null;
+    new Notice(undoNoticeText(outcome));
+  }
+
+  /** The vault tools on the settings store; their read rules go into toolRules (vault-tools, ADR 0022). */
+  startVaultTools(): void {
+    this.vaultTools = new VaultTools({
+      port: this.vaultPort,
+      log: this.logger.forSource('vault-tools'),
+      settings: () => this.settingsStore.get('vaultTools'),
+      conversationExists: (id) => this.settingsStore.get('chat').threads.some((thread) => thread.id === id),
+    });
+    this.vaultTools.registerRules(this.toolRules);
+  }
+
   /** Starts the log file and applies the log settings live (diagnostics-logging). */
   startDiagnostics(): void {
     const adapter = this.app.vault.adapter;
@@ -817,6 +860,7 @@ export default class CopilotPlugin extends Plugin {
       confirm: (options) => confirmDialog(this.app, options),
       defaultLogFilePath: this.defaultLogFilePath,
       openLogFolder: () => this.openLogFolder(),
+      checkFolders: (entries) => effectiveFolders(entries, this.vaultPort),
       log: this.logger.forSource('runtime-connection'),
       environmentVariables: {
         available: () => this.secrets?.available ?? false,

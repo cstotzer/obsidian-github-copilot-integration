@@ -3,9 +3,14 @@
 // server, the duration (and in verbose the start time). Expanded: IN with the
 // main argument first (verbose: every argument), OUT with the output, cut at
 // 40 lines or 4,000 characters with "Show all", a diff shown as diff code.
-// Expanded parts are built on expand and dropped on collapse.
+// Expanded parts are built on expand and dropped on collapse. A block that
+// did not succeed shows its short reason on the row in its ending's colour, and
+// the full text under ERROR, REFUSED, DENIED or CANCELLED when expanded
+// (tool-block-outcomes, Decisions 3 and 5). A block without an ending (saved
+// by an earlier version) keeps the look its status gives.
 
 import type { ItemStatus, SubagentItem, ToolItem, TranscriptItem } from '../../../core/chat/transcript/items';
+import { detailLabel, endingClass, shortReason } from '../../../core/chat/transcript/ending';
 import { foldedCalls, type FoldedItem } from '../../../core/chat/transcript/fold';
 import type { RenderContext } from '../context';
 import type { EntryView } from '../keyed-list';
@@ -57,13 +62,26 @@ function fence(text: string): string {
   return '`'.repeat(longest + 1);
 }
 
-/** The block's row: status dot, bold name, summary, server tag, duration and start time. */
+/** The short reason a block's row shows, and its colour class; null for none. */
+export function rowReason(item: ToolItem | SubagentItem): { text: string; cls: string } | null {
+  if (item.ending !== undefined) {
+    return item.ending !== 'succeeded' && item.endingReason ? { text: item.endingReason, cls: endingClass(item.ending) } : null;
+  }
+  // Saved by an earlier version: a failed call's error, as before (a sub-agent's first line).
+  if (item.status !== 'failed' || !item.error) return null;
+  return { text: item.kind === 'subagent' ? shortReason(item.error) : item.error, cls: 'is-failed' };
+}
+
+const REASON_CLASSES = ['is-failed', 'is-denied', 'is-stopped', 'is-succeeded'];
+
+/** The block's row: status dot, bold name, summary, the short reason when it did not succeed, server tag, duration and start time. */
 class Row {
   readonly el: HTMLElement;
   private readonly dot: HTMLElement;
   private readonly name: HTMLElement;
   private readonly summary: HTMLElement;
   private readonly extra: HTMLElement;
+  private readonly error: HTMLElement;
   private readonly tag: HTMLElement;
   private readonly duration: HTMLElement;
   private readonly time: HTMLElement;
@@ -75,6 +93,7 @@ class Row {
     this.name = this.el.createSpan({ cls: 'copilot-transcript-name' });
     this.summary = this.el.createSpan({ cls: 'copilot-transcript-summary' });
     this.extra = this.el.createSpan({ cls: 'copilot-transcript-arg' });
+    this.error = this.el.createSpan({ cls: 'copilot-transcript-error' });
     this.tag = this.el.createSpan({ cls: 'copilot-transcript-tag' });
     this.duration = this.el.createSpan({ cls: 'copilot-transcript-duration' });
     this.time = this.el.createSpan({ cls: 'copilot-transcript-time' });
@@ -89,7 +108,7 @@ class Row {
    * `link`: the vault path the shown path links to (note-links, design.md
    * Decision 6), in the summary, or in the extra span when there is a title.
    */
-  set(status: ItemStatus, name: string, summary: string, opts: { extra?: string; tag?: string; startedAt: number; endedAt?: number; link?: { target: string; in: 'summary' | 'extra' } }): void {
+  set(status: ItemStatus, name: string, summary: string, opts: { extra?: string; reason?: { text: string; cls: string } | null; tag?: string; startedAt: number; endedAt?: number; link?: { target: string; in: 'summary' | 'extra' } }): void {
     const icon = STATUS_ICONS[status];
     if (icon !== this.icon) {
       this.dot.empty();
@@ -110,6 +129,11 @@ class Row {
         el.appendChild(toolPathLinkEl(opts.link.target, text));
       }
     }
+    // The short reason (e.g. "refused: config"), once, in the ending's colour; the full text is in the expanded body.
+    const reason = opts.reason ?? null;
+    this.error.setText(reason?.text ?? '');
+    this.error.toggleClass('is-hidden', !reason);
+    for (const cls of REASON_CLASSES) this.error.toggleClass(cls, reason?.cls === cls);
     this.tag.setText(opts.tag ?? '');
     this.tag.toggleClass('is-hidden', !opts.tag);
     this.duration.setText(opts.endedAt !== undefined ? formatDuration(opts.endedAt - opts.startedAt) : '');
@@ -146,7 +170,7 @@ export class ToolView implements EntryView<ToolItem> {
     // Resolved on each update, so a file the tool itself creates links once the call ends.
     const target = this.pathTarget(item);
     const link = target ? { target, in: item.title ? 'extra' as const : 'summary' as const } : undefined;
-    this.row.set(item.status, item.name, item.summary, { extra, tag: item.mcpServer, startedAt: item.startedAt, endedAt: item.endedAt, link });
+    this.row.set(item.status, item.name, item.summary, { extra, reason: rowReason(item), tag: item.mcpServer, startedAt: item.startedAt, endedAt: item.endedAt, link });
     this.el.toggleClass('is-denied', item.status === 'denied');
     this.progress.setText(item.status === 'running' && item.progress ? item.progress : '');
     if (this.expanded) this.renderBody();
@@ -188,6 +212,10 @@ export class ToolView implements EntryView<ToolItem> {
       if (item.truncated?.args) inEl.createDiv({ cls: 'copilot-transcript-truncated', text: `${item.truncated.args} more characters not saved` });
     }
 
+    if (item.ending !== undefined && item.ending !== 'succeeded') {
+      this.renderEnding(body, item);
+      return;
+    }
     if (item.status === 'denied') {
       section(body, 'DENIED').createDiv({ cls: 'copilot-transcript-reason', text: item.error ?? 'The tool call was denied.' });
       return;
@@ -197,7 +225,27 @@ export class ToolView implements EntryView<ToolItem> {
       if (item.status === 'failed' && item.error) section(body, 'ERROR').createDiv({ cls: 'copilot-transcript-reason', text: item.error });
       return;
     }
-    const outEl = section(body, item.status === 'failed' ? 'ERROR' : 'OUT');
+    this.renderOutput(section(body, item.status === 'failed' ? 'ERROR' : 'OUT'), output);
+  }
+
+  /**
+   * A block that did not succeed: its section and the full text, never the
+   * CLI's "The user rejected this tool call" (tool-block-outcomes, Decision 3).
+   */
+  private renderEnding(body: HTMLElement, item: ToolItem): void {
+    const ending = item.ending as NonNullable<ToolItem['ending']>;
+    const label = detailLabel(ending) ?? 'OUT';
+    if (ending === 'failed' || ending === 'refused') {
+      const text = item.endingDetail ?? item.detail ?? item.output ?? item.error ?? item.endingReason ?? '';
+      this.renderOutput(section(body, label), text, text === item.output);
+      return;
+    }
+    section(body, label).createDiv({ cls: 'copilot-transcript-reason', text: item.endingDetail ?? item.endingReason ?? '' });
+  }
+
+  /** Output in a section: cut with "Show all", a diff shown as diff code. */
+  private renderOutput(outEl: HTMLElement, output: string, isOutput = true): void {
+    const item = this.item;
     const preview = this.showAll ? { text: output, cut: false } : previewOutput(output);
     if (looksLikeDiff(preview.text)) {
       const diffEl = outEl.createDiv({ cls: 'copilot-transcript-diff' });
@@ -217,7 +265,7 @@ export class ToolView implements EntryView<ToolItem> {
         this.renderBody();
       });
     }
-    if (item.truncated?.output) outEl.createDiv({ cls: 'copilot-transcript-truncated', text: `${item.truncated.output} more characters not saved` });
+    if (isOutput && item.truncated?.output) outEl.createDiv({ cls: 'copilot-transcript-truncated', text: `${item.truncated.output} more characters not saved` });
   }
 }
 
@@ -247,7 +295,8 @@ export class SubagentView implements EntryView<SubagentItem> {
       this.userChoice = !this.expanded();
       this.layout();
     });
-    this.error = el.createDiv({ cls: 'copilot-transcript-reason' });
+    // The full error (or why it ended) first in the expanded body; the short reason is on the row.
+    this.error = el.createDiv({ cls: 'copilot-transcript-reason copilot-transcript-subagent-detail' });
     this.body = el.createDiv({ cls: 'copilot-transcript-nested' });
     this.update(item);
   }
@@ -259,16 +308,23 @@ export class SubagentView implements EntryView<SubagentItem> {
   update(item: SubagentItem): void {
     this.item = item;
     const calls = item.toolCalls !== undefined ? `${item.toolCalls} tool call${item.toolCalls === 1 ? '' : 's'}` : undefined;
-    this.row.set(item.status, item.name, item.description ?? 'Sub-agent', { extra: calls, startedAt: item.startedAt, endedAt: item.endedAt });
-    this.error.setText(item.error ?? '');
+    this.row.set(item.status, item.name, item.description ?? 'Sub-agent', { extra: calls, reason: rowReason(item), startedAt: item.startedAt, endedAt: item.endedAt });
+    this.error.setText(this.detail());
     this.layout();
+  }
+
+  /** The text shown first when expanded: the ending's detail, else the error; none for a success. */
+  private detail(): string {
+    const item = this.item;
+    if (item.ending === 'succeeded') return '';
+    return item.endingDetail ?? item.error ?? '';
   }
 
   private layout(): void {
     const open = this.expanded();
     this.el.toggleClass('is-expanded', open);
     this.body.toggleClass('is-hidden', !open);
-    this.error.toggleClass('is-hidden', !this.item.error);
+    this.error.toggleClass('is-hidden', !open || !this.detail());
     if (!open) {
       this.list?.destroy();
       this.list = null;

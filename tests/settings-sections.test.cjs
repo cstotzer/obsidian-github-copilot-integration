@@ -165,3 +165,30 @@ test('diagnostics: the tab section comes after the others, at 900', () => {
   assert.deepEqual(diagnosticsTabSection, { id: 'diagnostics-logging', heading: 'Diagnostics', order: 900 });
   assert.deepEqual([runtimeTabSection, chatSessionTabSection, actionsTabSection, diagnosticsTabSection].map((s) => s.order), [100, 200, 300, 900]);
 });
+
+// ── vault-tools (vault-read-tools, task 4.1) ─────────────────────────────────
+
+const { vaultToolsSection, vaultToolsTabSection, folderEntries } = loadSource('core/vault-tools/settings.ts');
+
+test('vault-tools: defaults are on and no allowed folders', () => {
+  assert.deepEqual(vaultToolsSection.read({}), { vaultToolsEnabled: true, vaultToolsFolders: [] });
+});
+
+test('vault-tools: each field falls back on its own; invalid list entries are dropped, the rest kept as typed (trimmed)', () => {
+  assert.deepEqual(vaultToolsSection.read({ vaultToolsEnabled: 'no', vaultToolsFolders: ['Projects', 3, ' Work ', '', '../outside'] }), {
+    vaultToolsEnabled: true, vaultToolsFolders: ['Projects', 'Work', '../outside'],
+  });
+  assert.deepEqual(vaultToolsSection.read({ vaultToolsEnabled: false, vaultToolsFolders: 'Projects' }), { vaultToolsEnabled: false, vaultToolsFolders: [] });
+  assert.deepEqual(folderEntries([' a ', '', '  ', 'b/c']), ['a', 'b/c']);
+});
+
+test('vault-tools: writes only its own two keys, so unknown keys stay with the store; no new settings version', () => {
+  assert.deepEqual(vaultToolsSection.keys, ['vaultToolsEnabled', 'vaultToolsFolders']);
+  const value = vaultToolsSection.read({ vaultToolsEnabled: false, vaultToolsFolders: ['A'], futureKey: 1 });
+  assert.deepEqual(vaultToolsSection.write(value), { vaultToolsEnabled: false, vaultToolsFolders: ['A'] });
+  assert.equal(SETTINGS_VERSION, 3);
+});
+
+test('vault-tools: the tab section sits between Chat (200) and Editor actions (300)', () => {
+  assert.deepEqual(vaultToolsTabSection, { id: 'vault-tools', heading: 'Vault tools', order: 250 });
+});

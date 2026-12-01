@@ -7,7 +7,7 @@ const { recordingLogger } = require('./helpers/recording-log.cjs');
 const { fakeSession, mapSessionEvent } = require('./helpers/fake-session.cjs');
 const { fakeTimers } = require('./helpers/fake-timers.cjs');
 
-const { ChatSessionManager } = loadSource('core/chat-session/session-manager.ts');
+const { ChatSessionManager, CHAT_SYSTEM_MESSAGE } = loadSource('core/chat-session/session-manager.ts');
 const { TodoTracker } = loadSource('core/chat-session/todos.ts');
 const { TodosUnavailable } = loadSource('core/ports/copilot-session.ts');
 
@@ -19,7 +19,9 @@ function setup(options = {}) {
   const sessions = [];
   const runtime = {
     beginActivity: () => () => {},
-    createSession: async () => {
+    created: [],
+    createSession: async (sessionOptions) => {
+      runtime.created.push(sessionOptions);
       const s = fakeSession(options.session);
       sessions.push(s);
       return s;
@@ -30,8 +32,9 @@ function setup(options = {}) {
     timers: fakeTimers(),
     now: () => now,
     onTodos: options.onTodos,
+    ...(options.undoNotes ? { undoNotes: options.undoNotes } : {}),
   });
-  return { manager, sessions, entries, logger, advance: (ms) => { now += ms; } };
+  return { manager, sessions, runtime, entries, logger, advance: (ms) => { now += ms; } };
 }
 
 /** Plays a fixture's SDK events into the session (as the CLI would). */
@@ -229,4 +232,275 @@ test('system message: a created session is told to link the notes it mentions as
   assert.ok(systemMessage.includes("When you mention a note in the vault, link it as a [[wikilink]] with the note's vault path, for example [[Projects/Plan]]."));
   assert.match(systemMessage, /provide the modified content/);
   assert.ok(systemMessage.endsWith('[[Projects/Plan]].'));
+});
+
+// ── Session options (vault-read-tools, task 1.1) ─────────────────────────────
+
+const TODAYS_CHAT_SYSTEM_MESSAGE = 'You are a helpful AI assistant integrated into Obsidian. When helping users with their documents, provide suggestions, explanations, and content they can use. Never attempt to create, modify, or save files yourself - only provide the content or suggestions. If the user asks you to make changes to their document, provide the modified content that they can review and apply. '
+  + 'When you mention a note in the vault, link it as a [[wikilink]] with the note\'s vault path, for example [[Projects/Plan]].';
+
+test('a new chat session is created with kind chat, the thread\'s model, today\'s system message and no tools', async () => {
+  const { manager, runtime } = setup();
+  await manager.getOrCreateSession({ ...thread(), model: 'gpt-x' });
+  assert.equal(runtime.created.length, 1);
+  const created = runtime.created[0];
+  assert.equal(created.kind, 'chat');
+  assert.equal(created.model, 'gpt-x');
+  assert.equal(created.systemMessage, TODAYS_CHAT_SYSTEM_MESSAGE);
+  assert.equal(CHAT_SYSTEM_MESSAGE, TODAYS_CHAT_SYSTEM_MESSAGE);
+  assert.ok(!created.tools || created.tools.length === 0, 'no tools');
+});
+
+// ── Plugin tools and system message per new session (vault-read-tools, tasks 4.3 and 4.4) ──
+
+const { chatSystemMessage, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS } = loadSource('core/chat-session/session-manager.ts');
+
+function providerSetup() {
+  const { logger, entries } = recordingLogger();
+  const created = [];
+  const sessions = [];
+  const runtime = {
+    beginActivity: () => () => {},
+    createSession: async (options) => { created.push(options); const s = fakeSession(); sessions.push(s); return s; },
+  };
+  const state = { on: true, toolCalls: 0, messageCalls: 0 };
+  const tool = { name: 'vault_read_note', description: 'd', parameters: {}, access: 'read', handler: async () => ({ ok: true, text: '' }) };
+  const search = { ...tool, name: 'vault_search_notes' };
+  const manager = new ChatSessionManager(() => runtime, logger.forSource('chat-session'), {
+    timers: fakeTimers(),
+    tools: () => { state.toolCalls++; return state.on ? (state.withSearch ? [tool, search] : [tool]) : []; },
+    systemMessage: () => { state.messageCalls++; return chatSystemMessage(state.on); },
+  });
+  return { manager, created, sessions, state, entries, tool };
+}
+
+test('a new chat session gets the provider\'s tools, none when off; the provider is called per new session only', async () => {
+  const { manager, created, state, tool } = providerSetup();
+  await manager.getOrCreateSession(thread('a'));
+  await manager.getOrCreateSession(thread('a'));
+  assert.equal(state.toolCalls, 1, 'an existing session is reused without calling the provider');
+  assert.deepEqual(created[0].tools, [tool]);
+  state.on = false;
+  await manager.getOrCreateSession(thread('b'));
+  assert.deepEqual(created[1].tools, []);
+  assert.equal(state.toolCalls, 2);
+});
+
+test('system message: on names the write tools and says the user approves every change; off is today\'s message', async () => {
+  const { manager, created, state } = providerSetup();
+  await manager.getOrCreateSession(thread('a'));
+  state.on = false;
+  await manager.getOrCreateSession(thread('b'));
+  state.on = true;
+  await manager.getOrCreateSession(thread('c'));
+  assert.equal(state.messageCalls, 3, 'called per new session, so a toggle applies to the next conversation');
+  const on = created[0].systemMessage;
+  assert.equal(on, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS);
+  for (const name of ['vault_create_note', 'vault_edit_note']) assert.ok(on.includes(name), name);
+  assert.match(on, /read, list and search the user's Markdown notes with the vault tools/);
+  assert.match(on, /You may change notes only with vault_create_note and vault_edit_note\./);
+  assert.match(on, /The user sees each change as a diff and approves or denies it/);
+  assert.match(on, /never claim a change was made unless the tool reported success/);
+  assert.match(on, /Do not create, modify or save files any other way\./);
+  assert.ok(!/only provide the content or suggestions/.test(on), 'the read-only wording is gone');
+  assert.equal(created[1].systemMessage, CHAT_SYSTEM_MESSAGE);
+  assert.equal(created[1].systemMessage, TODAYS_CHAT_SYSTEM_MESSAGE);
+  assert.equal(created[2].systemMessage, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS);
+  assert.equal(chatSystemMessage(false), CHAT_SYSTEM_MESSAGE);
+});
+
+test('log: a plugin tool\'s arguments and output stay out of the debug lines; other tools are logged as before', async () => {
+  const { manager, sessions, entries, state } = providerSetup();
+  state.withSearch = true;
+  const turn = manager.sendMessage(thread('a'), 'hi', () => {});
+  await flush();
+  const s = sessions[0];
+  s.emitEvent({ type: 'tool-start', toolCallId: 'c1', toolName: 'vault_search_notes', arguments: { query: 'salary review' }, at: 0 });
+  s.emitEvent({ type: 'tool-complete', toolCallId: 'c1', success: true, output: 'HR/Pay.md — "the salary review is due"', at: 0 });
+  s.emitEvent({ type: 'tool-start', toolCallId: 'c2', toolName: 'web_fetch', arguments: { url: 'https://example.com' }, at: 0 });
+  s.emit('session.idle');
+  await turn;
+  const text = entries.map((e) => e.text).join('\n');
+  assert.ok(!/salary|HR\/Pay/.test(text), 'no query or note text');
+  assert.ok(entries.some((e) => e.text.startsWith('Tool started') && /vault_search_notes/.test(e.text) && /plugin tool: not logged/.test(e.text)));
+  assert.ok(entries.some((e) => e.text.startsWith('Tool ended') && /vault_search_notes/.test(e.text) && /plugin tool: not logged/.test(e.text)));
+  assert.ok(entries.some((e) => e.text.startsWith('Tool started') && /example\.com/.test(e.text)), 'other tools keep their arguments');
+});
+
+test('log: the output of task, read_agent and write_agent is logged as its length only; other built-ins keep their output', async () => {
+  const { manager, sessions, entries } = providerSetup();
+  const turn = manager.sendMessage(thread('a'), 'hi', () => {});
+  await flush();
+  const s = sessions[0];
+  const reply = `Milestones: kickoff in January. ${'x'.repeat(1200)}`;
+  ['task', 'read_agent', 'write_agent'].forEach((tool, i) => {
+    s.emitEvent({ type: 'tool-start', toolCallId: `s${i}`, toolName: tool, arguments: { prompt: 'read the plan' }, at: 0 });
+    s.emitEvent({ type: 'tool-complete', toolCallId: `s${i}`, success: true, output: reply, at: 0 });
+  });
+  s.emitEvent({ type: 'tool-start', toolCallId: 'w', toolName: 'web_fetch', arguments: { url: 'https://example.com' }, at: 0 });
+  s.emitEvent({ type: 'tool-complete', toolCallId: 'w', success: true, output: 'Example Domain page', at: 0 });
+  s.emit('session.idle');
+  await turn;
+  const ended = entries.filter((e) => e.text.startsWith('Tool ended'));
+  for (const tool of ['task', 'read_agent', 'write_agent']) {
+    const line = ended.find((e) => e.text.includes(`"tool":"${tool}"`));
+    assert.ok(line, tool);
+    assert.match(line.text, /"output":"\[sub-agent output: 1,232 characters\]"/, tool);
+  }
+  assert.ok(!entries.some((e) => /Milestones|kickoff/.test(e.text)), 'no sub-agent reply text');
+  assert.ok(ended.some((e) => /"tool":"web_fetch"/.test(e.text) && /Example Domain page/.test(e.text)), 'other built-ins keep their output');
+});
+
+test('log: task and write_agent arguments keep their labels; the prompt, the description and other text are logged as lengths', async () => {
+  const { manager, sessions, entries } = providerSetup();
+  const turn = manager.sendMessage(thread('a'), 'hi', () => {});
+  await flush();
+  const s = sessions[0];
+  const prompt = `Read VT/Plan.md. The plan says the salary review is due in March. ${'y'.repeat(1100)}`;
+  s.emitEvent({ type: 'tool-start', toolCallId: 't1', toolName: 'task', arguments: { name: 'read-plan', agent_type: 'general-purpose', mode: 'sync', description: 'Salary review summary', prompt }, at: 0 });
+  s.emitEvent({ type: 'tool-start', toolCallId: 't2', toolName: 'write_agent', arguments: { agent_id: 'agent-7', message: 'The salary review moved to April.', priority: 2 }, at: 0 });
+  s.emitEvent({ type: 'tool-start', toolCallId: 't3', toolName: 'read_agent', arguments: { agent_id: 'agent-7' }, at: 0 });
+  s.emit('session.idle');
+  await turn;
+  const started = (tool) => JSON.parse(entries.find((e) => e.text.startsWith('Tool started') && e.text.includes(`"tool":"${tool}"`)).text.slice('Tool started '.length)).arguments;
+  assert.deepEqual(started('task'), {
+    name: 'read-plan', agent_type: 'general-purpose', mode: 'sync',
+    description: '[21 characters]',
+    prompt: `[sub-agent prompt: ${prompt.length.toLocaleString('en-US')} characters]`,
+  });
+  assert.deepEqual(started('write_agent'), { agent_id: 'agent-7', message: '[sub-agent prompt: 33 characters]', priority: 2 });
+  assert.deepEqual(started('read_agent'), { agent_id: 'agent-7' }, 'read_agent sends no text; its arguments stay');
+  assert.ok(!entries.some((e) => /salary|Salary/.test(e.text)), 'no prompt or description text');
+});
+
+// ── Pending write plans end with the conversation and the view (vault-write-tools, task 3.2) ──
+
+test('a new conversation (left) and closing the view (closed) leave no pending write plan', async () => {
+  const { PermissionBroker } = loadSource('core/permissions/broker.ts');
+  const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
+  const { VaultTools } = loadSource('core/vault-tools/service.ts');
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const { logger } = recordingLogger();
+  const vaultTools = new VaultTools({
+    port: fakeVault({ notes: { 'VT/Plan.md': 'Status: draft\n' } }),
+    log: logger.forSource('vault-tools'),
+    settings: () => ({ vaultToolsEnabled: true, vaultToolsFolders: [] }),
+  });
+  const rules = new ToolRuleRegistry();
+  vaultTools.registerRules(rules);
+
+  const { manager, sessions } = setup();
+  const brokers = [];
+  const prepareIn = async (threadId, callId) => {
+    await manager.getOrCreateSession(thread(threadId));
+    const session = sessions[sessions.length - 1];
+    if (!session.broker) {
+      session.broker = new PermissionBroker({ kind: 'chat', rules, log: logger.forSource('tool-permissions'), now: () => 0 });
+      session.denyOpenPermissions = (reason) => session.broker.denyOpen(reason);
+      brokers.push(session.broker);
+    }
+    session.broker.handle({
+      requestId: `r-${callId}`, kind: 'custom-tool', rawKind: 'custom-tool', toolName: 'vault_edit_note', toolCallId: callId,
+      args: { path: 'VT/Plan.md', old_text: 'Status: draft', new_text: 'Status: final' },
+    });
+    await flush();
+  };
+
+  await prepareIn('a', 'c1');
+  assert.equal(vaultTools.pendingWrites, 1);
+  await manager.closeSession('a', 'left');
+  assert.equal(vaultTools.pendingWrites, 0, 'left');
+
+  await prepareIn('b', 'c2');
+  await prepareIn('c', 'c3');
+  assert.equal(vaultTools.pendingWrites, 2);
+  await manager.closeAll();
+  assert.equal(vaultTools.pendingWrites, 0, 'closed');
+});
+
+test('system message: with vault tools on or off, it ends with the wikilink sentence (note-links merged into vault-tools)', async () => {
+  const { CHAT_NOTE_LINKS_INSTRUCTION } = loadSource('core/chat-session/session-manager.ts');
+  const { manager, created, state } = providerSetup();
+  await manager.getOrCreateSession(thread('on'));
+  state.on = false;
+  await manager.getOrCreateSession(thread('off'));
+  for (const message of [created[0].systemMessage, created[1].systemMessage]) {
+    assert.ok(message.endsWith(` ${CHAT_NOTE_LINKS_INSTRUCTION}`), message);
+  }
+  assert.match(created[0].systemMessage, /vault_create_note/);
+  assert.match(created[1].systemMessage, /provide the modified content/);
+});
+
+// tool-block-outcomes, Decision 8.
+test('log: a tool-ending is one debug line from chat-session with id, kind, ending and reason code; no arguments, reason or detail', async () => {
+  const { manager, sessions, entries } = providerSetup();
+  const turn = manager.sendMessage(thread('a'), 'hi', () => {});
+  await flush();
+  const s = sessions[0];
+  s.emitEvent({ type: 'tool-start', toolCallId: 'c1', toolName: 'vault_edit_note', arguments: { path: 'VT/Secret plan.md', old_text: 'hidden words' }, at: 0 });
+  s.emitEvent({ type: 'tool-ending', toolCallId: 'c1', kind: 'custom-tool', ending: 'refused', reason: 'refused: old text found 2 times', reasonCode: 'refused', detail: 'Not a user decision: old_text occurs 2 times in `VT/Secret plan.md`.', at: 0 });
+  s.emit('session.idle');
+  await turn;
+  const lines = entries.filter((e) => e.text.startsWith('Tool ending'));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].level, 'debug');
+  assert.equal(lines[0].source, 'chat-session');
+  assert.deepEqual(JSON.parse(lines[0].text.slice('Tool ending '.length)), { toolCallId: 'c1', kind: 'custom-tool', ending: 'refused', reasonCode: 'refused' });
+  assert.ok(!/old text found|occurs 2 times|Secret plan|hidden words/.test(lines[0].text));
+});
+
+// ── vault-undo: undo notes go before the next message (design.md Decision 7, task 3.3) ──
+
+const { UndoNotes } = loadSource('core/vault-tools/undo-notes.ts');
+
+function undoSetup() {
+  const { logger } = recordingLogger();
+  const notes = new UndoNotes({ log: logger.forSource('vault-tools'), conversationExists: () => true });
+  return { notes, ...setup({ undoNotes: notes }) };
+}
+const undone = (id, path) => ({ id, tool: 'vault_edit_note', path, before: 'b', after: 'a', at: 1, state: 'undone' });
+const writeCard = { requestKind: 'custom-tool', toolName: 'vault_edit_note' };
+async function turnWith(manager, sessions, t, prompt, during = () => {}) {
+  const turn = manager.sendMessage(t, prompt, () => {});
+  await flush();
+  const session = sessions[sessions.length - 1];
+  during(session);
+  session.emit('session.idle');
+  await turn;
+  return session;
+}
+
+test('undo notes: a write card binds its tool call to the thread; the next message carries the note before the prompt, once', async () => {
+  const { manager, sessions, notes } = undoSetup();
+  const t = thread('t1');
+  const session = await turnWith(manager, sessions, t, 'Edit the plan', (s) => {
+    s.emitEvent({ type: 'permission-request', requestId: 'r1', toolCallId: 'c1', card: writeCard });
+  });
+  notes.queue(undone('c1', 'VT/Plan.md'));
+  await turnWith(manager, sessions, t, 'What did you change?');
+  await turnWith(manager, sessions, t, 'Thanks');
+  assert.equal(session.sent.length, 3);
+  assert.equal(session.sent[0], 'Edit the plan');
+  assert.match(session.sent[1], /^\[Copilot Agents plugin note, not written by the user\]\n- The user undid your vault_edit_note of VT\/Plan\.md\. .*\n\[End of plugin note\]\n\nWhat did you change\?$/s);
+  assert.equal(session.sent[2], 'Thanks', 'the note is sent once');
+});
+
+test('undo notes: a thread with no notes sends the prompt unchanged; another thread\'s note is not sent here', async () => {
+  const { manager, sessions, notes } = undoSetup();
+  await turnWith(manager, sessions, thread('t1'), 'one', (s) => s.emitEvent({ type: 'permission-request', requestId: 'r1', toolCallId: 'c1', card: writeCard }));
+  notes.queue(undone('c1', 'VT/Plan.md'));
+  const other = await turnWith(manager, sessions, thread('t2'), 'other thread');
+  assert.deepEqual(other.sent, ['other thread']);
+});
+
+test('undo notes: a note queued while a turn runs is not in that turn and goes with the next message', async () => {
+  const { manager, sessions, notes } = undoSetup();
+  const t = thread('t1');
+  const session = await turnWith(manager, sessions, t, 'first', (s) => {
+    s.emitEvent({ type: 'permission-request', requestId: 'r1', toolCallId: 'c1', card: writeCard });
+    notes.queue(undone('c1', 'VT/Plan.md')); // the user undoes while the reply still runs
+  });
+  assert.equal(session.sent[0], 'first');
+  await turnWith(manager, sessions, t, 'second');
+  assert.match(session.sent[1], /VT\/Plan\.md[\s\S]*\n\nsecond$/);
 });

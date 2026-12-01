@@ -54,11 +54,21 @@ A card SHALL offer an optional comment field. Deny SHALL send the comment to the
 - **THEN** the agent is told that the user denied the call, and the reply continues
 
 ### Requirement: An answered card shrinks to one line
-Once a card is answered, or denied because the turn ended, it SHALL shrink to one line that names the tool and the outcome: allowed once, allowed for this session (with its scope), denied by the user (with the comment), or denied because the turn was stopped, the chat was closed, the conversation was left or the card could not be shown. A saved reply SHALL keep only that line, without the call's arguments.
+Once a card is answered, or denied because the turn ended, it SHALL shrink to one line that names the tool and the outcome in the words its call's block uses. Its marker SHALL follow the call's ending, as the block's does. A saved reply SHALL keep only that line, without the call's arguments.
+
+#### Scenario: The outcomes a line names
+- **WHEN** a card is answered or denied on the user's behalf
+- **THEN** its line reads allowed once, allowed for this session (with its scope), denied by you (with the comment), cancelled (with why: the turn was stopped, the chat was closed, or the conversation was left), or failed because the card could not be shown
 
 #### Scenario: After Allow once
 - **WHEN** the user allows a card once
 - **THEN** the card becomes one line saying the tool was allowed once
+
+#### Scenario: After Stop
+- **GIVEN** a card is open
+- **WHEN** the user presses Stop
+- **THEN** the card becomes the line "Cancelled: <tool>", and the call's block reads "cancelled: turn stopped"
+- **AND** the line shows the muted marker, not the denied icon
 
 #### Scenario: After a restart
 - **GIVEN** a reply with an answered card was saved
@@ -156,7 +166,7 @@ A tool call SHALL run only when the user allowed it, the user allowed its scope 
 - **THEN** the call is denied, an error line shows in the card's place, and the chat keeps accepting messages
 
 ### Requirement: Permission decisions are logged without arguments
-Each decision SHALL be logged from `tool-permissions` at info. The line SHALL give the request's kind, the tool, the MCP server, the outcome, who decided (the user, a session approval, a rule or the hook) and how long the request waited. It SHALL NOT contain arguments or diffs. Arguments MAY be logged at debug, redacted and cut to 500 characters.
+Each decision SHALL be logged from `tool-permissions` at info. The line SHALL give the request's kind, the tool, the MCP server, the outcome, who decided (the user, a session approval, a rule or the hook) and how long the request waited. It SHALL NOT contain arguments or diffs. Arguments MAY be logged at debug, redacted and cut to 500 characters, except those of a plugin tool, which SHALL be logged as `[plugin tool: not logged]`.
 
 #### Scenario: A denied fetch at info
 - **GIVEN** "Log level" is info
@@ -168,3 +178,45 @@ Each decision SHALL be logged from `tool-permissions` at info. The line SHALL gi
 - **GIVEN** the user allowed an MCP tool for the session
 - **WHEN** the agent calls that tool again
 - **THEN** the log has a `tool-permissions` line for that call with the outcome allowed, decided by a session approval
+
+#### Scenario: A plugin write's arguments at debug
+- **GIVEN** "Log level" is debug
+- **WHEN** the agent edits a note with the vault edit tool
+- **THEN** the `tool-permissions` debug line for the request names the kind and the tool and holds `[plugin tool: not logged]`, and no text of the passage or the new text
+
+#### Scenario: A plugin write refused before its card
+- **WHEN** a plugin write is refused before its card
+- **THEN** the `tool-permissions` decision line reads denied by rule with the reason `refused`, and holds neither the path nor the reason
+
+### Requirement: Plugin read tools run without a card
+A call of a plugin tool registered as a read tool SHALL run without an approval card and without a one-line approval below its block. It SHALL show as a tool block like any other call. If a permission request for such a call arrives anyway, the plugin SHALL allow it by rule without a card.
+
+#### Scenario: A vault read
+- **WHEN** the agent reads a note with the vault read tool
+- **THEN** no card opens, no "Allowed …" line shows, and the reply shows the call's block
+
+#### Scenario: A request for a read tool arrives anyway
+- **WHEN** the CLI sends a permission request for a plugin read tool
+- **THEN** the call is allowed by rule without a card, and a `tool-permissions` line logs it as allowed by rule
+
+### Requirement: A plugin write that cannot be done is denied without a card
+When the plugin cannot prepare a plugin write tool's change before asking, the request SHALL be denied without a card. The agent's feedback SHALL start with "Not a user decision: the plugin refused this call because", followed by the reason, and the block SHALL show as refused by the plugin with "refused: <reason>" on its row. If preparing throws an error, the request SHALL be denied, the block SHALL show as failed, and an error SHALL be logged.
+
+#### Scenario: Outside the allowed folders
+- **GIVEN** "Allowed folders" holds `Projects`
+- **WHEN** the agent edits `Journal/Today.md`
+- **THEN** no card opens, the block shows a red cross and "refused: allowed", expanding it shows that the note is outside the allowed folders, and nothing is written
+- **AND** the agent's feedback starts with "Not a user decision: the plugin refused this call because"
+
+#### Scenario: Preparing fails
+- **WHEN** preparing a write throws an error
+- **THEN** the call is denied without a card, its block shows as failed, and an error is logged
+
+### Requirement: A card from a sub-agent names the sub-agent
+An approval card for a call that a sub-agent made SHALL name that sub-agent, open and in its one line, besides showing inside the sub-agent's block. A saved reply SHALL keep the name in the one line.
+
+#### Scenario: A sub-agent's write
+- **GIVEN** the user allowed a sub-agent "Tidy notes" to start
+- **WHEN** that sub-agent edits a note
+- **THEN** the write's card shows inside the sub-agent's block and names "Tidy notes"
+- **AND** after Allow once, its one line still names "Tidy notes"

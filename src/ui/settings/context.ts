@@ -7,6 +7,8 @@ import type { RuntimeSettings } from '../../core/runtime/settings';
 import type { ChatSessionSettings } from '../../core/chat-session/settings';
 import type { ActionSettings } from '../../core/actions/settings';
 import type { DiagnosticsSettings } from '../../core/diagnostics/settings';
+import type { VaultToolsSettings } from '../../core/vault-tools/settings';
+import type { EffectiveFolders } from '../../core/vault-tools/scope';
 import type { Log } from '../../core/diagnostics/logger';
 import type { PendingRestart, RuntimeState, RuntimeStateChanged } from '../../core/runtime/state';
 
@@ -14,6 +16,7 @@ import type { PendingRestart, RuntimeState, RuntimeStateChanged } from '../../co
 export type TabSettings = {
   runtime: RuntimeSettings;
   chatSession: ChatSessionSettings;
+  vaultTools: VaultToolsSettings;
   actions: ActionSettings;
   diagnostics: DiagnosticsSettings;
 };
@@ -49,6 +52,8 @@ export interface SettingsTabContext {
   defaultLogFilePath: string;
   /** Opens the folder of the current log file, or shows a notice that it does not exist. */
   openLogFolder(): Promise<void>;
+  /** "Allowed folders" entries as vault tools use them: the usable folders and the ignored entries (vault-tools). */
+  checkFolders(entries: readonly string[]): EffectiveFolders;
   /** Log for the tab's own diagnostics (diagnostics-logging). */
   log: Log;
   /** "Environment variables" (KEY=value lines) in Obsidian's secret storage; not in data.json. */
