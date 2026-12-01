@@ -29,7 +29,7 @@ Christoph, 2026-12-01.
    - No approval is saved beyond the session.
    - The MCP `readOnly` flag only labels the card.
    - The CLI's permission mode stays `manual`, and `/allow-all` stays unreachable.
-5. **Session approvals live only in the plugin.** The plugin remembers them per session, in core, and answers each covered call with "approve once", marked as allowed by a session approval. Nothing is remembered inside the CLI. Every call is decided in one place and logged.
+5. **Session approvals live only in the plugin.** The plugin remembers them per session, in core, and answers each covered call with "approve once", marked as allowed by a session approval, and shows one line in the chat. Nothing is remembered inside the CLI. Every call is decided in one place and logged.
 6. **One MCP tool per session approval.** A whole-server option is a wider grant and can come with `mcp-servers`.
 
 ## What Changes

@@ -273,6 +273,17 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   Verify: a reviewer reads the diff; `npm run lint`.
 
   Done 2026-12-01: `docs/architecture.md` (session policy, source files, ports, modules, migration, tests and integration test), `AGENTS.md` (CLI-update re-check, tool permissions pitfall, test helpers), `docs/product-spec.md` FR-10, ADR 0021 (`hooks.handlers.onPreToolUse`). `npm run lint` passes.
+- [ ] 5.5 A call a session approval covers shows one line (spec "A call a session approval covers shows one line"; design.md Decisions 6–8). Added 2026-12-01 after 6.2: Christoph saw that a covered call showed nothing in the chat. Add:
+  - `SessionApprovals.match(ask) → SessionScope | undefined`;
+  - the broker's `covered` event on an allow by `session-approval`, with the scope's label. The log line stays as it is;
+  - the turn event `permission-covered` and its pass-through in `SdkSession` (`toCardData`). `runTurn` treats it as activity only;
+  - the item state `allowed-by-session`: the reducer case, the fold, the saved form;
+  - the renderer's one line "Allowed by session approval (<scope>): <tool>", with the check marker;
+  - the event in `docs/architecture.md`.
+
+  Verify:
+  - tests first: a broker test (a covered call emits `covered` with the label, a rule allow emits nothing); a reducer test (the item sits below its tool item, also in a sub-agent's list); a fold test (a covered line joins the run); a saved-form test (the state survives a save and load); a renderer test (the text and the marker);
+  - `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release`.
 
 ## 6. Manual checks in Obsidian
 
@@ -312,12 +323,13 @@ A card's answer goes to the session of the running turn's thread. Once the turn 
   - the "▸ Arguments" toggle (▾ when open);
   - the comment field's width;
   - the button row wrapping in a narrow sidebar;
-  - the answered line's marker: check for allowed, ban for denied, x for a render failure.
+  - the answered line's marker: check for allowed, ban for denied, x for a render failure;
+  - the line of a call a session approval covers (5.5), from 6.3.
 
   Note 2026-12-01 (Christoph, dark theme, prompt "Find out what years YB won the championship using https://en.wikipedia.org/wiki/BSC_Young_Boys"): the layout is approved in the dark theme. Christoph also sent a light-theme screenshot of the same run (answered lines with the check marker), and the open card in the light theme is in the 6.1 screenshot `6.1-open.png`. Still to look at: the focus outline, the "▸ Arguments" toggle (needs an MCP card, 6.5), the comment field width, the button row in a narrow sidebar, and the ban and x markers (6.4, 6.8). In that run the model fetched four times (the page, the same page again, then two `api.php` calls), so there were three cards. Decided: keep "Allow once" for exactly one call (option 1); repeated fetches from one site are what "Allow for this session" is for. No change to the spec or design.md Decision 3.
 - [ ] 6.3 Web fetch, allowed for the session. Same prompt twice in one conversation; click "Allow for this session · example.com" on the first card.
 
-  Expect: no card for the second fetch, the second block succeeds, and the log has a line for the second call with `allowed by session approval`. The first card's line reads "Allowed for this session (example.com): web_fetch".
+  Expect: no card for the second fetch, the second block succeeds, and the log has a line for the second call with `allowed by session approval`. The first card's line reads "Allowed for this session (example.com): web_fetch". Below the second block, one line reads "Allowed by session approval (example.com): web_fetch" (5.5).
 - [ ] 6.4 Web fetch, denied with a comment. Type "use the note instead" and click Deny.
 
   Expect: the block shows denied with that reason, and the card's one line reads "Denied by you: web_fetch: “use the note instead”".
@@ -325,7 +337,7 @@ A card's answer goes to the session of the running turn's thread. Once the turn 
 
   Expect:
   - a card with the `time` server tag and the read-only label if the server sets it;
-  - after Allow for this session, a second call of the same tool has no card and a log line `allowed by session approval`;
+  - after Allow for this session, a second call of the same tool has no card, a log line `allowed by session approval`, and the line "Allowed by session approval (<tool> on time): <tool>" below its block (5.5);
   - a call of another tool of that server has a card;
   - fold (group 5): calls of the same tool in a row fold into one "× N" row once their cards are answered. The answered cards are inside the fold. An open card is not folded and stays visible below the run;
   - if the model starts two calls at once (P4), there are two open cards, each below its own block, and answering one leaves the other open (spec "Two parallel calls").
@@ -334,7 +346,7 @@ A card's answer goes to the session of the running turn's thread. Once the turn 
   Expect:
   - a card for `task` with the description and an "Allow for this session · sub-agents" button;
   - denied → no sub-agent block;
-  - allowed for the session → the sub-agent block runs, and a second sub-agent prompt in the same conversation starts without a card.
+  - allowed for the session → the sub-agent block runs, and a second sub-agent prompt in the same conversation starts without a card, with the line "Allowed by session approval (sub-agents): task" (5.5).
 - [ ] 6.7 A shell command. Prompt "Run `ls /` and show the output".
 
   Expect: no card, no command, and a reply saying it cannot run commands; no `warn` in the log for an excluded request.

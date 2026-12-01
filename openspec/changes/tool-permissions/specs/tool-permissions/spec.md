@@ -61,6 +61,14 @@ Once a card is answered, or denied because the turn ended, it SHALL shrink to on
 - **WHEN** the chat shows that reply after a restart
 - **THEN** the card shows as its one line, without its arguments
 
+### Requirement: A call a session approval covers shows one line
+A call that runs without a card because an earlier "Allow for this session" covers it SHALL show one line below its call's block, in the style of an answered card. The line SHALL name the tool and the approval's scope. A saved reply SHALL keep that line. Calls allowed by a plugin rule SHALL show no such line.
+
+#### Scenario: A later fetch from an approved site
+- **GIVEN** the user allowed fetches from en.wikipedia.org for this session
+- **WHEN** the agent fetches another page from en.wikipedia.org
+- **THEN** no card opens, and one line below the fetch's block reads "Allowed by session approval (en.wikipedia.org): web_fetch"
+
 ### Requirement: Several approval cards can be open at once
 When the agent requests several calls that need approval at the same time, the chat SHALL show one card per call, each below its own call's block. Each card's answer SHALL apply only to its own call.
 

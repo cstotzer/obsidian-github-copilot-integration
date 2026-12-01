@@ -255,14 +255,14 @@ Tests: the mapping is tested from recorded, redacted `permission.requested` fixt
 
 `PermissionBroker` (core, one per session, created by the SDK adapter with the policy, the registry, the session kind, a clock and the `tool-permissions` log):
 
-- `handle(ask) → Promise<BrokerResult>`: runs the policy. On `allow` or `deny` it resolves at once and logs. On `ask` it records an open request `{ ask, sessionScope, openedAt }` and emits `permission-request`.
+- `handle(ask) → Promise<BrokerResult>`: runs the policy. On `allow` or `deny` it resolves at once and logs. On an allow by `session-approval` it also emits `covered`, with the label of the scope that `SessionApprovals.match(ask)` returns. On `ask` it records an open request `{ ask, sessionScope, openedAt }` and emits `permission-request`.
 - `answer(requestId, PermissionAnswer)`: resolves the request, adds the scope to `SessionApprovals` for "allow for this session", emits `permission-resolved`, and logs. An answer for a request that is not open (already denied by a cancel or a close) is ignored with a warn: "card answered after its turn ended".
 - `denyOpen(reason: 'cancelled' | 'closed' | 'left' | 'render-failed' | 'turn-ended')`: denies every open request, with feedback such as "The user stopped the turn before answering.", and emits `permission-resolved` for each. Outcomes: `cancelled` and `turn-ended` → `denied-stopped`, `closed` → `denied-closed`, `left` → `denied-left`, `render-failed` → `denied-error`.
 - `noteHookDecision(toolName, 'allow' | 'deny')`: logs a decision the pre-tool hook made without a request (Decision 4). The adapter's hook calls it for `allow` and `deny`, not for `ask`: an `ask` arrives as a request and gets its own line.
 - `handle` never rejects. It resolves with a `BrokerResult`: `{ type: 'allow', by: 'user' | 'session-approval' | 'rule' }` or `{ type: 'deny', by: 'user' | 'rule' | 'plugin', feedback }`. `by: 'plugin'` marks denials on the user's behalf (cancel, close, leave, render failure) and a failed decision. The adapter attributes only `by: 'user'` (Decision 5).
-- The broker's own events are `opened` (`requestId`, `ask`, `sessionScope?`, `scopeLabel?`, `openedAt`) and `resolved` (`requestId`, `toolCallId?`, `outcome`, `comment?`, `scopeLabel?`). `opened` carries the whole `PermissionAsk`, arguments included: a subscriber never logs it.
+- The broker's own events are `opened` (`requestId`, `ask`, `sessionScope?`, `scopeLabel?`, `openedAt`), `resolved` (`requestId`, `toolCallId?`, `outcome`, `comment?`, `scopeLabel?`) and `covered` (`requestId`, `toolCallId?`, `ask`, `scopeLabel`, `at`). `opened` and `covered` carry the whole `PermissionAsk`, arguments included: a subscriber never logs them.
 - Building the `PermissionAsk` from the SDK request happens in the adapter before `handle`, and can throw. The adapter's handler wraps it and denies (fail closed, Decision 3).
-- `SdkSession` subscribes to the broker and passes its two events to the session's listeners, mixed with the mapped SDK events; each `on()` listener gets its own broker subscription, removed with it. `toCardData(opened)` in `core/permissions/card.ts` turns an `opened` event into `PermissionCardData` (display fields, arguments formatted), so the adapter does no formatting. The SDK's own `permission.requested` and `permission.completed` stay `activity`.
+- `SdkSession` subscribes to the broker and passes its three events to the session's listeners, mixed with the mapped SDK events; each `on()` listener gets its own broker subscription, removed with it. `toCardData(opened)` in `core/permissions/card.ts` turns an `opened` event into `PermissionCardData` (display fields, arguments formatted), so the adapter does no formatting. The SDK's own `permission.requested` and `permission.completed` stay `activity`.
 - `PermissionCardData`: `requestKind` (`url | mcp | custom-tool | hook | other`), `toolName`, `toolTitle?`, `mcpServer?`, `readOnlyHint?`, `mainArg?`, `argsText?` (`JSON.stringify(args, null, 2)`, unredacted: shown to the user, never logged), `reason?`.
 - **No `agentId` from the CLI.** Permission requests carry no agent id (fixtures, task 1.3), so `permission-request` has `agentId` only if a future request supplies one. A sub-agent's card is placed by its `toolCallId` (Decision 8, Reducer).
 
@@ -271,7 +271,9 @@ Tests: the mapping is tested from recorded, redacted `permission.requested` fixt
 - `{ type: 'permission-request'; requestId; toolCallId?; agentId?; card: PermissionCardData; sessionScope?: { label } }`, where `PermissionCardData` is the display part of `PermissionAsk`, with the arguments already formatted.
 - `{ type: 'permission-resolved'; requestId; toolCallId?; outcome: 'allowed-once' | 'allowed-session' | 'denied-user' | 'denied-stopped' | 'denied-closed' | 'denied-left' | 'denied-error'; comment?; scopeLabel? }`
 
-Calls allowed by a session approval or a rule emit neither event: they get no card, and the tool block shows them.
+- `{ type: 'permission-covered'; requestId; toolCallId?; card: PermissionCardData; scopeLabel }`, for a call a session approval covers. `card` comes from `toCardData` like a request's.
+
+Calls allowed by a rule emit no event. A call a session approval covers emits `permission-covered`: no card, one line (Decision 8). Before this, covered calls showed nothing in the chat and only the log named the approval (found in 6.2).
 
 ### 7. Turn rules
 
@@ -281,6 +283,7 @@ Calls allowed by a session approval or a rule emit neither event: they get no ca
   - An `error` event denies open requests at once (`turn-ended`), because the CLI may wait for the answer before it sends `idle`.
   - `finish` (idle, a rejected send, the runtime lost) always calls `denyOpenPermissions('turn-ended')`; with nothing open it does nothing.
   - A `permission-request` that arrives while the turn is ending is denied at once and not passed on.
+  - `permission-covered` opens nothing: it does not pause the inactivity timer and needs no denial. The covered call is already allowed when the event is emitted.
   - Inactivity can't end a turn while a card is open.
 - **Close and leave.** Dropping a session drops its session approvals.
   - `ChatSessionManager.closeAll()` and `closeSession()` deny before `disconnect()`.
@@ -300,7 +303,7 @@ interface PermissionItem {
   kind: 'permission';
   id: string;                 // the request id
   toolCallId?: string;
-  state: 'open' | 'allowed-once' | 'allowed-session' | 'denied-user' | 'denied-stopped' | 'denied-closed' | 'denied-left' | 'denied-error';
+  state: 'open' | 'allowed-once' | 'allowed-session' | 'allowed-by-session' | 'denied-user' | 'denied-stopped' | 'denied-closed' | 'denied-left' | 'denied-error';
   requestKind: 'url' | 'mcp' | 'custom-tool' | 'hook' | 'other';
   toolName: string; toolTitle?: string; mcpServer?: string; readOnlyHint?: boolean;
   mainArg?: string; argsText?: string; reason?: string;
@@ -314,6 +317,7 @@ interface PermissionItem {
 
 - `permission-request` inserts the item right after the tool item with the same `toolCallId`, in the list the tool item is in (the main list or its sub-agent's), found by `toolCallId` across all lists. Without a tool item, the card goes at the end of the list for `agentId` (main if absent; the CLI sends none today, Decision 6).
 - `permission-resolved` sets the state, the comment and `resolvedAt`.
+- `permission-covered` inserts an item in state `allowed-by-session`, placed like a request, with `sessionScopeLabel` from the event's `scopeLabel` and `resolvedAt = openedAt`. It is resolved from the start, so it joins a fold run, and it is saved like an answered card (the state is saved; no settings version change).
 - A `permission-resolved` without a request is an anomaly, logged by the caller as chat-session does today.
 
 **Fold.** The fold of consecutive MCP calls treats a resolved permission item as part of the call before it, so a run of the same MCP tool still folds. An open card ends a run, so it stays visible.
@@ -346,6 +350,7 @@ interface PermissionItem {
 - **One line after the answer:** marker plus text, for example:
   - "Allowed once: web_fetch https://example.com"
   - "Allowed for this session (example.com): web_fetch"
+  - "Allowed by session approval (example.com): web_fetch" (a covered call, never a card)
   - "Denied by you: web_fetch: “use the note instead”"
   - "Denied: the turn was stopped (web_fetch)"
   - "Denied: the chat was closed (web_fetch)"
