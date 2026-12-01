@@ -411,18 +411,25 @@ export class CopilotChatView extends ItemView {
     this.messagesContainer.appendChild(view.el);
   }
 
-  private insertIntoDocument(content: string): void {
-    // Try to get active markdown view first
-    let markdownView = this.app.workspace.getActiveViewOfType(MarkdownView);
-
-    // If chat is active, find any open markdown view
-    if (!markdownView) {
-      const leaves = this.app.workspace.getLeavesOfType('markdown');
-      if (leaves.length > 0) {
-        markdownView = leaves[0].view as MarkdownView;
-      }
+  /**
+   * The note Insert writes into: the active one; while the chat has focus, the
+   * note last active in the main area; else any loaded note. A tab Obsidian
+   * has not loaded yet (a deferred view) has no editor and is skipped.
+   */
+  private insertTarget(): MarkdownView | null {
+    const workspace = this.app.workspace;
+    const active = workspace.getActiveViewOfType(MarkdownView);
+    if (active) return active;
+    const recent = workspace.getMostRecentLeaf(workspace.rootSplit)?.view;
+    if (recent instanceof MarkdownView) return recent;
+    for (const leaf of workspace.getLeavesOfType('markdown')) {
+      if (leaf.view instanceof MarkdownView) return leaf.view;
     }
+    return null;
+  }
 
+  private insertIntoDocument(content: string): void {
+    const markdownView = this.insertTarget();
     if (!markdownView) {
       new Notice('No document open. Please open a markdown file.');
       return;

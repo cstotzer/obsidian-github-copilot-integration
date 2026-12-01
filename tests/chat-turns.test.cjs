@@ -20,10 +20,13 @@ class Notice {
 }
 
 const diag = diagnosticsStubs();
+class MarkdownView {}
+
 const mocks = {
   ...diag.mocks,
   obsidian: {
     Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice,
+    MarkdownView,
     // For the tests that render real elements on the fake DOM (chat-transcript).
     MarkdownRenderer: { render: async (app, markdown, el) => { el.setText(markdown); } },
     setIcon: require('./helpers/fake-dom.cjs').setIcon,
@@ -352,10 +355,41 @@ test('chat view: Copy puts the reply\'s Markdown source on the clipboard; Insert
   }
 });
 
+test('chat view: Insert from the focused chat goes to the last active note, not to a tab Obsidian has not loaded yet', () => {
+  notices.length = 0;
+  const { chat } = createChat();
+  const inserted = [];
+  const note = Object.assign(new MarkdownView(), { editor: { getCursor: () => ({ line: 1, ch: 0 }), replaceRange: (text, at) => inserted.push({ text, at }) } });
+  const deferred = { view: { getViewType: () => 'markdown' } }; // a background tab: no editor until it is shown
+  chat.app = { workspace: {
+    rootSplit: {},
+    getActiveViewOfType: () => null, // the chat has focus
+    getMostRecentLeaf: () => ({ view: note }),
+    getLeavesOfType: () => [deferred, { view: note }],
+  } };
+  chat.insertIntoDocument('text');
+  assert.deepEqual(inserted, [{ text: '\ntext\n', at: { line: 1, ch: 0 } }]);
+});
+
+test('chat view: Insert skips tabs that are not loaded when no note was active last', () => {
+  notices.length = 0;
+  const { chat } = createChat();
+  const inserted = [];
+  const note = Object.assign(new MarkdownView(), { editor: { getCursor: () => ({ line: 0, ch: 0 }), replaceRange: (text) => inserted.push(text) } });
+  chat.app = { workspace: {
+    rootSplit: {},
+    getActiveViewOfType: () => null,
+    getMostRecentLeaf: () => null,
+    getLeavesOfType: () => [{ view: {} }, { view: note }],
+  } };
+  chat.insertIntoDocument('text');
+  assert.deepEqual(inserted, ['\ntext\n']);
+});
+
 test('chat view: Insert without an open note inserts nothing and says so', () => {
   notices.length = 0;
   const { chat } = createChat();
-  chat.app = { workspace: { getActiveViewOfType: () => null, getLeavesOfType: () => [] } };
+  chat.app = { workspace: { getActiveViewOfType: () => null, getMostRecentLeaf: () => null, getLeavesOfType: () => [] } };
   chat.insertIntoDocument('text');
   assert.ok(notices.some((n) => /no document open/i.test(n)));
 });
