@@ -416,3 +416,16 @@ test('a new conversation (left) and closing the view (closed) leave no pending w
   await manager.closeAll();
   assert.equal(vaultTools.pendingWrites, 0, 'closed');
 });
+
+test('system message: with vault tools on or off, it ends with the wikilink sentence (note-links merged into vault-tools)', async () => {
+  const { CHAT_NOTE_LINKS_INSTRUCTION } = loadSource('core/chat-session/session-manager.ts');
+  const { manager, created, state } = providerSetup();
+  await manager.getOrCreateSession(thread('on'));
+  state.on = false;
+  await manager.getOrCreateSession(thread('off'));
+  for (const message of [created[0].systemMessage, created[1].systemMessage]) {
+    assert.ok(message.endsWith(` ${CHAT_NOTE_LINKS_INSTRUCTION}`), message);
+  }
+  assert.match(created[0].systemMessage, /vault_create_note/);
+  assert.match(created[1].systemMessage, /provide the modified content/);
+});
