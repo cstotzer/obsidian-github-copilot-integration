@@ -333,3 +333,28 @@ test('conversation-history: a new conversation keeps the previous one in the sav
   assert.equal(threads[0].id, 't1');
   assert.equal(currentThreadId, threads[1].id);
 });
+
+// ── plugin-settings: settings version (vault-read-tools, task 1.1) ────────────
+
+test('plugin-settings: a save writes settingsVersion 3', async () => {
+  const { plugin, file } = await loadPlugin(null);
+  const control = await settingsTab(plugin);
+  await control('toggle', 'Use custom CLI path').handler(true);
+  assert.equal(file.data.settingsVersion, 3);
+});
+
+test('plugin-settings: version 3 data without vault-tools keys loads, and the next save keeps every key and conversation', async () => {
+  const saved = {
+    settingsVersion: 3, cliPathOverride: true, cliPath: '/opt/copilot', defaultChatModel: 'gpt-x', logLevel: 'debug', futureOption: { x: 1 },
+    chatSettings: { threads: [conversation('t1', [message('1', 'user', 'a')])], currentThreadId: 't1', autoIncludeContext: true },
+  };
+  const { plugin, file } = await loadPlugin(saved);
+  assert.equal(file.writes, 0, 'loading writes nothing');
+  const control = await settingsTab(plugin);
+  await control('text', 'Path to Copilot executable').handler('/opt/copilot2');
+  assert.equal(file.data.settingsVersion, 3);
+  for (const key of ['cliPathOverride', 'defaultChatModel', 'logLevel', 'futureOption']) assert.deepEqual(file.data[key], saved[key], key);
+  assert.equal(file.data.cliPath, '/opt/copilot2');
+  assert.deepEqual(file.data.chatSettings.threads.map((t) => t.id), ['t1']);
+  assert.equal(file.data.chatSettings.threads[0].messages[0].content, 'a');
+});

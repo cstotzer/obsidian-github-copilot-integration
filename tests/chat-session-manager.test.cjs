@@ -7,7 +7,7 @@ const { recordingLogger } = require('./helpers/recording-log.cjs');
 const { fakeSession, mapSessionEvent } = require('./helpers/fake-session.cjs');
 const { fakeTimers } = require('./helpers/fake-timers.cjs');
 
-const { ChatSessionManager } = loadSource('core/chat-session/session-manager.ts');
+const { ChatSessionManager, CHAT_SYSTEM_MESSAGE } = loadSource('core/chat-session/session-manager.ts');
 const { TodoTracker } = loadSource('core/chat-session/todos.ts');
 const { TodosUnavailable } = loadSource('core/ports/copilot-session.ts');
 
@@ -19,7 +19,9 @@ function setup(options = {}) {
   const sessions = [];
   const runtime = {
     beginActivity: () => () => {},
-    createSession: async () => {
+    created: [],
+    createSession: async (sessionOptions) => {
+      runtime.created.push(sessionOptions);
       const s = fakeSession(options.session);
       sessions.push(s);
       return s;
@@ -31,7 +33,7 @@ function setup(options = {}) {
     now: () => now,
     onTodos: options.onTodos,
   });
-  return { manager, sessions, entries, logger, advance: (ms) => { now += ms; } };
+  return { manager, sessions, runtime, entries, logger, advance: (ms) => { now += ms; } };
 }
 
 /** Plays a fixture's SDK events into the session (as the CLI would). */
@@ -229,4 +231,21 @@ test('system message: a created session is told to link the notes it mentions as
   assert.ok(systemMessage.includes("When you mention a note in the vault, link it as a [[wikilink]] with the note's vault path, for example [[Projects/Plan]]."));
   assert.match(systemMessage, /provide the modified content/);
   assert.ok(systemMessage.endsWith('[[Projects/Plan]].'));
+});
+
+// ── Session options (vault-read-tools, task 1.1) ─────────────────────────────
+
+const TODAYS_CHAT_SYSTEM_MESSAGE = 'You are a helpful AI assistant integrated into Obsidian. When helping users with their documents, provide suggestions, explanations, and content they can use. Never attempt to create, modify, or save files yourself - only provide the content or suggestions. If the user asks you to make changes to their document, provide the modified content that they can review and apply. '
+  + 'When you mention a note in the vault, link it as a [[wikilink]] with the note\'s vault path, for example [[Projects/Plan]].';
+
+test('a new chat session is created with kind chat, the thread\'s model, today\'s system message and no tools', async () => {
+  const { manager, runtime } = setup();
+  await manager.getOrCreateSession({ ...thread(), model: 'gpt-x' });
+  assert.equal(runtime.created.length, 1);
+  const created = runtime.created[0];
+  assert.equal(created.kind, 'chat');
+  assert.equal(created.model, 'gpt-x');
+  assert.equal(created.systemMessage, TODAYS_CHAT_SYSTEM_MESSAGE);
+  assert.equal(CHAT_SYSTEM_MESSAGE, TODAYS_CHAT_SYSTEM_MESSAGE);
+  assert.ok(!created.tools || created.tools.length === 0, 'no tools');
 });

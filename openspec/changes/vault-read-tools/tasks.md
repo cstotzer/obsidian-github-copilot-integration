@@ -4,7 +4,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## 1. Baseline tests
 
-- [ ] 1.1 Before any code change, add tests against the current code for the requirements this change modifies, and record them here with `file:line`:
+- [x] 1.1 Before any code change, add tests against the current code for the requirements this change modifies, and record them here with `file:line`:
   - plugin-settings, "Saved data carries a settings version": a save writes `settingsVersion` 3. Data at version 3 without vault-tools keys loads, and the next save keeps every key and conversation.
   - plugin-settings, "Older saved data is migrated when it loads": the 2 → 3 step (a "_Cancelled_" reply becomes text plus a notice). Check `tests/settings-migrations.test.cjs` first and list what already covers it.
   - plugin-settings, "The settings tab has one section per capability, in a fixed order": the current headings and order.
@@ -12,6 +12,12 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - chat-session, "Chat sessions are told to suggest content, not change files": a new chat session gets `CHAT_SYSTEM_MESSAGE` with today's text.
 
   Verify: `npm test` green on the unchanged code; the list recorded below this task.
+
+  Recorded (npm test green on the unchanged code, 897 tests):
+  - Settings version 3 on save: `tests/settings-baseline.test.cjs:339` (new). Version 3 data without vault-tools keys loads and the next save keeps every key and conversation: `tests/settings-baseline.test.cjs:346` (new).
+  - 2 → 3 step: already covered by `tests/settings-migrations.test.cjs:62`–`110` (cancelled reply: `:75`; malformed data: `:102`); the current version is checked at `tests/settings-migrations.test.cjs:8` and `tests/settings-sections.test.cjs:158`. No new test.
+  - Tab headings and order: already covered by `tests/settings-tab.test.cjs:90` (tab) and `tests/settings-tab-sections.test.cjs:33` (order). No new test.
+  - Chat session with `kind: 'chat'`, no tools and today's `CHAT_SYSTEM_MESSAGE`: `tests/chat-session-manager.test.cjs:224` (new). No `tools.definitions` in `sessionConfig`: already covered by `tests/sdk-copilot-runtime.test.cjs:154` (`deepEqual(config.tools, { availableTools })`).
 
 ## 2. Port, scope and plugin tools in core
 
