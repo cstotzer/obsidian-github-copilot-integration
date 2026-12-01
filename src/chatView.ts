@@ -1,4 +1,4 @@
-import { ItemView, WorkspaceLeaf, MarkdownRenderer, Notice, MarkdownView, setIcon, Keymap } from 'obsidian';
+import { ItemView, WorkspaceLeaf, MarkdownRenderer, Notice, MarkdownView, setIcon, Keymap, Platform, getLinkpath } from 'obsidian';
 import type CopilotPlugin from './main';
 import { ChatSessionManager } from './core/chat-session/session-manager';
 import {
@@ -14,7 +14,8 @@ import type { TodoItem } from './core/ports/copilot-session';
 import type { TranscriptItem } from './core/chat/transcript/items';
 import type { ReplyOutcome } from './core/chat/transcript/reducer';
 import { ReplyTranscript } from './core/chat/transcript/reply-transcript';
-import { browserTimers, type RenderContext } from './ui/chat/context';
+import { browserTimers, type NoteResolver, type RenderContext } from './ui/chat/context';
+import { vaultPathCandidates } from './core/chat/note-links';
 import { MessageView } from './ui/chat/message-view';
 import { StatusLine, type ContextUse } from './ui/chat/status-line';
 import { TodoList } from './ui/chat/todo-list';
@@ -99,9 +100,30 @@ export class CopilotChatView extends ItemView {
           },
           log: this.plugin.logger.forSource('tool-permissions'),
         },
+        notes: this.noteResolver(),
       };
     }
     return this.renderCtx;
+  }
+
+  /**
+   * Finds notes from the vault root (note-links, design.md Decision 2): link
+   * text through the metadata cache, tool paths through the vault's files.
+   * Reads `this.app` on each call, so it follows renames and deletions.
+   */
+  private noteResolver(): NoteResolver {
+    return {
+      resolveNote: (linktext) => this.app.metadataCache.getFirstLinkpathDest(getLinkpath(linktext), '')?.path ?? null,
+      vaultPathOf: (path) => {
+        const adapter = this.app.vault.adapter as { getBasePath?: () => string };
+        const basePath = typeof adapter.getBasePath === 'function' ? adapter.getBasePath() : null;
+        for (const candidate of vaultPathCandidates(path, basePath, Platform.isWin ? 'win32' : 'other')) {
+          const file = this.app.vault.getFileByPath(candidate);
+          if (file) return file.path;
+        }
+        return null;
+      },
+    };
   }
 
   getViewType(): string {

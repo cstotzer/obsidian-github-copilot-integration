@@ -25,13 +25,13 @@ Reusable pieces of the first attempt are in the stash "note-links first attempt"
 
 ## 3. Resolver and the user's message (tests first)
 
-- [ ] 3.1 Prepare:
+- [x] 3.1 Prepare:
   - Take `tests/helpers/fake-dom.cjs` (text nodes, `closest`, `matches`, `querySelector(All)`, `hasAttribute`, `appendText`, `createEl`/`createSpan`) and `tests/helpers/fake-notes.cjs` from the stash.
   - Add `NoteResolver` and `RenderContext.notes` (`src/ui/chat/context.ts`) and build the resolver in `src/chatView.ts` (design.md Decision 2; the first attempt's `noteResolver()`).
   - Test in `tests/chat-turns.test.cjs` with a fake `app` (the first attempt's resolver test): `resolveNote('Plan#Agenda')` → `Plan.md` looked up as `('Plan', '')`; a missing note → null; `vaultPathOf('Projects/Plan')` → `Projects/Plan.md`; the absolute path inside the base path resolves, outside does not; a folder → null.
 
   Verify: the new test passes, the others still do; `npm test` and `npm run build:release` pass.
-- [ ] 3.2 User messages (spec "The user's message shows its wikilinks as links"):
+- [x] 3.2 User messages (spec "The user's message shows its wikilinks as links"):
   - Failing tests in `tests/message-view.test.cjs`:
     - `See [[Plan]] and *this*` gives one `a.internal-link` with `data-href="Plan"`, `href="Plan"`, `target="_blank"`, `rel="noopener nofollow"`, text `Plan`, no `is-unresolved`; `*this*` literal;
     - an alias shows its alias; `[[Note#Heading]]` shows `Note > Heading`;

@@ -31,6 +31,8 @@ const mocks = {
     MarkdownRenderer: { render: async (app, markdown, el) => { el.setText(markdown); } },
     setIcon: require('./helpers/fake-dom.cjs').setIcon,
     Keymap: { isModEvent: (event) => (event.button === 1 || event.metaKey ? 'tab' : false) },
+    getLinkpath: (linktext) => linktext.split('#')[0],
+    Platform: { isWin: false },
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
   './chatTypes': { VIEW_TYPE_COPILOT_CHAT: 'copilot-chat', DEFAULT_CHAT_SETTINGS: {} },
@@ -1148,6 +1150,34 @@ test('chat view: a clicked [[link]] in a reply opens the note; Cmd/Ctrl or a mid
   assert.equal(info.targetEl, link);
   assert.equal(info.linktext, 'Meeting notes#Agenda');
   assert.equal(info.sourcePath, 'Notes/Active.md');
+});
+
+test('chat view: the note resolver finds notes from the vault root, and only existing files', () => {
+  const { chat } = createChat();
+  const files = new Map(['Plan.md', 'Archive/Plan.md', 'Projects/Plan.md'].map((p) => [p, { path: p }]));
+  const lookups = [];
+  chat.app = {
+    metadataCache: {
+      getFirstLinkpathDest: (linkpath, source) => {
+        lookups.push([linkpath, source]);
+        return files.get(linkpath) ?? files.get(`${linkpath}.md`) ?? null;
+      },
+    },
+    vault: {
+      adapter: { getBasePath: () => '/Users/me/Vault' },
+      // A folder is no file: getFileByPath returns only files.
+      getFileByPath: (p) => files.get(p) ?? null,
+    },
+    workspace: { getActiveFile: () => ({ path: 'Archive/Other.md' }) },
+  };
+  const notes = chat.renderContext().notes;
+  assert.equal(notes.resolveNote('Plan#Agenda'), 'Plan.md');
+  assert.deepEqual(lookups, [['Plan', '']], 'the subpath is stripped and the source path is the vault root');
+  assert.equal(notes.resolveNote('Missing'), null);
+  assert.equal(notes.vaultPathOf('Projects/Plan'), 'Projects/Plan.md');
+  assert.equal(notes.vaultPathOf('/Users/me/Vault/Projects/Plan.md'), 'Projects/Plan.md');
+  assert.equal(notes.vaultPathOf('/Users/me/Other/Plan.md'), null);
+  assert.equal(notes.vaultPathOf('Projects'), null, 'a folder is not a note');
 });
 
 // ── Baseline for tool-permissions (task 1.2), against the code before the change ──

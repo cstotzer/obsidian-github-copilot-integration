@@ -1,6 +1,33 @@
 // A minimal fake of the DOM elements Obsidian extends (createDiv, createEl,
 // setText, addClass, …), enough for renderer and chat view tests without a
 // browser. Elements form a tree; `find`/`findAll` search it by class or text.
+// Text nodes (FakeText) live in the same child list; an element's own text
+// (`ownText`) becomes a leading text node when `childNodes` is first read.
+// `closest`/`querySelectorAll`/`matches` take simple selectors: `tag`,
+// `.cls`, `[attr]`, `[attr=value]`, combined, and comma lists.
+
+class FakeText {
+  constructor(text = '') {
+    this.nodeType = 3;
+    this.data = String(text);
+    this.parentElement = null;
+    this.classes = new Set();
+    this.children = [];
+  }
+  get textContent() { return this.data; }
+  set textContent(value) { this.data = String(value); }
+  get ownText() { return this.data; }
+  get nodeValue() { return this.data; }
+  get ownerDocument() { return fakeDocument; }
+  remove() { if (this.parentElement) this.parentElement.removeChild(this); }
+  replaceWith(el) {
+    const parent = this.parentElement;
+    if (!parent) return;
+    parent.insertBefore(el, this);
+    parent.removeChild(this);
+  }
+  all() { return [this]; }
+}
 
 class FakeElement {
   constructor(tag = 'div', options = {}) {
@@ -19,8 +46,31 @@ class FakeElement {
     this.scrollHeight = 0;
     this.clientHeight = 0;
     this.icon = null;
+    this.nodeType = 1;
     applyOptions(this, options);
   }
+
+  /** Child nodes, text included; the element's own text becomes a leading text node. */
+  get childNodes() {
+    if (this.ownText) {
+      const node = new FakeText(this.ownText);
+      node.parentElement = this;
+      this.children.unshift(node);
+      this.ownText = '';
+    }
+    return this.children;
+  }
+  get ownerDocument() { return fakeDocument; }
+  get innerText() { return this.textContent; }
+  appendText(text) { this.appendChild(new FakeText(text)); }
+  matches(selector) { return selector.split(',').some((one) => matchesSimple(this, one.trim())); }
+  closest(selector) {
+    for (let el = this; el; el = el.parentElement) if (el.matches(selector)) return el;
+    return null;
+  }
+  /** Elements below this one (not itself) that match, depth first. */
+  querySelectorAll(selector) { return this.all().slice(1).filter((el) => el.nodeType === 1 && el.matches(selector)); }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
 
   get textContent() {
     return this.ownText + this.children.map((c) => c.textContent).join('');
@@ -83,6 +133,7 @@ class FakeElement {
   hasClass(cls) { return this.classes.has(cls); }
   setAttribute(name, value) { this.attributes[name] = String(value); }
   getAttribute(name) { return this.attributes[name] ?? null; }
+  hasAttribute(name) { return name in this.attributes; }
   setAttr(name, value) { this.setAttribute(name, value); }
   setCssProps(props) { Object.assign(this.cssProps, props); }
   addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
@@ -96,6 +147,8 @@ class FakeElement {
 
   /** Every element below (and including) this one, depth first. */
   all() { return [this, ...this.children.flatMap((c) => c.all())]; }
+  /** Every element below and including this one, without text nodes. */
+  elements() { return this.all().filter((n) => n.nodeType === 1); }
   findAll(cls) { return this.all().filter((el) => el.classes.has(cls)); }
   find(cls) { return this.findAll(cls)[0] ?? null; }
   findText(text) { return this.all().filter((el) => el.ownText.includes(text)); }
@@ -111,6 +164,27 @@ function applyOptions(el, options) {
   if (options.title) el.attributes.title = options.title;
 }
 
+const SIMPLE = /^([a-z][a-z0-9]*)?((?:\.[\w-]+)*)((?:\[[\w-]+(?:=[^\]]*)?\])*)$/i;
+
+function matchesSimple(el, selector) {
+  const m = SIMPLE.exec(selector);
+  if (!m) throw new Error(`fake-dom: unsupported selector '${selector}'`);
+  if (m[1] && el.tagName !== m[1].toUpperCase()) return false;
+  for (const cls of (m[2] ?? '').split('.').filter(Boolean)) if (!el.classes.has(cls)) return false;
+  for (const [, name, value] of (m[3] ?? '').matchAll(/\[([\w-]+)(?:=([^\]]*))?\]/g)) {
+    const actual = el.getAttribute(name);
+    if (actual === null) return false;
+    if (value !== undefined && actual !== value.replace(/^["']|["']$/g, '')) return false;
+  }
+  return true;
+}
+
+const fakeDocument = {
+  createTextNode: (text) => new FakeText(text),
+  createElement: (tag) => new FakeElement(tag),
+  get activeElement() { return FakeElement.focused; },
+};
+
 /** `setIcon` stand-in: records the icon name on the element. */
 function setIcon(el, icon) { el.icon = icon; }
 
@@ -119,4 +193,8 @@ const createDiv = (options) => new FakeElement('div', options);
 
 FakeElement.focused = null;
 
-module.exports = { FakeElement, setIcon, createDiv };
+/** A detached element, like Obsidian's global `createEl`. */
+const createEl = (tag, options) => new FakeElement(tag, typeof options === 'string' ? { cls: options } : options);
+const createSpan = (options) => new FakeElement('span', options);
+
+module.exports = { FakeElement, FakeText, setIcon, createDiv, createEl, createSpan, fakeDocument };
