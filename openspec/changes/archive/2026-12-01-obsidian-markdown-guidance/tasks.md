@@ -31,8 +31,8 @@ Dev vault first: `obsidian eval code="app.vault.getName()"` must be the dev vaul
 
 ## 5. Verify and archive
 
-- [ ] 5.1 `openspec validate obsidian-markdown-guidance --type change --strict`.
-- [ ] 5.2 `openspec-verify-change`: no critical issues, no unaccepted warnings.
+- [x] 5.1 `openspec validate obsidian-markdown-guidance --type change --strict`: passes with one warning, accepted in 5.2.
+- [x] 5.2 `openspec-verify-change`: no critical issues. One warning, accepted by the human (Christoph, 2026-12-01): `chat-session/spec.md`, MODIFIED "Chat sessions are told how they may change notes", requirement text over 500 characters. Reason: the baseline text was already 640 characters before this change, and the brief asked for the full current text to be copied unchanged with one sentence added; shortening it is a separate change.
 - [ ] 5.3 Archive (sync specs), commit. No push, no merge.
 
 ## Manual check results (2026-12-01, dev vault `data-engineering-wiki-main`)
