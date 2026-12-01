@@ -126,11 +126,11 @@ Run 2026-12-01 in the dev vault `data-engineering-wiki-main` (confirmed with `ap
   - Screenshot `text-only.png`.
 
   Done: both messages have `max-width: none` and `align-self: stretch`, and are as wide as the column (418 of 450 px, minus the 16 px padding on each side). The user's message has background `--background-secondary` (#282828) and no dot. The reply's one text row has one `.copilot-transcript-dot.is-text`. The reply's time has opacity 1 without hover (the user's has 0).
-- [ ] 4.2 **Denied tool call and sub-agent.** Send "Read the file notes.md, then use a sub-agent to summarise what you found."
+- [x] 4.2 **Denied tool call and sub-agent.** Send "Read the file notes.md, then use a sub-agent to summarise what you found."
   - Expected: the tool row's dot has `is-denied`; the sub-agent row has a dot and its nested items sit on their own line; every top-level row of the reply has exactly one dot (count of `.copilot-transcript-dot` children per row through `eval`). The reply's line segment ends at the reply: no line is drawn across the user's message (the computed `::before` of `.copilot-message.user` is `none`, and the last row's `::before` of the reply is `none`).
   - Screenshot `tool-subagent.png`.
 
-  Partly done, open for the human. Live: the tool row (`glob`) has one dot `is-denied` and draws its line piece; the last row (text) has `::before` `none`; `.copilot-message.user::before` is `none`. A live sub-agent cannot be produced today: every tool request is denied (ADR 0009) and the model, told tools are unavailable, refuses the `task` tool (two prompts tried). The sub-agent row was checked instead on a synthetic reply rendered through the view's own `renderMessage()` (DOM only, not saved, removed after): text, denied tool, succeeded sub-agent (expanded) with glob, failed view and text, then text. Every top-level row has exactly one dot; the nested rows' dots sit 20 px (one gutter) right of the top-level ones, on their own line; the last row of each list draws no line piece. `tool-subagent.png` shows the synthetic reply. Needs the human's acceptance of the synthetic sub-agent check, or a live one once tools are allowed.
+  Partly done, open for the human. Live: the tool row (`glob`) has one dot `is-denied` and draws its line piece; the last row (text) has `::before` `none`; `.copilot-message.user::before` is `none`. A live sub-agent cannot be produced today: every tool request is denied (ADR 0009) and the model, told tools are unavailable, refuses the `task` tool (two prompts tried). The sub-agent row was checked instead on a synthetic reply rendered through the view's own `renderMessage()` (DOM only, not saved, removed after): text, denied tool, succeeded sub-agent (expanded) with glob, failed view and text, then text. Every top-level row has exactly one dot; the nested rows' dots sit 20 px (one gutter) right of the top-level ones, on their own line; the last row of each list draws no line piece. `tool-subagent.png` shows the synthetic reply. Accepted by the human (Christoph, 2026-12-01) on the synthetic sub-agent check; a live check follows once tools are allowed.
 - [x] 4.3 **Cancelled reply.** Send a long request and run Stop after the first paragraph streams.
   - Expected: the cancel notice row has a dot with `is-stopped`; no Copy or Insert on a reply without text.
   - Screenshot `cancelled.png`.
@@ -162,7 +162,9 @@ Run 2026-12-01 in the dev vault `data-engineering-wiki-main` (confirmed with `ap
 - [x] 4.8 **Reduced motion.** Emulate `prefers-reduced-motion` through the dev tools protocol if the CLI offers it; otherwise mark not verified. New messages appear without the slide-in.
 
   Done: `obsidian dev:cdp method=Emulation.setEmulatedMedia` with `prefers-reduced-motion: reduce` (`matchMedia` true). A message sent then: the new user and reply elements had `animation-name: none` and no running animations. After clearing the emulation (`features: []`): `copilot-message-in` again.
-- [ ] 4.9 (human) Compare the screenshots of 4.1–4.7 with the Claude Code app's transcript and accept the look, or name what differs. Review `headings-before.png` and `headings-after.png` with the heading decision of 3.4.
+- [x] 4.9 (human) Compare the screenshots of 4.1–4.7 with the Claude Code app's transcript and accept the look, or name what differs. Review `headings-before.png` and `headings-after.png` with the heading decision of 3.4.
+
+  Accepted by the human (Christoph, 2026-12-01): the look of the screenshots, with the user's time always shown inside the block (task 3.6, `user-time.png`), and the heading rule of 3.4 kept (h1 1.2em, h2 1.1em, h3–h6 1em).
 
 ## Workflow follow-up
 
