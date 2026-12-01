@@ -150,3 +150,19 @@ test('a refused call inside a sub-agent looks as it would outside', () => {
   assert.equal(inner.find('copilot-transcript-dot').icon, 'x');
   assert.equal(inner.find('copilot-transcript-error').textContent, 'refused: config');
 });
+
+test('a failed sub-agent saved by an earlier version (no ending): the error\'s first line on its row, the whole error when expanded, no line below the row', () => {
+  const S = loadSource('core/chat/transcript/saved.ts');
+  const saved = { kind: 'subagent', id: 's', agentId: 'c', name: 'general-purpose', status: 'failed', error: 'Model call failed: 500\nretry later', startedAt: 0, endedAt: 900, items: [] };
+  const [item] = S.readSavedItems([saved]);
+  const container = new FakeElement();
+  new TranscriptView(container, context()).render([item]);
+  const block = container.find('copilot-transcript-subagent');
+  const row = rows(block)[0];
+  assert.equal(row.find('copilot-transcript-dot').icon, 'x');
+  assert.equal(row.find('copilot-transcript-error').textContent, 'Model call failed: 500');
+  const detail = block.find('copilot-transcript-subagent-detail');
+  assert.ok(detail.classes.has('is-hidden'), 'collapsed: no line below the row');
+  row.click();
+  assert.equal(detail.textContent, 'Model call failed: 500\nretry later');
+});
