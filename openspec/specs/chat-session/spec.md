@@ -41,7 +41,7 @@ A chat turn SHALL run until the reply completes, the user cancels, the CLI repor
 - **THEN** the reply streams to the end and is shown as complete, without an error
 
 ### Requirement: A chat turn ends after 5 minutes without activity
-When the CLI has sent no event for a running turn for 5 minutes, the plugin SHALL stop the turn on the CLI and show an error in the message saying that Copilot did not respond for 5 minutes.
+When the CLI has sent no event for a running turn for 5 minutes, the plugin SHALL stop the turn on the CLI and show an error in the message saying that Copilot did not respond for 5 minutes. While an approval card of the turn waits for the user, this limit SHALL be paused; when the last open card is answered, the 5 minutes SHALL start again.
 
 #### Scenario: CLI stops responding
 - **GIVEN** a chat turn is running
@@ -53,8 +53,18 @@ When the CLI has sent no event for a running turn for 5 minutes, the plugin SHAL
 - **WHEN** the CLI sends at least one event every few minutes, for a total of more than 5 minutes
 - **THEN** the turn is not stopped
 
+#### Scenario: A card left open
+- **GIVEN** an approval card of a running turn is open
+- **WHEN** the user leaves it unanswered for 6 minutes and then allows the call
+- **THEN** the turn was not stopped, and the call runs
+
+#### Scenario: Silence after the card
+- **GIVEN** the user answered the last open card
+- **WHEN** no event arrives from the CLI for 5 minutes after the answer
+- **THEN** the turn is stopped with the inactivity error
+
 ### Requirement: Cancel stops the chat turn on the CLI
-When the user cancels a running chat turn, with the Stop button or with Escape in the chat input, the plugin SHALL stop the turn on the CLI, keep the text and the blocks received so far, show tool calls and sub-agents that were still running as stopped, mark the message as cancelled, and add nothing further to it.
+When the user cancels a running chat turn, with the Stop button or with Escape in the chat input, the plugin SHALL deny every open approval card of the turn, stop the turn on the CLI, keep the text and the blocks received so far, show tool calls and sub-agents that were still running as stopped, mark the message as cancelled, and add nothing further to it.
 
 #### Scenario: Cancel with the Stop button
 - **GIVEN** a reply is streaming
@@ -72,6 +82,11 @@ When the user cancels a running chat turn, with the Stop button or with Escape i
 - **GIVEN** a tool call of the reply is running
 - **WHEN** the user cancels the turn
 - **THEN** the tool's block shows it as stopped, the earlier blocks keep their status, and the message is marked as cancelled
+
+#### Scenario: Cancel while a card is open
+- **GIVEN** an approval card of the reply is open
+- **WHEN** the user clicks Stop
+- **THEN** the card's call is denied and does not run, the card shrinks to one line saying the turn was stopped, and the message is marked as cancelled
 
 ### Requirement: The chat shows a Stop button while a turn runs
 While a chat turn runs, the button next to the chat input SHALL read Stop instead of Send and cancel the turn when clicked. After a cancel it SHALL stay disabled until the turn has ended, and then read Send again.
@@ -268,12 +283,17 @@ When the session for a conversation cannot be created, the turn SHALL fail: the 
 - **AND** sending is possible again, and the next message tries to create a new session
 
 ### Requirement: Closing the chat view ends its sessions
-When a chat view closes, including when the plugin unloads, the plugin SHALL close every session of that view and cancel a turn that is still running.
+When a chat view closes, including when the plugin unloads, the plugin SHALL deny every open approval card of the view, close every session of that view and cancel a turn that is still running.
 
 #### Scenario: Close the chat while a reply streams
 - **GIVEN** a reply is streaming in a chat view
 - **WHEN** the user closes that chat view
 - **THEN** the view's sessions are closed and the running turn is cancelled
+
+#### Scenario: Close the chat while a card is open
+- **GIVEN** an approval card is open in a chat view
+- **WHEN** the user closes that chat view
+- **THEN** the card's call is denied and does not run, and the view's sessions are closed
 
 ### Requirement: The reply shows the agent's work as a timeline
 A reply SHALL show what the agent does, in the order it happens: its text, its tool calls, its sub-agents, its reasoning when the model sends any, and notes about how the turn went. Each part SHALL appear while the turn runs, as soon as the CLI reports it, and SHALL keep its place when later parts arrive. Text written in separate model steps SHALL show as separate paragraphs, not run together.
@@ -316,9 +336,14 @@ Each tool call SHALL show as one row with its status (running, succeeded, failed
 ### Requirement: A denied tool call shows as denied, with the reason
 A tool call that was not allowed to run SHALL show as denied, not as failed, and its expanded view SHALL show the reason it was denied.
 
+#### Scenario: A call the user denied
+- **GIVEN** the user denied a web fetch with the comment "not needed"
+- **WHEN** the user expands the fetch's block
+- **THEN** the block shows the fetch as denied, with "not needed" as the reason
+
 #### Scenario: A file read under the deny-all policy
-- **GIVEN** no tool may run (the interim policy of tool-permissions)
-- **WHEN** the agent tries to read a file
+- **GIVEN** chat does not offer the built-in file tools, and the deny-all rule now covers only requests for tools the plugin does not offer
+- **WHEN** a request to read a file reaches the plugin anyway and is denied without a card
 - **THEN** the reply shows the file read as denied
 - **AND** expanding it shows that tools are not available in this plugin
 
@@ -483,3 +508,11 @@ A link to a note in a reply SHALL open that note when the user clicks it, resolv
 - **GIVEN** page preview is on and a reply contains a link to a note
 - **WHEN** the user hovers the link with Cmd/Ctrl held
 - **THEN** the note's preview is shown
+
+### Requirement: Starting another conversation denies open approval cards
+When the user starts a new conversation while an approval card of the current conversation is open, the plugin SHALL deny that card's call and cancel the running turn before the new conversation starts.
+
+#### Scenario: New conversation while a card waits
+- **GIVEN** an approval card is open in the current conversation
+- **WHEN** the user starts a new conversation
+- **THEN** the card's call is denied and does not run, the earlier turn is marked as cancelled, and the new conversation starts empty

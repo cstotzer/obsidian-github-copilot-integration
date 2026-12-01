@@ -115,7 +115,7 @@ The plugin SHALL register one command per action, named with the action's icon a
 - **THEN** that action runs on the selection, as when chosen in the action palette
 
 ### Requirement: An action runs in its own session
-Each run of an action or inline edit SHALL create a new Copilot session with the action's system prompt and model and send it one request: the action's prompt followed by the selected text. The session SHALL be closed once the reply has ended, before the result is applied. It SHALL NOT share a session with the chat or with another action run.
+Each run of an action or inline edit SHALL create a new Copilot session with the action's system prompt and model and send it one request: the action's prompt followed by the selected text. The session SHALL be offered no tools, and any tool request from it SHALL be denied without a card. The session SHALL be closed once the reply has ended, before the result is applied. It SHALL NOT share a session with the chat or with another action run.
 
 #### Scenario: Action on a selection
 - **GIVEN** the user selected a paragraph
@@ -126,6 +126,10 @@ Each run of an action or inline edit SHALL create a new Copilot session with the
 #### Scenario: Two runs of the same action
 - **WHEN** the user runs the same action twice, one after the other
 - **THEN** each run uses its own new session, and the second does not know the first
+
+#### Scenario: An action that asks for a tool
+- **WHEN** the user runs an action or inline edit whose prompt asks the agent to fetch a page or run a command
+- **THEN** no tool runs and no approval card is shown, and the result is the agent's reply without the tool
 
 ### Requirement: Without a connection an action sends nothing
 When no Copilot connection exists, running an action or inline edit SHALL show a notice reporting that the Copilot client is not initialized, and SHALL leave the note unchanged.
