@@ -122,6 +122,10 @@ export interface PermissionItem {
   sessionScopeLabel?: string;
   /** The user's comment sent with a denial. */
   comment?: string;
+  /** A plugin write's change, shown as a diff while open; dropped when answered, never saved (vault-write-tools). */
+  diff?: { path: string; before: string | null; after: string };
+  /** The sub-agent that made the call: its name, and description when there is one, cut to 80 characters. Saved. */
+  subagentLabel?: string;
   openedAt: number;
   resolvedAt?: number;
 }

@@ -37,7 +37,7 @@ function savedTool(item: ToolItem): ToolItem {
   };
 }
 
-/** An approval card's one line: no arguments, main argument or reason (tool-permissions, design.md Decision 8). */
+/** An approval card's one line: no arguments, main argument, reason or diff (tool-permissions, design.md Decision 8). */
 function savedPermission(item: PermissionItem): PermissionItem {
   const saved: PermissionItem = {
     kind: 'permission',
@@ -49,6 +49,7 @@ function savedPermission(item: PermissionItem): PermissionItem {
     ...(item.toolTitle !== undefined ? { toolTitle: item.toolTitle } : {}),
     ...(item.mcpServer !== undefined ? { mcpServer: item.mcpServer } : {}),
     ...(item.sessionScopeLabel !== undefined ? { sessionScopeLabel: item.sessionScopeLabel } : {}),
+    ...(item.subagentLabel !== undefined ? { subagentLabel: item.subagentLabel } : {}),
     openedAt: item.openedAt,
   };
   const comment = cut(item.comment, SAVED_COMMENT_MAX).text;
@@ -135,8 +136,12 @@ export function readSavedItems(value: unknown): SavedItem[] {
   if (!Array.isArray(value)) return [];
   return value.filter(isSavedItem).map((item) => {
     if (item.kind === 'subagent') return { ...item, items: readSavedItems(item.items) };
-    // A card saved while open (a save during the turn) can no longer be answered.
-    if (item.kind === 'permission' && item.state === 'open') return { ...item, state: 'denied-closed' as const };
+    if (item.kind === 'permission') {
+      // An optional field of a later version (ADR 0019): kept when well-formed, dropped otherwise.
+      const card = typeof item.subagentLabel === 'string' || item.subagentLabel === undefined ? { ...item } : omit(item, ['subagentLabel']);
+      // A card saved while open (a save during the turn) can no longer be answered.
+      return card.state === 'open' ? { ...card, state: 'denied-closed' as const } : card;
+    }
     return { ...item };
   });
 }

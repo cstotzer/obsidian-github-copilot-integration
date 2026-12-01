@@ -258,7 +258,7 @@ The provider and the off text are unchanged. Open sessions keep their message; w
 - `build.js` `external`: add `'@codemirror/language'`, `'@lezer/common'`, `'@lezer/highlight'` next to `@codemirror/state` and `@codemirror/view`, with a comment: provided by Obsidian, so one instance of each.
 - `tests/build-patches.test.cjs` (or a new `tests/build-externals.test.cjs`) checks that list, and that a `build:release` bundle has no copy of `@codemirror/language` (its `LanguageSupport` class name) while it holds `unifiedMergeView`.
 - AGENTS.md, Externals pitfall: add the three packages.
-- **Styles render check:** `style-mod` mounts the merge view's base theme into the document, and the bundled copy works next to Obsidian's. It is checked in Obsidian (manual check 2).
+- **Styles render check:** the merge view's base theme is an `EditorView.baseTheme`, so Obsidian's own `@codemirror/view` (and its `style-mod`) mounts it. Found in apply (task 4.2): esbuild keeps only style-mod's shared counter symbols from the bundled copy (`Symbol.for`, so shared with Obsidian's anyway), not `StyleModule`; the build test checks that style-mod is bundled, not required. The look is still checked in Obsidian (manual check 2).
 
 ### 11. Log points
 
@@ -291,7 +291,7 @@ Never note text, `old_text`, `new_text` or `content`, at any level.
 - **The model fails to match `old_text`** (whitespace, a stale read) → a clear refusal without a card, which says to read again. The model may then loop. One refusal costs no user time, and the turn's own limits apply.
 - **A large note makes the card heavy** → `collapseUnchanged`, the 320 px box, and no editor above 200,000 characters.
 - **Obsidian stops providing `@codemirror/language` or `@lezer/*` to plugins** → the diff fails to load and the card shows "could not be shown" (the detail section's catch). The build test keeps the externals visible. Obsidian Git depends on the same.
-- **Bundled `style-mod` next to Obsidian's** → a second module instance mounts its own style sheet. That's harmless, and checked in manual check 2.
+- **Bundled `style-mod` next to Obsidian's** → in practice only its shared symbols are bundled (Decision 10); the styles mount through Obsidian's `@codemirror/view`. Checked in manual check 2.
 - **A plan dropped by the cap of 20** while its card is still open → the write fails safely ("no approved change"). Twenty open write cards at once is not a realistic case.
 - **A sub-agent's write** → by decision: its card shows inside the sub-agent's block and names the sub-agent (Decision 7). The plan is keyed by tool call id like any other, and the integration test asserts the flow.
 

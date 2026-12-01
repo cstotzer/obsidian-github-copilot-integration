@@ -92,37 +92,52 @@ const patchDependencies = {
   },
 };
 
+/**
+ * Packages Obsidian provides at runtime: not bundled, so the plugin shares
+ * Obsidian's one instance of each. The CodeMirror and Lezer packages are what
+ * @codemirror/merge needs besides style-mod, which is bundled
+ * (vault-write-tools design.md, Decision 10).
+ */
+const EXTERNALS = [
+  'obsidian',
+  'electron',
+  '@codemirror/state',
+  '@codemirror/view',
+  '@codemirror/language',
+  '@lezer/common',
+  '@lezer/highlight',
+  // Native FFI module, only loaded by the SDK's experimental in-process
+  // transport. The plugin uses stdio/TCP, so it is never required at runtime.
+  'koffi',
+];
+
+/** The esbuild options of the plugin bundle; tests build with them in memory. */
+function buildOptions(isProduction = production) {
+  return {
+    entryPoints: ['src/main.ts'],
+    bundle: true,
+    external: EXTERNALS,
+    format: 'cjs',
+    target: 'es2018',
+    // Licence notices of bundled code that carries no /*! comment for esbuild
+    // to keep (diagnostics-logging, design.md "Licence notice").
+    banner: {
+      js: '/*! rotating-file-stream — MIT License — Copyright (c) 2015 Daniele Ricci — https://github.com/iccicci/rotating-file-stream/blob/master/LICENSE */\n'
+        + '/*! Windows command-line quoting from cross-spawn 7.1.1 — MIT License — Copyright (c) 2018 Made With MOXY Lda — https://github.com/moxystudio/node-cross-spawn/blob/master/LICENSE */',
+    },
+    platform: 'node',
+    define: { __COPILOT_SDK_CLI_VERSION__: JSON.stringify(sdkCliVersion()) },
+    outfile: 'dist/main.js',
+    sourcemap: isProduction ? false : 'inline',
+    minify: isProduction,
+    plugins: [patchDependencies],
+    logLevel: 'info',
+  };
+}
+
 async function build() {
   try {
-    await esbuild.build({
-      entryPoints: ['src/main.ts'],
-      bundle: true,
-      external: [
-        'obsidian',
-        'electron',
-        '@codemirror/state',
-        '@codemirror/view',
-        // Native FFI module, only loaded by the SDK's experimental in-process
-        // transport. The plugin uses stdio/TCP, so it is never required at runtime.
-        'koffi',
-      ],
-      format: 'cjs',
-      target: 'es2018',
-      // Licence notices of bundled code that carries no /*! comment for esbuild
-      // to keep (diagnostics-logging, design.md "Licence notice").
-      banner: {
-        js: '/*! rotating-file-stream — MIT License — Copyright (c) 2015 Daniele Ricci — https://github.com/iccicci/rotating-file-stream/blob/master/LICENSE */\n'
-          + '/*! Windows command-line quoting from cross-spawn 7.1.1 — MIT License — Copyright (c) 2018 Made With MOXY Lda — https://github.com/moxystudio/node-cross-spawn/blob/master/LICENSE */',
-      },
-      platform: 'node',
-      define: { __COPILOT_SDK_CLI_VERSION__: JSON.stringify(sdkCliVersion()) },
-      outfile: 'dist/main.js',
-      sourcemap: production ? false : 'inline',
-      minify: production,
-      plugins: [patchDependencies],
-      logLevel: 'info',
-    });
-
+    await esbuild.build(buildOptions());
     console.log('✓ Build complete');
   } catch (error) {
     console.error('Build failed:', error);
@@ -133,4 +148,4 @@ async function build() {
 // Run only as a script; tests require this file for SOURCE_PATCHES.
 if (require.main === module) build();
 
-module.exports = { SOURCE_PATCHES, sdkCliVersion };
+module.exports = { SOURCE_PATCHES, sdkCliVersion, EXTERNALS, buildOptions };

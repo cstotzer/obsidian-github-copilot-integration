@@ -131,6 +131,15 @@ class Draft {
   }
 }
 
+/** A card's sub-agent label is cut here. */
+export const SUBAGENT_LABEL_MAX = 80;
+
+/** The sub-agent's name, and its description when there is one, cut to SUBAGENT_LABEL_MAX characters. */
+export function subagentLabel(item: SubagentItem): string {
+  const label = item.description ? `${item.name}: ${item.description}` : item.name;
+  return label.length > SUBAGENT_LABEL_MAX ? `${label.slice(0, SUBAGENT_LABEL_MAX - 1)}…` : label;
+}
+
 /** The list an event's items go into; creates a sub-agent block for an agent seen without its start. */
 function listFor(draft: Draft, event: TurnEvent): string {
   const agentId = event.agentId;
@@ -362,6 +371,7 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
         ...(card.mainArg !== undefined ? { mainArg: card.mainArg } : {}),
         ...(card.argsText !== undefined ? { argsText: card.argsText } : {}),
         ...(card.reason !== undefined ? { reason: card.reason } : {}),
+        ...(card.diff !== undefined && !isCovered ? { diff: card.diff } : {}),
         ...(isCovered ? { sessionScopeLabel: event.scopeLabel } : event.sessionScope ? { sessionScopeLabel: event.sessionScope.label } : {}),
         openedAt: event.at,
         // A covered call is allowed when it shows (task 5.5).
@@ -371,10 +381,14 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
       // CLI's requests carry no agentId, design.md Decision 6); else at the end
       // of the event's list.
       const call = event.toolCallId ? draft.get(event.toolCallId) : undefined;
+      const list = call && (call.kind === 'tool' || call.kind === 'subagent') ? draft.listOf[call.id] ?? ROOT : listFor(draft, event);
+      // A card in a sub-agent's list names that sub-agent (tool-permissions, vault-write-tools Decision 7).
+      const owner = list === ROOT ? undefined : draft.get(draft.agents[list] ?? '');
+      if (owner?.kind === 'subagent') item.subagentLabel = subagentLabel(owner);
       if (call && (call.kind === 'tool' || call.kind === 'subagent')) {
-        draft.insertAfter(item, draft.listOf[call.id] ?? ROOT, call.id);
+        draft.insertAfter(item, list, call.id);
       } else {
-        draft.add(item, listFor(draft, event));
+        draft.add(item, list);
       }
       break;
     }
@@ -385,7 +399,8 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
         break;
       }
       draft.put({
-        ...item,
+        // The diff is shown only while the card is open; a long note does not stay in memory.
+        ...omit(item, ['diff']),
         state: event.outcome,
         ...(event.comment !== undefined ? { comment: event.comment } : {}),
         ...(event.scopeLabel !== undefined ? { sessionScopeLabel: event.scopeLabel } : {}),

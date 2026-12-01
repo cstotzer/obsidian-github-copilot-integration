@@ -64,7 +64,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## 4. The diff on the card
 
-- [ ] 4.1 Carry the preview and the sub-agent to the transcript (Decision 7):
+- [x] 4.1 Carry the preview and the sub-agent to the transcript (Decision 7):
   - `PermissionCardData.diff` (`toCardData`) and `PermissionItem.diff`;
   - the reducer drops `diff` when the item resolves;
   - the saved form never holds it;
@@ -74,11 +74,11 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - an open item has the diff, a resolved one doesn't, and a saved open item loads as `denied-closed` without a diff;
   - a write card inside a sub-agent's block carries the sub-agent's label, cut at 80 characters, shown open and in the one line, and kept after a save and load;
   - a main-agent card has no label.
-- [ ] 4.2 Add `@codemirror/merge` 6.13.0 (pinned) and the three externals in `build.js` (Decision 10). Add the build test for the externals and the bundle. Add the Externals line to AGENTS.md. Verify:
+- [x] 4.2 Add `@codemirror/merge` 6.13.0 (pinned) and the three externals in `build.js` (Decision 10). Add the build test for the externals and the bundle. Add the Externals line to AGENTS.md. Verify:
   - `npm install`; `npm run build:release`;
   - the test confirms that `dist/main.js` holds the merge view but no bundled `@codemirror/language`;
   - `npm ls @codemirror/merge` shows 6.13.0.
-- [ ] 4.3 Add `src/ui/chat/renderers/diff-view.ts` and the card's detail section in `permission.ts` (Decision 7):
+- [x] 4.3 Add `src/ui/chat/renderers/diff-view.ts` and the card's detail section in `permission.ts` (Decision 7):
   - the header line;
   - the read-only unified view without a language, and `original` empty for a new note;
   - the too-large text;
@@ -93,6 +93,11 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - a separate test of `diff-view.ts` with a stubbed `@codemirror/merge` checks the options passed (`mergeControls: false`, `collapseUnchanged`, read-only).
 
   Add `diff-view.ts` to the `mocks` of the tests that load `chatView.ts`.
+
+  Done (2026-12-01):
+  - 4.1: `tests/transcript-permission.test.cjs` (card data, reducer, saved form, label at 80 characters), `tests/permission-card.test.cjs` (header and one line name the sub-agent). The label reads `<name>: <description>`.
+  - 4.2: `@codemirror/merge` 6.13.0 (`npm ls`); `EXTERNALS` and `buildOptions()` exported from `build.js`; `tests/build-externals.test.cjs` builds the bundle in memory with those options (CI runs `npm test` before the build). esbuild keeps only style-mod's shared symbols, not `StyleModule` (design.md Decision 10).
+  - 4.3: `tests/permission-diff.test.cjs` (detail section with `./diff-view` stubbed; `diff-view.ts` with CodeMirror stubbed). `./diff-view` stubbed in `tests/chat-turns.test.cjs`, `tests/model-catalog.test.cjs` and `tests/plugin-data.test.cjs`. `PermissionView.destroy()` destroys the editor on removal; every re-render destroys it first.
 
 ## 5. System message, integration test, docs and manual checks
 

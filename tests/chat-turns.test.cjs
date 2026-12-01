@@ -24,6 +24,8 @@ class MarkdownView {}
 
 const mocks = {
   ...diag.mocks,
+  // The write diff's CodeMirror view (vault-write-tools); renderer tests load the real one.
+  './diff-view': { mountDiffView: () => ({ destroy() {} }) },
   obsidian: {
     Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice,
     MarkdownView,

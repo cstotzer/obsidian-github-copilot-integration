@@ -1,19 +1,42 @@
 // The approval card (tool-permissions, design.md Decisions 7 and 8): a row on
 // the reply's line, right below its tool call's block. Open, it is built from
-// sections (header, main argument, reason, arguments, a detail section kept
-// empty for the vault write change's diff, comment, buttons). Answered, it is
-// one line. A card that fails to render denies its request.
+// sections (header, main argument, reason, arguments, a detail section with a
+// vault write's diff, comment, buttons). Answered, it is one line. A card that
+// fails to render denies its request; a diff that fails to render does not.
 
 import type { PermissionItem } from '../../../core/chat/transcript/items';
 import type { PermissionAnswer } from '../../../core/permissions/types';
+import { lineCounts } from '../../../core/vault-tools/plan';
 import type { RenderContext } from '../context';
 import { RENDER_ERROR_TEXT, type EntryView } from '../keyed-list';
 import { STATUS_ICONS } from './blocks';
+import { mountDiffView, type DiffViewHandle } from './diff-view';
+
+/** Above this many characters before or after, the card describes the change by its size instead (vault-write-tools Decision 7). */
+export const DIFF_MAX_CHARS = 200_000;
+
+const fmt = (n: number) => n.toLocaleString('en-US');
+
+/** Lines of a text as the diff counts them: a final line break ends the last line. */
+function lineCount(text: string | null): number {
+  if (!text) return 0;
+  return text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
+}
 
 const displayName = (item: PermissionItem): string => item.toolTitle ?? item.toolName;
 
-/** The one line of an answered card. */
+/** `· from sub-agent <label>` for a card a sub-agent's call raised; empty otherwise. */
+export function fromSubagent(item: PermissionItem): string {
+  return item.subagentLabel ? `· from sub-agent ${item.subagentLabel}` : '';
+}
+
+/** The one line of an answered card; a sub-agent's card ends by naming the sub-agent. */
 export function outcomeText(item: PermissionItem): string {
+  const from = fromSubagent(item);
+  return from ? `${baseOutcomeText(item)} ${from}` : baseOutcomeText(item);
+}
+
+function baseOutcomeText(item: PermissionItem): string {
   const name = displayName(item);
   switch (item.state) {
     case 'allowed-once':
@@ -53,6 +76,10 @@ export class PermissionView implements EntryView<PermissionItem> {
   /** Set once this card sent an answer (or a render-failed denial); later answers are dropped. */
   private answered = false;
   private argsOpen = false;
+  /** The open card's diff editor; destroyed on every re-render and on removal. */
+  private diffView: DiffViewHandle | null = null;
+  /** The diff's element: keys inside it are not the card's (except Escape). */
+  private diffEl: HTMLElement | null = null;
 
   constructor(private readonly el: HTMLElement, item: PermissionItem, private readonly ctx: RenderContext) {
     this.item = item;
@@ -65,7 +92,25 @@ export class PermissionView implements EntryView<PermissionItem> {
     this.render(false);
   }
 
+  /** The keyed list removes this card. */
+  destroy(): void {
+    this.destroyDiff();
+  }
+
+  private destroyDiff(): void {
+    const view = this.diffView;
+    this.diffView = null;
+    this.diffEl = null;
+    if (!view) return;
+    try {
+      view.destroy();
+    } catch (error) {
+      (this.ctx.permissions?.log ?? this.ctx.log).error('The diff could not be closed', error);
+    }
+  }
+
   private render(opening: boolean): void {
+    this.destroyDiff();
     this.el.empty();
     try {
       if (this.item.state === 'open') this.renderCard(opening);
@@ -100,6 +145,7 @@ export class PermissionView implements EntryView<PermissionItem> {
     if (item.toolTitle && item.toolTitle !== item.toolName) header.createSpan({ cls: 'copilot-permission-name', text: item.toolName });
     if (item.mcpServer) header.createSpan({ cls: 'copilot-transcript-tag copilot-permission-server', text: item.mcpServer });
     if (item.readOnlyHint) header.createSpan({ cls: 'copilot-transcript-tag copilot-permission-readonly', text: 'read-only (server says)' });
+    if (item.subagentLabel) header.createSpan({ cls: 'copilot-permission-subagent', text: fromSubagent(item) });
 
     if (item.mainArg) card.createEl('pre', { cls: 'copilot-permission-main', text: item.mainArg });
     if (item.reason) card.createDiv({ cls: 'copilot-permission-reason', text: item.reason });
@@ -121,8 +167,9 @@ export class PermissionView implements EntryView<PermissionItem> {
       show();
     }
 
-    // Kept empty: the vault write change shows its diff here (design.md Decision 9).
-    card.createDiv({ cls: 'copilot-permission-detail' });
+    // A vault write's change; empty for every other card.
+    const detail = card.createDiv({ cls: 'copilot-permission-detail' });
+    if (item.diff) this.renderDiff(detail, item.diff);
 
     const comment = card.createEl('input', {
       cls: 'copilot-permission-comment',
@@ -149,6 +196,8 @@ export class PermissionView implements EntryView<PermissionItem> {
 
     card.addEventListener('keydown', (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
+      // Inside the diff, only Escape is the card's.
+      if (event.key !== 'Escape' && this.isInDiff(target)) return;
       if (target === comment) {
         if (event.key === 'Enter' && !event.isComposing) {
           event.preventDefault();
@@ -177,6 +226,36 @@ export class PermissionView implements EntryView<PermissionItem> {
   }
 
   private disableButtons: () => void = () => {};
+
+  /** The header line and the diff; too large → its size; a failure → a line and an error, the card stays answerable. */
+  private renderDiff(detail: HTMLElement, diff: NonNullable<PermissionItem['diff']>): void {
+    const { removed, added } = lineCounts(diff.before, diff.after);
+    const header = diff.before === null
+      ? `${diff.path} · new note · ${fmt(lineCount(diff.after))} lines`
+      : `${diff.path} · ${fmt(removed)} lines removed, ${fmt(added)} added`;
+    detail.createDiv({ cls: 'copilot-permission-diff-header', text: header });
+    if ((diff.before?.length ?? 0) > DIFF_MAX_CHARS || diff.after.length > DIFF_MAX_CHARS) {
+      detail.createDiv({
+        cls: 'copilot-permission-diff-toolarge',
+        text: `Too large to show as a diff: ${fmt(lineCount(diff.before))} → ${fmt(lineCount(diff.after))} lines.`,
+      });
+      return;
+    }
+    const box = detail.createDiv({ cls: 'copilot-permission-diff' });
+    try {
+      this.diffView = mountDiffView(box, { before: diff.before, after: diff.after });
+      this.diffEl = box;
+    } catch (error) {
+      box.remove();
+      detail.createDiv({ cls: 'copilot-permission-diff-error', text: 'The diff could not be shown.' });
+      (this.ctx.permissions?.log ?? this.ctx.log).error('The diff could not be shown', { requestId: this.item.id }, error);
+    }
+  }
+
+  private isInDiff(target: HTMLElement | null): boolean {
+    for (let el = target; el; el = el.parentElement) if (el === this.diffEl) return true;
+    return false;
+  }
 
   private send(answer: PermissionAnswer): void {
     if (this.answered || !this.ctx.permissions) return;

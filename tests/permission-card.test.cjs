@@ -260,3 +260,22 @@ test('transcript view: a folded run keeps its resolved cards inside, and an open
   assert.equal(container.children[0].find('copilot-transcript-summary').textContent, '× 2');
   assert.ok(container.children[1].find('copilot-permission-card'));
 });
+
+// ── A card from a sub-agent names it (vault-write-tools, task 4.1) ──
+
+test('sub-agent: the open card\'s header and the one line name the sub-agent', () => {
+  const extra = { requestKind: 'custom-tool', toolName: 'vault_edit_note', mainArg: 'VT/Plan.md', sessionScopeLabel: undefined, subagentLabel: 'general: Tidy notes' };
+  const { el } = mount(item(extra));
+  assert.equal(el.find('copilot-permission-subagent').textContent, '· from sub-agent general: Tidy notes');
+  assert.match(el.find('copilot-permission-header').textContent, /^Allow vault_edit_note\?· from sub-agent general: Tidy notes$/);
+  const { el: line } = mount(item({ ...extra, state: 'allowed-once' }));
+  assert.equal(line.find('copilot-permission-outcome').textContent, 'Allowed once: vault_edit_note VT/Plan.md · from sub-agent general: Tidy notes');
+  const { el: denied } = mount(item({ ...extra, state: 'denied-closed', mainArg: undefined }));
+  assert.equal(denied.find('copilot-permission-outcome').textContent, 'Denied: the chat was closed (vault_edit_note) · from sub-agent general: Tidy notes');
+});
+
+test('sub-agent: a main-agent card names none', () => {
+  const { el } = mount(item());
+  assert.equal(el.find('copilot-permission-subagent'), null);
+  assert.ok(!outcomeText(item({ state: 'allowed-once' })).includes('sub-agent'));
+});

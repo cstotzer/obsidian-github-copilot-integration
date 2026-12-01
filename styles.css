@@ -938,6 +938,80 @@
   display: none;
 }
 
+/* A vault write's diff (vault-write-tools design.md, Decision 7): plain text,
+   a bounded box, the merge view's colours mapped to Obsidian's, so light and
+   dark themes work. */
+.copilot-permission-subagent {
+  margin-left: var(--size-4-1);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.copilot-permission-diff-header,
+.copilot-permission-diff-toolarge,
+.copilot-permission-diff-error {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  margin-bottom: var(--size-2-2);
+}
+
+.copilot-permission-diff-error {
+  color: var(--text-error);
+}
+
+.copilot-permission-diff {
+  max-height: 320px;
+  overflow: auto;
+  border: var(--border-width) solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: var(--background-primary);
+}
+
+.copilot-permission-diff .cm-editor {
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-normal);
+  background: transparent;
+}
+
+.copilot-permission-diff .cm-editor.cm-focused {
+  outline: none;
+}
+
+.copilot-permission-diff .cm-gutters {
+  background: var(--background-secondary);
+  color: var(--text-faint);
+  border-right: var(--border-width) solid var(--background-modifier-border);
+}
+
+.copilot-permission-diff .cm-changedLine,
+.copilot-permission-diff .cm-insertedLine {
+  background: var(--background-modifier-success);
+}
+
+.copilot-permission-diff .cm-deletedChunk,
+.copilot-permission-diff .cm-deletedLine {
+  background: var(--background-modifier-error);
+}
+
+.copilot-permission-diff .cm-changedText,
+.copilot-permission-diff ins.cm-insertedLine {
+  background: var(--background-modifier-success);
+  text-decoration: none;
+}
+
+.copilot-permission-diff del,
+.copilot-permission-diff .cm-deletedText {
+  background: var(--background-modifier-error);
+  text-decoration: none;
+}
+
+.copilot-permission-diff .cm-collapsedLines {
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
 .copilot-permission-comment {
   width: 100%;
   font-size: var(--font-ui-small);
