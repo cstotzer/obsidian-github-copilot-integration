@@ -1,0 +1,123 @@
+# Tasks
+
+## 1. Baseline tests and the move of message rendering to `src/ui/chat/`
+
+- [ ] 1.1 Run the existing chat-view tests that cover the requirements this change touches against the current code, and record them here as green:
+  - in `tests/chat-turns.test.cjs`: "Copy puts the reply's Markdown source on the clipboard; Insert puts it at the cursor", "Insert without an open note", "a reply with only a note shows no Copy or Insert; a reply with text does", and the message-time assertion;
+  - in `tests/transcript-view.test.cjs`: all tests.
+
+  Verify: `node --test tests/chat-turns.test.cjs tests/transcript-view.test.cjs` passes.
+- [ ] 1.2 Move `renderMessage`, `addMessageActions`, the footer and the finish branch of `updateMessageContent` from `src/chatView.ts` into `src/ui/chat/message-view.ts` (`MessageView`, design.md Decision 4), with no change to classes or look yet. Move `replyMeta` to `src/ui/chat/format.ts` as `formatReplyMeta`. The chat view keeps one `Map<string, MessageView>` and passes `copy` and `insert` callbacks.
+
+  Verify: the tests of 1.1 pass, retargeted only where they called `chat.addMessageActions` or `chat.renderMessage` (same assertions); `npm run lint` passes (ADR 0011 rules).
+- [ ] 1.3 Update `docs/architecture.md`: `src/ui/chat/` lists `message-view.ts`, and the `src/chatView.ts` entry no longer renders messages.
+
+  Verify: the file names `message-view.ts` and no longer says the chat view renders messages.
+- [ ] 1.4 `npm test`, `npm run typecheck`, `npm run lint` and `npm run build:release` pass.
+
+## 2. Markers on every row; Copy and Insert as icon buttons (tests first)
+
+- [ ] 2.1 Write the failing tests first.
+  - `tests/transcript-view.test.cjs`: every kind renders exactly one `copilot-transcript-dot` in its row with the modifier from design.md Decision 1. That covers text (`is-text`), tool, sub-agent, fold, reasoning, the notices (error and inactive: `is-failed`; cancelled and interrupted: `is-stopped`; compaction: `is-text`) and the render-error line (`is-failed`).
+  - New `tests/message-view.test.cjs`:
+    - icon buttons `copy` and `file-input` with `aria-label` "Copy" and "Insert into note", no text, no `mod-cta`;
+    - none while streaming, and `finish()` adds them;
+    - none for a reply with only a notice;
+    - a user message has `.copilot-message-prompt`, a footer with only `.copilot-message-time`, and no dot;
+    - a reply's footer holds `.copilot-message-time` and the meta.
+
+  Verify: the new tests fail for the expected reason (missing dot, text buttons) and the old ones still pass.
+- [ ] 2.2 Implement:
+  - `TextView` adds the `is-text` dot and `markdown-rendered` on `.copilot-message-content`;
+  - `NoticeView` adds a dot by kind (using `STATUS_ICONS`);
+  - the error line in `keyed-list.ts` gets a dot;
+  - `MessageView` renders the footer (`.copilot-message-footer` holding the actions, `.copilot-message-time` and `.copilot-message-meta`), the icon buttons and `.copilot-message-prompt`;
+  - in `chatView.ts`, the selection chip's close button becomes a `clickable-icon` with `setIcon('x')` and `aria-label` "Remove selection".
+
+  Verify: the tests of 2.1 pass. The Copy and Insert behaviour tests (clipboard text, insert position, only the reply's own text) pass unchanged.
+- [ ] 2.3 Add a row to `docs/known-gaps.md`: verbose shows no model step count, although chat-transcript's design.md (Decision 5) lists it, because `ReplyTurn` has no step count. Owner: chat-session; status open; found while proposing chat-transcript-layout.
+
+  Verify: the row is there.
+- [ ] 2.4 `npm test` and `npm run build:release` pass.
+
+## 3. The layout in `styles.css`
+
+- [ ] 3.1 Write `tests/chat-styles.test.cjs` (reads `styles.css`, design.md Decision 5) first. It checks that:
+  - the Chat View and chat-transcript sections hold no `#hex`, `rgb(` or `hsl(` literal;
+  - no `max-width: 85%` and no `align-self: flex-end` sits under `.copilot-message`;
+  - the `.copilot-message.assistant:has(` rule is gone;
+  - a `@media (prefers-reduced-motion: reduce)` block sets `animation: none` for the message entry;
+  - `.copilot-message-actions` is revealed under both `:hover` and `:focus-within`.
+
+  Verify: the test fails on today's CSS for the bubble rules.
+- [ ] 3.2 Rewrite "Message Bubbles" as the one-column layout (design.md Decision 1):
+  - `--copilot-gutter` on the messages;
+  - the line segment per reply on `.copilot-message.assistant::before`, from the first marker to the last, broken at each user message;
+  - `.copilot-message` without a bubble;
+  - the user's message as a full-width block, pre-wrap, with its time on hover;
+  - the reply's footer right-aligned with the time always visible;
+  - the actions hidden until hover or focus-within;
+  - reduced motion.
+
+  Verify: `tests/chat-styles.test.cjs` passes.
+- [ ] 3.3 Rewrite the chat-transcript section:
+  - remove the per-block `::before` segments and the `:has` rule;
+  - place `.copilot-transcript-dot` on every row, on `--background-primary`, aligned with the first line;
+  - add `is-text` as a 6 px circle in `--text-faint`;
+  - nested lists draw their own line.
+
+  Verify: `tests/chat-styles.test.cjs` and `npm test` pass.
+- [ ] 3.4 Restyle to match, without changing what they show:
+  - `.copilot-message-content` at `--font-text-size` and `--line-height-normal`, first and last margins 0;
+  - the selection chip without a border, on `--background-secondary` and `--radius-m`;
+  - the toolbar context note on one line with an ellipsis;
+  - the status line without `border-top`, aligned with the gutter;
+  - the todo list starting at the gutter.
+
+  - heading sizes (design.md Decision 6): before adding a heading rule, send "Reply with an h1, an h2, an h3 and a paragraph under each", take `obsidian dev:screenshot path=headings-before.png`. Add the rule only if the headings look too large next to the chat text. Then take `headings-after.png` and record the decision here.
+
+  Verify: `tests/chat-styles.test.cjs` passes, `grep -n 'mod-cta' src/ui/chat` finds nothing, and both heading screenshots exist.
+- [ ] 3.5 `npm test` and `npm run build:release` pass.
+
+## 4. Manual checks in the dev vault
+
+Through the Obsidian CLI (AGENTS.md, Manual checks in Obsidian).
+
+Before any check, confirm the open vault is the dev vault: `obsidian eval code="app.vault.getName()"`. If it is not, stop and ask.
+
+The loop: `npm run build` → `obsidian plugin:reload id=copilot-agents` → act → `obsidian dev:errors` and `obsidian dev:console level=error` show nothing new → `obsidian dev:screenshot path=<file>`.
+
+Record each result here with the date, the model and the screenshot file. The class names below are design.md Decision 2.
+
+- [ ] 4.1 **Text-only reply.** Send "Answer in two short paragraphs: what is a vault?".
+  - Expected: no `.copilot-message` has a computed `max-width` below 100 % or `align-self: flex-end`. The user's message is a block with a background and no dot. The reply's text row has one `.copilot-transcript-dot.is-text`. The reply's `.copilot-message-time` is visible (computed `opacity` 1) without hover.
+  - Screenshot `text-only.png`.
+- [ ] 4.2 **Denied tool call and sub-agent.** Send "Read the file notes.md, then use a sub-agent to summarise what you found."
+  - Expected: the tool row's dot has `is-denied`; the sub-agent row has a dot and its nested items sit on their own line; every top-level row of the reply has exactly one dot (count of `.copilot-transcript-dot` children per row through `eval`). The reply's line segment ends at the reply: no line is drawn across the user's message (the computed `::before` of `.copilot-message.user` is `none`, and the reply's `::before` bottom lies within the reply).
+  - Screenshot `tool-subagent.png`.
+- [ ] 4.3 **Cancelled reply.** Send a long request and run Stop after the first paragraph streams.
+  - Expected: the cancel notice row has a dot with `is-stopped`; no Copy or Insert on a reply without text.
+  - Screenshot `cancelled.png`.
+- [ ] 4.4 **Copy and Insert.**
+  - With the pointer away: the actions have computed `opacity` 0.
+  - Dispatch `mouseover` on the reply, or focus its Copy button with `el.focus()`: `opacity` 1.
+  - The buttons have no text, `aria-label` "Copy" and "Insert into note", and no `mod-cta`.
+  - Click Copy: `navigator.clipboard.readText()` returns the reply text.
+  - Screenshot `actions-focus.png`.
+- [ ] 4.5 **Compact and verbose.** Run the command "Toggle verbose transcript".
+  - Expected: the reply footer shows the time, duration and tokens on one right-aligned line. In compact, only the time.
+  - Screenshots `compact.png`, `verbose.png`.
+- [ ] 4.6 **Light and dark theme.** `obsidian eval code="app.setTheme('moonstone')"` and `'obsidian'`; switch back to the original theme afterwards.
+  - Expected: no colour is hard-coded (compare the user block background with `getComputedStyle(document.body).getPropertyValue('--background-secondary')`).
+  - Screenshots `light.png`, `dark.png`.
+- [ ] 4.7 **Narrow sidebar.** Resize the right sidebar to about 280 px: `app.workspace.rightSplit.setSize(280)`, then restore the old size.
+  - Expected: no horizontal scrollbar on `.copilot-chat-messages` (`scrollWidth <= clientWidth`); the verbose meta wraps instead of overflowing; the dots stay on the line.
+  - Screenshot `narrow.png`.
+- [ ] 4.8 **Reduced motion.** Emulate `prefers-reduced-motion` through the dev tools protocol if the CLI offers it; otherwise mark not verified. New messages appear without the slide-in.
+- [ ] 4.9 (human) Compare the screenshots of 4.1–4.7 with the Claude Code app's transcript and accept the look, or name what differs. Review `headings-before.png` and `headings-after.png` with the heading decision of 3.4.
+
+## Workflow follow-up
+
+- Run `openspec-verify-change`, fix critical issues and warnings, and run it again after every fix.
+- ADR 0020 stays Proposed during apply. The human accepts it after the manual checks (group 4), before archiving.
+- Sync the delta specs and archive the change.
