@@ -35,6 +35,7 @@ import { SdkSession } from './session';
 import { PermissionBroker } from '../../core/permissions/broker';
 import { ToolRuleRegistry, type ToolRuleLookup } from '../../core/permissions/rules';
 import { availableToolsFor, createPermissionHandler, createPreToolUseHook, type RuleDescriber } from './permissions';
+import { toSdkTool } from './plugin-tools';
 
 /** The SDK's COPILOT_CLI_VERSION, put in by build.js (esbuild define); tests set the global. */
 declare const __COPILOT_SDK_CLI_VERSION__: string | undefined;
@@ -168,6 +169,8 @@ export interface SdkCopilotRuntimeOptions {
   permissionLog?: Log;
   /** Rules for the plugin's own tools (tool-permissions). Defaults to an empty registry. */
   toolRules?: ToolRuleLookup & RuleDescriber;
+  /** The log of the plugin tools' handler guard (`vault-tools`, ADR 0022). Defaults to the runtime's log. */
+  pluginToolLog?: Log;
 }
 
 export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
@@ -186,6 +189,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
   private readonly sessionLog: Log;
   private readonly permissionLog: Log;
   private readonly toolRules: ToolRuleLookup & RuleDescriber;
+  private readonly pluginToolLog: Log;
   /** Set by stop() and forceStop() before they act: the exit that follows is not a crash. */
   private stopping = false;
 
@@ -202,6 +206,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
     this.sessionLog = options.sessionLog ?? log;
     this.permissionLog = options.permissionLog ?? log;
     this.toolRules = options.toolRules ?? new ToolRuleRegistry();
+    this.pluginToolLog = options.pluginToolLog ?? log;
   }
 
   get status(): RuntimeConnectionStatus {
@@ -426,6 +431,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
    * The session's config: the plugin-owned working directory (ADR 0009) and,
    * per kind, the tool filter, the pre-tool hook (chat only) and the
    * permission handler, which asks the session's broker and fails closed.
+   * Chat sessions also get the plugin's tools as definitions (ADR 0022).
    */
   private sessionConfig(options: SessionOptions, broker: PermissionBroker): CreateSessionOptions {
     const availableTools = availableToolsFor(options.kind);
@@ -436,7 +442,12 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
         streaming: true,
         includeSubAgentStreamingEvents: false,
       },
-      tools: { availableTools: [...availableTools] },
+      tools: {
+        availableTools: [...availableTools],
+        ...(options.kind === 'chat' && options.tools && options.tools.length > 0
+          ? { definitions: options.tools.map((tool) => toSdkTool(tool, this.pluginToolLog)) }
+          : {}),
+      },
       ...(options.kind === 'chat' ? { hooks: { handlers: { onPreToolUse: createPreToolUseHook(broker, this.permissionLog) } } } : {}),
       permissions: {
         onRequest: createPermissionHandler(broker, this.permissionLog, this.toolRules),

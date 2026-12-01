@@ -720,3 +720,31 @@ test('PID record: a start that hangs after the spawn is recorded before start() 
   }
   assert.equal(pidFile.calls.filter((c) => c[0] === 'add').length, 1, 'recorded once');
 });
+
+// ── Plugin tools (vault-read-tools, task 2.3; ADR 0022) ──────────────────────
+
+test('plugin tools: a chat session gets them as tools.definitions; an action session gets none', async () => {
+  const { runtime } = await permissionRuntime();
+  const readTool = { name: 'vault_read_note', description: 'd', parameters: { type: 'object' }, access: 'read', handler: async () => ({ ok: true, text: 'x' }) };
+  const chat = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', tools: [readTool] });
+  const defs = chat.sdk.config.tools.definitions;
+  assert.deepEqual(defs.map((d) => [d.name, d.skipPermission, d.defer, d.idempotent]), [['vault_read_note', true, 'never', true]]);
+  assert.deepEqual(chat.sdk.config.tools.availableTools, CHAT_TOOLS, 'the filter is unchanged');
+  assert.deepEqual(await defs[0].handler({}, { toolCallId: 'c' }), { resultType: 'success', textResultForLlm: 'x', skipLargeOutputProcessing: true });
+  const action = await runtime.createSession({ kind: 'action', model: 'auto', systemMessage: 'sys', tools: [readTool] });
+  assert.deepEqual(action.sdk.config.tools, { availableTools: [] });
+  const empty = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', tools: [] });
+  assert.equal(empty.sdk.config.tools.definitions, undefined);
+});
+
+test('plugin tools: the handler guard logs through the pluginToolLog', async () => {
+  clients.length = 0;
+  const { logger, entries } = recordingLogger();
+  const runtime = new SdkCopilotRuntime(logger.forSource('runtime-connection'), 'darwin', { pluginToolLog: logger.forSource('vault-tools') });
+  await runtime.start(launch);
+  const throwing = { name: 'vault_read_note', description: 'd', parameters: { type: 'object' }, access: 'read', handler: async () => { throw new Error('x'); } };
+  const chat = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', tools: [throwing] });
+  const result = await chat.sdk.config.tools.definitions[0].handler({}, { toolCallId: 'c' });
+  assert.equal(result.resultType, 'failure');
+  assert.deepEqual(entries.filter((e) => e.level === 'error').map((e) => e.source), ['vault-tools']);
+});
