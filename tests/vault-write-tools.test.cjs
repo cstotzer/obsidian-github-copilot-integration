@@ -220,3 +220,14 @@ test('journal: a "note changed", a failed write, a refusal and a call without a 
   await tool('vault_edit_note').handler(editArgs, { toolCallId: 'none' });
   assert.equal(tools.journal.size, 0);
 });
+
+test('the write tools describe note text as Obsidian Flavored Markdown, not in a code fence (obsidian-markdown-guidance)', () => {
+  const { tool } = setup();
+  for (const name of ['vault_create_note', 'vault_edit_note']) {
+    assert.match(tool(name).description, /Obsidian Flavored Markdown/, name);
+  }
+  const fenceRule = /Obsidian Flavored Markdown[^]*not wrapped in a code fence/;
+  assert.match(tool('vault_create_note').parameters.properties.content.description, fenceRule);
+  assert.match(tool('vault_edit_note').parameters.properties.new_text.description, fenceRule);
+});
+

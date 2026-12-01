@@ -19,13 +19,20 @@ import type { TurnEvent } from '../turn/events';
 import { runTurn, type RunTurnOptions, type TurnResult } from '../turn/run-turn';
 import { TodoTracker } from './todos';
 
+/** Tells the agent that notes are Obsidian Flavored Markdown (obsidian-markdown-guidance); goes before the link sentence in both chat system messages. */
+export const CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION =
+  'Notes in this vault are Obsidian Flavored Markdown, not GitHub or plain Markdown, for everything you write into a note and for note content in a reply. Write a note\'s text as it should be saved, never wrapped in a ```markdown fence. '
+  + 'Properties go in YAML frontmatter at the very top, between --- lines; tags and aliases are lists. Tags are #tag or #parent/child, without spaces. '
+  + 'Embed with ![[Note]], ![[Note#Heading]] or ![[image.png]]. Callouts are > [!note] Title (or tip, warning, info; a - after the type folds it). '
+  + 'Where they fit, use ==highlight==, %%comment%%, ^block-id at a block\'s end, $math$ or $$math$$, ```mermaid, - [ ] tasks, [^1] footnotes. When editing, keep the note\'s conventions: frontmatter keys, tag style, heading levels.';
+
 /** Asks the agent to link the notes it mentions in Obsidian's forms (note-links, design.md Decision 7; wikilink-guidance); ends every chat system message, with vault tools on or off. */
 export const CHAT_NOTE_LINKS_INSTRUCTION =
   'When you link a note in the vault, use an Obsidian wikilink and always give the note\'s name, since the chat has no current note: [[Note]], or [[Folder/Note]] when the name is ambiguous. '
   + 'To link a heading, write [[Note#Heading]] with the heading text exactly as written in the note: no #-slug, no lower-casing, no hyphens. To link a block, write [[Note#^block-id]]. For other link text, write [[Note|shown text]]. '
   + 'Never write Markdown links such as [text](#anchor) or [text](Note.md) for notes. Link a heading or block only when you have seen it in the note\'s text.';
 
-export const CHAT_SYSTEM_MESSAGE = 'You are a helpful AI assistant integrated into Obsidian. When helping users with their documents, provide suggestions, explanations, and content they can use. Never attempt to create, modify, or save files yourself - only provide the content or suggestions. If the user asks you to make changes to their document, provide the modified content that they can review and apply. ' + CHAT_NOTE_LINKS_INSTRUCTION;
+export const CHAT_SYSTEM_MESSAGE = 'You are a helpful AI assistant integrated into Obsidian. When helping users with their documents, provide suggestions, explanations, and content they can use. Never attempt to create, modify, or save files yourself - only provide the content or suggestions. If the user asks you to make changes to their document, provide the modified content that they can review and apply. ' + CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION + ' ' + CHAT_NOTE_LINKS_INSTRUCTION;
 
 /** The system message while vault tools are on (design.md of vault-write-tools, Decision 9; it replaces the read-only text of vault-read-tools). */
 export const CHAT_SYSTEM_MESSAGE_VAULT_TOOLS = 'You are a helpful AI assistant integrated into Obsidian. You can read, list and search the user\'s Markdown notes with the vault tools. '
@@ -33,11 +40,19 @@ export const CHAT_SYSTEM_MESSAGE_VAULT_TOOLS = 'You are a helpful AI assistant i
   + 'never claim a change was made unless the tool reported success. Do not create, modify or save files any other way. '
   + 'Read a note before you edit it and copy old_text exactly from it. If a change is denied or refused, do not repeat it unchanged; '
   + 'tell the user what happened. When the user wants content rather than a change to a note, give it in your reply. '
+  + CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION + ' '
   + CHAT_NOTE_LINKS_INSTRUCTION;
 
 /** A new chat session's system message for the "Vault tools in chat" setting (chat-session). */
 export function chatSystemMessage(vaultToolsOn: boolean): string {
   return vaultToolsOn ? CHAT_SYSTEM_MESSAGE_VAULT_TOOLS : CHAT_SYSTEM_MESSAGE;
+}
+
+/** Which chat system message a session got, for the debug line: never its text (obsidian-markdown-guidance). */
+export function systemMessageKind(message: string): 'vault-tools' | 'no-vault-tools' | 'other' {
+  if (message === CHAT_SYSTEM_MESSAGE_VAULT_TOOLS) return 'vault-tools';
+  if (message === CHAT_SYSTEM_MESSAGE) return 'no-vault-tools';
+  return 'other';
 }
 
 /** What the debug lines show instead of a plugin tool's arguments and output: they hold note text and queries. */
@@ -118,6 +133,7 @@ export class ChatSessionManager {
       const session = await runtime.createSession({ kind: 'chat', model: thread.model, systemMessage, tools }, signal);
       this.activeSessions.set(thread.id, session);
       this.pluginToolNames.set(thread.id, new Set(tools.map((tool) => tool.name)));
+      this.log.debug('Session created', { conversation: thread.id, model: thread.model, systemMessage: systemMessageKind(systemMessage), systemMessageLength: systemMessage.length, tools: tools.length });
       this.todoTrackers.set(thread.id, new TodoTracker(session, this.log, (items) => this.options.onTodos?.(thread.id, items), this.now));
       return session;
     } catch (error) {

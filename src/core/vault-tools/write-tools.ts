@@ -17,11 +17,11 @@ import { NO_APPROVED_CHANGE, noteChanged, writeFailed } from './results';
 export type WriteToolResult = PluginToolResult & { applied?: { path: string; before: string | null; after: string } };
 
 const CREATE_DESCRIPTION =
-  'Create a new Markdown note in the user\'s Obsidian vault, with its folders if they are missing. '
+  'Create a new note in the user\'s Obsidian vault, written in Obsidian Flavored Markdown, with its folders if they are missing. '
   + 'The user sees the full text and must approve it. Fails if a note exists at the path; use vault_edit_note to change one.';
 
 const EDIT_DESCRIPTION =
-  'Change a note in the user\'s Obsidian vault by replacing one passage. old_text must be copied exactly from the note\'s '
+  'Change a note in the user\'s Obsidian vault by replacing one passage, in Obsidian Flavored Markdown. old_text must be copied exactly from the note\'s '
   + 'current text (read it first with vault_read_note) and must occur exactly once; include surrounding lines to make it unique. '
   + 'The user sees a diff and must approve it. For several changes, call it once per change.';
 
@@ -60,7 +60,7 @@ export function createNoteTool(ctx: VaultToolContext, pending: PendingWrites, jo
       type: 'object',
       properties: {
         path: { type: 'string', pattern: '\\.[mM][dD]$', description: 'Vault path of the new note, ending in `.md`, e.g. `Projects/Ideas.md`.' },
-        content: { type: 'string', maxLength: CONTENT_MAX_CHARS, description: 'The note\'s full text (Markdown).' },
+        content: { type: 'string', maxLength: CONTENT_MAX_CHARS, description: 'The note\'s full text, in Obsidian Flavored Markdown (frontmatter, wikilinks, embeds, callouts), not wrapped in a code fence.' },
       },
       required: ['path', 'content'],
       additionalProperties: false,
@@ -79,7 +79,7 @@ export function editNoteTool(ctx: VaultToolContext, pending: PendingWrites, jour
       properties: {
         path: { type: 'string', description: 'Vault path of the note, e.g. `Projects/Plan.md`.' },
         old_text: { type: 'string', minLength: 1, maxLength: OLD_TEXT_MAX_CHARS, description: 'The passage to replace, copied exactly from the note; it must occur once.' },
-        new_text: { type: 'string', maxLength: NEW_TEXT_MAX_CHARS, description: 'The text to put in its place; empty to delete the passage.' },
+        new_text: { type: 'string', maxLength: NEW_TEXT_MAX_CHARS, description: 'The text to put in its place, in Obsidian Flavored Markdown, not wrapped in a code fence; empty to delete the passage.' },
       },
       required: ['path', 'old_text', 'new_text'],
       additionalProperties: false,
