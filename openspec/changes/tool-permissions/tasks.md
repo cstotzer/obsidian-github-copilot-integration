@@ -424,7 +424,7 @@ A card's answer goes to the session of the running turn's thread. Once the turn 
 
 ## 7. Known gaps and wrap-up
 
-- [ ] 7.1 Update `docs/known-gaps.md`:
+- [x] 7.1 Update `docs/known-gaps.md`:
   - the `task`/`sql` row to `fixed (tool-permissions)`, with the integration test result;
   - re-check the rows this change added against what was built;
   - add the gaps found in group 5:
@@ -435,9 +435,18 @@ A card's answer goes to the session of the running turn's thread. Once the turn 
   - the row for parallel fetches from one host (one request, one answer for all) was already added with 5.5; check it against what group 6 sees.
 
   Verify: a reviewer reads the rows.
-- [ ] 7.2 Check `docs/product-spec.md`: the capability table row for `tool-permissions` ("Interim deny-all policy (ADR 0009); the rest new") and the Build order status line. Update both, and note that the diff moved to the vault write change. FR-10 was already updated in 5.4; check it, but don't edit it again.
+
+  Done 2026-12-01:
+  - `task`/`sql` row set to `fixed (tool-permissions)`. `npm run test:integration` was run again after 5.5 (CLI 1.0.117): 22 tests, 21 pass, 1 skipped (opt-in 6-minute case), 0 fail.
+  - Re-checked the rows this change added: session-only approvals, no policy settings, no audit view, one MCP tool per session approval (seen in 6.5), plain-text diff, CLI-saved approvals (`warnOnCliApprovals` in `cli-launch.ts`), parallel fetches from one host (5.5). All match what was built.
+  - Added the three group 5 rows. The open card at the end of a reply stays `open`, with a note that group 6 never saw it: no card stayed open after its turn in about 30 turns. Absence there doesn't prove the fallback is unneeded.
+  - Departure from this task: the register's status values have no `by design`, so the comment-field and reload rows use status `open` and say "by design" in the notes ("none (by design)" in Fixed by for the reload row).
+  - 6.12 found no key that reaches Obsidian or the chat input: no row. The `getCursor` error seen in `dev:errors` already has a row (chat-controls).
+- [x] 7.2 Check `docs/product-spec.md`: the capability table row for `tool-permissions` ("Interim deny-all policy (ADR 0009); the rest new") and the Build order status line. Update both, and note that the diff moved to the vault write change. FR-10 was already updated in 5.4; check it, but don't edit it again.
 
   Verify: a reviewer reads the diff.
+
+  Done 2026-12-01: the capability row now says what was built (ADR 0021) and that the diff moved to `vault-tools`; the Build order bullet for `tool-permissions` no longer promises a diff; the status line says `tool-permissions` is built on `feat/tool-permissions`, not merged yet, and `vault-tools` comes next. FR-10 checked: it already matches (5.4), not edited.
 
 ## Workflow follow-up
 
