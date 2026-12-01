@@ -207,11 +207,15 @@ The plugin SHALL create one Copilot session per conversation when the conversati
 - **THEN** that message runs in a new session
 
 ### Requirement: Chat sessions are told to suggest content, not change files
-Every chat session SHALL get a system message saying that it is an assistant inside Obsidian, that it provides suggestions, explanations and content the user can use, and that it never creates, modifies or saves files itself but provides modified content for the user to review and apply.
+Every chat session SHALL get a system message saying that it is an assistant inside Obsidian, that it provides suggestions, explanations and content the user can use, and that it never creates, modifies or saves files itself but provides modified content for the user to review and apply. The system message SHALL also tell the model that when it mentions a note in the vault, it links it as a wikilink with the note's vault path.
 
 #### Scenario: Ask for an edit
 - **WHEN** a chat session is created
 - **THEN** its system message tells the model to provide the changed content for the user to apply instead of changing files
+
+#### Scenario: Notes are named by links
+- **WHEN** a chat session is created
+- **THEN** its system message tells the model to link each vault note it mentions as a wikilink with the note's vault path
 
 ### Requirement: The user picks the model per conversation
 The chat SHALL show a model picker below the input that lists the connection's model catalog and shows the current conversation's model. Choosing a model SHALL store it with the conversation and close its session, so the next message runs in a new session with that model. The picker SHALL be disabled while a turn runs.
@@ -312,7 +316,7 @@ A reply SHALL show what the agent does, in the order it happens: its text, its t
 - **THEN** the reply still shows a block for that call, with its result
 
 ### Requirement: Tool calls show as compact blocks that expand
-Each tool call SHALL show as one row with its status (running, succeeded, failed, denied, stopped), its name, its title or a short summary of its arguments, the MCP server for an MCP tool, and its duration once it ends. Clicking the row SHALL expand it to show the arguments, with the main argument first, and the output. Output longer than the display limit SHALL be cut and offer "Show all". Output that is a diff SHALL show as a diff.
+Each tool call SHALL show as one row with its status (running, succeeded, failed, denied, stopped), its name, its title or a short summary of its arguments, the MCP server for an MCP tool, and its duration once it ends. Clicking the row, outside a link in it, SHALL expand it to show the arguments, with the main argument first, and the output. Output longer than the display limit SHALL be cut and offer "Show all". Output that is a diff SHALL show as a diff.
 
 #### Scenario: A running tool
 - **WHEN** the agent starts a tool call
@@ -332,6 +336,11 @@ Each tool call SHALL show as one row with its status (running, succeeded, failed
 #### Scenario: An MCP tool
 - **WHEN** the agent calls a tool of an MCP server
 - **THEN** the row names the MCP server next to the tool
+
+#### Scenario: A click on a link in the row
+- **GIVEN** a collapsed tool row whose path links to a file
+- **WHEN** the user clicks the link
+- **THEN** the file opens and the row stays collapsed
 
 ### Requirement: A denied tool call shows as denied, with the reason
 A tool call that was not allowed to run SHALL show as denied, not as failed, and its expanded view SHALL show the reason it was denied.
@@ -491,23 +500,53 @@ For each chat turn the plugin SHALL log, from `chat-session` at info, that it st
 - **WHEN** the CLI reports progress for a tool call the chat has not seen start
 - **THEN** the log has a `chat-session` warning naming the tool call id
 
-### Requirement: Links in a reply open their note
-A link to a note in a reply SHALL open that note when the user clicks it, resolved from the active note. A click with Cmd/Ctrl, or with the middle mouse button, SHALL open the note in a new tab. When Obsidian's page preview is on, hovering a note link SHALL show its preview under the same rule as in Obsidian's own views (with Cmd/Ctrl by default).
+### Requirement: Links to notes in the chat behave as in Obsidian
+A note link in a chat message, from the user or the agent, SHALL look and act as in Obsidian's reading view: wikilinks, embeds, and in replies Markdown links to a vault note. Links SHALL resolve from the vault root, live and reopened, whatever note is active. Cmd/Ctrl-click or a middle click SHALL open a new tab. With page preview on, hovering SHALL show the preview as in Obsidian's own views.
 
 #### Scenario: Click a note link
 - **GIVEN** a reply contains a link to the note "SQL Guide"
 - **WHEN** the user clicks the link
-- **THEN** the note "SQL Guide" opens
+- **THEN** the note "SQL Guide" opens in the current tab
+
+#### Scenario: A link with an alias
+- **GIVEN** a reply contains a link to the note "Projects/Plan" shown as "the plan"
+- **THEN** the reply shows "the plan" as a link
+- **AND** clicking it opens "Projects/Plan"
+
+#### Scenario: A link to a heading or a block
+- **GIVEN** a reply contains a link to the heading "Agenda" of the note "Meeting notes", and one to a block of that note
+- **WHEN** the user clicks either link
+- **THEN** "Meeting notes" opens at that heading or block
+
+#### Scenario: An embedded note
+- **GIVEN** a reply embeds the note "Plan"
+- **WHEN** the user clicks the embed
+- **THEN** the note "Plan" opens
+
+#### Scenario: A Markdown link to a note in a reply
+- **GIVEN** a reply contains a Markdown link to `Folder/My%20Note.md` and the vault has the note "Folder/My Note.md"
+- **WHEN** the user clicks the link
+- **THEN** "Folder/My Note.md" opens
 
 #### Scenario: Open in a new tab
-- **GIVEN** a reply contains a link to a note
+- **GIVEN** a message contains a link to a note
 - **WHEN** the user clicks it with Cmd/Ctrl held, or with the middle mouse button
 - **THEN** the note opens in a new tab
 
 #### Scenario: Preview on hover
-- **GIVEN** page preview is on and a reply contains a link to a note
+- **GIVEN** page preview is on and a message contains a link to a note
 - **WHEN** the user hovers the link with Cmd/Ctrl held
 - **THEN** the note's preview is shown
+
+#### Scenario: A reopened conversation with another note active
+- **GIVEN** a saved reply links "Plan", and the vault has both "Plan.md" and "Archive/Plan.md"
+- **WHEN** the user reopens the conversation while a note in "Archive" is active and clicks the link
+- **THEN** the same note opens as when the reply was first shown, resolved from the vault root and not from the active note
+
+#### Scenario: An external link
+- **GIVEN** a reply contains a link to `https://obsidian.md`
+- **WHEN** the user clicks it
+- **THEN** it behaves as an external link in Obsidian and opens no note
 
 ### Requirement: Starting another conversation denies open approval cards
 When the user starts a new conversation while an approval card of the current conversation is open, the plugin SHALL deny that card's call and cancel the running turn before the new conversation starts.
@@ -516,3 +555,64 @@ When the user starts a new conversation while an approval card of the current co
 - **GIVEN** an approval card is open in the current conversation
 - **WHEN** the user starts a new conversation
 - **THEN** the card's call is denied and does not run, the earlier turn is marked as cancelled, and the new conversation starts empty
+
+### Requirement: A link to a note that does not exist shows as unresolved
+A note link in a chat message whose note does not exist SHALL show as unresolved, as in Obsidian, and clicking it SHALL create the note and open it, as in reading view. A link's resolved or unresolved look SHALL reflect the vault when the message was shown; a click SHALL act on the vault as it is when clicked.
+
+#### Scenario: A link to a note that does not exist
+- **GIVEN** the vault has no note "Ideas"
+- **WHEN** a reply or the user's message contains a link to "Ideas"
+- **THEN** the link shows as unresolved, as in Obsidian
+- **AND** clicking it creates the note "Ideas" and opens it
+
+#### Scenario: The note is created after the message was shown
+- **GIVEN** a reply shows an unresolved link to "Ideas"
+- **WHEN** the note "Ideas" is created and the user then clicks the link
+- **THEN** the existing note "Ideas" opens and no second note is created
+- **AND** when the conversation is shown again, the link shows as resolved
+
+### Requirement: The user's message shows its wikilinks as links
+The user's message SHALL stay plain text, without Markdown formatting. Each wikilink in it, with or without an alias, a heading or a block, and each embed SHALL show as a note link that looks and acts as the same link in a reply, including the unresolved look for a note that does not exist. An embed SHALL show as a link, not as the note's content. A wikilink inside backticks, and Markdown link syntax, SHALL stay as typed.
+
+#### Scenario: A wikilink in the user's message
+- **GIVEN** the vault has the note "Plan"
+- **WHEN** the user sends "See [[Plan]] and *this*"
+- **THEN** the message shows "Plan" as a link to the note "Plan"
+- **AND** "*this*" shows as typed, with its asterisks and without emphasis
+
+#### Scenario: An alias in the user's message
+- **WHEN** the user sends "Read [[Projects/Plan|the plan]]" and the vault has "Projects/Plan.md"
+- **THEN** the message shows "the plan" as a link to "Projects/Plan"
+
+#### Scenario: A link to a missing note in the user's message
+- **GIVEN** the vault has no note "Ideas"
+- **WHEN** the user sends "Maybe [[Ideas]]"
+- **THEN** "Ideas" shows as an unresolved link, as in a reply
+
+#### Scenario: A wikilink in backticks
+- **WHEN** the user sends "Type `[[Plan]]` to link"
+- **THEN** "`[[Plan]]`" shows as typed and is not a link
+
+#### Scenario: An embed in the user's message
+- **GIVEN** the vault has the note "Plan"
+- **WHEN** the user sends "![[Plan]]"
+- **THEN** the message shows "Plan" as a link to the note, not the note's content
+
+### Requirement: A tool call's path to a vault file links to it
+When a tool call's main argument is a path that names an existing file in the vault, the path SHALL show as a link to that file in the tool's row and in its expanded arguments. A path that names no existing vault file, or lies outside the vault folder, SHALL show as text, as before. Clicking such a link SHALL never create a file: when the file was removed after the row was shown, the chat SHALL say that the file was not found.
+
+#### Scenario: A tool reads a vault note
+- **GIVEN** the vault has "notes/today.md"
+- **WHEN** the agent calls a tool with that path as its main argument
+- **THEN** the row's shortened path is a link to "notes/today.md"
+- **AND** clicking it opens the note without expanding the row
+
+#### Scenario: A path outside the vault
+- **WHEN** the agent calls a tool with a path outside the vault folder
+- **THEN** the row shows the shortened path as text
+
+#### Scenario: The file was removed after the row was shown
+- **GIVEN** a tool row links "notes/today.md"
+- **WHEN** the file is deleted and the user then clicks the link
+- **THEN** the chat says the file was not found
+- **AND** no file is created
