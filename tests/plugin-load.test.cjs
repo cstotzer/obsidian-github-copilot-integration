@@ -34,6 +34,7 @@ const mocks = {
 };
 mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
 const Plugin = loadSource('main.ts', mocks).default;
+const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
 
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)); };
 
@@ -42,6 +43,8 @@ function createPlugin() {
   globalThis.activeDocument = {};
   const plugin = Object.create(Plugin.prototype);
   useRecordingLogger(plugin);
+  // Field initializers do not run without the constructor.
+  Object.defineProperty(plugin, 'toolRules', { value: new ToolRuleRegistry() });
   const registered = { commands: [], tabs: 0, views: [], ribbon: 0, order: [] };
   plugin.manifest = { id: 'copilot-agents' };
   plugin.app = {
@@ -126,5 +129,30 @@ test('without a default log file (no diagnostics yet) no PID file is used', () =
   const runtime = plugin.createRuntime();
   assert.equal(runtime.options.launcher.options.pidFile, undefined);
   assert.equal(runtime.options.factory.options.pidFile, undefined);
+  runtime.shutdown();
+});
+
+// ── vault-tools: the service, its rules and its log are wired (vault-read-tools, task 4.3) ──
+
+test('onload creates the vault tools on the settings store, registers their read rules and gives the SDK factory the vault-tools log', async () => {
+  const { plugin, gate } = createPlugin();
+  await plugin.onload();
+  assert.ok(plugin.vaultTools, 'plugin.vaultTools exists');
+  assert.deepEqual(plugin.vaultTools.tools().map((t) => t.name), ['vault_read_note', 'vault_list_folder', 'vault_search_notes']);
+  for (const name of ['vault_read_note', 'vault_list_folder', 'vault_search_notes']) assert.equal(plugin.toolRules.lookup(name).access, 'read');
+  await plugin.settingsStore.update('vaultTools', (v) => { v.vaultToolsEnabled = false; });
+  assert.deepEqual(plugin.vaultTools.tools(), [], 'the setting is read live');
+  gate.resolve();
+  await plugin.runtime.shutdown();
+
+  const fresh = Object.create(Plugin.prototype);
+  const entries = useRecordingLogger(fresh);
+  Object.defineProperty(fresh, 'toolRules', { value: new ToolRuleRegistry() });
+  fresh.manifest = { id: 'copilot-agents' };
+  fresh.app = { vault: { getName: () => 'Vault', adapter: {} }, workspace: { getLeavesOfType: () => [] } };
+  fresh.settingsStore = storeWith({});
+  const runtime = fresh.createRuntime();
+  runtime.options.factory.options.pluginToolLog.error('probe');
+  assert.ok(entries.some((e) => e.source === 'vault-tools' && e.text === 'probe'));
   runtime.shutdown();
 });

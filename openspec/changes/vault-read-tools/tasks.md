@@ -57,21 +57,21 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## 4. Settings, Obsidian adapter and wiring
 
-- [ ] 4.1 Add the `vaultTools` data section and `vaultToolsTabSection` (`src/core/vault-tools/settings.ts`, Decision 7), and register both in `main.ts`. Do not change `SETTINGS_VERSION`. Verify:
+- [x] 4.1 Add the `vaultTools` data section and `vaultToolsTabSection` (`src/core/vault-tools/settings.ts`, Decision 7), and register both in `main.ts`. Do not change `SETTINGS_VERSION`. Verify:
   - section tests: the defaults, an invalid value falling back per field, unknown keys kept;
   - a store test: version 3 data without the keys loads the defaults, and the next save writes version 3 with both keys;
   - the tab order test now expects "Vault tools" between "Chat" and "Editor actions".
-- [ ] 4.2 Add the tab renderer (`src/ui/settings/vault-tools-section.ts`): the toggle, the text area saved on blur, the "Ignored: …" line, and the warning under the field when every entry is ignored (Decision 7). Verify: a settings-tab test with the Obsidian stub. It checks:
+- [x] 4.2 Add the tab renderer (`src/ui/settings/vault-tools-section.ts`): the toggle, the text area saved on blur, the "Ignored: …" line, and the warning under the field when every entry is ignored (Decision 7). Verify: a settings-tab test with the Obsidian stub. It checks:
   - the heading and both settings;
   - the ignored-entries text for `../outside` and `.obsidian`;
   - with only invalid entries, the warning "No folder is available to vault tools…" with the `mod-warning` class, under the field;
   - the warning goes away when a valid entry is added, before saving;
   - a change saves the section.
-- [ ] 4.3 Add `ObsidianVault` (`src/adapters/obsidian/vault.ts`) and wire it: `plugin.vaultTools` in `main.ts`, with the `vault-tools` log and the rules registered in `plugin.toolRules`. Add the `tools` provider in `ChatSessionManager` and pass it from `chatView.ts`. Add the new imports to the `mocks` of the tests that load `main.ts` and `chatView.ts`. Verify:
+- [x] 4.3 Add `ObsidianVault` (`src/adapters/obsidian/vault.ts`) and wire it: `plugin.vaultTools` in `main.ts`, with the `vault-tools` log and the rules registered in `plugin.toolRules`. Add the `tools` provider in `ChatSessionManager` and pass it from `chatView.ts`. Add the new imports to the `mocks` of the tests that load `main.ts` and `chatView.ts`. Verify:
   - adapter tests with the Obsidian stub: `stat` for note, folder and other file; `listFolder` Markdown-only; `tagsOf` through `getAllTags`;
   - a session-manager test: a new chat session gets the provider's tools, an empty list when off, and the provider is called per new session.
 
-- [ ] 4.4 Add `chatSystemMessage(vaultToolsOn)` with the "on" text of Decision 8 and the `systemMessage` provider in `ChatSessionManager`, wired from `chatView.ts`. Verify: session-manager tests.
+- [x] 4.4 Add `chatSystemMessage(vaultToolsOn)` with the "on" text of Decision 8 and the `systemMessage` provider in `ChatSessionManager`, wired from `chatView.ts`. Verify: session-manager tests.
   - Vault tools on: a new session's message names the three read tools and still says to provide changed content for the user to apply.
   - Vault tools off: the message equals today's `CHAT_SYSTEM_MESSAGE`.
   - The provider is called per new session, so a toggle applies to the next conversation.

@@ -24,7 +24,7 @@ class Setting {
   control(kind) {
     const c = {
       kind, name: this.name, handler: null, value: undefined,
-      inputEl: { style: {}, rows: 0, addClass() {} },
+      inputEl: { style: {}, rows: 0, addClass() {}, listeners: {}, addEventListener(type, fn) { c.inputEl.listeners[type] = fn; } },
       setValue(v) { c.value = v; return c; }, setPlaceholder() { return c; },
       onChange(fn) { c.handler = fn; return c; }, addOption() { return c; },
       setButtonText() { return c; }, setCta() { return c; }, removeCta() { return c; }, buttonEl: { style: {} }, setClass() { return c; }, setWarning() { return c; }, setDisabled() { return c; }, onClick(fn) { c.handler = fn; return c; },
@@ -139,7 +139,8 @@ async function openChat(plugin) {
 async function settingsTab(plugin) {
   controls.length = 0;
   const tab = plugin.createSettingTab();
-  tab.containerEl = { empty() {}, createDiv: () => ({ createDiv() {} }) };
+  const block = () => ({ empty() {}, createDiv: () => block(), createEl: () => block() });
+  tab.containerEl = block();
   tab.display();
   return (kind, name, index = 0) => controls.filter((c) => c.kind === kind && c.name === name)[index];
 }
@@ -357,4 +358,16 @@ test('plugin-settings: version 3 data without vault-tools keys loads, and the ne
   assert.equal(file.data.cliPath, '/opt/copilot2');
   assert.deepEqual(file.data.chatSettings.threads.map((t) => t.id), ['t1']);
   assert.equal(file.data.chatSettings.threads[0].messages[0].content, 'a');
+});
+
+test('plugin-settings: version 3 data without vault-tools keys loads their defaults, and the next save writes version 3 with both keys', async () => {
+  const saved = { settingsVersion: 3, cliPath: '/opt/copilot', chatSettings: { threads: [conversation('t1')], currentThreadId: 't1', autoIncludeContext: true } };
+  const { plugin, file } = await loadPlugin(saved);
+  assert.deepEqual(plugin.settingsStore.get('vaultTools'), { vaultToolsEnabled: true, vaultToolsFolders: [] });
+  await plugin.settingsStore.update('vaultTools', (v) => { v.vaultToolsEnabled = false; });
+  assert.equal(file.data.settingsVersion, 3);
+  assert.equal(file.data.vaultToolsEnabled, false);
+  assert.deepEqual(file.data.vaultToolsFolders, []);
+  assert.equal(file.data.cliPath, '/opt/copilot');
+  assert.deepEqual(file.data.chatSettings.threads.map((t) => t.id), ['t1']);
 });

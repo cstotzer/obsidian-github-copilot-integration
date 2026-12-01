@@ -21,6 +21,7 @@ const mocks = {
   obsidian: {
     Plugin: class {}, PluginSettingTab: class { constructor(app, plugin) { this.app = app; this.plugin = plugin; } },
     FuzzySuggestModal: class {}, ItemView: class {}, Notice, Setting: ui.Setting, Modal: class {},
+    normalizePath: require('./helpers/fake-vault.cjs').normalizePath,
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
   './spinnerPlugin': {},
@@ -73,7 +74,7 @@ function openTab(plugin, context = {}) {
 const headings = () => ui.settings.filter((s) => s.heading).map((s) => s.name);
 /** The setting names between a heading and the next top-level heading (action blocks have their own headings). */
 function under(heading) {
-  const tops = ['Copilot CLI', 'Chat', 'Editor actions', 'Diagnostics'];
+  const tops = ['Copilot CLI', 'Chat', 'Vault tools', 'Editor actions', 'Diagnostics'];
   const start = ui.settings.findIndex((s) => s.heading && s.name === heading);
   const names = [];
   for (const s of ui.settings.slice(start + 1)) {
@@ -87,13 +88,14 @@ const dropdown = (name) => ui.setting(name).controls.find((c) => c.kind === 'dro
 
 // ── plugin-settings: sections and buttons ─────────────────────────────────────
 
-test('the tab shows the sections Copilot CLI, Chat, Editor actions and Diagnostics, each setting under its owner', async () => {
+test('the tab shows the sections Copilot CLI, Chat, Vault tools, Editor actions and Diagnostics, each setting under its owner', async () => {
   const { plugin } = await loadPlugin({ cliPathOverride: true });
   plugin.availableModels = models;
   openTab(plugin);
   // The section headings in this order; the action blocks' own headings sit between Editor actions and Diagnostics.
-  const top = headings().filter((h) => ['Copilot CLI', 'Chat', 'Editor actions', 'Diagnostics'].includes(h));
-  assert.deepEqual(top, ['Copilot CLI', 'Chat', 'Editor actions', 'Diagnostics']);
+  // MODIFIED by vault-read-tools: "Vault tools" between Chat and Editor actions.
+  const top = headings().filter((h) => ['Copilot CLI', 'Chat', 'Vault tools', 'Editor actions', 'Diagnostics'].includes(h));
+  assert.deepEqual(top, ['Copilot CLI', 'Chat', 'Vault tools', 'Editor actions', 'Diagnostics']);
   assert.equal(headings().at(-1), 'Diagnostics');
   // MODIFIED by runtime-manager: the runtime status, and Reconnect always shown right below it.
   // MODIFIED by cli-environment-and-discovery: the three environment settings after the path field.
@@ -102,6 +104,7 @@ test('the tab shows the sections Copilot CLI, Chat, Editor actions and Diagnosti
     'Use login shell environment', 'Extra PATH entries', 'Environment variables', 'Model catalog',
   ]);
   assert.deepEqual(under('Chat'), ['Default chat model']);
+  assert.deepEqual(under('Vault tools'), ['Vault tools in chat', 'Allowed folders']);
   const actions = under('Editor actions');
   assert.equal(actions[0], 'Default action model');
   assert.equal(actions[1], 'Actions');
@@ -662,4 +665,65 @@ test('crashed after the limit: Status points to Reconnect, which stays the call-
   assert.equal(ui.setting('Status').desc, 'Stopped unexpectedly — The Copilot CLI exited (code 1) again after 3 restarts within 10 minutes. Use Reconnect to start it again.');
   assert.equal(reconnectButton().cta, true);
   assert.equal(checkAgain().buttonEl.style.display, 'none');
+});
+
+// ── vault-tools (vault-read-tools, task 4.2) ─────────────────────────────────
+
+/** The text area of "Allowed folders" and the notes block right after it. */
+function allowedFolders(tab) {
+  const area = ui.setting('Allowed folders').controls.find((c) => c.kind === 'textarea');
+  const block = tab.containerEl.children.find((c) => c.cls === 'copilot-vault-tools-folder-notes');
+  const notes = () => block.children.map((c) => [c.cls, c.text]);
+  return { area, notes };
+}
+
+test('Vault tools: the toggle (on by default) and the folders field with their descriptions; a toggle change saves the section', async () => {
+  const { plugin, file } = await loadPlugin(null);
+  openTab(plugin);
+  const toggle = ui.setting('Vault tools in chat').controls.find((c) => c.kind === 'toggle');
+  assert.equal(toggle.value, true);
+  assert.match(ui.setting('Vault tools in chat').desc, /read, list and search your notes, without asking/);
+  assert.match(ui.setting('Allowed folders').desc, /Empty: the whole vault\. The config folder and \.trash are never available\./);
+  await toggle.handler(false);
+  assert.equal(file.data.vaultToolsEnabled, false);
+  assert.equal(file.data.settingsVersion, 3);
+});
+
+test('Vault tools: ignored entries are listed with their reason, under the field', async () => {
+  const { plugin } = await loadPlugin({ vaultToolsFolders: ['Projects', '../outside', '.obsidian'] });
+  plugin.app.vault = { configDir: '.obsidian' };
+  const tab = openTab(plugin);
+  const { area, notes } = allowedFolders(tab);
+  assert.equal(area.value, 'Projects\n../outside\n.obsidian');
+  assert.deepEqual(notes(), [['setting-item-description', 'Ignored: ../outside (outside the vault), .obsidian (config folder)']]);
+});
+
+test('Vault tools: with only invalid entries a mod-warning says no folder is available; it goes away when a valid entry is typed, before saving', async () => {
+  const { plugin, file } = await loadPlugin({ vaultToolsFolders: ['../outside'] });
+  plugin.app.vault = { configDir: '.obsidian' };
+  const tab = openTab(plugin);
+  const { area, notes } = allowedFolders(tab);
+  const warning = () => notes().find(([cls]) => cls === 'mod-warning');
+  assert.deepEqual(warning(), ['mod-warning', 'No folder is available to vault tools: every entry is ignored. Agents can\'t read any note until you fix or clear this list.']);
+  const writes = file.writes;
+  area.handler('../outside\nProjects');
+  assert.equal(warning(), undefined);
+  assert.deepEqual(notes(), [['setting-item-description', 'Ignored: ../outside (outside the vault)']]);
+  assert.equal(file.writes, writes, 'typing does not save');
+});
+
+test('Vault tools: the folders save when the field loses focus, trimmed and without empty lines', async () => {
+  const { plugin, file } = await loadPlugin(null);
+  plugin.app.vault = { configDir: '.obsidian' };
+  const tab = openTab(plugin);
+  const { area } = allowedFolders(tab);
+  area.handler(' Projects \n\nJournal/2026\n');
+  area.inputEl.fire('blur');
+  await settle();
+  assert.deepEqual(file.data.vaultToolsFolders, ['Projects', 'Journal/2026']);
+  assert.deepEqual(plugin.settingsStore.get('vaultTools').vaultToolsFolders, ['Projects', 'Journal/2026']);
+  const writes = file.writes;
+  area.inputEl.fire('blur');
+  await settle();
+  assert.equal(file.writes, writes, 'no save without a change');
 });

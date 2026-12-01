@@ -249,3 +249,76 @@ test('a new chat session is created with kind chat, the thread\'s model, today\'
   assert.equal(CHAT_SYSTEM_MESSAGE, TODAYS_CHAT_SYSTEM_MESSAGE);
   assert.ok(!created.tools || created.tools.length === 0, 'no tools');
 });
+
+// ── Plugin tools and system message per new session (vault-read-tools, tasks 4.3 and 4.4) ──
+
+const { chatSystemMessage, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS } = loadSource('core/chat-session/session-manager.ts');
+
+function providerSetup() {
+  const { logger, entries } = recordingLogger();
+  const created = [];
+  const sessions = [];
+  const runtime = {
+    beginActivity: () => () => {},
+    createSession: async (options) => { created.push(options); const s = fakeSession(); sessions.push(s); return s; },
+  };
+  const state = { on: true, toolCalls: 0, messageCalls: 0 };
+  const tool = { name: 'vault_read_note', description: 'd', parameters: {}, access: 'read', handler: async () => ({ ok: true, text: '' }) };
+  const search = { ...tool, name: 'vault_search_notes' };
+  const manager = new ChatSessionManager(() => runtime, logger.forSource('chat-session'), {
+    timers: fakeTimers(),
+    tools: () => { state.toolCalls++; return state.on ? (state.withSearch ? [tool, search] : [tool]) : []; },
+    systemMessage: () => { state.messageCalls++; return chatSystemMessage(state.on); },
+  });
+  return { manager, created, sessions, state, entries, tool };
+}
+
+test('a new chat session gets the provider\'s tools, none when off; the provider is called per new session only', async () => {
+  const { manager, created, state, tool } = providerSetup();
+  await manager.getOrCreateSession(thread('a'));
+  await manager.getOrCreateSession(thread('a'));
+  assert.equal(state.toolCalls, 1, 'an existing session is reused without calling the provider');
+  assert.deepEqual(created[0].tools, [tool]);
+  state.on = false;
+  await manager.getOrCreateSession(thread('b'));
+  assert.deepEqual(created[1].tools, []);
+  assert.equal(state.toolCalls, 2);
+});
+
+test('system message: on names the three read tools and still asks for changed content to apply; off is today\'s message', async () => {
+  const { manager, created, state } = providerSetup();
+  await manager.getOrCreateSession(thread('a'));
+  state.on = false;
+  await manager.getOrCreateSession(thread('b'));
+  state.on = true;
+  await manager.getOrCreateSession(thread('c'));
+  assert.equal(state.messageCalls, 3, 'called per new session, so a toggle applies to the next conversation');
+  const on = created[0].systemMessage;
+  assert.equal(on, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS);
+  for (const name of ['vault_read_note', 'vault_list_folder', 'vault_search_notes']) assert.ok(on.includes(name), name);
+  assert.match(on, /read, list and search the user's Markdown notes/);
+  assert.match(on, /provide the modified content that they can review and apply/);
+  assert.match(on, /Never attempt to create, modify, or save files yourself/);
+  assert.equal(created[1].systemMessage, CHAT_SYSTEM_MESSAGE);
+  assert.equal(created[1].systemMessage, TODAYS_CHAT_SYSTEM_MESSAGE);
+  assert.equal(created[2].systemMessage, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS);
+  assert.equal(chatSystemMessage(false), CHAT_SYSTEM_MESSAGE);
+});
+
+test('log: a plugin tool\'s arguments and output stay out of the debug lines; other tools are logged as before', async () => {
+  const { manager, sessions, entries, state } = providerSetup();
+  state.withSearch = true;
+  const turn = manager.sendMessage(thread('a'), 'hi', () => {});
+  await flush();
+  const s = sessions[0];
+  s.emitEvent({ type: 'tool-start', toolCallId: 'c1', toolName: 'vault_search_notes', arguments: { query: 'salary review' }, at: 0 });
+  s.emitEvent({ type: 'tool-complete', toolCallId: 'c1', success: true, output: 'HR/Pay.md — "the salary review is due"', at: 0 });
+  s.emitEvent({ type: 'tool-start', toolCallId: 'c2', toolName: 'web_fetch', arguments: { url: 'https://example.com' }, at: 0 });
+  s.emit('session.idle');
+  await turn;
+  const text = entries.map((e) => e.text).join('\n');
+  assert.ok(!/salary|HR\/Pay/.test(text), 'no query or note text');
+  assert.ok(entries.some((e) => e.text.startsWith('Tool started') && /vault_search_notes/.test(e.text) && /plugin tool: not logged/.test(e.text)));
+  assert.ok(entries.some((e) => e.text.startsWith('Tool ended') && /vault_search_notes/.test(e.text) && /plugin tool: not logged/.test(e.text)));
+  assert.ok(entries.some((e) => e.text.startsWith('Tool started') && /example\.com/.test(e.text)), 'other tools keep their arguments');
+});

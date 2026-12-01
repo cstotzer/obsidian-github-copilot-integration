@@ -50,8 +50,8 @@ const mocks = {
 mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
 const turnRunner = loadSource('core/turn/run-turn.ts', mocks);
 mocks['./core/turn/run-turn'] = turnRunner;
-const { ChatSessionManager } = loadSource('core/chat-session/session-manager.ts', mocks);
-mocks['./core/chat-session/session-manager'] = { ChatSessionManager };
+const { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS } = loadSource('core/chat-session/session-manager.ts', mocks);
+mocks['./core/chat-session/session-manager'] = { ChatSessionManager, chatSystemMessage };
 const { CopilotChatView } = loadSource('chatView.ts', mocks);
 mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
 const Plugin = loadSource('main.ts', mocks).default;
@@ -1461,4 +1461,22 @@ test('approval cards: the chat input is busy only while it is focused and holds 
   assert.equal(host.chatInputBusy(), true);
   chat.inputElement.value = '  ';
   assert.equal(host.chatInputBusy(), false, 'focused but empty');
+});
+
+// ── vault-tools: the chat view passes the plugin's vault tools and system message (vault-read-tools, tasks 4.3 and 4.4) ──
+
+test('the chat view gives new sessions plugin.vaultTools.tools() and the system message for its setting, read per call', () => {
+  const tools = [{ name: 'vault_read_note' }];
+  const vaultTools = { enabled: true, tools: () => (vaultTools.enabled ? tools : []) };
+  const view = new CopilotChatView({}, { logger: testLogger, vaultTools });
+  const options = view.sessionManager.options;
+  assert.deepEqual(options.tools(), tools);
+  assert.equal(options.systemMessage(), CHAT_SYSTEM_MESSAGE_VAULT_TOOLS);
+  vaultTools.enabled = false;
+  assert.deepEqual(options.tools(), []);
+  assert.equal(options.systemMessage(), CHAT_SYSTEM_MESSAGE);
+  const before = new CopilotChatView({}, { logger: testLogger });
+  assert.deepEqual(before.sessionManager.options.tools(), [], 'no vault tools before onload');
+  assert.equal(before.sessionManager.options.systemMessage(), CHAT_SYSTEM_MESSAGE);
+  assert.equal(chatSystemMessage(true), CHAT_SYSTEM_MESSAGE_VAULT_TOOLS);
 });

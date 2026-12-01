@@ -6,6 +6,7 @@ const { SettingsStore } = loadSource('core/settings/store.ts');
 const sections = {
   runtime: loadSource('core/runtime/settings.ts').runtimeSection,
   chatSession: loadSource('core/chat-session/settings.ts').chatSessionSection,
+  vaultTools: loadSource('core/vault-tools/settings.ts').vaultToolsSection,
   actions: loadSource('core/actions/settings.ts').actionsSection,
   chat: loadSource('core/chat/settings.ts').chatSection,
   diagnostics: loadSource('core/diagnostics/settings.ts').diagnosticsSection,

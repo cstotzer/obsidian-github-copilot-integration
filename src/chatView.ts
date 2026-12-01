@@ -1,6 +1,6 @@
 import { ItemView, WorkspaceLeaf, MarkdownRenderer, Notice, MarkdownView, setIcon, Keymap, Platform, getLinkpath } from 'obsidian';
 import type CopilotPlugin from './main';
-import { ChatSessionManager } from './core/chat-session/session-manager';
+import { ChatSessionManager, chatSystemMessage } from './core/chat-session/session-manager';
 import {
   VIEW_TYPE_COPILOT_CHAT,
   ChatMessage,
@@ -71,6 +71,9 @@ export class CopilotChatView extends ItemView {
     this.plugin = plugin;
     this.sessionManager = new ChatSessionManager(() => plugin.runtime, plugin.logger.forSource('chat-session'), {
       onTodos: (threadId, items) => this.showTodos(threadId, items),
+      // Read per new session: a settings change applies to the next conversation (vault-tools).
+      tools: () => plugin.vaultTools?.tools() ?? [],
+      systemMessage: () => chatSystemMessage(plugin.vaultTools?.enabled ?? false),
     });
     this.settings = { ...DEFAULT_CHAT_SETTINGS };
   }
