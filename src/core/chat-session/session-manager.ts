@@ -1,0 +1,253 @@
+// One Copilot session per conversation, and each message run as a turn
+// (chat-session). Moved from src/chatSession.ts by chat-transcript: it now
+// works on the CopilotSession port, passes every turn event on, logs each
+// turn's start and end without content (design.md Decision 12), and reads the
+// agent's todo list when it changes (Decision 8).
+
+import type { ChatThread } from '../chat/types';
+import type { Log } from '../diagnostics/logger';
+import type { CopilotSession, TodoItem } from '../ports/copilot-session';
+import type { SessionOptions } from '../ports/copilot-runtime';
+import { RuntimeNotRunning, isRuntimeNotRunning } from '../runtime/state';
+import type { TurnEvent } from '../turn/events';
+import { runTurn, type RunTurnOptions, type TurnResult } from '../turn/run-turn';
+import { TodoTracker } from './todos';
+
+export const CHAT_SYSTEM_MESSAGE = 'You are a helpful AI assistant integrated into Obsidian. When helping users with their documents, provide suggestions, explanations, and content they can use. Never attempt to create, modify, or save files yourself - only provide the content or suggestions. If the user asks you to make changes to their document, provide the modified content that they can review and apply.';
+
+/** Tool output logged at debug is cut here. */
+export const LOGGED_OUTPUT_MAX = 2_048;
+
+/** The part of the runtime manager chat uses (runtime-connection). */
+export interface ChatRuntime {
+  /** Waits while Copilot is starting; rejects with RuntimeNotRunning, or an AbortError when `signal` aborts. */
+  createSession(options: SessionOptions, signal?: AbortSignal): Promise<CopilotSession>;
+  /** Counts a running turn, so a settings restart waits for it. */
+  beginActivity(): () => void;
+}
+
+export interface ChatSessionManagerOptions extends Pick<RunTurnOptions, 'inactivityMs' | 'abortConfirmMs' | 'timers'> {
+  now?: () => number;
+  /** A conversation's todo list changed: the new list, or null when it is unavailable for the session. */
+  onTodos?: (threadId: string, items: TodoItem[] | null) => void;
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+export class ChatSessionManager {
+  private readonly activeSessions = new Map<string, CopilotSession>();
+  private readonly todoTrackers = new Map<string, TodoTracker>();
+  private readonly now: () => number;
+
+  /**
+   * @param runtime the current runtime, or null while there is none (after unload).
+   * @param log the chat-session Log (diagnostics-logging).
+   */
+  constructor(
+    private readonly runtime: () => ChatRuntime | null,
+    private readonly log: Log,
+    private readonly options: ChatSessionManagerOptions = {},
+  ) {
+    this.now = options.now ?? Date.now;
+  }
+
+  /**
+   * Get or create a Copilot session for a thread. Waits while Copilot is
+   * starting; rejects with RuntimeNotRunning when it isn't running, and with an
+   * AbortError when `signal` aborts the wait. Other failures resolve to null.
+   */
+  async getOrCreateSession(thread: ChatThread, signal?: AbortSignal): Promise<CopilotSession | null> {
+    const existing = this.activeSessions.get(thread.id);
+    if (existing) return existing;
+
+    const runtime = this.runtime();
+    if (!runtime) throw new RuntimeNotRunning({ status: 'stopped' });
+
+    try {
+      // Streaming, the denied tools and the working directory (ADR 0009) are set by the runtime.
+      const session = await runtime.createSession({ model: thread.model, systemMessage: CHAT_SYSTEM_MESSAGE }, signal);
+      this.activeSessions.set(thread.id, session);
+      this.todoTrackers.set(thread.id, new TodoTracker(session, this.log, (items) => this.options.onTodos?.(thread.id, items), this.now));
+      return session;
+    } catch (error) {
+      if (isRuntimeNotRunning(error) || (error instanceof Error && error.name === 'AbortError')) throw error;
+      this.log.error('Failed to create Copilot session:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Run one turn in the thread's session. Events reach onEvent only while the
+   * turn runs; aborting the signal cancels the turn on the CLI.
+   */
+  async sendMessage(
+    thread: ChatThread,
+    content: string,
+    onEvent: (event: TurnEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<TurnResult> {
+    // A settings restart waits until this turn has ended.
+    const endActivity = this.runtime()?.beginActivity() ?? (() => {});
+    try {
+      const session = await this.getOrCreateSession(thread, signal);
+      if (!session) {
+        throw new Error('Failed to create session');
+      }
+      const tracker = this.todoTrackers.get(thread.id);
+      const stats = new TurnStats();
+      const started = this.now();
+      this.log.info('Turn started', { thread: thread.id, model: thread.model });
+
+      const result = await runTurn(session, content, {
+        inactivityMs: this.options.inactivityMs,
+        abortConfirmMs: this.options.abortConfirmMs,
+        timers: this.options.timers,
+        signal,
+        onEvent: (event) => {
+          stats.count(event, this.log);
+          if (event.type === 'todos-changed') void tracker?.changed();
+          onEvent(event);
+        },
+      });
+
+      this.logTurnEnd(result, this.now() - started, stats);
+      // One more read at the end, when the list changed during the turn.
+      if (stats.todosChanged && !result.runtimeLost) void tracker?.changed();
+
+      // The CLI stopped unexpectedly: its sessions are gone, so forget this one
+      // without disconnect(), which would wait on a dead connection.
+      if (result.runtimeLost) {
+        this.forget(thread.id);
+      } else if (result.cancelConfirmed === false) {
+        // The CLI did not confirm the end of the turn: the session may still be
+        // busy, so the next message in this thread gets a new one.
+        this.dropSession(thread.id);
+      }
+      return result;
+    } finally {
+      endActivity();
+    }
+  }
+
+  /** The thread's todo list as last read; empty when there is none or it is unavailable. */
+  todos(threadId: string): TodoItem[] {
+    return this.todoTrackers.get(threadId)?.current ?? [];
+  }
+
+  /** Waits for the thread's todo reads (tests). */
+  async todosSettled(threadId: string): Promise<void> {
+    await this.todoTrackers.get(threadId)?.settled();
+  }
+
+  private logTurnEnd(result: TurnResult, durationMs: number, stats: TurnStats): void {
+    const parts = [
+      result.runtimeLost ? 'stopped unexpectedly' : result.status,
+      `${durationMs} ms`,
+      plural(stats.tools, 'tool call', 'tool calls'),
+      `${stats.denied} denied`,
+    ];
+    if (stats.inputTokens || stats.outputTokens) parts.push(`tokens ${stats.inputTokens} in / ${stats.outputTokens} out`);
+    this.log.info(`Turn ended: ${parts.join(', ')}`);
+    this.log.debug('Turn events', { counts: stats.counts, dropped: stats.counts.activity ?? 0 });
+  }
+
+  /**
+   * Forgets every session without disconnecting: the CLI they belonged to
+   * stopped unexpectedly (runtime-crash-recovery, Decision 3).
+   */
+  forgetAllSessions(): void {
+    this.activeSessions.clear();
+    this.todoTrackers.clear();
+  }
+
+  private forget(threadId: string): void {
+    this.activeSessions.delete(threadId);
+    this.todoTrackers.delete(threadId);
+  }
+
+  /** Forget a session at once and disconnect it in the background. */
+  private dropSession(threadId: string): void {
+    const session = this.activeSessions.get(threadId);
+    if (!session) return;
+    this.forget(threadId);
+    session.disconnect().catch((error: unknown) => {
+      this.log.error('Error disconnecting session:', error);
+    });
+  }
+
+  /**
+   * Destroy a specific session
+   */
+  async destroySession(threadId: string): Promise<void> {
+    const session = this.activeSessions.get(threadId);
+    if (session) {
+      try {
+        await session.disconnect();
+      } catch (error) {
+        this.log.error('Error destroying session:', error);
+      }
+      this.forget(threadId);
+    }
+  }
+
+  /**
+   * Destroy all active sessions
+   */
+  async destroyAllSessions(): Promise<void> {
+    const destroyPromises = Array.from(this.activeSessions.keys()).map((threadId) =>
+      this.destroySession(threadId)
+    );
+    await Promise.all(destroyPromises);
+    this.forgetAllSessions();
+  }
+
+  /**
+   * Check if a session exists for a thread
+   */
+  hasSession(threadId: string): boolean {
+    return this.activeSessions.has(threadId);
+  }
+}
+
+/** What one turn did, for its log lines. */
+class TurnStats {
+  readonly counts: Record<string, number> = {};
+  tools = 0;
+  denied = 0;
+  inputTokens = 0;
+  outputTokens = 0;
+  todosChanged = false;
+  private readonly toolNames = new Map<string, string>();
+
+  count(event: TurnEvent, log: Log): void {
+    this.counts[event.type] = (this.counts[event.type] ?? 0) + 1;
+    switch (event.type) {
+      case 'tool-start':
+        if (!this.toolNames.has(event.toolCallId)) this.tools++;
+        this.toolNames.set(event.toolCallId, event.toolName);
+        log.debug('Tool started', { toolCallId: event.toolCallId, tool: event.toolName, arguments: event.arguments });
+        break;
+      case 'tool-complete': {
+        if (!this.toolNames.has(event.toolCallId)) this.tools++;
+        if (!event.success && event.errorCode === 'denied') this.denied++;
+        const output = event.detail ?? event.output ?? '';
+        log.debug('Tool ended', {
+          toolCallId: event.toolCallId,
+          tool: this.toolNames.get(event.toolCallId) ?? 'tool',
+          success: event.success,
+          ...(event.errorCode ? { code: event.errorCode } : {}),
+          ...(event.errorMessage ? { error: event.errorMessage } : {}),
+          output: output.length > LOGGED_OUTPUT_MAX ? `${output.slice(0, LOGGED_OUTPUT_MAX)}…` : output,
+        });
+        break;
+      }
+      case 'usage':
+        this.inputTokens += event.inputTokens ?? 0;
+        this.outputTokens += event.outputTokens ?? 0;
+        break;
+      case 'todos-changed':
+        this.todosChanged = true;
+        break;
+    }
+  }
+}

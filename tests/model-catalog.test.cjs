@@ -61,14 +61,14 @@ const mocks = {
   './inlineEditPopup': {},
   './inlineDiffView': {},
   // Turns are covered in turn-runner and chat-turns tests; here a turn just ends.
-  './turnRunner': { runTurn: async () => ({ status: 'failed', text: '', error: 'stub turn' }) },
+  './core/turn/run-turn': { runTurn: async () => ({ status: 'failed', text: '', error: 'stub turn' }) },
   fs: fsStub,
 };
 const sessionPolicy = loadSource('sessionPolicy.ts', mocks);
 mocks['./sessionPolicy'] = sessionPolicy;
 mocks['../../sessionPolicy'] = sessionPolicy;
-const { ChatSessionManager } = loadSource('chatSession.ts', mocks);
-mocks['./chatSession'] = { ChatSessionManager };
+const { ChatSessionManager } = loadSource('core/chat-session/session-manager.ts', mocks);
+mocks['./core/chat-session/session-manager'] = { ChatSessionManager };
 const { CopilotChatView } = loadSource('chatView.ts', mocks);
 mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
 const Plugin = loadSource('main.ts', mocks).default;

@@ -149,7 +149,7 @@ flowchart LR
 
 ## Getting started
 
-Steps 1 to 6 are done, which closes M0 (`runtime-connection` 4b ended with `runtime-crash-recovery`); next is M1.
+Steps 1 to 6 are done, which closes M0 (`runtime-connection` 4b ended with `runtime-crash-recovery`). M1 started with `chat-transcript` (chat-session, FR-4: the reply as a timeline of tool calls, sub-agents, reasoning and notes; ADR 0019); next is `chat-queue`.
 
 - [x] **1. Run the fork as it is.** Dev vault only, build and copy, chat works with the `copilot` CLI, own plugin `id` (`copilot-agents`) and `name` in `manifest.json`, `docs/product-spec.md` committed, `AGENTS.md` and `CLAUDE.md` reviewed.
 - [x] **2. Set up OpenSpec.** `openspec init` for GitHub Copilot and Claude Code, a custom profile with the verify workflow, and `openspec/config.yaml` with project context, artifact rules and archive guidance (verify before archiving; only the human accepts warnings).

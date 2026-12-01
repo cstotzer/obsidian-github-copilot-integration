@@ -97,6 +97,7 @@ Run on 2026-12-01 on macOS with a throwaway script outside the repo (not committ
 | gpt-6-luna | 81, from 5511 to 6254 ms | once, after `assistant.message` | none | 1, after `turn_start` (272,000 limit) | 1 |
 
 - Reasoning arrives **whenever the model sends it, not by catalog flag**: haiku-4.5 sent it although the catalog says no reasoning effort. Sonnet-5.5 sent it for some prompts and not for others.
+- Found in the manual checks (2026-12-01, dev vault): `gpt-6-luna` sometimes sends one `assistant.reasoning` with empty content and no deltas (reasoning without readable text). The reducer ignores reasoning without text, so no empty "Thought for N s" shows.
 - In case 4 the 14 reasoning deltas arrived within 2 ms, as a burst, so N can be 0. "Thought for N s" therefore shows at least 1 s.
 - `assistant.intent` came only around tool calls, and empty in every run. The status line falls back to "Working".
 - `session.usage_info` comes once per model step, right after each `assistant.turn_start`. Sub-agents send their own, with `agentId`.
@@ -321,7 +322,7 @@ interface ChatMessage {
   - `rows` is an array of objects with a string `id` and `title`;
   - anything else throws `TodosUnavailable`.
 - Reads are coalesced: one read in flight plus at most one queued. The probe sent three `todos_changed` within 1 ms.
-- A read is triggered by `todos-changed` while a turn runs, and once at the turn's end.
+- A read is triggered by `todos-changed` while a turn runs, and once more at the turn's end when the list changed during that turn. A turn without changes reads nothing.
 - On the first failure the tracker is disabled for that session and logs at warn. The list is hidden. A new session (new conversation, model change, Reconnect) tries again.
 - Todos are not saved.
 

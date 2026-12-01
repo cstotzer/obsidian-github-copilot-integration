@@ -24,11 +24,12 @@ test('runtime: defaults, and each field falls back on its own', () => {
   assert.deepEqual(runtimeSection.write({ ...defaults, cliPathOverride: true, cliPath: '/x' }), { ...defaults, cliPathOverride: true, cliPath: '/x' });
 });
 
-test('runtime: version-2 data without the environment keys reads with the defaults; the version stays 2', () => {
+test('runtime: version-2 data without the environment keys reads with the defaults; they needed no version of their own', () => {
   const value = runtimeSection.read({ settingsVersion: 2, cliPathOverride: true, cliPath: '/x' });
   assert.equal(value.useLoginShellEnvironment, true);
   assert.equal(value.extraPathEntries, '');
-  assert.equal(loadSource('core/settings/migrations.ts').SETTINGS_VERSION, 2);
+  // Version 3 came with chat-transcript's chat data, not with these keys.
+  assert.equal(loadSource('core/settings/migrations.ts').SETTINGS_VERSION, 3);
 });
 
 // ── actions ───────────────────────────────────────────────────────────────────
@@ -153,7 +154,8 @@ test('diagnostics: each field falls back on its own', () => {
 test('diagnostics: writes only its own two keys; adding them needs no new settings version', () => {
   assert.deepEqual(diagnosticsSection.keys, ['logLevel', 'logFilePath']);
   assert.deepEqual(diagnosticsSection.write({ logLevel: 'warn', logFilePath: '' }), { logLevel: 'warn', logFilePath: '' });
-  assert.equal(SETTINGS_VERSION, 2);
+  // Version 3 came with chat-transcript's chat data, not with these keys.
+  assert.equal(SETTINGS_VERSION, 3);
 });
 
 test('diagnostics: the tab section comes after the others, at 900', () => {

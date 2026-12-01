@@ -1,21 +1,20 @@
-import type { SessionEvent } from '@microsoft/copilot-sdk';
-
 // Runs one turn (prompt and reply) on a Copilot session, for chat and editor
 // actions alike. A turn ends on completion, cancel, a CLI error or inactivity;
 // it never has a fixed total time limit. See fix-turn-timeout-and-cancel.
+// Moved from src/turnRunner.ts by chat-transcript: it now takes the
+// CopilotSession port and core TurnEvents, and passes every event on.
+
+import type { CopilotSession } from '../ports/copilot-session';
+import type { TurnEvent } from './events';
 
 /** The part of a CopilotSession a turn needs; tests pass a fake. */
-export interface TurnSession {
-  send(options: { prompt: string }): Promise<unknown>;
-  on(handler: (event: SessionEvent) => void): () => void;
-  abort(): Promise<void>;
-}
+export type TurnSession = Pick<CopilotSession, 'send' | 'on' | 'abort'>;
 
 export type TurnStatus = 'completed' | 'cancelled' | 'failed' | 'inactive';
 
 export interface TurnResult {
   status: TurnStatus;
-  /** Reply text received so far (the full reply when completed). */
+  /** The main agent's reply text received so far (the full reply when completed). */
   text: string;
   /** Reason for `failed` and `inactive`. */
   error?: string;
@@ -47,8 +46,10 @@ export interface TurnTimers {
 }
 
 export interface RunTurnOptions {
-  /** Called with each streamed chunk while the turn is running, never afterwards. */
+  /** Called with each streamed text chunk of the main agent while the turn is running, never afterwards. */
   onDelta?: (delta: string) => void;
+  /** Called with every event while the turn is running, never afterwards (chat-transcript). */
+  onEvent?: (event: TurnEvent) => void;
   /** Aborting it cancels the turn on the CLI. */
   signal?: AbortSignal;
   inactivityMs?: number;
@@ -70,6 +71,7 @@ const defaultTimers: TurnTimers = {
 export function runTurn(session: TurnSession, prompt: string, options: RunTurnOptions = {}): Promise<TurnResult> {
   const {
     onDelta,
+    onEvent,
     signal,
     inactivityMs = INACTIVITY_LIMIT_MS,
     abortConfirmMs = ABORT_CONFIRM_MS,
@@ -145,22 +147,26 @@ export function runTurn(session: TurnSession, prompt: string, options: RunTurnOp
     // Subscribe before sending so no early event is missed.
     unsubscribe = session.on((event) => {
       if (phase === 'done') return;
-      if (phase === 'running') armInactivity();
+      if (phase === 'running') {
+        armInactivity();
+        onEvent?.(event);
+      }
+      // A sub-agent's text is never the reply's own text.
+      const mainAgent = event.agentId === undefined;
       switch (event.type) {
-        case 'assistant.message_delta':
-          if (phase === 'running') {
-            const delta = event.data.deltaContent || '';
-            text += delta;
-            if (delta) onDelta?.(delta);
+        case 'message-delta':
+          if (phase === 'running' && mainAgent && event.delta) {
+            text += event.delta;
+            onDelta?.(event.delta);
           }
           break;
-        case 'assistant.message':
-          if (phase === 'running' && event.data.content) finalMessage = event.data.content;
+        case 'message':
+          if (phase === 'running' && mainAgent && event.content) finalMessage = event.content;
           break;
-        case 'session.error':
-          startEnding('failed', event.data.message || 'Unknown error', false);
+        case 'error':
+          startEnding('failed', event.message || 'Unknown error', false);
           break;
-        case 'session.idle':
+        case 'idle':
           if (phase === 'running') {
             finish({ status: 'completed', text: text || finalMessage });
           } else {

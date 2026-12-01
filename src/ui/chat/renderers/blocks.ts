@@ -1,0 +1,310 @@
+// Tool, sub-agent and folded blocks (chat-transcript design.md Decision 5).
+// Collapsed: one row with a status dot, the name in bold, the summary, the MCP
+// server, the duration (and in verbose the start time). Expanded: IN with the
+// main argument first (verbose: every argument), OUT with the output, cut at
+// 40 lines or 4,000 characters with "Show all", a diff shown as diff code.
+// Expanded parts are built on expand and dropped on collapse.
+
+import type { ItemStatus, SubagentItem, ToolItem, TranscriptItem } from '../../../core/chat/transcript/items';
+import type { RenderContext } from '../context';
+import type { EntryView } from '../keyed-list';
+import { formatDuration, formatTime } from '../format';
+
+export const OUTPUT_PREVIEW_LINES = 40;
+export const OUTPUT_PREVIEW_CHARS = 4_000;
+
+export const STATUS_ICONS: Record<ItemStatus, string> = {
+  running: 'loader-circle',
+  succeeded: 'check',
+  failed: 'x',
+  denied: 'ban',
+  stopped: 'square',
+};
+
+export const STATUS_LABELS: Record<ItemStatus, string> = {
+  running: 'Running',
+  succeeded: 'Done',
+  failed: 'Failed',
+  denied: 'Denied',
+  stopped: 'Stopped',
+};
+
+/** The output cut for display: the first 40 lines or 4,000 characters, whichever comes first. */
+export function previewOutput(text: string): { text: string; cut: boolean } {
+  let end = Math.min(text.length, OUTPUT_PREVIEW_CHARS);
+  let lines = 0;
+  for (let i = 0; i < end; i++) {
+    if (text[i] === '\n' && ++lines >= OUTPUT_PREVIEW_LINES) {
+      end = i;
+      break;
+    }
+  }
+  return end < text.length ? { text: text.slice(0, end), cut: true } : { text, cut: false };
+}
+
+/** Whether tool output is a diff: a git header, a ---/+++ pair, or @@ hunk lines. */
+export function looksLikeDiff(text: string): boolean {
+  if (/^diff --git /m.test(text)) return true;
+  if (/^--- .*$/m.test(text) && /^\+\+\+ .*$/m.test(text)) return true;
+  return /^@@ [-+]\d+(?:,\d+)? [-+]\d+(?:,\d+)? @@/m.test(text);
+}
+
+/** A code fence longer than any backtick run in `text`. */
+function fence(text: string): string {
+  const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  return '`'.repeat(longest + 1);
+}
+
+/** The block's row: status dot, bold name, summary, server tag, duration and start time. */
+class Row {
+  readonly el: HTMLElement;
+  private readonly dot: HTMLElement;
+  private readonly name: HTMLElement;
+  private readonly summary: HTMLElement;
+  private readonly extra: HTMLElement;
+  private readonly tag: HTMLElement;
+  private readonly duration: HTMLElement;
+  private readonly time: HTMLElement;
+  private icon = '';
+
+  constructor(parent: HTMLElement, private readonly ctx: RenderContext, onClick: () => void) {
+    this.el = parent.createDiv({ cls: 'copilot-transcript-row is-clickable' });
+    this.dot = this.el.createSpan({ cls: 'copilot-transcript-dot' });
+    this.name = this.el.createSpan({ cls: 'copilot-transcript-name' });
+    this.summary = this.el.createSpan({ cls: 'copilot-transcript-summary' });
+    this.extra = this.el.createSpan({ cls: 'copilot-transcript-arg' });
+    this.tag = this.el.createSpan({ cls: 'copilot-transcript-tag' });
+    this.duration = this.el.createSpan({ cls: 'copilot-transcript-duration' });
+    this.time = this.el.createSpan({ cls: 'copilot-transcript-time' });
+    this.el.addEventListener('click', onClick);
+  }
+
+  set(status: ItemStatus, name: string, summary: string, opts: { extra?: string; tag?: string; startedAt: number; endedAt?: number }): void {
+    const icon = STATUS_ICONS[status];
+    if (icon !== this.icon) {
+      this.dot.empty();
+      this.ctx.setIcon(this.dot, icon);
+      this.icon = icon;
+    }
+    for (const s of Object.keys(STATUS_ICONS)) this.dot.removeClass(`is-${s}`);
+    this.dot.addClass(`is-${status}`);
+    this.dot.setAttribute('aria-label', STATUS_LABELS[status]);
+    this.name.setText(name);
+    this.summary.setText(summary === name ? '' : summary);
+    this.extra.setText(opts.extra ?? '');
+    this.tag.setText(opts.tag ?? '');
+    this.tag.toggleClass('is-hidden', !opts.tag);
+    this.duration.setText(opts.endedAt !== undefined ? formatDuration(opts.endedAt - opts.startedAt) : '');
+    this.time.setText(formatTime(opts.startedAt));
+  }
+}
+
+function section(parent: HTMLElement, label: string): HTMLElement {
+  const el = parent.createDiv({ cls: 'copilot-transcript-section' });
+  el.createDiv({ cls: 'copilot-transcript-section-label', text: label });
+  return el;
+}
+
+export class ToolView implements EntryView<ToolItem> {
+  private readonly row: Row;
+  private readonly progress: HTMLElement;
+  private body: HTMLElement | null = null;
+  private expanded = false;
+  private showAll = false;
+  private item: ToolItem;
+
+  constructor(private readonly el: HTMLElement, item: ToolItem, private readonly ctx: RenderContext) {
+    this.item = item;
+    el.addClass('copilot-transcript-tool');
+    this.row = new Row(el, ctx, () => this.toggle());
+    this.progress = el.createDiv({ cls: 'copilot-transcript-progress' });
+    this.update(item);
+  }
+
+  update(item: ToolItem): void {
+    this.item = item;
+    // With a title, the shortened main argument goes next to it.
+    const extra = item.title && item.mainArg && item.mainArg !== item.summary ? shortArg(item.mainArg) : undefined;
+    this.row.set(item.status, item.name, item.summary, { extra, tag: item.mcpServer, startedAt: item.startedAt, endedAt: item.endedAt });
+    this.el.toggleClass('is-denied', item.status === 'denied');
+    this.progress.setText(item.status === 'running' && item.progress ? item.progress : '');
+    if (this.expanded) this.renderBody();
+  }
+
+  private toggle(): void {
+    this.expanded = !this.expanded;
+    this.el.toggleClass('is-expanded', this.expanded);
+    if (this.expanded) this.renderBody();
+    else {
+      this.body?.remove();
+      this.body = null;
+      this.showAll = false;
+    }
+  }
+
+  private renderBody(): void {
+    this.body?.remove();
+    const body = this.el.createDiv({ cls: 'copilot-transcript-body' });
+    this.body = body;
+    const item = this.item;
+
+    const input = item.mainArg ?? (this.ctx.verbose ? undefined : item.argsText);
+    if (input || (this.ctx.verbose && item.argsText)) {
+      const inEl = section(body, 'IN');
+      if (input) inEl.createEl('pre', { cls: 'copilot-transcript-code', text: input });
+      if (this.ctx.verbose && item.argsText && item.argsText !== input) inEl.createEl('pre', { cls: 'copilot-transcript-code is-args', text: item.argsText });
+      if (item.truncated?.args) inEl.createDiv({ cls: 'copilot-transcript-truncated', text: `${item.truncated.args} more characters not saved` });
+    }
+
+    if (item.status === 'denied') {
+      section(body, 'DENIED').createDiv({ cls: 'copilot-transcript-reason', text: item.error ?? 'The tool call was denied.' });
+      return;
+    }
+    const output = item.detail ?? item.output ?? (item.status === 'failed' ? item.error : undefined);
+    if (output === undefined || output === '') {
+      if (item.status === 'failed' && item.error) section(body, 'ERROR').createDiv({ cls: 'copilot-transcript-reason', text: item.error });
+      return;
+    }
+    const outEl = section(body, item.status === 'failed' ? 'ERROR' : 'OUT');
+    const preview = this.showAll ? { text: output, cut: false } : previewOutput(output);
+    if (looksLikeDiff(preview.text)) {
+      const diffEl = outEl.createDiv({ cls: 'copilot-transcript-diff' });
+      const f = fence(preview.text);
+      void this.ctx.renderMarkdown(`${f}diff\n${preview.text}\n${f}`, diffEl).catch(() => {
+        diffEl.empty();
+        diffEl.createEl('pre', { cls: 'copilot-transcript-code', text: preview.text });
+      });
+    } else {
+      outEl.createEl('pre', { cls: 'copilot-transcript-code', text: preview.text });
+    }
+    if (preview.cut) {
+      const more = outEl.createEl('button', { cls: 'copilot-transcript-show-all', text: 'Show all' });
+      more.addEventListener('click', (event: Event) => {
+        event.stopPropagation();
+        this.showAll = true;
+        this.renderBody();
+      });
+    }
+    if (item.truncated?.output) outEl.createDiv({ cls: 'copilot-transcript-truncated', text: `${item.truncated.output} more characters not saved` });
+  }
+}
+
+function shortArg(value: string): string {
+  const parts = value.split(/[\\/]+/).filter(Boolean);
+  const short = parts.length > 2 && /[\\/]/.test(value) ? `…/${parts.slice(-2).join('/')}` : value;
+  const line = short.replace(/\s+/g, ' ').trim();
+  return line.length > 60 ? `${line.slice(0, 59)}…` : line;
+}
+
+/** Renders a nested list of items into a container (the transcript view's list rendering). */
+export type ListRenderer = (container: HTMLElement, items: readonly TranscriptItem[], options?: { fold?: boolean }) => { update(items: readonly TranscriptItem[]): void; destroy(): void };
+
+export class SubagentView implements EntryView<SubagentItem> {
+  private readonly row: Row;
+  private readonly body: HTMLElement;
+  private readonly error: HTMLElement;
+  private list: ReturnType<ListRenderer> | null = null;
+  /** Set once the user opened or closed the block; until then it is open while it runs. */
+  private userChoice: boolean | null = null;
+  private item: SubagentItem;
+
+  constructor(private readonly el: HTMLElement, item: SubagentItem, ctx: RenderContext, private readonly renderList: ListRenderer) {
+    this.item = item;
+    el.addClass('copilot-transcript-subagent');
+    this.row = new Row(el, ctx, () => {
+      this.userChoice = !this.expanded();
+      this.layout();
+    });
+    this.error = el.createDiv({ cls: 'copilot-transcript-reason' });
+    this.body = el.createDiv({ cls: 'copilot-transcript-nested' });
+    this.update(item);
+  }
+
+  private expanded(): boolean {
+    return this.userChoice ?? this.item.status === 'running';
+  }
+
+  update(item: SubagentItem): void {
+    this.item = item;
+    const calls = item.toolCalls !== undefined ? `${item.toolCalls} tool call${item.toolCalls === 1 ? '' : 's'}` : undefined;
+    this.row.set(item.status, item.name, item.description ?? 'Sub-agent', { extra: calls, startedAt: item.startedAt, endedAt: item.endedAt });
+    this.error.setText(item.error ?? '');
+    this.layout();
+  }
+
+  private layout(): void {
+    const open = this.expanded();
+    this.el.toggleClass('is-expanded', open);
+    this.body.toggleClass('is-hidden', !open);
+    this.error.toggleClass('is-hidden', !this.item.error);
+    if (!open) {
+      this.list?.destroy();
+      this.list = null;
+      this.body.empty();
+      return;
+    }
+    const items = this.item.droppedItems
+      ? [...this.item.items, { kind: 'notice' as const, id: `${this.item.id}-dropped`, notice: 'not-saved' as const, text: `${this.item.droppedItems} more steps not saved`, at: 0 }]
+      : this.item.items;
+    if (this.list) this.list.update(items);
+    else this.list = this.renderList(this.body, items);
+  }
+
+  destroy(): void {
+    this.list?.destroy();
+  }
+}
+
+/** Two or more calls in a row of the same MCP tool, as one row with a count. */
+export interface FoldValue {
+  id: string;
+  name: string;
+  mcpServer: string;
+  status: ItemStatus;
+  items: ToolItem[];
+}
+
+export class FoldView implements EntryView<FoldValue> {
+  private readonly row: Row;
+  private readonly body: HTMLElement;
+  private list: ReturnType<ListRenderer> | null = null;
+  private expanded = false;
+  private value: FoldValue;
+
+  constructor(private readonly el: HTMLElement, value: FoldValue, ctx: RenderContext, private readonly renderList: ListRenderer) {
+    this.value = value;
+    el.addClass('copilot-transcript-fold');
+    this.row = new Row(el, ctx, () => {
+      this.expanded = !this.expanded;
+      this.layout();
+    });
+    this.body = el.createDiv({ cls: 'copilot-transcript-nested' });
+    this.update(value);
+  }
+
+  update(value: FoldValue): void {
+    this.value = value;
+    const first = value.items[0];
+    const last = value.items[value.items.length - 1];
+    const ended = value.items.every((t) => t.endedAt !== undefined) ? last.endedAt : undefined;
+    this.row.set(value.status, value.name, `× ${value.items.length}`, { tag: value.mcpServer, startedAt: first.startedAt, endedAt: ended });
+    this.layout();
+  }
+
+  private layout(): void {
+    this.el.toggleClass('is-expanded', this.expanded);
+    this.body.toggleClass('is-hidden', !this.expanded);
+    if (!this.expanded) {
+      this.list?.destroy();
+      this.list = null;
+      this.body.empty();
+      return;
+    }
+    if (this.list) this.list.update(this.value.items);
+    else this.list = this.renderList(this.body, this.value.items, { fold: false });
+  }
+
+  destroy(): void {
+    this.list?.destroy();
+  }
+}

@@ -1,0 +1,147 @@
+// Opt-in integration test against the installed Copilot CLI (chat-transcript,
+// task 1.3). Run with `npm run test:integration`; needs `copilot login`, uses
+// premium requests. Checks the CLI behaviour the chat transcript relies on
+// (design.md, Probe results 1, 2 and 4), with the plugin's session policy:
+//   1. a denied tool call: tool.execution_start before permission.requested,
+//      and tool.execution_complete with error.code "denied";
+//   2. todos: session.todos_changed fires and the experimental todo read returns rows;
+//   4. without a user-input handler no user_input.requested arrives and the turn ends.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const { execFileSync } = require('node:child_process');
+const { loadSource } = require('../tests/helpers/load-source.cjs');
+
+function findCli() {
+  if (process.env.COPILOT_CLI_PATH) {
+    return fs.existsSync(process.env.COPILOT_CLI_PATH) ? process.env.COPILOT_CLI_PATH : null;
+  }
+  for (const candidate of ['/opt/homebrew/bin/copilot', '/usr/local/bin/copilot']) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  try {
+    const found = execFileSync(process.platform === 'win32' ? 'where' : 'which', ['copilot'], { encoding: 'utf8' })
+      .trim().split(/\r?\n/)[0];
+    return found && fs.existsSync(found) ? found : null;
+  } catch {
+    return null;
+  }
+}
+
+const { denyAllTools, getWorkspaceDirectory } = loadSource('sessionPolicy.ts');
+
+let sdk;
+try {
+  sdk = require('@microsoft/copilot-sdk');
+} catch {
+  sdk = null;
+}
+const cliPath = findCli();
+const skipReason = !sdk
+  ? '@microsoft/copilot-sdk is not installed (run npm install)'
+  : !cliPath
+    ? 'Copilot CLI not found (install it or set COPILOT_CLI_PATH)'
+    : null;
+
+/** Sends `prompt` and collects every event until session.idle or session.error (4 minutes at most). */
+function runAndRecord(session, prompt) {
+  return new Promise((resolve, reject) => {
+    const events = [];
+    const timer = setTimeout(() => { off(); resolve({ events, end: 'timeout' }); }, 4 * 60_000);
+    const off = session.on((event) => {
+      events.push(event);
+      if (event.type === 'session.idle' || event.type === 'session.error') {
+        clearTimeout(timer);
+        off();
+        resolve({ events, end: event.type });
+      }
+    });
+    session.send({ prompt }).catch((error) => { clearTimeout(timer); off(); reject(error); });
+  });
+}
+
+test('the CLI events the chat transcript relies on', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+  const { CopilotClient, RuntimeConnection } = sdk;
+  const workspaceDirectory = getWorkspaceDirectory({ platform: process.platform, env: process.env, homedir: os.homedir() });
+  fs.mkdirSync(workspaceDirectory, { recursive: true });
+  const processOptions = { path: cliPath, env: { ...process.env }, workingDirectory: workspaceDirectory };
+  const client = new CopilotClient({
+    mode: 'coding-agent',
+    runtime: process.platform === 'win32'
+      ? RuntimeConnection.forSpawnedTcp(processOptions)
+      : RuntimeConnection.forSpawnedStdio(processOptions),
+  });
+  t.after(() => client.stop().catch(() => {}));
+
+  await client.start();
+  const auth = await client.getAuthStatus();
+  if (!auth.isAuthenticated) {
+    t.skip(`Copilot CLI is not signed in (run copilot login)${auth.statusMessage ? `: ${auth.statusMessage}` : ''}`);
+    return;
+  }
+  const status = await client.getStatus();
+  t.diagnostic(`CLI ${status.version}, protocol ${status.protocolVersion}`);
+
+  // The plugin's session policy (ADR 0009); no user-input handler, as in the plugin.
+  const newSession = () => client.createSession({
+    model: process.env.COPILOT_TEST_MODEL || 'claude-sonnet-5.5',
+    events: { streaming: true, includeSubAgentStreamingEvents: false },
+    permissions: { onRequest: denyAllTools },
+    workingDirectory: workspaceDirectory,
+  });
+
+  await t.test('1. a denied tool call: start before the permission request, complete with code "denied"', async () => {
+    const session = await newSession();
+    try {
+      const { events, end } = await runAndRecord(session,
+        'Use your file-reading tool to read the file ./notes.txt in the current directory and tell me its first line. Do not guess.');
+      assert.equal(end, 'session.idle');
+      const start = events.findIndex((e) => e.type === 'tool.execution_start');
+      assert.ok(start >= 0, 'the model called no tool; run again or set COPILOT_TEST_MODEL');
+      const { toolCallId } = events[start].data;
+      const requested = events.findIndex((e) => e.type === 'permission.requested');
+      assert.ok(requested > start, 'tool.execution_start comes before permission.requested');
+      const complete = events.find((e) => e.type === 'tool.execution_complete' && e.data.toolCallId === toolCallId);
+      assert.ok(complete, 'the denied call is completed');
+      assert.equal(complete.data.success, false);
+      assert.equal(complete.data.error?.code, 'denied');
+      assert.match(complete.data.error?.message ?? '', /Tools are not available in this Obsidian plugin/);
+    } finally {
+      await session.disconnect().catch(() => {});
+    }
+  });
+
+  await t.test('2. todos: todos_changed fires and the experimental read returns rows', async () => {
+    const session = await newSession();
+    try {
+      const { events, end } = await runAndRecord(session,
+        'Plan this as a three-step task and track it with your todo list tool before doing anything: (1) think of a name for a cat, (2) think of a colour, (3) write one sentence using both. Then do the steps and mark them done.');
+      assert.equal(end, 'session.idle');
+      const changes = events.filter((e) => e.type === 'session.todos_changed').length;
+      t.diagnostic(`todos_changed: ${changes}`);
+      assert.ok(changes > 0, 'session.todos_changed fired');
+      const todos = await session.rpc.plan.readSqlTodosWithDependencies();
+      assert.ok(Array.isArray(todos.rows) && todos.rows.length > 0, 'rows were returned');
+      for (const row of todos.rows) {
+        assert.equal(typeof row.id, 'string');
+        assert.equal(typeof row.title, 'string');
+      }
+    } finally {
+      await session.disconnect().catch(() => {});
+    }
+  });
+
+  await t.test('4. no user-input handler: no user_input.requested, the turn ends', async () => {
+    const session = await newSession();
+    try {
+      const { events, end } = await runAndRecord(session,
+        'Before you answer anything, ask me (using your tool for asking the user a question) which colour I prefer, with the choices red, green and blue. Then tell me a fact about the colour I chose.');
+      assert.equal(end, 'session.idle');
+      assert.equal(events.filter((e) => e.type === 'user_input.requested').length, 0);
+    } finally {
+      await session.disconnect().catch(() => {});
+    }
+  });
+});

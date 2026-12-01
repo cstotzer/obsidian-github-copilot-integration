@@ -32,7 +32,9 @@ function cliEnvironment() {
 }
 
 const { denyAllTools, getWorkspaceDirectory } = loadSource('sessionPolicy.ts');
-const { runTurn } = loadSource('turnRunner.ts');
+const { runTurn } = loadSource('core/turn/run-turn.ts');
+const { SdkSession } = loadSource('adapters/sdk/session.ts');
+const quietLog = { error() {}, warn() {}, info() {}, debug() {} };
 
 let sdk;
 try {
@@ -67,12 +69,13 @@ test('turns end with session.idle, and abort is confirmed', { skip: skipReason |
     return;
   }
 
-  const newSession = () => client.createSession({
+  // Behind the CopilotSession port, as the plugin's SDK adapter gives it (chat-transcript).
+  const newSession = async () => new SdkSession(await client.createSession({
     model: 'auto',
     events: { streaming: true, includeSubAgentStreamingEvents: false },
     permissions: { onRequest: denyAllTools },
     workingDirectory: workspaceDirectory,
-  });
+  }), quietLog);
 
   await t.test('a short turn completes on session.idle', async () => {
     const session = await newSession();

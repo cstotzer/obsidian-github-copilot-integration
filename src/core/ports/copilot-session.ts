@@ -1,0 +1,43 @@
+// The CopilotSession port (chat-session; chat-transcript design.md Decision 1).
+// One Copilot session: send a prompt, receive core TurnEvents, abort, close.
+// Implemented on the SDK in src/adapters/sdk/session.ts, which maps the SDK's
+// events; core never names the SDK's session type.
+
+import type { TurnEvent } from '../turn/events';
+
+/** One item of the agent's todo list. Unknown statuses are read as pending. */
+export interface TodoItem {
+  id: string;
+  title: string;
+  status: 'pending' | 'in_progress' | 'done';
+}
+
+export interface CopilotSession {
+  /** Sends a prompt; the reply arrives as events. */
+  send(options: { prompt: string }): Promise<unknown>;
+  /** Adds a listener for every event of this session; the returned function removes it. */
+  on(handler: (event: TurnEvent) => void): () => void;
+  /** Asks the CLI to stop the running turn. */
+  abort(): Promise<void>;
+  /** Closes the session on the CLI. */
+  disconnect(): Promise<void>;
+  /**
+   * Reads the agent's todo list (experimental in the SDK). Rejects with
+   * TodosUnavailable when the CLI cannot read it or answers in a shape the
+   * plugin does not know.
+   */
+  readTodos(): Promise<TodoItem[]>;
+}
+
+/** The todo list cannot be read in this session (chat-transcript, Decision 8). */
+export class TodosUnavailable extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TodosUnavailable';
+  }
+}
+
+/** True for a TodosUnavailable, also from another copy of this module (checked by name). */
+export function isTodosUnavailable(value: unknown): value is TodosUnavailable {
+  return value instanceof Error && value.name === 'TodosUnavailable';
+}

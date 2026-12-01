@@ -1,0 +1,86 @@
+// The saved form of a reply's timeline (chat-transcript design.md Decision 7):
+// one test per limit and per dropped field, and the validation on load.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+
+const S = loadSource('core/chat/transcript/saved.ts');
+
+const tool = (id, extra = {}) => ({ kind: 'tool', id, name: 'view', status: 'succeeded', summary: 'x', startedAt: 0, ...extra });
+const text = (id, markdown = 'hi') => ({ kind: 'text', id, markdown, streaming: false, at: 0 });
+
+test('the limits are 2,000 characters of output, 1,000 of arguments, 200 items and 3 levels', () => {
+  assert.equal(S.SAVED_OUTPUT_MAX, 2000);
+  assert.equal(S.SAVED_ARGS_MAX, 1000);
+  assert.equal(S.SAVED_MAX_ITEMS, 200);
+  assert.equal(S.SAVED_MAX_DEPTH, 3);
+});
+
+test('output longer than 2,000 characters is cut, and the block records how much was not saved', () => {
+  const [saved] = S.toSavedItems([tool('t', { output: 'a'.repeat(2500) })]);
+  assert.equal(saved.output.length, 2000);
+  assert.deepEqual(saved.truncated, { output: 500 });
+});
+
+test('arguments longer than 1,000 characters are cut, and counted', () => {
+  const [saved] = S.toSavedItems([tool('t', { argsText: 'b'.repeat(1001) })]);
+  assert.equal(saved.argsText.length, 1000);
+  assert.deepEqual(saved.truncated, { args: 1 });
+});
+
+test('the detailed result takes the place of the output when it differs; progress is not saved', () => {
+  const [a] = S.toSavedItems([tool('a', { output: 'short', detail: 'the full diff', progress: '50%' })]);
+  assert.equal(a.output, 'the full diff');
+  assert.equal('detail' in a, false);
+  assert.equal('progress' in a, false);
+  const [b] = S.toSavedItems([tool('b', { output: 'same', detail: 'same' })]);
+  assert.equal(b.output, 'same');
+});
+
+test('reasoning is not saved', () => {
+  const saved = S.toSavedItems([{ kind: 'reasoning', id: 'r', text: 'secret thoughts', firstAt: 0, lastAt: 1, done: true }, text('a')]);
+  assert.deepEqual(saved.map((i) => i.kind), ['text']);
+});
+
+test('at most 200 items, nested ones included; the rest is one note', () => {
+  const items = [
+    { kind: 'subagent', id: 's', agentId: 'c', name: 'helper', status: 'succeeded', startedAt: 0, items: Array.from({ length: 50 }, (_, i) => tool(`n${i}`)) },
+    ...Array.from({ length: 200 }, (_, i) => tool(`t${i}`)),
+  ];
+  const saved = S.toSavedItems(items);
+  const count = (list) => list.reduce((n, i) => n + 1 + (i.kind === 'subagent' ? count(i.items) : 0), 0);
+  const note = saved[saved.length - 1];
+  assert.equal(note.kind, 'notice');
+  assert.equal(note.notice, 'not-saved');
+  assert.equal(note.text, '51 more steps not saved');
+  assert.equal(count(saved.slice(0, -1)), 200);
+});
+
+test('sub-agents nest at most 3 levels; deeper items are counted on the third level', () => {
+  const level = (depth) => ({
+    kind: 'subagent', id: `s${depth}`, agentId: `a${depth}`, name: 'x', status: 'succeeded', startedAt: 0,
+    items: depth < 5 ? [level(depth + 1), tool(`t${depth}`)] : [tool(`t${depth}`)],
+  });
+  const [l1] = S.toSavedItems([level(1)]);
+  const l3 = l1.items[0].items[0];
+  assert.equal(l3.id, 's3');
+  assert.deepEqual(l3.items, []);
+  assert.equal(l3.droppedItems, 5, 's4, t4, s5, t5 and t3');
+});
+
+test('validation: malformed items are dropped one by one; unknown kinds are kept; reasoning is never read', () => {
+  const read = S.readSavedItems([
+    text('ok'),
+    { kind: 'text', id: 'no-markdown' },
+    { kind: 'tool', id: 't', name: 'view', status: 'denied', summary: 'x' },
+    { kind: 'tool', id: 'bad' },
+    { kind: 'subagent', id: 's', agentId: 'c', name: 'n', status: 'stopped', items: [text('in'), { kind: 'notice' }] },
+    { kind: 'chart', id: 'future', data: [1, 2] },
+    { kind: 'reasoning', id: 'r', text: 'x' },
+    'not an item',
+  ]);
+  assert.deepEqual(read.map((i) => i.id), ['ok', 't', 's', 'future']);
+  assert.deepEqual(read[2].items.map((i) => i.id), ['in']);
+  assert.deepEqual(read[3], { kind: 'chart', id: 'future', data: [1, 2] });
+  assert.deepEqual(S.readSavedItems('nope'), []);
+});

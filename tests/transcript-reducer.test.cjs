@@ -1,0 +1,214 @@
+// The transcript reducer (chat-transcript, design.md Decision 3; ADR 0019),
+// driven by the recorded, redacted fixtures through the real adapter mapping.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+const { recordingLogger } = require('./helpers/recording-log.cjs');
+
+const { mapSessionEvent } = loadSource('adapters/sdk/session.ts');
+const R = loadSource('core/chat/transcript/reducer.ts');
+const { ReplyTranscript } = loadSource('core/chat/transcript/reply-transcript.ts');
+
+const fixture = (name) => require(`./fixtures/turn-events/${name}.json`);
+
+/** Reduces every mapped event of a fixture; returns the final state and all anomalies. */
+function run(name) {
+  let state = R.emptyTranscript();
+  const anomalies = [];
+  for (const raw of fixture(name).events) {
+    const event = mapSessionEvent(raw);
+    if (!event) continue;
+    const result = R.reduce(state, event);
+    state = result.state;
+    anomalies.push(...result.anomalies);
+  }
+  return { state, anomalies };
+}
+
+const kinds = (items) => items.map((i) => i.kind).join(' ');
+
+test('denied tool: text, the tool block, then text, in that order, the tool denied with the reason', () => {
+  const { state, anomalies } = run('denied-tool');
+  const items = R.listItems(state);
+  assert.equal(kinds(items), 'reasoning text tool text');
+  const tool = items[2];
+  assert.equal(tool.name, 'view');
+  assert.equal(tool.title, 'Viewing file');
+  assert.equal(tool.summary, 'Viewing file');
+  assert.equal(tool.status, 'denied');
+  assert.match(tool.error, /Tools are not available in this Obsidian plugin/);
+  assert.ok(tool.endedAt >= tool.startedAt);
+  assert.deepEqual(anomalies, []);
+  assert.equal(items[1].streaming, false, 'the first text ended with its message');
+  assert.deepEqual(R.toolCounts(state), { tools: 1, denied: 1 });
+  assert.ok(state.context.tokenLimit > 0);
+  assert.equal(state.steps, 2);
+  assert.ok(state.tokens.input > 0 && state.tokens.output > 0);
+});
+
+test('reasoning: one reasoning item with its first and last time, before the text', () => {
+  const { state } = run('reasoning');
+  const items = R.listItems(state);
+  assert.equal(kinds(items), 'reasoning text');
+  const [reasoning] = items;
+  assert.equal(reasoning.done, true);
+  assert.ok(reasoning.lastAt > reasoning.firstAt, 'the deltas span some time');
+  const deltas = fixture('reasoning').events.filter((e) => e.type === 'assistant.reasoning_delta');
+  assert.equal(reasoning.firstAt, Date.parse(deltas[0].timestamp));
+  assert.equal(reasoning.lastAt, Date.parse(deltas[deltas.length - 1].timestamp));
+});
+
+test('sub-agent: the task call becomes the sub-agent block in its place; its message is nested inside', () => {
+  const { state, anomalies } = run('subagent');
+  const items = R.listItems(state);
+  assert.equal(kinds(items), 'subagent text');
+  const [block] = items;
+  assert.equal(block.name, 'prime-lister');
+  assert.equal(block.status, 'succeeded');
+  assert.ok(block.endedAt > block.startedAt);
+  const nested = R.listItems(state, block.agentId);
+  assert.equal(kinds(nested), 'text');
+  const tree = R.transcriptTree(state);
+  assert.equal(tree[0].items.length, 1, 'the tree holds the nested items');
+  assert.deepEqual(anomalies, []);
+  assert.equal(R.listItems(state).filter((i) => i.kind === 'text').length, 1, 'the sub-agent\'s text is not in the main list');
+});
+
+test('todos: three sql tool blocks, each succeeded', () => {
+  const { state } = run('todos');
+  const tools = R.listItems(state).filter((i) => i.kind === 'tool');
+  assert.equal(tools.length, 3);
+  assert.ok(tools.every((t) => t.name === 'sql' && t.status === 'succeeded'));
+  assert.ok(tools.every((t) => t.summary.length > 0), 'a summary from the description argument');
+});
+
+const ev = (type, fields = {}, at = 1000) => ({ type, at, ...fields });
+
+test('an event for a tool call the transcript has not seen creates the block, as an anomaly', () => {
+  let { state, anomalies } = R.reduce(R.emptyTranscript(), ev('tool-progress', { toolCallId: 'x', message: 'half way' }));
+  assert.deepEqual(anomalies, [{ kind: 'tool-without-start', toolCallId: 'x', eventType: 'tool-progress' }]);
+  ({ state, anomalies } = R.reduce(state, ev('tool-complete', { toolCallId: 'x', success: true, output: 'done' })));
+  assert.deepEqual(anomalies, []);
+  const [tool] = R.listItems(state);
+  assert.equal(tool.status, 'succeeded');
+  assert.equal(tool.output, 'done');
+  assert.equal(tool.progress, 'half way');
+});
+
+test('finish("cancelled") stops running tools and sub-agents, ends streaming text, and appends the note', () => {
+  let state = R.emptyTranscript();
+  for (const e of [
+    ev('message-delta', { messageId: 'm', delta: 'Looking…' }),
+    ev('tool-start', { toolCallId: 'done', toolName: 'view', arguments: { path: '/a/b/c.md' } }),
+    ev('tool-complete', { toolCallId: 'done', success: true, output: 'x' }),
+    ev('tool-start', { toolCallId: 'busy', toolName: 'bash', arguments: { command: 'sleep 10' } }),
+  ]) state = R.reduce(state, e).state;
+  const { state: ended, changed } = R.finish(state, { status: 'cancelled' }, 5000);
+  const items = R.listItems(ended);
+  assert.equal(kinds(items), 'text tool tool notice');
+  assert.equal(items[0].streaming, false);
+  assert.equal(items[1].status, 'succeeded', 'a finished block keeps its status');
+  assert.equal(items[2].status, 'stopped');
+  assert.equal(items[2].endedAt, 5000);
+  assert.equal(items[3].notice, 'cancelled');
+  assert.equal(items[3].text, 'Cancelled');
+  assert.ok(changed.includes('busy'));
+});
+
+test('finish("failed") keeps the blocks and appends the error below them', () => {
+  let state = R.emptyTranscript();
+  state = R.reduce(state, ev('tool-start', { toolCallId: 't', toolName: 'view' })).state;
+  state = R.reduce(state, ev('tool-complete', { toolCallId: 't', success: true })).state;
+  const items = R.listItems(R.finish(state, { status: 'failed', error: 'model unavailable' }, 9).state);
+  assert.equal(kinds(items), 'tool notice');
+  assert.equal(items[1].text, 'Error: model unavailable');
+});
+
+test('the state is immutable: an unchanged item keeps its identity, a changed one gets a new object', () => {
+  let state = R.emptyTranscript();
+  state = R.reduce(state, ev('tool-start', { toolCallId: 'a', toolName: 'view' })).state;
+  state = R.reduce(state, ev('message-delta', { messageId: 'm', delta: 'x' })).state;
+  const before = state;
+  const { state: after, changed } = R.reduce(before, ev('message-delta', { messageId: 'm', delta: 'y' }));
+  assert.deepEqual(changed, ['m']);
+  assert.equal(after.byId.a, before.byId.a);
+  assert.notEqual(after.byId.m, before.byId.m);
+  assert.equal(before.byId.m.markdown, 'x', 'the earlier state is untouched');
+  assert.equal(after.byId.m.markdown, 'xy');
+});
+
+test('a sub-agent event without its start makes a block for it, as an anomaly', () => {
+  const { state, anomalies } = R.reduce(R.emptyTranscript(), ev('message', { messageId: 'n', content: 'hi', agentId: 'ghost' }));
+  assert.deepEqual(anomalies, [{ kind: 'agent-without-start', agentId: 'ghost', eventType: 'message' }]);
+  assert.equal(kinds(R.listItems(state)), 'subagent');
+  assert.equal(kinds(R.listItems(state, 'ghost')), 'text');
+});
+
+test('deltas without a message id continue the last streaming text; empty tool-request messages add nothing', () => {
+  let state = R.emptyTranscript();
+  for (const e of [ev('message-delta', { messageId: '', delta: 'Hel' }), ev('message-delta', { messageId: '', delta: 'lo' }), ev('message', { messageId: 'z', content: '' })]) {
+    state = R.reduce(state, e).state;
+  }
+  const items = R.listItems(state);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].markdown, 'Hello');
+});
+
+test('shell output is appended without ANSI codes; compaction is one notice that updates', () => {
+  let state = R.emptyTranscript();
+  state = R.reduce(state, ev('tool-start', { toolCallId: 's', toolName: 'bash', command: 'ls' })).state;
+  state = R.reduce(state, ev('tool-output', { toolCallId: 's', text: '\u001b[32mgreen\u001b[0m\n' })).state;
+  assert.equal(state.byId.s.output, 'green\n');
+  state = R.reduce(state, ev('compaction', { phase: 'start' })).state;
+  state = R.reduce(state, ev('compaction', { phase: 'end', success: true })).state;
+  const notices = R.listItems(state).filter((i) => i.kind === 'notice');
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].text, 'Conversation compacted');
+});
+
+test('intent and context are kept for the main agent only; an empty intent is ignored', () => {
+  let state = R.emptyTranscript();
+  for (const e of [
+    ev('intent', { text: 'Reading files' }),
+    ev('intent', { text: '' }),
+    ev('intent', { text: 'Sub-agent work', agentId: 'c' }),
+    ev('context', { currentTokens: 30000, tokenLimit: 200000 }),
+    ev('context', { currentTokens: 1, tokenLimit: 2, agentId: 'c' }),
+  ]) state = R.reduce(state, e).state;
+  assert.equal(state.intent, 'Reading files');
+  assert.deepEqual(state.context, { currentTokens: 30000, tokenLimit: 200000 });
+});
+
+test('ReplyTranscript: a tool event without its start is logged at warn from chat-session with the tool call id', () => {
+  const { logger, entries } = recordingLogger();
+  const reply = new ReplyTranscript(logger.forSource('chat-session'), () => 0);
+  reply.apply(ev('tool-complete', { toolCallId: 'toolu_x', success: false, errorCode: 'denied' }));
+  const line = entries.find((e) => e.text.startsWith('Tool event without a matching start'));
+  assert.equal(line.level, 'warn');
+  assert.equal(line.source, 'chat-session');
+  assert.match(line.text, /toolu_x/);
+});
+
+test('ReplyTranscript: the saved form is refreshed at most once per second; the final text is used when no text arrived', () => {
+  let now = 0;
+  const { logger } = recordingLogger();
+  const reply = new ReplyTranscript(logger.forSource('chat-session'), () => now);
+  reply.apply(ev('tool-start', { toolCallId: 't', toolName: 'view' }));
+  assert.ok(reply.savedItemsIfDue(), 'the first refresh is due');
+  now = 500;
+  assert.equal(reply.savedItemsIfDue(), null);
+  now = 1000;
+  assert.ok(reply.savedItemsIfDue());
+  reply.finish({ status: 'completed' }, 'Final message.');
+  assert.equal(reply.replyText, 'Final message.');
+  assert.equal(kinds(reply.tree()), 'tool text');
+});
+
+test('reasoning without readable text (an empty reasoning event, no deltas) shows no reasoning item', () => {
+  // Seen in the dev vault with gpt-6-luna on 2026-12-01: one assistant.reasoning with empty content.
+  let state = R.emptyTranscript();
+  state = R.reduce(state, ev('reasoning-delta', { reasoningId: 'r', delta: '' })).state;
+  state = R.reduce(state, ev('reasoning', { reasoningId: 'r', content: '' })).state;
+  state = R.reduce(state, ev('message', { messageId: 'm', content: 'Answer' })).state;
+  assert.equal(kinds(R.listItems(state)), 'text');
+});

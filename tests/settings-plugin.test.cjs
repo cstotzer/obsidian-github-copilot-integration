@@ -30,8 +30,8 @@ const mocks = {
   fs: { existsSync: (p) => existing.has(p), mkdirSync: () => {} },
 };
 mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
-mocks['./turnRunner'] = loadSource('turnRunner.ts', mocks);
-mocks['./chatSession'] = loadSource('chatSession.ts', mocks);
+mocks['./core/turn/run-turn'] = loadSource('core/turn/run-turn.ts', mocks);
+mocks['./core/chat-session/session-manager'] = loadSource('core/chat-session/session-manager.ts', mocks);
 const { CopilotChatView } = loadSource('chatView.ts', mocks);
 mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
 const Plugin = loadSource('main.ts', mocks).default;
@@ -71,8 +71,9 @@ async function openChat(plugin) {
   chat.updateMessageContent = () => {};
   chat.turns = [];
   chat.sessionManager = {
-    sendMessage(thread, prompt, onDelta) {
-      return new Promise((resolve) => chat.turns.push({ thread, prompt, onDelta, finish: resolve }));
+    sendMessage(thread, prompt, onEvent) {
+      const onDelta = (delta) => onEvent({ type: 'message-delta', messageId: 'm1', delta, at: 0 });
+      return new Promise((resolve) => chat.turns.push({ thread, prompt, onEvent, onDelta, finish: resolve }));
     },
   };
   await chat.loadSettings();
@@ -110,12 +111,12 @@ test('data without a version loads as it was and is not written on load', async 
   assert.equal(file.writes, 0);
 });
 
-test('the next save adds settingsVersion 2 and keeps everything else', async () => {
+test('the next save adds the current settings version and keeps everything else', async () => {
   const saved = { cliPath: '/x', defaultModel: 'gpt-x', actions: [], chatSettings: chatData({ threads: [conversation('a')] }) };
   const { plugin, file } = await loadPlugin(saved);
   await changeOption(plugin, 'runtime', 'cliPathOverride', true);
   // The runtime section saves all its keys, including the new ones with their defaults (no migration, ADR 0013).
-  assert.deepEqual(file.data, { ...saved, cliPathOverride: true, useLoginShellEnvironment: true, extraPathEntries: '', settingsVersion: 2 });
+  assert.deepEqual(file.data, { ...saved, cliPathOverride: true, useLoginShellEnvironment: true, extraPathEntries: '', settingsVersion: 3 });
 });
 
 test('version 1: the chat default model is carried over into the plugin options', async () => {
@@ -130,7 +131,7 @@ test('version 1: the chat default model is carried over into the plugin options'
   assert.equal(data.chatSettings.threads[1].model, 'gpt-x', 'the new conversation uses it');
   assert.equal(data.defaultChatModel, 'gpt-x');
   assert.equal('defaultChatModel' in data.chatSettings, false);
-  assert.equal(data.settingsVersion, 2);
+  assert.equal(data.settingsVersion, 3);
   assert.equal(data.cliPath, '/x');
   assert.equal(data.chatSettings.threads[0].id, 'a');
 });
@@ -141,7 +142,7 @@ test('version 1 without a chat default model: auto, and everything else as saved
   assert.equal(plugin.settingsStore.get('chatSession').defaultChatModel, 'auto');
   assert.equal(plugin.settingsStore.get('runtime').cliPathOverride, true);
   await changeOption(plugin, 'runtime', 'cliPath', '/y');
-  assert.deepEqual(file.data, { ...saved, cliPath: '/y', useLoginShellEnvironment: true, extraPathEntries: '', settingsVersion: 2 });
+  assert.deepEqual(file.data, { ...saved, cliPath: '/y', useLoginShellEnvironment: true, extraPathEntries: '', settingsVersion: 3 });
 });
 
 // ── Unknown data ──────────────────────────────────────────────────────────────
@@ -160,7 +161,7 @@ test('an unknown top-level key and an unknown key in a conversation survive save
 // ── Data the plugin cannot handle ─────────────────────────────────────────────
 
 test('data from a newer version loads, is reported once, and no save writes it', async () => {
-  const saved = { settingsVersion: 3, cliPathOverride: true, chatSettings: chatData({ threads: [conversation('a', [message('1', 'user', 'old')])], currentThreadId: 'a' }) };
+  const saved = { settingsVersion: 4, cliPathOverride: true, chatSettings: chatData({ threads: [conversation('a', [message('1', 'user', 'old')])], currentThreadId: 'a' }) };
   const { plugin, file } = await loadPlugin(saved);
   assert.equal(plugin.settingsStore.get('runtime').cliPathOverride, true);
   assert.equal(notices.length, 1);

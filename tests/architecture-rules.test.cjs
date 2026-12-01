@@ -66,6 +66,17 @@ const FORBIDDEN = {
     "import { thing } from '../a/own';",
     "import type { Other } from '../b/thing';",
   ],
+  // A nested core folder (chat-transcript: src/core/turn/): the core rules reach it too.
+  'src/core/turn/forbidden.ts': [
+    "import type { SessionEvent } from '@microsoft/copilot-sdk';",
+    "import { MarkdownRenderer } from 'obsidian';",
+    "import { mapped } from '../../adapters/sdk/allowed';",
+  ],
+  // A nested ui folder (chat-transcript: src/ui/chat/): no SDK, no adapters.
+  'src/ui/chat/forbidden.ts': [
+    "import type { SessionEvent } from '@microsoft/copilot-sdk';",
+    "import { SdkSession } from '../../adapters/sdk/allowed';",
+  ],
   'src/ui/forbidden.ts': [
     "import { CopilotClient } from '@microsoft/copilot-sdk';",
     "import type { SessionEvent } from '@microsoft/copilot-sdk';",

@@ -1,0 +1,197 @@
+// The chat session manager's turn log points and todo reads (chat-transcript,
+// design.md Decisions 8 and 12), with the recording logger and fake sessions.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+const { recordingLogger } = require('./helpers/recording-log.cjs');
+const { fakeSession, mapSessionEvent } = require('./helpers/fake-session.cjs');
+const { fakeTimers } = require('./helpers/fake-timers.cjs');
+
+const { ChatSessionManager } = loadSource('core/chat-session/session-manager.ts');
+const { TodoTracker } = loadSource('core/chat-session/todos.ts');
+const { TodosUnavailable } = loadSource('core/ports/copilot-session.ts');
+
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+const thread = (id = 't1') => ({ id, model: 'auto', messages: [], created: 0, updated: 0 });
+
+function setup(options = {}) {
+  const { logger, entries } = recordingLogger();
+  const sessions = [];
+  const runtime = {
+    beginActivity: () => () => {},
+    createSession: async () => {
+      const s = fakeSession(options.session);
+      sessions.push(s);
+      return s;
+    },
+  };
+  let now = 1000;
+  const manager = new ChatSessionManager(() => runtime, logger.forSource('chat-session'), {
+    timers: fakeTimers(),
+    now: () => now,
+    onTodos: options.onTodos,
+  });
+  return { manager, sessions, entries, logger, advance: (ms) => { now += ms; } };
+}
+
+/** Plays a fixture's SDK events into the session (as the CLI would). */
+function play(session, name) {
+  for (const e of require(`./fixtures/turn-events/${name}.json`).events) {
+    const mapped = mapSessionEvent(e) ?? { type: 'activity', at: 0 };
+    session.emitEvent(mapped);
+  }
+}
+
+test('log: a turn with a denied call logs its start and end at info with duration, tool calls and denied calls, and no text', async () => {
+  const { manager, sessions, entries, advance } = setup();
+  const turn = manager.sendMessage(thread(), 'SECRET PROMPT TEXT', () => {});
+  await flush();
+  advance(4200);
+  play(sessions[0], 'denied-tool');
+  await turn;
+  const info = entries.filter((e) => e.level === 'info' && e.source === 'chat-session');
+  assert.equal(info.length, 2);
+  assert.match(info[0].text, /^Turn started/);
+  assert.match(info[0].text, /t1/);
+  assert.match(info[1].text, /^Turn ended: completed, 4200 ms, 1 tool call, 1 denied, tokens \d+ in \/ \d+ out$/);
+  for (const line of info) {
+    assert.ok(!line.text.includes('SECRET PROMPT TEXT'));
+    assert.ok(!/xxxxx/.test(line.text), 'no placeholder text of the reply');
+  }
+});
+
+test('log: event counts at turn end and tool start and end at debug', async () => {
+  const { manager, sessions, entries } = setup();
+  const turn = manager.sendMessage(thread(), 'p', () => {});
+  await flush();
+  play(sessions[0], 'denied-tool');
+  await turn;
+  const debug = entries.filter((e) => e.level === 'debug' && e.source === 'chat-session');
+  const counts = debug.find((e) => e.text.startsWith('Turn events'));
+  assert.match(counts.text, /"tool-start":1/);
+  assert.match(counts.text, /"message-delta":\d+/);
+  assert.ok(debug.some((e) => e.text.startsWith('Tool started') && /"tool":"view"/.test(e.text)));
+  assert.ok(debug.some((e) => e.text.startsWith('Tool ended') && /"code":"denied"/.test(e.text)));
+});
+
+test('log: a registered secret inside a tool argument is masked in the debug line', async () => {
+  const { manager, sessions, entries, logger } = setup();
+  logger.addSecret('hunter2-very-secret');
+  const turn = manager.sendMessage(thread(), 'p', () => {});
+  await flush();
+  sessions[0].emit('tool.execution_start', { toolCallId: 'c', toolName: 'bash', arguments: { command: 'curl -u me:hunter2-very-secret x' } });
+  sessions[0].emit('tool.execution_complete', { toolCallId: 'c', success: false, error: { code: 'denied', message: 'no' } });
+  sessions[0].emit('session.idle');
+  await turn;
+  const line = entries.find((e) => e.text.startsWith('Tool started'));
+  assert.ok(line);
+  assert.ok(!line.text.includes('hunter2-very-secret'));
+});
+
+test('onEvent gets every event of the turn', async () => {
+  const { manager, sessions } = setup();
+  const types = [];
+  const turn = manager.sendMessage(thread(), 'p', (e) => types.push(e.type));
+  await flush();
+  sessions[0].emit('assistant.message_delta', { messageId: 'm', deltaContent: 'x' });
+  sessions[0].emit('session.idle');
+  await turn;
+  assert.deepEqual(types, ['message-delta', 'idle']);
+});
+
+test('todos: a change during the turn reads the list, and once more at the end; the list reaches onTodos', async () => {
+  const lists = [];
+  const items = [{ id: 'a', title: 'A', status: 'pending' }];
+  const { manager, sessions } = setup({ session: { todos: () => items }, onTodos: (id, list) => lists.push([id, list]) });
+  const turn = manager.sendMessage(thread(), 'p', () => {});
+  await flush();
+  sessions[0].emit('session.todos_changed');
+  await manager.todosSettled('t1');
+  sessions[0].emit('session.idle');
+  await turn;
+  await manager.todosSettled('t1');
+  assert.equal(sessions[0].todoReads, 2);
+  assert.deepEqual(lists.at(-1), ['t1', items]);
+  assert.deepEqual(manager.todos('t1'), items);
+});
+
+test('todos: a turn without changes reads nothing', async () => {
+  const { manager, sessions } = setup();
+  const turn = manager.sendMessage(thread(), 'p', () => {});
+  await flush();
+  sessions[0].emit('session.idle');
+  await turn;
+  assert.equal(sessions[0].todoReads, 0);
+});
+
+// ── TodoTracker ──────────────────────────────────────────────────────────────
+
+function tracker(readTodos) {
+  const { logger, entries } = recordingLogger();
+  const changes = [];
+  const t = new TodoTracker({ readTodos }, logger.forSource('chat-session'), (items) => changes.push(items), () => 0);
+  return { t, entries, changes };
+}
+
+test('TodoTracker: three changes in a row give at most two reads (one in flight, one queued)', async () => {
+  let reads = 0;
+  let release;
+  const { t } = tracker(() => { reads++; return new Promise((resolve) => { release = () => resolve([]); }); });
+  void t.changed();
+  void t.changed();
+  void t.changed();
+  assert.equal(reads, 1);
+  release();
+  await flush();
+  assert.equal(reads, 2);
+  release();
+  await t.settled();
+  assert.equal(reads, 2);
+});
+
+test('TodoTracker: a failure hides the list for the session with one warn line; later changes read nothing', async () => {
+  let reads = 0;
+  const { t, entries, changes } = tracker(async () => { reads++; throw new TodosUnavailable('unexpected answer (keys: items)'); });
+  await t.changed();
+  await t.changed();
+  assert.equal(reads, 1);
+  assert.deepEqual(changes, [null]);
+  assert.equal(t.available, false);
+  assert.deepEqual(t.current, []);
+  const warns = entries.filter((e) => e.level === 'warn');
+  assert.equal(warns.length, 1);
+  assert.match(warns[0].text, /^Todo list unavailable for this session/);
+  assert.match(warns[0].text, /keys: items/);
+});
+
+test('TodoTracker: each read is logged at debug with the number of rows, not their titles', async () => {
+  const { t, entries } = tracker(async () => [{ id: 'a', title: 'Private title', status: 'done' }]);
+  await t.changed();
+  const line = entries.find((e) => e.text.startsWith('Todos read'));
+  assert.equal(line.level, 'debug');
+  assert.match(line.text, /"rows":1/);
+  assert.ok(!line.text.includes('Private title'));
+});
+
+test('a new session gets a new tracker: after a failure the next session reads again', async () => {
+  let fail = true;
+  const { manager, sessions } = setup({ session: { todos: () => { if (fail) throw new TodosUnavailable('x'); return []; } } });
+  const t = thread();
+  let turn = manager.sendMessage(t, 'p', () => {});
+  await flush();
+  sessions[0].emit('session.todos_changed');
+  sessions[0].emit('session.idle');
+  await turn;
+  await manager.todosSettled('t1');
+  assert.equal(sessions[0].todoReads, 1, 'disabled after the failure: no read at the end');
+
+  await manager.destroySession('t1');
+  fail = false;
+  turn = manager.sendMessage(t, 'p', () => {});
+  await flush();
+  sessions[1].emit('session.todos_changed');
+  sessions[1].emit('session.idle');
+  await turn;
+  await manager.todosSettled('t1');
+  assert.ok(sessions[1].todoReads >= 1);
+});

@@ -121,14 +121,16 @@ test('sessions deny tools, stream, and run in the plugin-owned working directory
   await runtime.start(launch);
   const created = await runtime.createSession({ model: 'auto', systemMessage: 'sys' });
   const resumed = await runtime.resumeSession('s-1', { model: 'gpt', systemMessage: 'sys2' });
-  for (const [config, model, content] of [[created.config, 'auto', 'sys'], [resumed.config, 'gpt', 'sys2']]) {
+  // Sessions come behind the CopilotSession port (chat-transcript); the SDK session is `sdk`.
+  assert.equal(typeof created.readTodos, 'function');
+  for (const [config, model, content] of [[created.sdk.config, 'auto', 'sys'], [resumed.sdk.config, 'gpt', 'sys2']]) {
     assert.equal(config.model, model);
     assert.equal(config.permissions.onRequest, sessionPolicy.denyAllTools);
     assert.equal(config.workingDirectory, '/state/copilot-agents/workspace');
     assert.deepEqual(config.events, { streaming: true, includeSubAgentStreamingEvents: false });
     assert.deepEqual(config.systemMessage, { content });
   }
-  assert.equal(resumed.id, 's-1');
+  assert.equal(resumed.sdk.id, 's-1');
 });
 
 test('models: policy-disabled ones are marked, the others are not', async () => {

@@ -1,0 +1,367 @@
+// The chat transcript's UI (chat-transcript, design.md Decision 5) on a fake
+// DOM: the keyed view, live Markdown, the block renderers, the status line and
+// the todo list, against the scenarios of the chat-session delta spec.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+const { FakeElement, setIcon } = require('./helpers/fake-dom.cjs');
+const { fakeTimers } = require('./helpers/fake-timers.cjs');
+const { recordingLogger } = require('./helpers/recording-log.cjs');
+
+const { TranscriptView } = loadSource('ui/chat/transcript-view.ts');
+const { MarkdownStream, OPEN_BLOCK_MS } = loadSource('ui/chat/markdown-stream.ts');
+const { previewOutput, looksLikeDiff } = loadSource('ui/chat/renderers/blocks.ts');
+const { thoughtLabel } = loadSource('ui/chat/renderers/simple.ts');
+const { StatusLine } = loadSource('ui/chat/status-line.ts');
+const { TodoList } = loadSource('ui/chat/todo-list.ts');
+const R = loadSource('core/chat/transcript/reducer.ts');
+
+const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+
+function context(overrides = {}) {
+  const { logger, entries } = recordingLogger();
+  const renders = [];
+  const timers = fakeTimers();
+  let now = 0;
+  const ctx = {
+    renderMarkdown: async (md, el) => { renders.push(md); el.setText(md); },
+    setIcon,
+    log: logger.forSource('chat-session'),
+    timers,
+    now: () => now,
+    verbose: false,
+    ...overrides,
+  };
+  return { ctx, entries, renders, timers, setNow: (n) => { now = n; } };
+}
+
+const tool = (id, extra = {}) => ({ kind: 'tool', id, name: 'view', status: 'succeeded', summary: 'Viewing file', startedAt: 1000, endedAt: 1400, ...extra });
+const text = (id, markdown, streaming = false) => ({ kind: 'text', id, markdown, streaming, at: 0 });
+const rows = (container) => container.findAll('copilot-transcript-row');
+
+// ── TranscriptView ────────────────────────────────────────────────────────────
+
+test('view: items show in order, one element per id; an update touches only the changed item', () => {
+  const { ctx, renders } = context();
+  const container = new FakeElement();
+  const view = new TranscriptView(container, ctx);
+  const a = text('a', 'First');
+  const t = tool('t', { status: 'running', endedAt: undefined });
+  view.render([a, t]);
+  assert.equal(container.children.length, 2);
+  const before = container.children[0];
+  const rendersBefore = renders.length;
+  view.render([a, { ...t, status: 'succeeded', endedAt: 1400 }]);
+  assert.equal(container.children[0], before, 'the text element is kept');
+  assert.equal(renders.length, rendersBefore, 'the unchanged text is not rendered again');
+  assert.equal(container.find('copilot-transcript-dot').icon, 'check');
+  view.render([a, { ...t, status: 'succeeded' }, text('b', 'Then')]);
+  assert.deepEqual(container.children.map((c) => c.classes.has('copilot-transcript-text') ? 'text' : 'tool'), ['text', 'tool', 'text']);
+});
+
+test('view: a renderer that throws shows an error line, logs at error, and the other items stay', () => {
+  const { ctx, entries } = context({ setIcon: () => { throw new Error('icon set broken'); } });
+  const container = new FakeElement();
+  const view = new TranscriptView(container, ctx);
+  view.render([text('a', 'Fine'), tool('t')]);
+  assert.equal(container.children.length, 2);
+  assert.equal(container.children[0].textContent, 'Fine');
+  assert.match(container.children[1].textContent, /could not be shown/);
+  const line = entries.find((e) => e.text.startsWith('A part of the reply could not be shown'));
+  assert.equal(line.level, 'error');
+  assert.equal(line.source, 'chat-session');
+  assert.match(line.text, /"part":"tool"/);
+});
+
+// ── Tool blocks ───────────────────────────────────────────────────────────────
+
+test('tool: a running row with name and title; it expands to IN and OUT and collapses again', () => {
+  const { ctx } = context();
+  const container = new FakeElement();
+  const view = new TranscriptView(container, ctx);
+  const running = tool('t', { title: 'Viewing file', status: 'running', endedAt: undefined, mainArg: '/a/b/notes/today.md', argsText: '{"path":"/a/b/notes/today.md"}' });
+  view.render([running]);
+  const row = rows(container)[0];
+  assert.equal(row.find('copilot-transcript-dot').icon, 'loader-circle');
+  assert.equal(row.find('copilot-transcript-name').textContent, 'view');
+  assert.equal(row.find('copilot-transcript-summary').textContent, 'Viewing file');
+  assert.equal(row.find('copilot-transcript-arg').textContent, '…/notes/today.md');
+  assert.equal(row.find('copilot-transcript-duration').textContent, '');
+  view.render([{ ...running, status: 'succeeded', endedAt: 1400, output: 'line 1' }]);
+  assert.equal(row.find('copilot-transcript-duration').textContent, '0.4 s');
+  row.click();
+  const body = container.find('copilot-transcript-body');
+  assert.deepEqual(body.findAll('copilot-transcript-section-label').map((l) => l.textContent), ['IN', 'OUT']);
+  assert.equal(body.findAll('copilot-transcript-code')[0].textContent, '/a/b/notes/today.md');
+  assert.equal(body.findAll('copilot-transcript-code')[1].textContent, 'line 1');
+  row.click();
+  assert.equal(container.find('copilot-transcript-body'), null);
+});
+
+test('tool: long output is cut with "Show all", which shows everything', () => {
+  const { ctx } = context();
+  const container = new FakeElement();
+  const output = Array.from({ length: 100 }, (_, i) => `line ${i}`).join('\n');
+  new TranscriptView(container, ctx).render([tool('t', { output })]);
+  rows(container)[0].click();
+  const code = () => container.findAll('copilot-transcript-code').at(-1).textContent;
+  assert.equal(code().split('\n').length, 40);
+  container.find('copilot-transcript-show-all').click();
+  assert.equal(code(), output);
+  assert.equal(container.find('copilot-transcript-show-all'), null);
+});
+
+test('tool: the output preview stops at 40 lines or 4,000 characters, whichever comes first', () => {
+  assert.equal(previewOutput('x'.repeat(5000)).text.length, 4000);
+  assert.equal(previewOutput('a\n'.repeat(50)).text.split('\n').length, 40);
+  assert.deepEqual(previewOutput('short'), { text: 'short', cut: false });
+});
+
+test('tool: an MCP tool names its server; a diff shows as diff code', async () => {
+  const { ctx, renders } = context();
+  const container = new FakeElement();
+  const diff = 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new';
+  new TranscriptView(container, ctx).render([tool('m', { name: 'search', mcpServer: 'Knowledge base', summary: 'search' }), tool('d', { output: diff })]);
+  assert.equal(rows(container)[0].find('copilot-transcript-tag').textContent, 'Knowledge base');
+  rows(container)[1].click();
+  await flush();
+  assert.ok(renders.some((md) => md.startsWith('```diff\n') && md.includes('+new')));
+  assert.equal(looksLikeDiff('@@ -1,2 +1,3 @@\n x'), true);
+  assert.equal(looksLikeDiff('plain output'), false);
+});
+
+test('tool: a denied call shows as denied, and expanding it shows the reason', () => {
+  const { ctx } = context();
+  const container = new FakeElement();
+  new TranscriptView(container, ctx).render([tool('t', { status: 'denied', error: 'The user rejected this tool call. User feedback: Tools are not available in this Obsidian plugin.' })]);
+  const row = rows(container)[0];
+  assert.equal(row.find('copilot-transcript-dot').icon, 'ban');
+  assert.equal(row.find('copilot-transcript-dot').attributes['aria-label'], 'Denied');
+  row.click();
+  assert.deepEqual(container.findAll('copilot-transcript-section-label').map((l) => l.textContent), ['DENIED']);
+  assert.match(container.find('copilot-transcript-reason').textContent, /Tools are not available in this Obsidian plugin/);
+});
+
+test('tool: a saved block that was cut says how much was not saved', () => {
+  const { ctx } = context();
+  const container = new FakeElement();
+  new TranscriptView(container, ctx).render([tool('t', { output: 'x', truncated: { output: 500 } })]);
+  rows(container)[0].click();
+  assert.equal(container.find('copilot-transcript-truncated').textContent, '500 more characters not saved');
+});
+
+test('verbose: every argument shows in IN; compact shows the main argument only', () => {
+  const { ctx } = context();
+  const container = new FakeElement();
+  const view = new TranscriptView(container, ctx);
+  const item = tool('t', { mainArg: 'ls', argsText: '{\n  "command": "ls",\n  "timeout": 5\n}' });
+  view.render([item]);
+  rows(container)[0].click();
+  assert.equal(container.findAll('copilot-transcript-code').filter((c) => c.classes.has('is-args')).length, 0);
+  view.setVerbose(true);
+  rows(container)[0].click();
+  assert.equal(container.find('is-args').textContent, item.argsText);
+});
+
+// ── Folding and sub-agents ────────────────────────────────────────────────────
+
+test('fold: three calls in a row of the same MCP tool show as one row with the count, and expand to three', () => {
+  const { ctx } = context();
+  const container = new FakeElement();
+  const search = (id) => tool(id, { name: 'search', mcpServer: 'kb', summary: 'q' });
+  new TranscriptView(container, ctx).render([search('1'), search('2'), search('3')]);
+  assert.equal(container.children.length, 1);
+  const row = rows(container)[0];
+  assert.equal(row.find('copilot-transcript-name').textContent, 'search');
+  assert.equal(row.find('copilot-transcript-summary').textContent, '× 3');
+  row.click();
+  assert.equal(container.findAll('copilot-transcript-tool').length, 3);
+});
+
+test('fold: a call in between gives three rows', () => {
+  const { ctx } = context();
+  const container = new FakeElement();
+  new TranscriptView(container, ctx).render([tool('1', { name: 'search', mcpServer: 'kb' }), tool('2'), tool('3', { name: 'search', mcpServer: 'kb' })]);
+  assert.equal(rows(container).length, 3);
+});
+
+test('sub-agent: open while running with its answer inside; finished, it shows its duration and closes; failed shows the error', () => {
+  const { ctx } = context();
+  const container = new FakeElement();
+  const view = new TranscriptView(container, ctx);
+  const sub = { kind: 'subagent', id: 's', agentId: 'c', name: 'prime-lister', description: 'List primes', status: 'running', startedAt: 1000, items: [] };
+  view.render([sub]);
+  assert.equal(rows(container)[0].find('copilot-transcript-dot').icon, 'loader-circle');
+  view.render([{ ...sub, items: [text('a', '101, 103, 107')] }]);
+  assert.match(container.find('copilot-transcript-nested').textContent, /101, 103, 107/);
+  view.render([{ ...sub, status: 'succeeded', endedAt: 1658, toolCalls: 0, items: [text('a', '101, 103, 107')] }]);
+  assert.equal(rows(container)[0].find('copilot-transcript-duration').textContent, '0.7 s');
+  assert.ok(container.find('copilot-transcript-nested').classes.has('is-hidden'), 'closed once finished');
+  rows(container)[0].click();
+  assert.match(container.find('copilot-transcript-nested').textContent, /101, 103, 107/);
+  view.render([{ ...sub, status: 'failed', endedAt: 2000, error: 'model unavailable', items: [] }]);
+  assert.equal(rows(container)[0].find('copilot-transcript-dot').icon, 'x');
+  assert.equal(container.find('copilot-transcript-reason').textContent, 'model unavailable');
+});
+
+// ── Reasoning ─────────────────────────────────────────────────────────────────
+
+test('reasoning: "Thinking…" while it streams, then a collapsed "Thought for N s" (at least 1) that expands', () => {
+  const { ctx } = context();
+  const container = new FakeElement();
+  const view = new TranscriptView(container, ctx);
+  const r = { kind: 'reasoning', id: 'r', text: 'Let me think', firstAt: 1000, lastAt: 1000, done: false };
+  view.render([r]);
+  assert.equal(container.find('copilot-transcript-summary').textContent, 'Thinking…');
+  view.render([{ ...r, lastAt: 4000, done: true }]);
+  assert.equal(container.find('copilot-transcript-summary').textContent, 'Thought for 3 s');
+  assert.equal(container.find('copilot-transcript-reasoning-text'), null, 'collapsed');
+  rows(container)[0].click();
+  assert.equal(container.find('copilot-transcript-reasoning-text').textContent, 'Let me think');
+  assert.equal(thoughtLabel({ ...r, lastAt: 1002, done: true }), 'Thought for 1 s');
+});
+
+test('reasoning: verbose shows the text expanded', () => {
+  const { ctx } = context({ verbose: true });
+  const container = new FakeElement();
+  new TranscriptView(container, ctx).render([{ kind: 'reasoning', id: 'r', text: 'Hmm', firstAt: 0, lastAt: 2000, done: true }]);
+  assert.equal(container.find('copilot-transcript-reasoning-text').textContent, 'Hmm');
+});
+
+// ── Live Markdown ─────────────────────────────────────────────────────────────
+
+test('markdown: five deltas within 100 ms render the open block once', async () => {
+  const { ctx, renders, timers } = context();
+  const stream = new MarkdownStream(new FakeElement(), ctx, 'm');
+  let md = '';
+  for (const piece of ['He', 'll', 'o ', 'wor', 'ld']) {
+    md += piece;
+    stream.update(md, true);
+    timers.advance(10);
+  }
+  assert.equal(renders.length, 0);
+  timers.advance(OPEN_BLOCK_MS);
+  await flush();
+  assert.deepEqual(renders, ['Hello world']);
+});
+
+test('markdown: a finished block is rendered exactly once while later text arrives', async () => {
+  const { ctx, renders, timers } = context();
+  const el = new FakeElement();
+  const stream = new MarkdownStream(el, ctx, 'm');
+  stream.update('# Title\n\nFirst para', true);
+  await flush();
+  for (const more of [' grows', ' and grows', ' more']) {
+    stream.update(`# Title\n\nFirst para${more}`, true);
+    timers.advance(OPEN_BLOCK_MS);
+    await flush();
+  }
+  assert.equal(renders.filter((r) => r === '# Title').length, 1);
+  assert.equal(el.children[0].textContent, '# Title', 'the heading keeps its element');
+});
+
+test('markdown: an open code fence renders as code; the end renders the whole text once', async () => {
+  const { ctx, renders, timers } = context();
+  const el = new FakeElement();
+  const stream = new MarkdownStream(el, ctx, 'm');
+  stream.update('```js\nconst a = 1;', true);
+  timers.advance(OPEN_BLOCK_MS);
+  await flush();
+  assert.equal(renders.at(-1), '```js\nconst a = 1;\n```');
+  stream.update('```js\nconst a = 1;\n```\n\nDone.', false);
+  await flush();
+  assert.equal(renders.at(-1), '```js\nconst a = 1;\n```\n\nDone.');
+  assert.equal(el.children.length, 1, 'the blocks are replaced by the full render');
+});
+
+test('markdown: a render that fails shows plain text and logs one warn line per item', async () => {
+  const { ctx, entries } = context({ renderMarkdown: async () => { throw new Error('renderer gone'); } });
+  const el = new FakeElement();
+  const stream = new MarkdownStream(el, ctx, 'm9');
+  stream.update('# A\n\nB', false);
+  await flush();
+  stream.update('# A\n\nB more', false);
+  await flush();
+  assert.equal(el.textContent, '# A\n\nB more');
+  const warns = entries.filter((e) => e.level === 'warn' && e.text.startsWith('Markdown could not be rendered, showing plain text'));
+  assert.equal(warns.length, 1);
+  assert.match(warns[0].text, /m9/);
+});
+
+// ── Status line and todo list ─────────────────────────────────────────────────
+
+test('status line: while running the intent ("Working" without one), the elapsed time and "Esc to stop"', () => {
+  const { ctx, timers, setNow } = context();
+  const el = new FakeElement();
+  const line = new StatusLine(el, ctx);
+  line.start(0);
+  assert.equal(el.find('copilot-status-activity').textContent, 'Working');
+  line.setIntent('Reading files');
+  setNow(12_000);
+  timers.advance(12_000);
+  assert.equal(el.find('copilot-status-elapsed').textContent, '12 s');
+  assert.equal(el.find('copilot-status-hint').textContent, 'Esc to stop');
+  assert.equal(el.find('copilot-status-activity').textContent, 'Reading files');
+  assert.ok(el.find('copilot-status-model').classes.has('is-hidden'));
+});
+
+test('status line: idle shows the model and the context use; without a report, no context use', () => {
+  const { ctx } = context();
+  const el = new FakeElement();
+  const line = new StatusLine(el, ctx);
+  line.start(0);
+  line.stop('Claude Sonnet 5.5', { currentTokens: 30_000, tokenLimit: 200_000 });
+  assert.equal(el.find('copilot-status-model').textContent, 'Claude Sonnet 5.5');
+  assert.equal(el.find('copilot-status-context').textContent, '15% context used');
+  assert.ok(el.find('copilot-status-hint').classes.has('is-hidden'));
+  line.showIdle('Auto', undefined);
+  assert.ok(el.find('copilot-status-context').classes.has('is-hidden'));
+  assert.equal(el.find('copilot-status-model').textContent, 'Auto');
+});
+
+test('todo list: three items unchecked, then checked; hidden when empty or unavailable', () => {
+  const { ctx } = context();
+  const el = new FakeElement();
+  const list = new TodoList(el, ctx);
+  assert.ok(el.classes.has('is-hidden'));
+  const items = ['a', 'b', 'c'].map((id) => ({ id, title: `Step ${id}`, status: 'pending' }));
+  list.render(items);
+  assert.equal(el.classes.has('is-hidden'), false);
+  assert.deepEqual(el.findAll('copilot-todo-icon').map((i) => i.icon), ['circle', 'circle', 'circle']);
+  list.render(items.map((i) => ({ ...i, status: 'done' })));
+  assert.deepEqual(el.findAll('copilot-todo-icon').map((i) => i.icon), ['circle-check', 'circle-check', 'circle-check']);
+  assert.deepEqual(el.findAll('copilot-todo-title').map((t) => t.textContent), ['Step a', 'Step b', 'Step c']);
+  list.render(null);
+  assert.ok(el.classes.has('is-hidden'));
+});
+
+// ── From events to the view ───────────────────────────────────────────────────
+
+test('the denied-tool fixture renders as reasoning, text, the denied block, text', async () => {
+  const { mapSessionEvent } = require('./helpers/fake-session.cjs');
+  const { ctx } = context();
+  let state = R.emptyTranscript();
+  for (const e of require('./fixtures/turn-events/denied-tool.json').events) {
+    const m = mapSessionEvent(e);
+    if (m) state = R.reduce(state, m).state;
+  }
+  const container = new FakeElement();
+  new TranscriptView(container, ctx).render(R.transcriptTree(state));
+  await flush();
+  assert.deepEqual(container.children.map((c) => [...c.classes].find((x) => x !== 'copilot-transcript-entry')), [
+    'copilot-transcript-reasoning', 'copilot-transcript-text', 'copilot-transcript-tool', 'copilot-transcript-text',
+  ]);
+  assert.ok(container.find('copilot-transcript-tool').classes.has('is-denied'));
+});
+
+test('view: the task call\'s tool block that becomes a sub-agent block (same id) is shown as a sub-agent block', () => {
+  const { ctx } = context();
+  const container = new FakeElement();
+  const view = new TranscriptView(container, ctx);
+  view.render([tool('t1', { name: 'task', status: 'running', endedAt: undefined })]);
+  assert.ok(container.find('copilot-transcript-tool'));
+  view.render([{ kind: 'subagent', id: 't1', agentId: 'c', name: 'helper', status: 'running', startedAt: 1000, items: [text('a', 'inside')] }]);
+  assert.equal(container.find('copilot-transcript-tool'), null);
+  assert.ok(container.find('copilot-transcript-subagent'));
+  assert.match(container.find('copilot-transcript-nested').textContent, /inside/);
+});

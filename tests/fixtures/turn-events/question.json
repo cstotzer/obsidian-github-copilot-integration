@@ -1,0 +1,672 @@
+{
+ "case": "question",
+ "recorded": "2026-11-30",
+ "cli": "1.0.117",
+ "sdk": "2.0.4",
+ "model": "claude-sonnet-5.5",
+ "note": "Recorded with the plugin session policy (deny-all, plugin working directory, streaming, no sub-agent streaming). Free text replaced by placeholders of the same length.",
+ "events": [
+  {
+   "type": "user.message",
+   "timestamp": "2026-11-30T23:30:05.755Z",
+   "data": {},
+   "id": "f70e6dd0-9609-4190-8e26-223bed267b2b"
+  },
+  {
+   "type": "system.message",
+   "timestamp": "2026-11-30T23:30:05.756Z",
+   "data": {},
+   "id": "2f62c4f7-ecea-4d1c-b28a-895ff6736196"
+  },
+  {
+   "type": "model.turn_started",
+   "timestamp": "2026-11-30T23:30:05.757Z",
+   "data": {},
+   "id": "987d3f30-68a5-4c84-9b92-1268c596fd29"
+  },
+  {
+   "type": "assistant.turn_start",
+   "timestamp": "2026-11-30T23:30:05.757Z",
+   "data": {
+    "turnId": "0"
+   },
+   "id": "b81570e5-3df9-4eca-a7fc-26d210b77976"
+  },
+  {
+   "type": "session.usage_info",
+   "timestamp": "2026-11-30T23:30:05.767Z",
+   "data": {
+    "tokenLimit": 200000,
+    "currentTokens": 22210,
+    "isInitial": true
+   },
+   "id": "2398823c-bb2b-4f60-9ee1-4a943b0c65c0"
+  },
+  {
+   "type": "model.call_start",
+   "timestamp": "2026-11-30T23:30:05.772Z",
+   "data": {},
+   "id": "2c8479b3-30bf-48a9-a89f-123e36bbe78f"
+  },
+  {
+   "type": "model.model_call_started",
+   "timestamp": "2026-11-30T23:30:05.772Z",
+   "data": {},
+   "id": "49c3805f-8b22-49e6-8bbb-3ec13cd1945e"
+  },
+  {
+   "type": "model.telemetry",
+   "timestamp": "2026-11-30T23:30:05.774Z",
+   "data": {},
+   "id": "050e8096-1d72-4266-a167-78aaecfe9fb8"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.576Z",
+   "data": {},
+   "id": "e007f9ee-8782-43a8-9dbb-0b75033e6932"
+  },
+  {
+   "type": "assistant.reasoning_delta",
+   "timestamp": "2026-11-30T23:30:07.576Z",
+   "data": {
+    "reasoningId": "562c8459-eb44-4a39-9e30-70b4635830c7",
+    "deltaContent": "xxx"
+   },
+   "id": "6aefc9f0-faa3-4538-bdf5-42f8f8197390"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.577Z",
+   "data": {},
+   "id": "c2359a59-f83a-4f16-8c00-428fa95d43d6"
+  },
+  {
+   "type": "assistant.reasoning_delta",
+   "timestamp": "2026-11-30T23:30:07.577Z",
+   "data": {
+    "reasoningId": "562c8459-eb44-4a39-9e30-70b4635830c7",
+    "deltaContent": "xxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "id": "7c3f580f-fd29-41e1-8cd6-e81bd9a742ac"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.577Z",
+   "data": {},
+   "id": "54cbf075-6dee-4636-8718-7a63acf3c540"
+  },
+  {
+   "type": "assistant.reasoning_delta",
+   "timestamp": "2026-11-30T23:30:07.577Z",
+   "data": {
+    "reasoningId": "562c8459-eb44-4a39-9e30-70b4635830c7",
+    "deltaContent": "xxxxxxxxxxxxxxx"
+   },
+   "id": "584a381b-589a-4597-aad3-1ff33297b756"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.577Z",
+   "data": {},
+   "id": "4e61323a-a132-4060-a4a5-e3f013f0a3b2"
+  },
+  {
+   "type": "assistant.reasoning_delta",
+   "timestamp": "2026-11-30T23:30:07.577Z",
+   "data": {
+    "reasoningId": "562c8459-eb44-4a39-9e30-70b4635830c7",
+    "deltaContent": "xxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "id": "d4fe4bf6-cf7d-485a-a1e4-da6d8b4ee707"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.577Z",
+   "data": {},
+   "id": "9f8df140-ed36-438b-b681-34c7abc22c3a"
+  },
+  {
+   "type": "assistant.reasoning_delta",
+   "timestamp": "2026-11-30T23:30:07.577Z",
+   "data": {
+    "reasoningId": "562c8459-eb44-4a39-9e30-70b4635830c7",
+    "deltaContent": "xxxxxxxxxxxxxxxxxxx"
+   },
+   "id": "3eb5ccf6-d48c-4f9a-adb1-5b02ec025524"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {},
+   "id": "5c1f085d-ee5e-4347-9cd7-7e395db70b03"
+  },
+  {
+   "type": "assistant.reasoning_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {
+    "reasoningId": "562c8459-eb44-4a39-9e30-70b4635830c7",
+    "deltaContent": "xxxxxxxxxxx"
+   },
+   "id": "7888ebf8-e8f2-4a28-a5c6-9aabc1d94cf0"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {},
+   "id": "eac7520c-5cb9-4506-8361-376cd5b174be"
+  },
+  {
+   "type": "assistant.reasoning_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {
+    "reasoningId": "562c8459-eb44-4a39-9e30-70b4635830c7",
+    "deltaContent": "xxxxxxxxxxxxxxxxxx"
+   },
+   "id": "8140ec64-c252-4372-93ac-d37332ab6dd3"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {},
+   "id": "83c61d05-9d29-4e7e-b4be-d1340865f015"
+  },
+  {
+   "type": "assistant.reasoning_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {
+    "reasoningId": "562c8459-eb44-4a39-9e30-70b4635830c7",
+    "deltaContent": "xxxxxxxxxxxxx"
+   },
+   "id": "80cbfd8f-3d44-4892-b491-bc92f59f9597"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {},
+   "id": "d6ed9776-8ff5-41c1-b39f-038252952a43"
+  },
+  {
+   "type": "assistant.reasoning_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {
+    "reasoningId": "562c8459-eb44-4a39-9e30-70b4635830c7",
+    "deltaContent": "xxxxxxxxxxx"
+   },
+   "id": "e3e0c8f3-25f3-40ff-a41a-aeba40393147"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {},
+   "id": "0ed2f13b-a844-44e4-b256-93584f34db38"
+  },
+  {
+   "type": "assistant.reasoning_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {
+    "reasoningId": "562c8459-eb44-4a39-9e30-70b4635830c7",
+    "deltaContent": "xxxxxxxxxxxxx"
+   },
+   "id": "55b25f00-8f55-4d34-980a-34240c7833c6"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {},
+   "id": "caf6c2c2-d8cd-4201-a954-3a09debd8cae"
+  },
+  {
+   "type": "assistant.reasoning_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {
+    "reasoningId": "562c8459-eb44-4a39-9e30-70b4635830c7",
+    "deltaContent": "xxxxxxxxxxxx"
+   },
+   "id": "75e30aca-16c8-4d27-9782-333ae1978cfc"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {},
+   "id": "241f7d72-7ef3-4906-bd68-a002f8fefae0"
+  },
+  {
+   "type": "assistant.reasoning_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {
+    "reasoningId": "562c8459-eb44-4a39-9e30-70b4635830c7",
+    "deltaContent": "xxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "id": "d0819359-2c57-403b-a69b-efdb1f4b14cf"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {},
+   "id": "0810be36-f26c-45e8-87b6-09e69673224c"
+  },
+  {
+   "type": "assistant.reasoning_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {
+    "reasoningId": "562c8459-eb44-4a39-9e30-70b4635830c7",
+    "deltaContent": "xxx"
+   },
+   "id": "70f2fe31-b6e2-4ced-976d-47a71de7b20c"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {},
+   "id": "4f19ba20-7b12-49c1-a343-bde136c7ade9"
+  },
+  {
+   "type": "assistant.reasoning_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {
+    "reasoningId": "562c8459-eb44-4a39-9e30-70b4635830c7",
+    "deltaContent": "xxxx"
+   },
+   "id": "d8e600f9-24fe-4c62-bfb1-ac78c1d5c401"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {},
+   "id": "76eb6120-5b13-4154-8dad-903f32f24242"
+  },
+  {
+   "type": "assistant.reasoning_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {
+    "reasoningId": "562c8459-eb44-4a39-9e30-70b4635830c7",
+    "deltaContent": "\n\n"
+   },
+   "id": "78990eff-389b-41b6-8349-f69b16753670"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {},
+   "id": "e231c132-479a-463c-a083-3ed4da1c8d8f"
+  },
+  {
+   "type": "assistant.message_start",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {
+    "messageId": "e12289a7-30a8-4d6f-9c37-532fb477d018"
+   },
+   "id": "fe2df1ae-3771-4502-8a41-3b2284d00c96"
+  },
+  {
+   "type": "assistant.message_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {
+    "messageId": "e12289a7-30a8-4d6f-9c37-532fb477d018",
+    "deltaContent": "xxxxx"
+   },
+   "id": "4fbcfa37-7636-4ade-aaf5-4a47883ddddb"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {},
+   "id": "e5146fc2-f855-4ac0-84ba-0d1e0ef6c826"
+  },
+  {
+   "type": "assistant.message_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {
+    "messageId": "e12289a7-30a8-4d6f-9c37-532fb477d018",
+    "deltaContent": "xxxxxxxxx"
+   },
+   "id": "cf72c9fe-cd0b-4e80-bade-80990d439f9a"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.579Z",
+   "data": {},
+   "id": "a7c456b6-386c-4316-a804-bb82e87ab431"
+  },
+  {
+   "type": "assistant.message_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {
+    "messageId": "e12289a7-30a8-4d6f-9c37-532fb477d018",
+    "deltaContent": "xxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "id": "7b911eef-e2b1-4fe7-9e6f-a1be2ff68d77"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {},
+   "id": "c8f78a2d-f267-434e-9112-5820e56ae780"
+  },
+  {
+   "type": "assistant.message_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {
+    "messageId": "e12289a7-30a8-4d6f-9c37-532fb477d018",
+    "deltaContent": "xxxxxxxxxxxxxxxxxxxx"
+   },
+   "id": "5bcb8334-0e32-4c79-9567-85093de0e9ab"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {},
+   "id": "6f40c637-81c3-4941-a4a2-e256b1723320"
+  },
+  {
+   "type": "assistant.message_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {
+    "messageId": "e12289a7-30a8-4d6f-9c37-532fb477d018",
+    "deltaContent": "xxxxxxx"
+   },
+   "id": "dd1d61da-c865-4de2-afb2-4a9910c1de4f"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {},
+   "id": "bbdcbca2-4e4f-446c-8809-e9ff341350f9"
+  },
+  {
+   "type": "assistant.message_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {
+    "messageId": "e12289a7-30a8-4d6f-9c37-532fb477d018",
+    "deltaContent": "xxxxxxxxxxx"
+   },
+   "id": "5b8f62de-e914-4b4e-b189-3c12d858228b"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {},
+   "id": "a7e16b1d-7f5c-4f3b-aa31-b5a1775356bd"
+  },
+  {
+   "type": "assistant.message_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {
+    "messageId": "e12289a7-30a8-4d6f-9c37-532fb477d018",
+    "deltaContent": "xxxxx"
+   },
+   "id": "02f68e17-3d78-4ccf-907e-df206935ae84"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {},
+   "id": "359475a3-97c3-4af1-b499-44be052378bc"
+  },
+  {
+   "type": "assistant.message_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {
+    "messageId": "e12289a7-30a8-4d6f-9c37-532fb477d018",
+    "deltaContent": "xxxx"
+   },
+   "id": "ecc27324-ceb0-4ded-a6ac-d8d4b36891c8"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {},
+   "id": "ced02d5a-7e7f-4d5c-b9d8-6e0faa6d0237"
+  },
+  {
+   "type": "assistant.message_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {
+    "messageId": "e12289a7-30a8-4d6f-9c37-532fb477d018",
+    "deltaContent": "\n\nxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "id": "f3f66053-26fd-45a4-903d-dc3acdaa7c46"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {},
+   "id": "92bfb045-d1d1-4828-a9f7-c8ce5e378a90"
+  },
+  {
+   "type": "assistant.message_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {
+    "messageId": "e12289a7-30a8-4d6f-9c37-532fb477d018",
+    "deltaContent": "x"
+   },
+   "id": "d9de2542-4b3a-41a4-b157-d1af1f165a58"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {},
+   "id": "68c2b6d5-c25e-4624-a2c5-0db2e890984b"
+  },
+  {
+   "type": "assistant.message_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {
+    "messageId": "e12289a7-30a8-4d6f-9c37-532fb477d018",
+    "deltaContent": "xxxxxxxx"
+   },
+   "id": "2c4406ff-d293-46c8-8e9a-413c8dcb0201"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {},
+   "id": "2e271c0b-32a8-4cde-8726-2287d2d17065"
+  },
+  {
+   "type": "assistant.message_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {
+    "messageId": "e12289a7-30a8-4d6f-9c37-532fb477d018",
+    "deltaContent": "xxxxxxxxxxxxxxxxxxxx"
+   },
+   "id": "47c97b0d-af59-4537-91da-1831e4e710b8"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {},
+   "id": "f67aaf9a-a0d2-46ca-b8f9-23456d83c4a5"
+  },
+  {
+   "type": "assistant.message_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {
+    "messageId": "e12289a7-30a8-4d6f-9c37-532fb477d018",
+    "deltaContent": "xxxxxxxxxx"
+   },
+   "id": "404a92f0-9365-42fd-bc7f-98c6356b1339"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {},
+   "id": "531a50ab-1530-4f99-82cf-0af87a821203"
+  },
+  {
+   "type": "assistant.message_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {
+    "messageId": "e12289a7-30a8-4d6f-9c37-532fb477d018",
+    "deltaContent": "xxxxxxx"
+   },
+   "id": "e04c854e-ff2d-4ec9-a3e8-1d962b8d9e0f"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {},
+   "id": "e21c42dc-02bc-457e-a059-836ccb76f248"
+  },
+  {
+   "type": "assistant.message_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {
+    "messageId": "e12289a7-30a8-4d6f-9c37-532fb477d018",
+    "deltaContent": "xxxxxxxxxxxxxxxxxxxx"
+   },
+   "id": "445072a4-2c4b-4c7d-983c-73cc53dc9e05"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {},
+   "id": "5a63c439-406f-4b64-a12e-9d0d5424a6b6"
+  },
+  {
+   "type": "assistant.message_delta",
+   "timestamp": "2026-11-30T23:30:07.580Z",
+   "data": {
+    "messageId": "e12289a7-30a8-4d6f-9c37-532fb477d018",
+    "deltaContent": "xxxxxxxxxxxxxx"
+   },
+   "id": "6ba21aca-822b-4707-b95c-34987bcb67d3"
+  },
+  {
+   "type": "assistant.streaming_delta",
+   "timestamp": "2026-11-30T23:30:07.614Z",
+   "data": {},
+   "id": "d88b52a8-27c8-4b12-831e-f45eb3eca1d8"
+  },
+  {
+   "type": "assistant.message_delta",
+   "timestamp": "2026-11-30T23:30:07.615Z",
+   "data": {
+    "messageId": "e12289a7-30a8-4d6f-9c37-532fb477d018",
+    "deltaContent": "x"
+   },
+   "id": "3c00bb4e-1716-41b2-a677-fa8c89c3f3a1"
+  },
+  {
+   "type": "model.captured_assignment_context",
+   "timestamp": "2026-11-30T23:30:07.627Z",
+   "data": {},
+   "id": "fc21868f-a30e-4c61-b4d3-938ca59a1607"
+  },
+  {
+   "type": "assistant.usage",
+   "timestamp": "2026-11-30T23:30:07.627Z",
+   "data": {
+    "model": "claude-sonnet-5.5",
+    "inputTokens": 22751,
+    "outputTokens": 150,
+    "duration": 1852
+   },
+   "id": "fd764734-a993-4d93-bbb9-a38401a7321d"
+  },
+  {
+   "type": "model.telemetry",
+   "timestamp": "2026-11-30T23:30:07.630Z",
+   "data": {},
+   "id": "44b2aacd-1121-4286-a782-cc9f0b55a3ca"
+  },
+  {
+   "type": "model.model_call_success",
+   "timestamp": "2026-11-30T23:30:07.630Z",
+   "data": {},
+   "id": "3222b3bc-492d-42d4-aa1b-e0e5f1974d64"
+  },
+  {
+   "type": "model.telemetry",
+   "timestamp": "2026-11-30T23:30:07.631Z",
+   "data": {},
+   "id": "ac1f0490-52f6-4074-955e-1e6408beec8c"
+  },
+  {
+   "type": "model.call_finished",
+   "timestamp": "2026-11-30T23:30:07.631Z",
+   "data": {},
+   "id": "bf25893f-3f2d-4fff-9077-c683b73db636"
+  },
+  {
+   "type": "model.message",
+   "timestamp": "2026-11-30T23:30:07.631Z",
+   "data": {},
+   "id": "26128ced-f248-4f65-a09b-97599e6cd95f"
+  },
+  {
+   "type": "assistant.message",
+   "timestamp": "2026-11-30T23:30:07.631Z",
+   "data": {
+    "messageId": "e12289a7-30a8-4d6f-9c37-532fb477d018",
+    "model": "claude-sonnet-5.5",
+    "content": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "toolRequests": [],
+    "turnId": "0"
+   },
+   "id": "a6a3cdfe-7a92-4376-9d1e-ea66e0c6ec01"
+  },
+  {
+   "type": "assistant.reasoning",
+   "timestamp": "2026-11-30T23:30:07.631Z",
+   "data": {
+    "reasoningId": "562c8459-eb44-4a39-9e30-70b4635830c7",
+    "content": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "turnId": "0",
+    "model": "claude-sonnet-5.5"
+   },
+   "id": "97c1de74-a444-49fd-87b0-4c04f94647a8"
+  },
+  {
+   "type": "model.response",
+   "timestamp": "2026-11-30T23:30:07.632Z",
+   "data": {},
+   "id": "9b03de6b-b092-42c8-9fa4-1c767ee7119f"
+  },
+  {
+   "type": "model.call_final_result",
+   "timestamp": "2026-11-30T23:30:07.632Z",
+   "data": {},
+   "id": "69e24eac-e7b2-4a16-8b88-9b54ef74b6a3"
+  },
+  {
+   "type": "model.turn_ended",
+   "timestamp": "2026-11-30T23:30:07.632Z",
+   "data": {},
+   "id": "aef3a3a7-2499-4d54-bccf-a2721ab00ebc"
+  },
+  {
+   "type": "assistant.turn_end",
+   "timestamp": "2026-11-30T23:30:07.632Z",
+   "data": {
+    "turnId": "0"
+   },
+   "id": "a67d0fa9-611b-4385-b047-87db4a804094"
+  },
+  {
+   "type": "model.messages_snapshot",
+   "timestamp": "2026-11-30T23:30:07.632Z",
+   "data": {},
+   "id": "c2263cc7-984f-4903-becc-88746c593fa1"
+  },
+  {
+   "type": "session.usage_checkpoint",
+   "timestamp": "2026-11-30T23:30:07.634Z",
+   "data": {},
+   "id": "828574e0-eef4-41be-afa0-2e8317748ed8"
+  },
+  {
+   "type": "assistant.idle",
+   "timestamp": "2026-11-30T23:30:07.634Z",
+   "data": {},
+   "id": "2af8d634-a8f6-4b27-a278-c6cbd3e7cd1b"
+  },
+  {
+   "type": "session.idle",
+   "timestamp": "2026-11-30T23:30:07.635Z",
+   "data": {},
+   "id": "3c950002-650e-4c1f-ae46-722eace72a8f"
+  }
+ ]
+}
