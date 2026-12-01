@@ -1,0 +1,72 @@
+// VaultTools (vault-tools; design.md of vault-read-tools, Decisions 3 and 8):
+// the read tools on one port, log and live settings. New sessions get the
+// tools only while "Vault tools in chat" is on; each handler checks the
+// setting on every call, so open sessions stop using them when it is off.
+
+import type { Log } from '../diagnostics/logger';
+import type { ToolRule } from '../permissions/types';
+import type { PluginTool } from '../ports/copilot-runtime';
+import type { VaultPort } from '../ports/vault';
+import type { VaultToolContext } from './context';
+import { LIST_FOLDER, READ_NOTE, listFolderTool, readNoteTool } from './read-tools';
+import { SEARCH_NOTES, searchNotesTool } from './search';
+import type { VaultToolsSettings } from './settings';
+
+export interface VaultToolsOptions {
+  port: VaultPort;
+  /** The `vault-tools` log. */
+  log: Log;
+  /** The live settings section (ADR 0012: never a copy). */
+  settings(): VaultToolsSettings;
+  now?: () => number;
+  yieldNow?: () => Promise<void>;
+}
+
+/** Where rules are registered (`plugin.toolRules`). */
+export interface ToolRuleSink {
+  register(rule: ToolRule): void;
+}
+
+const pathOf = (args: unknown): string | undefined => {
+  const path = typeof args === 'object' && args !== null ? (args as { path?: unknown }).path : undefined;
+  return typeof path === 'string' ? path : undefined;
+};
+
+/** A search's main argument: the query's length, never its text. */
+export function describeSearch(args: unknown): { mainArg?: string } {
+  const query = typeof args === 'object' && args !== null ? (args as { query?: unknown }).query : undefined;
+  return typeof query === 'string' ? { mainArg: `query of ${query.length} characters` } : {};
+}
+
+export class VaultTools {
+  private readonly all: readonly PluginTool[];
+
+  constructor(private readonly options: VaultToolsOptions) {
+    const ctx: VaultToolContext = {
+      port: options.port,
+      log: options.log,
+      settings: options.settings,
+      now: options.now ?? (() => Date.now()),
+      yieldNow: options.yieldNow ?? (() => new Promise((resolve) => setTimeout(resolve, 0))),
+    };
+    this.all = Object.freeze([readNoteTool(ctx), listFolderTool(ctx), searchNotesTool(ctx)]);
+  }
+
+  /** "Vault tools in chat", read live. */
+  get enabled(): boolean {
+    return this.options.settings().vaultToolsEnabled;
+  }
+
+  /** The tools for a new chat session: none while vault tools are off. */
+  tools(): readonly PluginTool[] {
+    return this.enabled ? this.all : [];
+  }
+
+  /** Registers one read rule per tool, whatever the setting; a second call throws (one owner per name). */
+  registerRules(registry: ToolRuleSink): void {
+    for (const name of [READ_NOTE, LIST_FOLDER]) {
+      registry.register({ name, access: 'read', describe: (args) => { const path = pathOf(args); return path === undefined ? {} : { mainArg: path }; } });
+    }
+    registry.register({ name: SEARCH_NOTES, access: 'read', describe: describeSearch });
+  }
+}

@@ -119,3 +119,12 @@ test('an action session denies every kind with the old feedback', () => {
     }, a.kind);
   }
 });
+
+test('vault-read-tools: a request for a registered vault read tool is allowed by rule (spec "Plugin read tools run without a card")', () => {
+  const { VaultTools } = loadSource('core/vault-tools/service.ts');
+  const quiet = { error() {}, warn() {}, info() {}, debug() {} };
+  const rules = new ToolRuleRegistry();
+  new VaultTools({ port: {}, log: quiet, settings: () => ({ vaultToolsEnabled: true, vaultToolsFolders: [] }) }).registerRules(rules);
+  const request = ask('custom-tool', { toolName: 'vault_read_note' });
+  assert.deepEqual(decide(request, { kind: 'chat', rules, approvals: new SessionApprovals() }), { type: 'allow', by: 'rule' });
+});

@@ -27,7 +27,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## 3. The read tools
 
-- [ ] 3.1 Add `vault_read_note` and `vault_list_folder` (`src/core/vault-tools/read-tools.ts`), the failure texts (`results.ts`, Decision 6), and their debug and warn lines (Decision 9). Verify: tests against the fake vault:
+- [x] 3.1 Add `vault_read_note` and `vault_list_folder` (`src/core/vault-tools/read-tools.ts`), the failure texts (`results.ts`, Decision 6), and their debug and warn lines (Decision 9). Verify: tests against the fake vault:
   - a whole note;
   - a line range;
   - the 40,000-character cut at a line end, with "read on with start_line";
@@ -38,7 +38,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - the 500-entry cap;
   - pass-through listings;
   - log lines with no note text.
-- [ ] 3.2 Add `vault_search_notes` (`src/core/vault-tools/search.ts`, Decision 5) with its debug line. Verify: tests against the fake vault:
+- [x] 3.2 Add `vault_search_notes` (`src/core/vault-tools/search.ts`, Decision 5) with its debug line. Verify: tests against the fake vault:
   - path matches ranked before content matches;
   - the 160-character one-line excerpt;
   - tag `#project` matching `#project` and `#project/alpha` but not `#projects`;
@@ -48,7 +48,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - the time limit with an injected clock ("searched k of m");
   - notes outside the scope never read (the fake counts reads);
   - the debug line holds the query's length and not its text.
-- [ ] 3.3 Add `VaultTools` (`service.ts`): `tools()` (empty when off), the live check of `vaultToolsEnabled` in each handler, `registerRules(registry)` with `describe` (the path; for a search, the query's length only). Verify:
+- [x] 3.3 Add `VaultTools` (`service.ts`): `tools()` (empty when off), the live check of `vaultToolsEnabled` in each handler, `registerRules(registry)` with `describe` (the path; for a search, the query's length only). Verify:
   - tests for off/on;
   - the "turned off" failure and its warn line;
   - one registration per name (a second call throws, as `ToolRuleRegistry` does);

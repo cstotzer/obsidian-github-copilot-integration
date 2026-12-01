@@ -1,0 +1,89 @@
+// VaultTools (src/core/vault-tools/service.ts; design.md of vault-read-tools,
+// Decisions 3 and 8): tools on and off, the live check, the rules.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+const { fakeVault } = require('./helpers/fake-vault.cjs');
+const { recordingLogger } = require('./helpers/recording-log.cjs');
+
+const { VaultTools } = loadSource('core/vault-tools/service.ts');
+const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
+const { decide } = loadSource('core/permissions/policy.ts');
+const { SessionApprovals } = loadSource('core/permissions/approvals.ts');
+
+function setup(enabled = true) {
+  const { logger, entries } = recordingLogger();
+  const settings = { vaultToolsEnabled: enabled, vaultToolsFolders: [] };
+  const service = new VaultTools({ port: fakeVault({ notes: { 'a.md': 'text' } }), log: logger.forSource('vault-tools'), settings: () => settings });
+  return { service, settings, entries };
+}
+
+const NAMES = ['vault_read_note', 'vault_list_folder', 'vault_search_notes'];
+
+test('tools(): the three read tools when on, none when off, read live', () => {
+  const { service, settings } = setup();
+  assert.deepEqual(service.tools().map((t) => [t.name, t.access]), NAMES.map((n) => [n, 'read']));
+  assert.equal(service.enabled, true);
+  settings.vaultToolsEnabled = false;
+  assert.deepEqual(service.tools(), []);
+  assert.equal(service.enabled, false);
+  settings.vaultToolsEnabled = true;
+  assert.equal(service.tools().length, 3);
+});
+
+test('a tool taken while on fails with "turned off" once the setting is off, with a warn line', async () => {
+  const { service, settings, entries } = setup();
+  const [read] = service.tools();
+  assert.equal((await read.handler({ path: 'a.md' }, { toolCallId: 'c' })).ok, true);
+  settings.vaultToolsEnabled = false;
+  const off = await read.handler({ path: 'a.md' }, { toolCallId: 'c' });
+  assert.equal(off.reason, 'vault tools off');
+  assert.equal(off.forModel, 'Not a user decision: the plugin refused this call because vault tools are turned off in the plugin settings.');
+  assert.deepEqual(entries.filter((e) => e.level === 'warn').map((e) => e.text), ['Called while vault tools are off: vault_read_note']);
+});
+
+test('registerRules: one read rule per name, whatever the setting; a second call throws', () => {
+  const { service } = setup(false);
+  const registry = new ToolRuleRegistry();
+  service.registerRules(registry);
+  for (const name of NAMES) assert.equal(registry.lookup(name).access, 'read');
+  assert.throws(() => service.registerRules(registry), /registered already/);
+});
+
+test('describe: the path for read and list; for a search only the query\'s length, never the query', () => {
+  const { service } = setup();
+  const registry = new ToolRuleRegistry();
+  service.registerRules(registry);
+  assert.deepEqual(registry.describe('vault_read_note', { path: 'Projects/Plan.md' }), { mainArg: 'Projects/Plan.md' });
+  assert.deepEqual(registry.describe('vault_list_folder', { path: 'Projects' }), { mainArg: 'Projects' });
+  assert.deepEqual(registry.describe('vault_list_folder', {}), {});
+  const search = registry.describe('vault_search_notes', { query: 'salary review', tag: 'hr' });
+  assert.deepEqual(search, { mainArg: 'query of 13 characters' });
+  assert.ok(!JSON.stringify(search).includes('salary'));
+  assert.deepEqual(registry.describe('vault_search_notes', { tag: 'hr' }), {});
+});
+
+test('the policy allows a request for a registered read tool by rule, without a card', () => {
+  const { service } = setup();
+  const rules = new ToolRuleRegistry();
+  service.registerRules(rules);
+  for (const name of NAMES) {
+    const ask = { requestId: 'r1', kind: 'custom-tool', rawKind: 'custom-tool', toolName: name };
+    assert.deepEqual(decide(ask, { kind: 'chat', rules, approvals: new SessionApprovals() }), { type: 'allow', by: 'rule' });
+  }
+});
+
+test('a permission request for a vault read tool that arrives anyway is allowed by rule, with a tool-permissions line, and opens no card', async () => {
+  const { PermissionBroker } = loadSource('core/permissions/broker.ts');
+  const { service } = setup();
+  const rules = new ToolRuleRegistry();
+  service.registerRules(rules);
+  const { logger, entries } = recordingLogger();
+  const broker = new PermissionBroker({ kind: 'chat', rules, log: logger.forSource('tool-permissions'), now: () => 0 });
+  const opened = [];
+  broker.subscribe('opened', (e) => opened.push(e));
+  const result = await broker.handle({ requestId: 'r1', kind: 'custom-tool', rawKind: 'custom-tool', toolName: 'vault_read_note' });
+  assert.deepEqual(result, { type: 'allow', by: 'rule' });
+  assert.equal(opened.length, 0);
+  assert.ok(entries.some((e) => e.source === 'tool-permissions' && e.level === 'info' && /custom-tool vault_read_note → allowed by rule/.test(e.text)));
+});
