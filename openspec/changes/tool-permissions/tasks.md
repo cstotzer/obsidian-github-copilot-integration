@@ -456,3 +456,6 @@ A card's answer goes to the session of the running turn's thread. Once the turn 
   - the spec scenarios that only unit tests cover: "The card fails to render" (`tests/permission-card.test.cjs`). Keyboard is covered by 6.12.
 - Set ADR 0021 to Accepted and ADR 0009 to "Partly superseded by 0021" (status lines and `docs/adr/README.md`) when the human accepts the change.
 - Archive with `openspec-archive-change`.
+
+  Verify run 1 (2026-12-01): no critical issues, 3 warnings, 2 suggestions. Fixed in the artifacts (approved by Christoph): design.md Decision 7, where the cancelled call shows stopped because the CLI sends no end event before the abort (seen in 6.8 and 6.13); the scenario "Ask for a shell command" now says "no card asks to run the command" (6.7, the model's detour through a sub-agent); "An answered card shrinks to one line" now lists all outcomes; "A delegated task" now says the prompt is in the card's arguments. The third warning, one answer running parallel fetches to one host, was already accepted by Christoph (5.5, `docs/known-gaps.md`).
+

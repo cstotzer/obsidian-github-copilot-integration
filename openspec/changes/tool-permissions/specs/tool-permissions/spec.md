@@ -50,7 +50,7 @@ A card SHALL offer an optional comment field. Deny SHALL send the comment to the
 - **THEN** the agent is told that the user denied the call, and the reply continues
 
 ### Requirement: An answered card shrinks to one line
-Once a card is answered, or denied because the turn ended, it SHALL shrink to one line that names the tool and the outcome: allowed once, allowed for this session (with its scope), denied by the user (with the comment), or denied because the turn was stopped or the conversation was left. A saved reply SHALL keep only that line, without the call's arguments.
+Once a card is answered, or denied because the turn ended, it SHALL shrink to one line that names the tool and the outcome: allowed once, allowed for this session (with its scope), denied by the user (with the comment), or denied because the turn was stopped, the chat was closed, the conversation was left or the card could not be shown. A saved reply SHALL keep only that line, without the call's arguments.
 
 #### Scenario: After Allow once
 - **WHEN** the user allows a card once
@@ -102,7 +102,7 @@ Chat sessions, and the sub-agents they start, SHALL NOT be offered the CLI's bui
 
 #### Scenario: Ask for a shell command
 - **WHEN** the user asks the agent in chat to run `ls /`
-- **THEN** no command runs, no card is shown, and the agent replies that it cannot run commands
+- **THEN** no command runs, no card asks to run the command, and the agent replies that it cannot run commands
 
 #### Scenario: Through a sub-agent
 - **WHEN** the agent starts a sub-agent to run a shell command
@@ -113,7 +113,7 @@ Each start of a sub-agent SHALL show a card naming the sub-agent's task, unless 
 
 #### Scenario: A delegated task
 - **WHEN** the agent wants to start a sub-agent
-- **THEN** a card shows the sub-agent's description and prompt, and no sub-agent runs before the user allows it
+- **THEN** a card shows the sub-agent's description, with its prompt in the card's arguments, and no sub-agent runs before the user allows it
 
 #### Scenario: Denied
 - **WHEN** the user denies a sub-agent start
