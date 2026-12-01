@@ -56,7 +56,8 @@ See proposal.md for the motivation. The layout rule (one column, one line of mar
 The column:
 
 - `.copilot-chat-messages` stays the scroll container and holds the messages directly, as now.
-- **One line segment per reply** (Christoph, 2026-12-01: break the line at each user message, as in the Claude Code app). It is drawn by `.copilot-message.assistant::before`: 1 px of `--background-modifier-border`, at the centre of a fixed gutter, from the middle of the first row's marker to the middle of the last row's marker. So the line never runs past the first or last dot, and a reply with one row shows its dot without a line.
+- **One line segment per reply** (Christoph, 2026-12-01: break the line at each user message, as in the Claude Code app). It is 1 px of `--background-modifier-border`, at the centre of a fixed gutter, from the middle of the first row's marker to the middle of the last row's marker. So the line never runs past the first or last dot, and a reply with one row shows its dot without a line.
+- **How it is drawn** (changed during apply): every row but the last draws the piece from its marker to the next row's marker (`.copilot-transcript-entry:not(:last-child)::before`). Every marker sits at the same height in its row (`--copilot-first-line`, the height of a line of note text, halved), so the pieces join exactly. A single `.copilot-message.assistant::before` cannot end at the last marker in CSS: the last row's height is not known.
 - The user's message breaks the line: it lies between two replies, and no line is drawn across it.
 - **Alternative:** one line for the whole conversation, with the user's message beside it (the first draft). It was rejected by Christoph: the turns are harder to tell apart.
 - Gutter: `--copilot-gutter: var(--size-4-5)` (20 px), set on `.copilot-chat-messages`. Every row has `padding-left: var(--copilot-gutter)`.
@@ -88,7 +89,7 @@ Markers:
 | notice: info (compaction) | the text circle (`is-text`) | `--text-faint` |
 | render error line (`keyed-list.ts`) | `x` (`is-failed`) | `--text-error` |
 
-- Nested items (a sub-agent's work) keep their own line: `.copilot-transcript-nested` gets the same `::before` rule and gutter.
+- Nested items (a sub-agent's work) keep their own line: their entries get the same `::before` rule and gutter.
 - The per-block `::before` segments go.
 
 Text:
@@ -130,7 +131,7 @@ Motion:
 | Today | After | Why |
 |---|---|---|
 | `.copilot-chat-messages` | same; sets `--copilot-gutter` | scroll container |
-| `.copilot-message.user` / `.assistant` | same; `.assistant::before` draws the reply's line segment | role; themes may target it |
+| `.copilot-message.user` / `.assistant` | same | role; themes may target it |
 | `.copilot-message-content` (user message) | `.copilot-message-prompt` | the user's text is plain, not Markdown; `-content` stays for Markdown |
 | `.copilot-message-content` (in `TextView`) | same, plus `markdown-rendered` | note styles |
 | `.copilot-message-transcript` | same | |
@@ -139,7 +140,7 @@ Motion:
 | `.copilot-message-actions` | same, inside the footer | |
 | `.copilot-message-action-btn` (+ `mod-cta` on Insert) | `.copilot-message-action-btn.clickable-icon`, no `mod-cta` | Obsidian's icon-button look; tests find the buttons by this class |
 | `.copilot-transcript-dot` on four kinds | on every row; new modifier `is-text` | one marker per row |
-| `.copilot-transcript-{tool,subagent,fold,reasoning}::before` | removed | line drawn once per list |
+| `.copilot-transcript-{tool,subagent,fold,reasoning}::before` | `.copilot-transcript-entry:not(:last-child)::before` | every row draws the piece to the next marker, in every list |
 | `.copilot-message.assistant:has(…)` | removed | every reply is full width |
 | `.copilot-chat-selection-dismiss` (span, `×`) | same class on a `clickable-icon` element with an icon | quiet icon button |
 

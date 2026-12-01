@@ -54,7 +54,7 @@
 
 ## 3. The layout in `styles.css`
 
-- [ ] 3.1 Write `tests/chat-styles.test.cjs` (reads `styles.css`, design.md Decision 5) first. It checks that:
+- [x] 3.1 Write `tests/chat-styles.test.cjs` (reads `styles.css`, design.md Decision 5) first. It checks that:
   - the Chat View and chat-transcript sections hold no `#hex`, `rgb(` or `hsl(` literal;
   - no `max-width: 85%` and no `align-self: flex-end` sits under `.copilot-message`;
   - the `.copilot-message.assistant:has(` rule is gone;
@@ -62,9 +62,11 @@
   - `.copilot-message-actions` is revealed under both `:hover` and `:focus-within`.
 
   Verify: the test fails on today's CSS for the bubble rules.
-- [ ] 3.2 Rewrite "Message Bubbles" as the one-column layout (design.md Decision 1):
+
+  Done 2026-12-01: on the old CSS 4 of 5 failed (bubble rules, the `:has` rule, no reduced-motion block, no `:focus-within` reveal); the colour-literal test passed already.
+- [x] 3.2 Rewrite "Message Bubbles" as the one-column layout (design.md Decision 1):
   - `--copilot-gutter` on the messages;
-  - the line segment per reply on `.copilot-message.assistant::before`, from the first marker to the last, broken at each user message;
+  - the line segment per reply, from the first marker to the last, broken at each user message;
   - `.copilot-message` without a bubble;
   - the user's message as a full-width block, pre-wrap, with its time on hover;
   - the reply's footer right-aligned with the time always visible;
@@ -72,14 +74,18 @@
   - reduced motion.
 
   Verify: `tests/chat-styles.test.cjs` passes.
-- [ ] 3.3 Rewrite the chat-transcript section:
+
+  Done 2026-12-01. Changed during apply (design.md Decision 1, "How it is drawn"): the line is not one `.copilot-message.assistant::before`, whose end CSS cannot place at the last marker. Every row but the last draws the piece from its marker to the next one (`.copilot-transcript-entry:not(:last-child)::before`); all markers sit at half of `--copilot-first-line` (`--font-text-size` × `--line-height-normal`), so the pieces join. `--copilot-gutter`, `--copilot-row-gap` and `--copilot-first-line` are set on `.copilot-chat-messages`. The user's time is hidden until hover; the reply's time is always shown.
+- [x] 3.3 Rewrite the chat-transcript section:
   - remove the per-block `::before` segments and the `:has` rule;
   - place `.copilot-transcript-dot` on every row, on `--background-primary`, aligned with the first line;
   - add `is-text` as a 6 px circle in `--text-faint`;
   - nested lists draw their own line.
 
   Verify: `tests/chat-styles.test.cjs` and `npm test` pass.
-- [ ] 3.4 Restyle to match, without changing what they show:
+
+  Done 2026-12-01. The markers sit on `--background-primary` above the line (`z-index: 1`). Tool, sub-agent, fold and reasoning rows get `min-height: var(--copilot-first-line)`, notices and the error line that line height, so their first line has the text row's height. "Copilot is starting…" draws the neutral circle as its `::before`.
+- [x] 3.4 Restyle to match, without changing what they show:
   - `.copilot-message-content` at `--font-text-size` and `--line-height-normal`, first and last margins 0;
   - the selection chip without a border, on `--background-secondary` and `--radius-m`;
   - the toolbar context note on one line with an ellipsis;
@@ -89,7 +95,11 @@
   - heading sizes (design.md Decision 6): before adding a heading rule, send "Reply with an h1, an h2, an h3 and a paragraph under each", take `obsidian dev:screenshot path=headings-before.png`. Add the rule only if the headings look too large next to the chat text. Then take `headings-after.png` and record the decision here.
 
   Verify: `tests/chat-styles.test.cjs` passes, `grep -n 'mod-cta' src/ui/chat` finds nothing, and both heading screenshots exist.
-- [ ] 3.5 `npm test` and `npm run build:release` pass.
+
+  Done 2026-12-01 in the dev vault (`data-engineering-wiki-main`, dark theme, Claude Sonnet 5.5), through `obsidian eval` (fill `.copilot-chat-input`, click `.copilot-chat-send`) and `obsidian dev:screenshot`. `dev:errors`: none. Screenshots in `screenshots/headings-before.png` and `screenshots/headings-after.png`. Decision: the rule is added. Before it, the note headings were 25.9 / 23.4 / 21.1 px next to 16 px text, the h1 dominated the sidebar and its marker sat above the heading's middle. After it (h1 1.2em, h2 1.1em, h3–h6 1em under `.copilot-message-content.markdown-rendered`): 19.2 / 17.6 / 16 px, and the marker lines up with the h1. `grep -n 'mod-cta' src/ui/chat` finds nothing.
+- [x] 3.5 `npm test` and `npm run build:release` pass.
+
+  Done 2026-12-01: `npm test` 739/739, typecheck, lint and build:release clean.
 
 ## 4. Manual checks in the dev vault
 
@@ -105,7 +115,7 @@ Record each result here with the date, the model and the screenshot file. The cl
   - Expected: no `.copilot-message` has a computed `max-width` below 100 % or `align-self: flex-end`. The user's message is a block with a background and no dot. The reply's text row has one `.copilot-transcript-dot.is-text`. The reply's `.copilot-message-time` is visible (computed `opacity` 1) without hover.
   - Screenshot `text-only.png`.
 - [ ] 4.2 **Denied tool call and sub-agent.** Send "Read the file notes.md, then use a sub-agent to summarise what you found."
-  - Expected: the tool row's dot has `is-denied`; the sub-agent row has a dot and its nested items sit on their own line; every top-level row of the reply has exactly one dot (count of `.copilot-transcript-dot` children per row through `eval`). The reply's line segment ends at the reply: no line is drawn across the user's message (the computed `::before` of `.copilot-message.user` is `none`, and the reply's `::before` bottom lies within the reply).
+  - Expected: the tool row's dot has `is-denied`; the sub-agent row has a dot and its nested items sit on their own line; every top-level row of the reply has exactly one dot (count of `.copilot-transcript-dot` children per row through `eval`). The reply's line segment ends at the reply: no line is drawn across the user's message (the computed `::before` of `.copilot-message.user` is `none`, and the last row's `::before` of the reply is `none`).
   - Screenshot `tool-subagent.png`.
 - [ ] 4.3 **Cancelled reply.** Send a long request and run Stop after the first paragraph streams.
   - Expected: the cancel notice row has a dot with `is-stopped`; no Copy or Insert on a reply without text.
