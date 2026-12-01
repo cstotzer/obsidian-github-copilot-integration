@@ -75,7 +75,7 @@
 
   Verify: `tests/chat-styles.test.cjs` passes.
 
-  Done 2026-12-01. Changed during apply (design.md Decision 1, "How it is drawn"): the line is not one `.copilot-message.assistant::before`, whose end CSS cannot place at the last marker. Every row but the last draws the piece from its marker to the next one (`.copilot-transcript-entry:not(:last-child)::before`); all markers sit at half of `--copilot-first-line` (`--font-text-size` × `--line-height-normal`), so the pieces join. `--copilot-gutter`, `--copilot-row-gap` and `--copilot-first-line` are set on `.copilot-chat-messages`. The user's time is hidden until hover; the reply's time is always shown.
+  Done 2026-12-01. Changed during apply (design.md Decision 1, "How it is drawn"): the line is not one `.copilot-message.assistant::before`, whose end CSS cannot place at the last marker. Every row but the last draws the piece from its marker to the next one (`.copilot-transcript-entry:not(:last-child)::before`); all markers sit at half of `--copilot-first-line` (`--font-text-size` × `--line-height-normal`), so the pieces join. `--copilot-gutter`, `--copilot-row-gap` and `--copilot-first-line` are set on `.copilot-chat-messages`. The user's time is hidden until hover (changed by 3.6: always shown); the reply's time is always shown.
 - [x] 3.3 Rewrite the chat-transcript section:
   - remove the per-block `::before` segments and the `:has` rule;
   - place `.copilot-transcript-dot` on every row, on `--background-primary`, aligned with the first line;
@@ -125,7 +125,7 @@ Run 2026-12-01 in the dev vault `data-engineering-wiki-main` (confirmed with `ap
   - Expected: no `.copilot-message` has a computed `max-width` below 100 % or `align-self: flex-end`. The user's message is a block with a background and no dot. The reply's text row has one `.copilot-transcript-dot.is-text`. The reply's `.copilot-message-time` is visible (computed `opacity` 1) without hover.
   - Screenshot `text-only.png`.
 
-  Done: both messages have `max-width: none` and `align-self: stretch`, and are as wide as the column (418 of 450 px, minus the 16 px padding on each side). The user's message has background `--background-secondary` (#282828) and no dot. The reply's one text row has one `.copilot-transcript-dot.is-text`. The reply's time has opacity 1 without hover (the user's has 0).
+  Done: both messages have `max-width: none` and `align-self: stretch`, and are as wide as the column (418 of 450 px, minus the 16 px padding on each side). The user's message has background `--background-secondary` (#282828) and no dot. The reply's one text row has one `.copilot-transcript-dot.is-text`. The reply's time has opacity 1 without hover (the user's had 0 then; changed by 3.6: always shown).
 - [x] 4.2 **Denied tool call and sub-agent.** Send "Read the file notes.md, then use a sub-agent to summarise what you found."
   - Expected: the tool row's dot has `is-denied`; the sub-agent row has a dot and its nested items sit on their own line; every top-level row of the reply has exactly one dot (count of `.copilot-transcript-dot` children per row through `eval`). The reply's line segment ends at the reply: no line is drawn across the user's message (the computed `::before` of `.copilot-message.user` is `none`, and the last row's `::before` of the reply is `none`).
   - Screenshot `tool-subagent.png`.
