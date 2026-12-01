@@ -29,13 +29,14 @@ No probe is needed: undo involves no Copilot CLI behaviour.
 
 | Folder / file | New or changed |
 |---|---|
-| `src/core/vault-tools/journal.ts` (new) | `UndoJournal`: entries, `record`, `undo(id)`, `undoLast()`, `entryFor(toolCallId)`, change events (core `Emitter`) |
+| `src/core/vault-tools/journal.ts` (new) | `UndoJournal`: entries, `record`, `undo(id, trigger)`, `undoLast(trigger)`, `entryFor(toolCallId)`, change events (core `Emitter`), `onUndone`; `undoNoticeText`, the notice texts (Decision 4) |
 | `src/core/ports/vault.ts`, `src/adapters/obsidian/vault.ts` | `trashIfUnchanged(path, expected) → 'trashed' \| 'changed' \| 'missing'` |
 | `src/core/vault-tools/write-tools.ts`, `service.ts` | the handlers call `journal.record(…)` after `written`/`created`; `VaultTools.journal` |
-| `src/ui/chat/context.ts` | `RenderContext.undo?: UndoHost` (`entryFor`, `undo`, `subscribe`) |
+| `src/ui/chat/context.ts` | `RenderContext.undo?: UndoHost` (`entryFor`, `undo`, `subscribe`, `notify`) |
 | `src/ui/chat/renderers/permission.ts` | the Undo button and the "Undone" text on the one line; `PermissionView` subscribes to its entry's changes and unsubscribes in `destroy()` |
-| `src/chatView.ts` | passes `plugin.vaultTools.journal` as `undo` in `renderContext()` (its `undo` passes the trigger `button`); passes `plugin.vaultTools.undoNotes` to its `ChatSessionManager` |
-| `src/main.ts` | the command `undo-last-agent-edit`; the notices; `conversationExists` for the undo notes |
+| `src/ui/chat/undo-host.ts` (new) | `undoHostFor(journal, notify)`: the chat view's `UndoHost`, whose `undo` passes the trigger `button` |
+| `src/chatView.ts` | passes `undoHostFor(plugin.vaultTools.journal, Notice)` as `undo` in `renderContext()`; passes `plugin.vaultTools.undoNotes` to its `ChatSessionManager` |
+| `src/main.ts` | the command `undo-last-agent-edit` (its notice from `undoNoticeText`); `conversationExists` for the undo notes |
 | `src/core/vault-tools/undo-notes.ts` (new) | `UndoNotes`: tool call → conversation, the queued notes per conversation, the note text (Decision 7) |
 | `src/core/chat-session/session-manager.ts` | option `undoNotes` (`ConversationNotes`: `bind`, `take`); binds a write's tool call to its conversation on `permission-request`; puts the taken notes before the prompt (Decision 7) |
 
@@ -89,14 +90,15 @@ Steps 2 and 3 are two calls, so an edit between them is possible in theory. The 
 ### 4. The UI
 
 - **The one line of an `allowed-once` write card**, when `undo.entryFor(item.toolCallId)` returns an entry:
-  - `applied` → the line text, then an icon button "Undo" (`aria-label` "Undo this edit", tooltip "Undo this edit. Available until Obsidian restarts.");
+  - `applied` → the line text, then an icon button "Undo" with `aria-label` "Undo this edit. Available until Obsidian restarts.". Obsidian shows `aria-label` as the tooltip (as for Copy and Insert), so one attribute is both the accessible name and the tooltip; a shorter accessible name would hide the "until restart" hint;
   - `undone` → the line text, then " · Undone".
 
   Without an entry (a reload, older than 100, or not applied), the line is unchanged.
-- **Notices** (`main.ts` helper used by the button and the command):
+- **Notices** (`undoNoticeText` in `journal.ts`, pure text shared by the button and the command; the renderer never imports Obsidian, so `UndoHost.notify` shows it, and the chat view and `main.ts` implement it with `Notice`):
   - undone: "Undid the agent's edit of `<path>`." / "Moved `<path>` to the trash.";
   - refused: "`<path>` changed since the agent's edit; not undone." / "`<path>` no longer exists; not undone." / "This edit is already undone.";
   - failed: "Could not undo the edit of `<path>`. See the log.";
+  - unknown entry (dropped meanwhile): "This edit can no longer be undone in this Obsidian session.";
   - nothing to undo: "No agent edit to undo in this Obsidian session."
 - **Updates:** each answered `PermissionView` with a `toolCallId` subscribes through `undo.subscribe` and re-renders its own line when the journal's `changed` event names its entry; `destroy()` unsubscribes. The keyed list cannot do this (it updates only changed item objects), and this also reaches cards inside sub-agent blocks.
 - **Button style:** a plain icon button, like Copy and Insert (ADR 0020). It is not the warning style: undo restores, it does not discard user data, and it refuses when it would.

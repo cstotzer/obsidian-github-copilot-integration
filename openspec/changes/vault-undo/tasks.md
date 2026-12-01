@@ -52,7 +52,7 @@ Tasks 3.3–3.6 come from the amendment after the first dev-vault try (proposal.
   - a journal event re-renders only the line of that entry's card, also for a card inside a sub-agent block;
   - `destroy()` unsubscribes.
 
-  Done: `tests/vault-undo-card.test.cjs`. Deviations from design.md, Decision 4 (for the verify step):
+  Done: `tests/vault-undo-card.test.cjs`. Deviations from design.md, Decision 4, as first written (design.md now describes them, after verify):
   - The notices helper is `undoNoticeText` in `src/core/vault-tools/journal.ts` (pure text, shared by the button and the command), not in `main.ts`; the renderer never imports Obsidian, so `UndoHost` has `notify(text)` and the chat view implements it with `Notice`.
   - The button's `aria-label` is the whole tooltip, "Undo this edit. Available until Obsidian restarts.": Obsidian shows `aria-label` as the tooltip (as for Copy and Insert), so a separate shorter accessible name would hide the "until restart" hint.
   - A double click while an undo runs returns the running undo's outcome (the journal keeps one undo per entry in flight).
@@ -85,7 +85,7 @@ Tasks 3.3–3.6 come from the amendment after the first dev-vault try (proposal.
   Verify: the agent reads the diff of these files.
 
   Done: `docs/architecture.md` (main.ts, chatView.ts, `src/ui/chat/`, `VaultPort`, `src/core/vault-tools/`, `ObsidianVault`, and the `VaultPort` and `vault-tools` rows); `docs/product-spec.md` `vault-tools` row (undo built, FR-11 complete for the first slice; "First slice in progress" is left for the M3 gate check after archiving). `docs/known-gaps.md`: the three undo rows (in memory and cap 100, trash per "Deleted files" and folders stay, no editor Ctrl+Z) match what is built; no new gap.
-- [ ] 4.2 Manual checks through the Obsidian CLI against the dev vault (AGENTS.md, Manual checks). First confirm the vault with `obsidian eval code="app.vault.getName()"`, then `npm run build` → `obsidian plugin:reload id=copilot-agents`. For each check, take `obsidian dev:screenshot path=…` and run `obsidian dev:errors`:
+- [x] 4.2 Manual checks through the Obsidian CLI against the dev vault (AGENTS.md, Manual checks). First confirm the vault with `obsidian eval code="app.vault.getName()"`, then `npm run build` → `obsidian plugin:reload id=copilot-agents`. For each check, take `obsidian dev:screenshot path=…` and run `obsidian dev:errors`:
   1. Edit `VT/Plan.md` through the agent, then Allow once: the one line shows Undo. Click it (DOM): the note holds the old text (`eval` reads it), and the line says "Undone".
   2. Create `VT/New.md`, then Allow once, then Undo: the note is gone from the vault. With "Deleted files" set to `.trash`, it is in `.trash` (`obsidian eval` lists it).
   3. Edit `VT/Plan.md`, then Allow, then change the note by `eval`, then Undo: the notice "changed since the agent's edit", and the note keeps the `eval` change.
@@ -110,7 +110,7 @@ Tasks 3.3–3.6 come from the amendment after the first dev-vault try (proposal.
   7. Passed. Edit of `VT/Plan.md` allowed, Undo clicked (note back to "Status: draft"), then "What did you change in VT/Plan.md?": the agent answered "I changed `Status: draft` to `Status: final` in [[VT/Plan]]. The plugin says that edit was later undone." The chat and the saved conversation show only the question. Log: `Undo applied by button: VT/Plan.md (restored)`, `Undo note queued {"conversation":"1796160190095","path":"VT/Plan.md"}`, and with the next turn `Undo notes sent {"conversation":"1796160190095","count":1}`. (`check7-told.png`)
   8. Passed. Edits of `VT/Plan.md` and `VT/Other.md` in one turn; a line appended to Plan by `eval`; the command undid Other (`Undo applied by command: VT/Other.md (restored)`); Undo on Plan's line was refused (`Undo refused by button (note changed): VT/Plan.md`, the notice "VT/Plan.md changed since the agent's edit; not undone."). The next message carried one note (`Undo notes sent … "count":1`): the refused undo sent nothing; the agent answered that Plan keeps the change and Other is back to "Status: draft". No log line since 22:22 holds note text or the note's wording. (`check8-trigger.png`)
 
-  Open for the human: the button's look and tooltip in the line, and check 2 with "Deleted files" set to `.trash`.
+  Human (Christoph, 2026-12-01): the button's look and tooltip in the line passed; check 2 with "Deleted files" set to `.trash` passed (the undone created note is in `.trash`).
 
 ## Workflow follow-up
 

@@ -21,7 +21,7 @@ Christoph, 2026-12-01, after trying the first build in the dev vault (two gaps, 
 
 - **An undo journal in memory** (`src/core/vault-tools/journal.ts`): one entry per applied write, with the path, the text before (or "created"), the text after, the time and the tool call id. It is empty after Obsidian restarts or the plugin reloads.
 - **Undo** restores the before text of an edit, or moves a created note to the trash. It does either only if the note still holds the text the agent wrote. Otherwise it shows a notice with the reason, and nothing changes.
-- **An Undo button** on the one-line form of an applied write's card. After an undo the line says "Undone". The button's tooltip and a short text in the chat say that undo lasts until Obsidian restarts.
+- **An Undo button** on the one-line form of an applied write's card. After an undo the line says "Undone". The button's tooltip says that undo lasts until Obsidian restarts.
 - **A command "Undo last agent edit"**: it undoes the newest applied write that hasn't been undone yet.
 - **The agent is told about an undo.** After an undo is applied, the conversation the write came from gets a short note. It goes to the agent with that conversation's next user message, before the user's text, and is not shown as part of the user's message in the transcript. It names the note and the tool, says that the user undid the edit or creation and that the note is back to its earlier text (or in the trash), and asks the agent to read it again before relying on it. One note per undo, in order; none for a refused or failed undo; dropped when the conversation is gone. Never note text.
 - **The trigger is logged.** The applied and refused undo lines name the trigger: `button` or `command`.
@@ -77,7 +77,7 @@ Already in `docs/known-gaps.md` (added by `vault-write-tools`); this change chec
 - Changed:
   - `src/core/ports/vault.ts` and `src/adapters/obsidian/vault.ts` (`trashIfUnchanged` on `FileManager.trashFile`);
   - `src/core/vault-tools/write-tools.ts` (records applied writes) and `service.ts`;
-  - `src/ui/chat/renderers/permission.ts` (the Undo button), `src/ui/chat/context.ts` (an undo host);
+  - `src/ui/chat/renderers/permission.ts` (the Undo button), `src/ui/chat/context.ts` (an undo host), `src/ui/chat/undo-host.ts` (new: the chat view's undo host);
   - `src/chatView.ts` and `src/main.ts` (the journal, the command, the undo notes);
   - `src/core/vault-tools/undo-notes.ts` (new: the notes for the agent, per conversation);
   - `src/core/chat-session/session-manager.ts` (ties a write's tool call to its conversation; puts the notes before the next message);
