@@ -67,10 +67,10 @@ Reusable pieces of the first attempt are in the stash "note-links first attempt"
 
 ## 5. Tool rows (tests first)
 
-- [ ] 5.1 The path flag (take the first attempt's tests and code): `toolSummary` returns `mainArgIsPath` for `path`, `file_path`, `filePath`, not for `command`, `url` or a pattern-first tool (`tests/transcript-helpers.test.cjs`); the reducer carries it (`tests/transcript-reducer.test.cjs`); it survives save and read, and a saved tool item without it still reads (`tests/transcript-saved.test.cjs`). Then `summary.ts`, `items.ts`, `reducer.ts`.
+- [x] 5.1 The path flag (take the first attempt's tests and code): `toolSummary` returns `mainArgIsPath` for `path`, `file_path`, `filePath`, not for `command`, `url` or a pattern-first tool (`tests/transcript-helpers.test.cjs`); the reducer carries it (`tests/transcript-reducer.test.cjs`); it survives save and read, and a saved tool item without it still reads (`tests/transcript-saved.test.cjs`). Then `summary.ts`, `items.ts`, `reducer.ts`.
 
   Verify: the tests pass; `npm test` passes.
-- [ ] 5.2 The row and IN link (spec "A tool call's path to a vault file links to it", "Tool calls show as compact blocks that expand"):
+- [x] 5.2 The row and IN link (spec "A tool call's path to a vault file links to it", "Tool calls show as compact blocks that expand"):
   - Failing tests in `tests/transcript-view.test.cjs` (adapt the first attempt's: `data-tool-path` instead of `data-link-kind=tool-path`): a vault path shows `a.internal-link[data-tool-path]` with the shortened text in the summary; with a title the `extra` span holds it; a click on the link does not toggle the row, a click elsewhere does; expanded, the IN `pre` holds the link with the full path; a path outside the vault and an item without the flag stay text.
   - Then implement them in `Row` and `ToolView`.
 

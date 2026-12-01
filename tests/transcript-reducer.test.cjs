@@ -212,3 +212,14 @@ test('reasoning without readable text (an empty reasoning event, no deltas) show
   state = R.reduce(state, ev('message', { messageId: 'm', content: 'Answer' })).state;
   assert.equal(kinds(R.listItems(state)), 'text');
 });
+
+test('a tool whose main argument is a path carries mainArgIsPath; other tools do not (note-links)', () => {
+  let state = R.emptyTranscript();
+  for (const e of [
+    ev('tool-start', { toolCallId: 'v', toolName: 'view', arguments: { path: 'notes/today.md' } }),
+    ev('tool-start', { toolCallId: 'b', toolName: 'bash', arguments: { command: 'ls' } }),
+  ]) state = R.reduce(state, e).state;
+  const [view, bash] = R.listItems(state);
+  assert.equal(view.mainArgIsPath, true);
+  assert.equal('mainArgIsPath' in bash, false);
+});

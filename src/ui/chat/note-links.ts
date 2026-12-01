@@ -22,6 +22,16 @@ export function noteLinkEl(linktext: string, display: string): HTMLElement {
   });
 }
 
+/**
+ * A tool row's path as a link to its vault file (Decision 6): the same element,
+ * marked `data-tool-path` so the click handler opens only an existing file.
+ */
+export function toolPathLinkEl(vaultPath: string, display: string): HTMLElement {
+  const a = noteLinkEl(vaultPath, display);
+  a.setAttribute('data-tool-path', '');
+  return a;
+}
+
 /** Builds plain text into `el` with a link for each wikilink and embed. Throws if the finder does. */
 function buildPlainWithLinks(el: HTMLElement, text: string, notes: NoteResolver): void {
   for (const seg of findWikilinks(text)) {

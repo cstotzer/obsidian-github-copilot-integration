@@ -4,7 +4,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
-const { FakeElement, setIcon } = require('./helpers/fake-dom.cjs');
+const { FakeElement, setIcon, createEl, createSpan } = require('./helpers/fake-dom.cjs');
+const { fakeNotes } = require('./helpers/fake-notes.cjs');
+
+globalThis.createEl = createEl;
+globalThis.createSpan = createSpan;
 const { fakeTimers } = require('./helpers/fake-timers.cjs');
 const { recordingLogger } = require('./helpers/recording-log.cjs');
 
@@ -454,7 +458,6 @@ test('markers: the render-error line has one is-failed dot', () => {
 // ── Unresolved links in a reply (note-links, design.md Decision 3) ─────────────
 
 test('reply: after the render, a link to a missing note gets is-unresolved; without a resolver neither is marked', async () => {
-  const { fakeNotes } = require('./helpers/fake-notes.cjs');
   // Renders [[X]] as MarkdownRenderer does: an a.internal-link with data-href.
   const renderMarkdown = async (md, el) => {
     for (const m of md.matchAll(/\[\[([^\]]+)\]\]/g)) el.createEl('a', { cls: 'internal-link', text: m[1], attr: { 'data-href': m[1], href: m[1] } });
@@ -468,4 +471,58 @@ test('reply: after the render, a link to a missing note gets is-unresolved; with
   };
   assert.deepEqual(await marks(fakeNotes(['Plan.md'])), [['Plan', false], ['Ideas', true]]);
   assert.deepEqual(await marks(null), [['Plan', false], ['Ideas', false]]);
+});
+
+// ── Tool rows link their path (note-links, design.md Decision 6) ──────────────
+
+function toolRow(item, paths = ['notes/today.md']) {
+  const { ctx } = context({ notes: fakeNotes(paths, { basePath: '/Users/me/Vault' }) });
+  const container = new FakeElement();
+  new TranscriptView(container, ctx).render([item]);
+  return { container, block: container.find('copilot-transcript-tool'), row: rows(container)[0] };
+}
+const toolLinks = (el) => el.querySelectorAll('a.internal-link[data-tool-path]');
+
+test('tool row: a path to a vault file is a link with the shortened text', () => {
+  const { row } = toolRow(tool('t', { title: undefined, summary: '…/x/today.md', mainArg: '/Users/me/Vault/notes/today.md', mainArgIsPath: true }), ['x/today.md', 'notes/today.md']);
+  const [a] = toolLinks(row);
+  assert.equal(a.getAttribute('data-href'), 'notes/today.md');
+  assert.equal(a.textContent, '…/x/today.md');
+  assert.ok(a.parentElement.classes.has('copilot-transcript-summary'));
+});
+
+test('tool row: with a title, the extra span holds the link', () => {
+  const { row } = toolRow(tool('t', { title: 'Viewing file', summary: 'Viewing file', mainArg: 'notes/today.md', mainArgIsPath: true }));
+  const [a] = toolLinks(row);
+  assert.ok(a.parentElement.classes.has('copilot-transcript-arg'));
+  assert.equal(a.textContent, 'notes/today.md');
+  assert.equal(row.find('copilot-transcript-summary').textContent, 'Viewing file');
+});
+
+test('tool row: a click on the link does not toggle the row; a click elsewhere still does', () => {
+  const { block, row } = toolRow(tool('t', { summary: 'notes/today.md', mainArg: 'notes/today.md', mainArgIsPath: true }));
+  const [a] = toolLinks(row);
+  row.dispatch('click', { target: a });
+  assert.equal(block.classes.has('is-expanded'), false);
+  row.dispatch('click', { target: row.find('copilot-transcript-name') });
+  assert.equal(block.classes.has('is-expanded'), true);
+});
+
+test('tool row: expanded, the IN pre holds the link with the full path', () => {
+  const { block, row } = toolRow(tool('t', { summary: '…/notes/today.md', mainArg: '/Users/me/Vault/notes/today.md', mainArgIsPath: true }));
+  row.dispatch('click', { target: row });
+  const pre = block.find('copilot-transcript-body').querySelector('pre');
+  const [a] = toolLinks(pre);
+  assert.equal(a.textContent, '/Users/me/Vault/notes/today.md');
+  assert.equal(a.getAttribute('data-href'), 'notes/today.md');
+});
+
+test('tool row: a path outside the vault, and a tool item without the flag, stay text', () => {
+  const outside = toolRow(tool('a', { summary: '…/Other/today.md', mainArg: '/Users/me/Other/today.md', mainArgIsPath: true }));
+  assert.equal(outside.container.querySelectorAll('a').length, 0);
+  assert.equal(outside.row.find('copilot-transcript-summary').textContent, '…/Other/today.md');
+  const old = toolRow(tool('b', { summary: 'notes/today.md', mainArg: 'notes/today.md' }));
+  assert.equal(old.container.querySelectorAll('a').length, 0);
+  old.row.dispatch('click', { target: old.row });
+  assert.equal(old.block.querySelectorAll('a').length, 0);
 });
