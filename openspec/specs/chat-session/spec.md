@@ -221,7 +221,7 @@ Every chat session SHALL get a system message saying that it is an assistant ins
 
 #### Scenario: Notes are named by links
 - **WHEN** a chat session is created, with "Vault tools in chat" on or off
-- **THEN** its system message tells the model to link each vault note it mentions as a wikilink with the note's vault path
+- **THEN** its system message tells the model to link notes only with Obsidian wikilinks and always with the note's name, since the chat has no current note: `[[Note]]`, `[[Folder/Note]]` when the name is ambiguous; to link a heading as `[[Note#Heading]]` with the heading text exactly as written in the note; to link a block as `[[Note#^block-id]]`; to give other link text as `[[Note|shown text]]`; never to write a Markdown link such as `[text](#anchor)` or `[text](Note.md)` for a note; and to link a heading or block only when it has seen that heading or block in the note's text
 
 ### Requirement: The user picks the model per conversation
 The chat SHALL show a model picker below the input that lists the connection's model catalog and shows the current conversation's model. Choosing a model SHALL store it with the conversation and close its session, so the next message runs in a new session with that model. The picker SHALL be disabled while a turn runs.

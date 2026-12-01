@@ -27,6 +27,6 @@ Dev vault confirmed first: `obsidian eval code="app.vault.getName()"` → `data-
 
 ## 5. Verify and archive
 
-- [ ] 5.1 `openspec validate wikilink-guidance --type change --strict`
-- [ ] 5.2 `openspec-verify-change`; fix any critical issue or warning and re-run
+- [x] 5.1 `openspec validate wikilink-guidance --type change --strict`: valid.
+- [x] 5.2 `openspec-verify-change`: Completeness, Correctness and Coherence clean; 0 critical, 0 warnings, 0 suggestions that need action. Task count 11/14 before this step; the 3 open items are 5.1–5.3 themselves.
 - [ ] 5.3 Archive, commit, no push or merge
