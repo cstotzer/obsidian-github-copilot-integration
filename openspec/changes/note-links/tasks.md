@@ -4,13 +4,15 @@ Reusable pieces of the first attempt are in the stash "note-links first attempt"
 
 ## 1. Baseline for "Links in a reply open their note"
 
-- [ ] 1.1 Pin today's behaviour before anything moves. In `tests/chat-turns.test.cjs`, extend "a clicked [[link]] in a reply opens the note" (the first attempt's 1.1 did the same; the stash holds only its later rewrite):
+- [x] 1.1 Pin today's behaviour before anything moves. In `tests/chat-turns.test.cjs`, extend "a clicked [[link]] in a reply opens the note" (the first attempt's 1.1 did the same; the stash holds only its later rewrite):
   - a click opens in the current tab, Cmd/Ctrl or a middle click in a new tab;
   - hover triggers `hover-link` with the link's `data-href`, the hover parent and the target element;
   - both use the active note's path as source path;
   - a click outside a link, and on an `a.external-link`, is left alone (no `preventDefault`, no `openLinkText`).
 
   Verify: passes against the unchanged code; `npm test` and `npm run build:release` pass. Record the run here.
+
+  Run (2026-12-01, unchanged code at `b0264aa`): `node --test tests/chat-turns.test.cjs` 64/64; `npm test` 894/894; `npm run build:release` ok.
 
 ## 2. Wikilink finder and tool paths in core (tests first)
 

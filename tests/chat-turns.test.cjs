@@ -1114,26 +1114,40 @@ test('chat view: a clicked [[link]] in a reply opens the note; Cmd/Ctrl or a mid
   chat.app = { workspace: {
     getActiveFile: () => ({ path: 'Notes/Active.md' }),
     openLinkText: async (...args) => { opened.push(args); },
-    trigger: (name, info) => triggered.push([name, info.linktext, info.sourcePath]),
+    trigger: (name, info) => triggered.push([name, info]),
   } };
   const link = { getAttribute: (n) => (n === 'data-href' ? 'Meeting notes#Agenda' : 'Meeting notes') };
   const onLink = { closest: (sel) => (sel === 'a.internal-link' ? link : null) };
   const elsewhere = { closest: () => null };
+  // An external link is an a.external-link: it never matches a.internal-link.
+  const external = { getAttribute: (n) => (n === 'href' ? 'https://obsidian.md' : null) };
+  const onExternal = { closest: (sel) => (sel === 'a.external-link' || sel === 'a' ? external : null) };
   let prevented = 0;
   const click = (target, extra = {}) => ({ target, button: 0, preventDefault: () => { prevented++; }, ...extra });
   chat.openInternalLink(click(onLink));
   chat.openInternalLink(click(onLink, { metaKey: true }));
   chat.openInternalLink(click(onLink, { button: 1 }));
   chat.openInternalLink(click(elsewhere));
+  chat.openInternalLink(click(onExternal));
   assert.deepEqual(opened, [
     ['Meeting notes#Agenda', 'Notes/Active.md', false],
     ['Meeting notes#Agenda', 'Notes/Active.md', 'tab'],
     ['Meeting notes#Agenda', 'Notes/Active.md', 'tab'],
-  ]);
-  assert.equal(prevented, 3);
-  chat.previewInternalLink(click(onLink));
+  ], 'today: resolved from the active note');
+  assert.equal(prevented, 3, 'only link clicks are prevented');
+  const hover = click(onLink);
+  chat.previewInternalLink(hover);
   chat.previewInternalLink(click(elsewhere));
-  assert.deepEqual(triggered, [['hover-link', 'Meeting notes#Agenda', 'Notes/Active.md']]);
+  chat.previewInternalLink(click(onExternal));
+  assert.equal(triggered.length, 1);
+  const [name, info] = triggered[0];
+  assert.equal(name, 'hover-link');
+  assert.equal(info.event, hover);
+  assert.equal(info.source, 'copilot-chat');
+  assert.equal(info.hoverParent, chat);
+  assert.equal(info.targetEl, link);
+  assert.equal(info.linktext, 'Meeting notes#Agenda');
+  assert.equal(info.sourcePath, 'Notes/Active.md');
 });
 
 // ── Baseline for tool-permissions (task 1.2), against the code before the change ──
