@@ -285,7 +285,7 @@ test('a new chat session gets the provider\'s tools, none when off; the provider
   assert.equal(state.toolCalls, 2);
 });
 
-test('system message: on names the three read tools and still asks for changed content to apply; off is today\'s message', async () => {
+test('system message: on names the write tools and says the user approves every change; off is today\'s message', async () => {
   const { manager, created, state } = providerSetup();
   await manager.getOrCreateSession(thread('a'));
   state.on = false;
@@ -295,10 +295,13 @@ test('system message: on names the three read tools and still asks for changed c
   assert.equal(state.messageCalls, 3, 'called per new session, so a toggle applies to the next conversation');
   const on = created[0].systemMessage;
   assert.equal(on, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS);
-  for (const name of ['vault_read_note', 'vault_list_folder', 'vault_search_notes']) assert.ok(on.includes(name), name);
-  assert.match(on, /read, list and search the user's Markdown notes/);
-  assert.match(on, /provide the modified content that they can review and apply/);
-  assert.match(on, /Never attempt to create, modify, or save files yourself/);
+  for (const name of ['vault_create_note', 'vault_edit_note']) assert.ok(on.includes(name), name);
+  assert.match(on, /read, list and search the user's Markdown notes with the vault tools/);
+  assert.match(on, /You may change notes only with vault_create_note and vault_edit_note\./);
+  assert.match(on, /The user sees each change as a diff and approves or denies it/);
+  assert.match(on, /never claim a change was made unless the tool reported success/);
+  assert.match(on, /Do not create, modify or save files any other way\./);
+  assert.ok(!/only provide the content or suggestions/.test(on), 'the read-only wording is gone');
   assert.equal(created[1].systemMessage, CHAT_SYSTEM_MESSAGE);
   assert.equal(created[1].systemMessage, TODAYS_CHAT_SYSTEM_MESSAGE);
   assert.equal(created[2].systemMessage, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS);

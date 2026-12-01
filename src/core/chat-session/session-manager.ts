@@ -22,8 +22,13 @@ export const CHAT_NOTE_LINKS_INSTRUCTION =
 
 export const CHAT_SYSTEM_MESSAGE = 'You are a helpful AI assistant integrated into Obsidian. When helping users with their documents, provide suggestions, explanations, and content they can use. Never attempt to create, modify, or save files yourself - only provide the content or suggestions. If the user asks you to make changes to their document, provide the modified content that they can review and apply. ' + CHAT_NOTE_LINKS_INSTRUCTION;
 
-/** The system message while vault tools are on (design.md of vault-read-tools, Decision 8). */
-export const CHAT_SYSTEM_MESSAGE_VAULT_TOOLS = 'You are a helpful AI assistant integrated into Obsidian. You can read, list and search the user\'s Markdown notes with the vault tools (vault_read_note, vault_list_folder, vault_search_notes); use them to find and read the notes the user refers to. When helping users with their documents, provide suggestions, explanations, and content they can use. Never attempt to create, modify, or save files yourself - only provide the content or suggestions. If the user asks you to make changes to their document, provide the modified content that they can review and apply. ' + CHAT_NOTE_LINKS_INSTRUCTION;
+/** The system message while vault tools are on (design.md of vault-write-tools, Decision 9; it replaces the read-only text of vault-read-tools). */
+export const CHAT_SYSTEM_MESSAGE_VAULT_TOOLS = 'You are a helpful AI assistant integrated into Obsidian. You can read, list and search the user\'s Markdown notes with the vault tools. '
+  + 'You may change notes only with vault_create_note and vault_edit_note. The user sees each change as a diff and approves or denies it; '
+  + 'never claim a change was made unless the tool reported success. Do not create, modify or save files any other way. '
+  + 'Read a note before you edit it and copy old_text exactly from it. If a change is denied or refused, do not repeat it unchanged; '
+  + 'tell the user what happened. When the user wants content rather than a change to a note, give it in your reply. '
+  + CHAT_NOTE_LINKS_INSTRUCTION;
 
 /** A new chat session's system message for the "Vault tools in chat" setting (chat-session). */
 export function chatSystemMessage(vaultToolsOn: boolean): string {

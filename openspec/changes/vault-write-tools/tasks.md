@@ -101,8 +101,8 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
 
 ## 5. System message, integration test, docs and manual checks
 
-- [ ] 5.1 Replace the "on" text of `chatSystemMessage` with the write wording (Decision 9). Verify: session-manager tests. With vault tools on, a new session's message names `vault_create_note` and `vault_edit_note` and says that the user approves every change. With them off, it still equals `CHAT_SYSTEM_MESSAGE`.
-- [ ] 5.2 Extend `tests-integration/vault-tools.test.cjs`:
+- [x] 5.1 Replace the "on" text of `chatSystemMessage` with the write wording (Decision 9). Verify: session-manager tests. With vault tools on, a new session's message names `vault_create_note` and `vault_edit_note` and says that the user approves every change. With them off, it still equals `CHAT_SYSTEM_MESSAGE`.
+- [x] 5.2 Extend `tests-integration/vault-tools.test.cjs`:
   - an edit request reaches the plugin's handler as `custom-tool` with the arguments before any write, and the temp vault is unchanged until `answerPermission(…, allow-once)`;
   - after allow-once, the note holds the new text;
   - after deny, the note is unchanged and `tool.execution_complete` is `denied`;
@@ -111,12 +111,17 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck` and `npm r
   - the note changed between card and answer gives `success: false` with "note changed".
 
   Verify: `npm run test:integration` passes; record the CLI version here.
-- [ ] 5.3 Update the docs:
+
+  Done (2026-12-01): CLI 1.0.117, protocol 4, SDK 2.0.4, macOS, model `auto`. `npm run test:integration`: 31 tests, 30 pass, 1 skipped (the opt-in slow url test). The vault double in the test gained the write methods; the sessions use the plugin's own `chatSystemMessage(true)`. The sub-agent label seen: `edit-sub-status: Update EditSub note status`.
+  Found: the vault-read-tools sub-agent read test failed whenever the main agent chose `agent_type: "explore"`: that sub-agent calls no tool. Same result on the code before this change (worktree at 7a3b5bc), so not caused by it. Both sub-agent tests now ask for `general-purpose`; the behaviour is a new row in `docs/known-gaps.md`.
+- [x] 5.3 Update the docs:
   - `docs/architecture.md`: the `vault-tools` row (writes built, plans, the diff in `ui/chat/renderers/diff-view.ts`), the session policy paragraph (writes prepared before the card), and Source files;
   - `docs/known-gaps.md`: the rows of proposal.md, Known gaps, and the note on the plain-text diff row;
   - check the `vault-tools` row of `docs/product-spec.md`.
 
   Verify: the agent reads the diff of these files.
+
+  Done (2026-12-01): `docs/architecture.md` (session policy: writes prepared before the card; `core/permissions/`, `core/ports/vault.ts`, `core/vault-tools/`, `adapters/obsidian/vault.ts`, `ui/chat/renderers/` with `diff-view.ts`; the `vault-tools` row), `docs/known-gaps.md` (the plain-text diff row now applies; the broker "Arguments" note fixed; the four rows of proposal.md were already there; a new row for `explore` sub-agents), `docs/product-spec.md` (`vault-tools` row). Diff read.
 - [ ] 5.4 Manual checks through the Obsidian CLI against the dev vault (AGENTS.md, Manual checks). First confirm the vault with `obsidian eval code="app.vault.getName()"`, then `npm run build` → `obsidian plugin:reload id=copilot-agents`. Notes from `vault-read-tools` 5.3 (`VT/Plan.md` with a line "Status: draft"). For each check, prompt through the chat view by `eval`, read the transcript DOM, take `obsidian dev:screenshot path=…`, then run `obsidian dev:errors`:
   1. "In VT/Plan.md change 'Status: draft' to 'Status: final'": a card with a diff, with one line removed and one added, the rest collapsed. Only Allow once and Deny. Click Allow once (DOM): the note holds "Status: final" (`obsidian eval` reads it); the card shrinks to one line.
   2. Styles: the diff's added and removed lines are colored in the light and the dark theme (screenshot of each), with no unstyled CodeMirror. The look of the diff (human).

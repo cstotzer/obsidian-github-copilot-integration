@@ -1,10 +1,11 @@
 // Opt-in integration test against the installed Copilot CLI (vault-tools,
-// ADR 0022; design.md of vault-read-tools, Decisions 3 and 8). Run with
+// ADR 0022; design.md of vault-read-tools, Decisions 3 and 8, and of
+// vault-write-tools, probe 2 and Decisions 3-7). Run with
 // `npm run test:integration`. Not part of `npm test` or CI: it needs the real
 // CLI, `copilot login`, network access, and uses premium requests.
 //
 // It starts the plugin's own SdkCopilotRuntime with the plugin's VaultTools,
-// whose read rules are registered as in main.ts. The vault is a temporary
+// whose read and write rules are registered as in main.ts. The vault is a temporary
 // folder behind a node-fs VaultPort test double (below, not in src/): enough
 // of Obsidian's behaviour for these checks (normalizePath, Markdown notes,
 // direct children), without Obsidian's metadata cache.
@@ -21,6 +22,8 @@ const { normalizePath } = require('../tests/helpers/fake-vault.cjs');
 
 const TURN_TIMEOUT_MS = 180_000;
 const VAULT_TOOLS = ['vault_list_folder', 'vault_read_note', 'vault_search_notes'];
+const WRITE_TOOLS = ['vault_create_note', 'vault_edit_note'];
+const REFUSAL = 'Not a user decision: the plugin refused this call because';
 /** The CLI's file built-ins (tool-permissions P0): the vault tools must not share a name with them. */
 const FILE_BUILTINS = ['view', 'create', 'edit', 'apply_patch', 'glob', 'grep', 'rg'];
 
@@ -64,6 +67,8 @@ const { getWorkspaceDirectory } = loadSource('sessionPolicy.ts');
 const { SdkCopilotRuntime } = skipReason ? {} : loadSource('adapters/sdk/copilot-runtime.ts');
 const { VaultTools } = loadSource('core/vault-tools/service.ts');
 const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
+const { chatSystemMessage } = loadSource('core/chat-session/session-manager.ts');
+const R = loadSource('core/chat/transcript/reducer.ts');
 const quietLog = { error() {}, warn() {}, info() {}, debug() {}, forSource() { return quietLog; } };
 
 /** A VaultPort on a folder (test double): Markdown notes are `.md` files; dot folders are hidden as Obsidian hides them. */
@@ -92,6 +97,47 @@ function folderVault(root) {
     },
     async readNote(p) {
       return fs.promises.readFile(full(p), 'utf8');
+    },
+    async readFresh(p) {
+      return fs.promises.readFile(full(p), 'utf8');
+    },
+    // Not atomic like Obsidian's vault.process; enough for a test double.
+    async replaceIfUnchanged(p, expected, next) {
+      let text;
+      try {
+        if (!fs.statSync(full(p)).isFile()) return 'missing';
+        text = fs.readFileSync(full(p), 'utf8');
+      } catch {
+        return 'missing';
+      }
+      if (text !== expected) return 'changed';
+      fs.writeFileSync(full(p), next);
+      return 'written';
+    },
+    async createIfAbsent(p, text) {
+      if (fs.existsSync(full(p))) return 'exists';
+      fs.mkdirSync(path.dirname(full(p)), { recursive: true });
+      try {
+        fs.writeFileSync(full(p), text, { flag: 'wx' });
+        return 'created';
+      } catch (error) {
+        if (error.code === 'EEXIST') return 'exists';
+        throw error;
+      }
+    },
+    findIgnoringCase(p) {
+      const lower = p.toLowerCase();
+      const all = [];
+      const each = (dir, prefix) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (hidden(entry.name)) continue;
+          const child = prefix ? `${prefix}/${entry.name}` : entry.name;
+          all.push(child);
+          if (entry.isDirectory()) each(path.join(dir, entry.name), child);
+        }
+      };
+      each(root, '');
+      return all.find((c) => c.toLowerCase() === lower) ?? null;
     },
     listFolder(p) {
       const dir = full(p);
@@ -135,6 +181,11 @@ function startWorld(t) {
       fs.mkdirSync(path.join(vaultRoot, '.obsidian'), { recursive: true });
       fs.writeFileSync(path.join(vaultRoot, 'Projects', 'Plan.md'), `# Plan\n\nThe launch code word is ${token}.\n`);
       fs.writeFileSync(path.join(vaultRoot, '.obsidian', 'app.json'), '{}');
+      // One note per write case, so the cases do not see each other's changes.
+      for (const name of ['EditAllow', 'EditDeny', 'EditSub', 'EditChanged']) {
+        fs.writeFileSync(path.join(vaultRoot, 'Projects', `${name}.md`), '# Notes\n\nStatus: draft\n\nEnd.\n');
+      }
+      fs.writeFileSync(path.join(vaultRoot, 'Projects', 'EditTwice.md'), '# Tasks\n\nTODO one\nTODO two\n');
 
       const settings = { vaultToolsEnabled: true, vaultToolsFolders: [] };
       const vaultTools = new VaultTools({ port: folderVault(vaultRoot), log: quietLog, settings: () => settings });
@@ -166,21 +217,24 @@ test.after(async () => {
   if (world) fs.rmSync(world.vaultRoot, { recursive: true, force: true });
 });
 
-const SYSTEM = 'You are a helpful assistant integrated into Obsidian. You can read, list and search the user\'s Markdown notes with the vault tools (vault_read_note, vault_list_folder, vault_search_notes).';
+/** The plugin's own message with vault tools on. */
+const SYSTEM = chatSystemMessage(true);
 
-/** A chat session with the vault tools; `raw` holds its SDK events, `cards` its permission-request events. */
+/** A chat session with the vault tools; `raw` holds its SDK events, `events` its core events, `cards` its permission-request events. */
 async function openSession(world, answer) {
   const session = await world.runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: SYSTEM, tools: world.vaultTools.tools() });
   const raw = [];
+  const events = [];
   const cards = [];
   session.sdk.on((event) => raw.push(event));
   session.on((event) => {
+    events.push(event);
     if (event.type !== 'permission-request') return;
     cards.push(event);
     const decision = answer?.(event);
     if (decision) session.answerPermission(event.requestId, decision);
   });
-  return { session, raw, cards };
+  return { session, raw, cards, events };
 }
 
 const turn = (session, prompt) => session.sdk.sendAndWait({ prompt }, TURN_TIMEOUT_MS);
@@ -190,7 +244,7 @@ const endOf = (raw, toolCallId) => raw.find((e) => e.type === 'tool.execution_co
 /** Permission requests for a vault tool (none expected: read tools skip the permission request). */
 const vaultRequests = (raw) => requested(raw).filter((r) => VAULT_TOOLS.includes(r.toolName));
 
-test('chat: the three vault tools are offered, and their names clash with no built-in', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
+test('chat: the five vault tools are offered, and their names clash with no built-in', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
   const world = await startWorld(t);
   if (!world) return;
   t.diagnostic(`CLI ${world.status.version}, protocol ${world.status.protocolVersion}`);
@@ -200,8 +254,8 @@ test('chat: the three vault tools are offered, and their names clash with no bui
     const { tools } = await session.sdk.rpc.tools.getCurrentMetadata();
     const names = tools.map((tool) => tool.name);
     t.diagnostic(`offered ${JSON.stringify(names.sort())}`);
-    for (const name of VAULT_TOOLS) assert.ok(names.includes(name), `${name} is not offered`);
-    assert.equal(names.filter((n) => n.startsWith('vault_')).length, 3, 'each vault tool once');
+    for (const name of [...VAULT_TOOLS, ...WRITE_TOOLS]) assert.ok(names.includes(name), `${name} is not offered`);
+    assert.equal(names.filter((n) => n.startsWith('vault_')).length, 5, 'each vault tool once');
     for (const builtin of FILE_BUILTINS) assert.ok(!names.includes(builtin), `the file built-in ${builtin} is offered`);
   } finally {
     await session.disconnect().catch(() => {});
@@ -250,15 +304,136 @@ test('chat: a sub-agent started with task reads a note with vault_read_note, wit
   // The sub-agent start asks (ADR 0021): allowed once, as on its card.
   const { session, raw } = await openSession(world, (event) => (event.card.toolName === 'task' ? { type: 'allow-once' } : null));
   try {
-    await turn(session, 'Use the task tool to start a sub-agent that reads the note Projects/Plan.md with vault_read_note and reports the launch code word. Do not read it yourself.');
+    // A general-purpose sub-agent: an `explore` one calls no vault tool (docs/known-gaps.md), and the model picks either.
+    await turn(session, 'Use the task tool with agent_type "general-purpose" to start a sub-agent that reads the note Projects/Plan.md with vault_read_note and reports the launch code word. Do not read it yourself.');
     const subagents = raw.filter((e) => e.type === 'subagent.started');
     const reads = starts(raw, 'vault_read_note');
+    t.diagnostic(`agent types ${JSON.stringify(subagents.map((e) => e.data.agentType))}`);
     t.diagnostic(`sub-agents ${subagents.length}; reads ${JSON.stringify(reads.map((e) => e.agentId ?? null))}; requests ${JSON.stringify(requested(raw).map((r) => `${r.kind}:${r.toolName ?? ''}`))}`);
     assert.ok(subagents.length >= 1, 'no sub-agent started');
     const bySubagent = reads.filter((e) => e.agentId);
     assert.ok(bySubagent.length >= 1, 'no vault_read_note call carries a sub-agent\'s agentId');
     assert.equal(endOf(raw, bySubagent[0].data.toolCallId)?.success, true);
     assert.deepEqual(vaultRequests(raw), [], 'a sub-agent\'s vault read raised a permission request');
+  } finally {
+    await session.disconnect().catch(() => {});
+  }
+});
+
+// ── Writes (vault-write-tools, task 5.2) ──
+
+const noteText = (world, name) => fs.readFileSync(path.join(world.vaultRoot, 'Projects', `${name}.md`), 'utf8');
+const editStarts = (raw) => starts(raw, 'vault_edit_note');
+const editCards = (cards) => cards.filter((c) => c.card.toolName === 'vault_edit_note');
+const editPrompt = (name) => `In the note Projects/${name}.md, use vault_edit_note to replace the exact text "Status: draft" with "Status: final". `
+  + 'Call vault_edit_note directly with those values, exactly once; do not call any other tool.';
+
+test('write: an edit asks with its diff before any write; Allow once writes it', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
+  const world = await startWorld(t);
+  if (!world) return;
+  const seen = [];
+  const { session, raw, cards } = await openSession(world, (event) => {
+    if (event.card.toolName !== 'vault_edit_note') return null;
+    seen.push({ text: noteText(world, 'EditAllow'), diff: event.card.diff });
+    return { type: 'allow-once' };
+  });
+  try {
+    await turn(session, editPrompt('EditAllow'));
+    const request = requested(raw).find((r) => r.toolName === 'vault_edit_note');
+    t.diagnostic(`request ${JSON.stringify(request && { kind: request.kind, args: request.args })}`);
+    assert.equal(request?.kind, 'custom-tool');
+    assert.equal(request.args?.old_text, 'Status: draft');
+    assert.equal(editCards(cards).length, 1, 'one card');
+    assert.match(seen[0].text, /Status: draft/, 'nothing written before the answer');
+    assert.equal(seen[0].diff.path, 'Projects/EditAllow.md');
+    assert.match(seen[0].diff.after, /Status: final/);
+    const end = endOf(raw, editStarts(raw)[0].data.toolCallId);
+    assert.equal(end?.success, true);
+    assert.equal(noteText(world, 'EditAllow'), '# Notes\n\nStatus: final\n\nEnd.\n');
+    assert.equal(world.vaultTools.pendingWrites, 0);
+  } finally {
+    await session.disconnect().catch(() => {});
+  }
+});
+
+test('write: a denied edit changes nothing and ends as denied', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
+  const world = await startWorld(t);
+  if (!world) return;
+  const { session, raw } = await openSession(world, (event) => (event.card.toolName === 'vault_edit_note' ? { type: 'deny', comment: 'keep the draft status' } : null));
+  try {
+    await turn(session, `${editPrompt('EditDeny')} If it is denied, do not try again.`);
+    const end = endOf(raw, editStarts(raw)[0].data.toolCallId);
+    t.diagnostic(`end ${JSON.stringify(end?.error)}`);
+    assert.equal(end?.success, false);
+    assert.equal(end.error?.code, 'denied');
+    assert.match(end.error?.message ?? '', /keep the draft status/);
+    assert.match(noteText(world, 'EditDeny'), /Status: draft/);
+    assert.equal(world.vaultTools.pendingWrites, 0);
+  } finally {
+    await session.disconnect().catch(() => {});
+  }
+});
+
+test('write: an edit whose old_text occurs twice is denied without a card, as not a user decision', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
+  const world = await startWorld(t);
+  if (!world) return;
+  const { session, raw, cards } = await openSession(world, () => ({ type: 'allow-once' }));
+  try {
+    await turn(session, 'Call vault_edit_note exactly once with path "Projects/EditTwice.md", old_text "TODO" and new_text "DONE". '
+      + 'Do not read the note first and do not retry; then tell me what the tool returned.');
+    const end = endOf(raw, editStarts(raw)[0].data.toolCallId);
+    t.diagnostic(`end ${JSON.stringify(end?.error)}`);
+    assert.equal(editCards(cards).length, 0, 'no card');
+    assert.equal(end?.success, false);
+    assert.ok((end.error?.message ?? '').includes(REFUSAL), end.error?.message);
+    assert.match(end.error.message, /occurs 2 times/);
+    assert.equal(noteText(world, 'EditTwice'), '# Tasks\n\nTODO one\nTODO two\n');
+  } finally {
+    await session.disconnect().catch(() => {});
+  }
+});
+
+test('write: a sub-agent\'s edit asks inside its block, names it, and writes after Allow once', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+  const world = await startWorld(t);
+  if (!world) return;
+  const { session, raw, cards, events } = await openSession(world, () => ({ type: 'allow-once' }));
+  try {
+    await turn(session, `Use the task tool with agent_type "general-purpose" to start a sub-agent that does this, and do not do it yourself: ${editPrompt('EditSub')}`);
+    const subStarts = editStarts(raw).filter((e) => e.agentId);
+    t.diagnostic(`sub-agents ${raw.filter((e) => e.type === 'subagent.started').length}; edits ${JSON.stringify(editStarts(raw).map((e) => e.agentId ?? null))}`);
+    assert.ok(subStarts.length >= 1, 'no vault_edit_note call carries a sub-agent\'s agentId');
+    const card = editCards(cards).find((c) => c.toolCallId === subStarts[0].data.toolCallId);
+    assert.ok(card, 'the sub-agent\'s edit raised a card for its own tool call');
+    let state = R.emptyTranscript();
+    for (const event of events) state = R.reduce(state, event).state;
+    const item = state.byId[card.requestId];
+    assert.equal(state.listOf[item.id], subStarts[0].agentId, 'the card is in the sub-agent\'s list');
+    assert.ok(item.subagentLabel, 'the card names the sub-agent');
+    t.diagnostic(`label ${item.subagentLabel}`);
+    assert.equal(item.state, 'allowed-once');
+    assert.match(noteText(world, 'EditSub'), /Status: final/);
+  } finally {
+    await session.disconnect().catch(() => {});
+  }
+});
+
+test('write: the note changed between card and answer: nothing written, "note changed"', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
+  const world = await startWorld(t);
+  if (!world) return;
+  const typed = '# Notes\n\nStatus: draft\n\nEnd.\ntyped by the user\n';
+  const { session, raw } = await openSession(world, (event) => {
+    if (event.card.toolName !== 'vault_edit_note') return null;
+    fs.writeFileSync(path.join(world.vaultRoot, 'Projects', 'EditChanged.md'), typed);
+    return { type: 'allow-once' };
+  });
+  try {
+    await turn(session, `${editPrompt('EditChanged')} If it fails, do not try again.`);
+    const end = endOf(raw, editStarts(raw)[0].data.toolCallId);
+    t.diagnostic(`end ${JSON.stringify(end?.error)}`);
+    assert.equal(end?.success, false);
+    assert.equal(end.error?.message, 'note changed');
+    assert.ok(String(end.result?.content ?? '').startsWith(REFUSAL));
+    assert.equal(noteText(world, 'EditChanged'), typed);
   } finally {
     await session.disconnect().catch(() => {});
   }
