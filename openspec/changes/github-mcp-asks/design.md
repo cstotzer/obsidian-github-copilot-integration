@@ -111,3 +111,11 @@ Unchanged: the broker's info line per decision already names the kind, the tool 
 ## Migration Plan
 
 None. No stored data or settings change. Rollback is removing the `policy` key.
+
+## Open Questions (resolved)
+
+Answered by Christoph on 2026-12-02, after the proposal:
+
+1. **Rule choice:** `Mcp(*)` is accepted. Decision 1 stands, including its cost: user servers' requests also carry `managedApprovalRequired: true`.
+2. **Manual checks:** 5.1 and 5.2 stay "(human)", because they need "Vault tools in chat" turned off and back on.
+3. **The `write_agent` case (task 3.4b):** the test prompt tells the model explicitly to send the follow-up with `write_agent`. If no `write_agent` call is seen, the case fails with the message "model did not use write_agent (not a permission failure)".
