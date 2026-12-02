@@ -259,6 +259,22 @@ export default class CopilotPlugin extends Plugin {
       },
     });
 
+    // Conversation history and rename (conversation-list, design.md Decision 9); no default hotkeys.
+    this.addCommand({
+      id: 'open-conversation-history',
+      name: 'Open conversation history',
+      callback: () => {
+        void this.withChatView((view) => view.openHistory());
+      },
+    });
+    this.addCommand({
+      id: 'rename-current-conversation',
+      name: 'Rename current conversation',
+      callback: () => {
+        void this.withChatView((view) => view.openRename());
+      },
+    });
+
     // Action Palette
     this.addCommand({
       id: 'copilot-action-palette',
@@ -473,6 +489,21 @@ export default class CopilotPlugin extends Plugin {
     const active = this.app.workspace.getActiveViewOfType(CopilotChatView);
     const view = active ?? this.getChatViews()[0];
     view?.toggleVerbose();
+  }
+
+  /** Runs `act` on the active chat view, else the first one; opens the chat first when none is open. */
+  async withChatView(act: (view: CopilotChatView) => void): Promise<void> {
+    let view = this.app.workspace.getActiveViewOfType(CopilotChatView) ?? this.getChatViews()[0];
+    if (!view) {
+      await this.activateChatView();
+      view = this.getChatViews()[0];
+    }
+    if (view) act(view);
+  }
+
+  /** Every chat view shows its conversation's current title (after a rename). */
+  refreshChatTitles(): void {
+    for (const view of this.getChatViews()) view.refreshTitle();
   }
 
   private getChatViews(): CopilotChatView[] {

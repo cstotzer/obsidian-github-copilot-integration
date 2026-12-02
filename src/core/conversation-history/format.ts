@@ -9,6 +9,7 @@ import { isRecord } from '../settings/section';
 import type { SavedItem } from '../chat/transcript/items';
 import { outcomeNotice } from '../chat/transcript/reducer';
 import { readSavedItems } from '../chat/transcript/saved';
+import { conversationTitle } from './titles';
 
 /** The conversation file format this plugin writes. Independent of SETTINGS_VERSION. */
 export const CONVERSATION_FORMAT = 1;
@@ -111,6 +112,8 @@ export function readThread(value: unknown): ChatThread | null {
       delete thread.sessionIds;
     }
   }
+  // The name the user gave it (conversation-list): kept only as a string.
+  if ('title' in thread && typeof thread.title !== 'string') delete thread.title;
   return thread;
 }
 
@@ -142,13 +145,14 @@ export function serializeConversation(thread: ChatThread): string {
   return JSON.stringify({ formatVersion: CONVERSATION_FORMAT, ...thread }, null, 2);
 }
 
-/** index.json's text for the conversations in memory: metadata only, never message text. */
+/** index.json's text for the conversations in memory: metadata and each title (conversation-list), no other message text. */
 export function serializeIndex(data: ConversationData): string {
   return JSON.stringify({
     formatVersion: INDEX_FORMAT,
     currentId: data.currentThreadId,
     conversations: data.threads.map((thread) => ({
       id: thread.id,
+      title: conversationTitle(thread),
       model: thread.model,
       created: thread.created,
       updated: thread.updated,

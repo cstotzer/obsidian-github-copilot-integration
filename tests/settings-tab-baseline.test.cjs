@@ -21,7 +21,7 @@ const mocks = {
   ...diag.mocks,
   obsidian: {
     Plugin: class {}, PluginSettingTab: class { constructor(app, plugin) { this.app = app; this.plugin = plugin; } },
-    FuzzySuggestModal: class {}, ItemView: class {}, Notice, Setting: ui.Setting, Modal: class {},
+    FuzzySuggestModal: class {}, SuggestModal: class {}, ItemView: class {}, Notice, Setting: ui.Setting, Modal: class {},
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
   './spinnerPlugin': {},

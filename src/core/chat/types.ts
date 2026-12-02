@@ -35,6 +35,8 @@ export interface ChatThread {
   updated: number;
   /** The ids of the Copilot sessions this conversation used, in the order they started (conversation-store, Decision 8). */
   sessionIds?: string[];
+  /** The name the user gave it (conversation-list); without one the title is derived (conversation-history/titles.ts). */
+  title?: string;
 }
 
 /** The conversations (conversation-history): the live value of the conversation store. */

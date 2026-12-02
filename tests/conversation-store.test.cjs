@@ -360,3 +360,68 @@ test('preferCurrent wins over the list\'s current id when it names a loaded conv
   assert.equal(store.data.currentThreadId, '2');
   assert.equal(JSON.parse(storage.index).currentId, '2');
 });
+
+// ── conversation-list (tasks.md 3.1): summaries and rename ────────────────────
+
+test('summaries: conversations with messages, most recent activity first, with title, count and model', async () => {
+  const a = thread('1', { updated: 5, created: 1, model: 'gpt' });
+  const b = thread('2', { updated: 9, created: 2, title: 'Named' });
+  const c = thread('3', { updated: 5, created: 3 });
+  const empty = thread('4', { updated: 20, messages: [] });
+  const storage = memoryConversationStorage({ files: { 1: file(a), 2: file(b), 3: file(c), 4: file(empty) }, index: indexOf([a, b, c, empty], '4') });
+  const { store } = await open(storage);
+  const summaries = store.summaries();
+  assert.deepEqual(summaries.map((s) => s.id), ['2', '3', '1'], 'by updated, then created; empty left out (also when current)');
+  assert.deepEqual(summaries[0], { id: '2', title: 'Named', created: 2, updated: 9, messageCount: 1, model: 'auto' });
+  assert.equal(summaries[2].title, 'text of 1');
+  assert.equal(summaries[2].model, 'gpt');
+});
+
+test('rename: sets the name, saves the conversation and the list, keeps updated, logs without the name', async () => {
+  const a = thread('1', { updated: 7 });
+  const storage = memoryConversationStorage({ files: { 1: file(a) }, index: indexOf([a], '1') });
+  const { store, entries } = await open(storage);
+  assert.equal(await store.rename('1', '  Meeting notes  '), true);
+  await store.whenIdle();
+  const saved = JSON.parse(storage.files.get('1'));
+  assert.equal(saved.title, 'Meeting notes');
+  assert.equal(saved.updated, 7, 'renaming is not activity');
+  assert.equal(JSON.parse(storage.index).conversations[0].title, 'Meeting notes');
+  const line = lines(entries, 'Renamed conversation');
+  assert.equal(line.length, 1);
+  assert.equal(line[0].level, 'info');
+  assert.match(line[0].text, /"id":"1"/);
+  assert.match(line[0].text, /"named":true/);
+  assert.ok(!line[0].text.includes('Meeting'), 'the name is not logged');
+});
+
+test('rename: an empty name removes the given name, so the derived title shows again', async () => {
+  const a = thread('1', { title: 'Old name' });
+  const storage = memoryConversationStorage({ files: { 1: file(a) }, index: indexOf([a], '1') });
+  const { store, entries } = await open(storage);
+  assert.equal(await store.rename('1', '   '), true);
+  await store.whenIdle();
+  assert.equal('title' in JSON.parse(storage.files.get('1')), false);
+  assert.equal(JSON.parse(storage.index).conversations[0].title, 'text of 1');
+  assert.match(lines(entries, 'Renamed conversation')[0].text, /"named":false/);
+});
+
+test('rename: a name is cut to 200 characters', async () => {
+  const a = thread('1');
+  const storage = memoryConversationStorage({ files: { 1: file(a) }, index: indexOf([a], '1') });
+  const { store } = await open(storage);
+  await store.rename('1', 'n'.repeat(300));
+  assert.equal(store.data.threads[0].title.length, 200);
+});
+
+test('rename: a conversation saved by a newer version, or an unknown id, is not renamed or written', async () => {
+  const newer = { formatVersion: 2, ...thread('1') };
+  const storage = memoryConversationStorage({ files: { 1: JSON.stringify(newer) }, index: indexOf([thread('1')], '1') });
+  const { store, entries } = await open(storage);
+  assert.equal(await store.rename('1', 'x'), false);
+  assert.equal(await store.rename('nope', 'x'), false);
+  await store.whenIdle();
+  assert.equal('title' in store.data.threads[0], false);
+  assert.ok(!storage.written.includes('1'));
+  assert.deepEqual(lines(entries, 'Renamed conversation'), []);
+});
