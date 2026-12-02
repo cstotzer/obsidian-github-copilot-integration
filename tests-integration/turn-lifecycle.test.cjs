@@ -31,8 +31,22 @@ function cliEnvironment() {
   return { PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' };
 }
 
-const { denyAllTools, getWorkspaceDirectory } = loadSource('sessionPolicy.ts');
-const { runTurn } = loadSource('turnRunner.ts');
+const { getWorkspaceDirectory } = loadSource('sessionPolicy.ts');
+const { PermissionBroker } = loadSource('core/permissions/broker.ts');
+const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
+const { createPermissionHandler } = loadSource('adapters/sdk/permissions.ts');
+/**
+ * The plugin's action-session handler (tool-permissions): every request is
+ * denied with "Tools are not available in this Obsidian plugin…". Used without
+ * the action filter, so the model still sees tools and a call is denied.
+ */
+const denyAll = () => {
+  const log = { error() {}, warn() {}, info() {}, debug() {} };
+  return createPermissionHandler(new PermissionBroker({ kind: 'action', rules: new ToolRuleRegistry(), log, now: Date.now }), log);
+};
+const { runTurn } = loadSource('core/turn/run-turn.ts');
+const { SdkSession } = loadSource('adapters/sdk/session.ts');
+const quietLog = { error() {}, warn() {}, info() {}, debug() {} };
 
 let sdk;
 try {
@@ -67,12 +81,13 @@ test('turns end with session.idle, and abort is confirmed', { skip: skipReason |
     return;
   }
 
-  const newSession = () => client.createSession({
+  // Behind the CopilotSession port, as the plugin's SDK adapter gives it (chat-transcript).
+  const newSession = async () => new SdkSession(await client.createSession({
     model: 'auto',
     events: { streaming: true, includeSubAgentStreamingEvents: false },
-    permissions: { onRequest: denyAllTools },
+    permissions: { onRequest: denyAll() },
     workingDirectory: workspaceDirectory,
-  });
+  }), quietLog);
 
   await t.test('a short turn completes on session.idle', async () => {
     const session = await newSession();

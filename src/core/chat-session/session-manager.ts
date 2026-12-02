@@ -1,0 +1,392 @@
+// One Copilot session per conversation, and each message run as a turn
+// (chat-session). Moved from src/chatSession.ts by chat-transcript: it now
+// works on the CopilotSession port, passes every turn event on, logs each
+// turn's start and end without content (design.md Decision 12), and reads the
+// agent's todo list when it changes (Decision 8). tool-permissions (design.md
+// Decision 7): a session's open approval cards are denied before the session
+// is closed or replaced, and its session approvals end with it. vault-undo
+// (design.md Decision 7): a write's card binds its tool call to the
+// conversation, and the conversation's undo notes go before its next prompt.
+
+import type { ChatThread } from '../chat/types';
+import type { Log } from '../diagnostics/logger';
+import { SUBAGENT_OUTPUT_TOOLS, SUBAGENT_PROMPT_TOOLS, subagentArguments, subagentOutputLength } from '../diagnostics/subagent-log';
+import type { DenyOpenReason, PermissionAnswer } from '../permissions/types';
+import type { CopilotSession, TodoItem } from '../ports/copilot-session';
+import type { AgentDefinition, PluginTool, SessionOptions } from '../ports/copilot-runtime';
+import { RuntimeNotRunning, isRuntimeNotRunning } from '../runtime/state';
+import type { TurnEvent } from '../turn/events';
+import { runTurn, type RunTurnOptions, type TurnResult } from '../turn/run-turn';
+import { TodoTracker } from './todos';
+
+/** Tells the agent that notes are Obsidian Flavored Markdown (obsidian-markdown-guidance); goes before the link sentence in both chat system messages. */
+export const CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION =
+  'Notes in this vault are Obsidian Flavored Markdown, not GitHub or plain Markdown, for everything you write into a note and for note content in a reply. Write a note\'s text as it should be saved, never wrapped in a ```markdown fence. '
+  + 'Properties go in YAML frontmatter at the very top, between --- lines; tags and aliases are lists. Tags are #tag or #parent/child, without spaces. '
+  + 'Embed with ![[Note]], ![[Note#Heading]] or ![[image.png]]. Callouts are > [!note] Title (or tip, warning, info; a - after the type folds it). '
+  + 'Where they fit, use ==highlight==, %%comment%%, ^block-id at a block\'s end, $math$ or $$math$$, ```mermaid, - [ ] tasks, [^1] footnotes. When editing, keep the note\'s conventions: frontmatter keys, tag style, heading levels.';
+
+/** Asks the agent to link the notes it mentions in Obsidian's forms (note-links, design.md Decision 7; wikilink-guidance); ends every chat system message, with vault tools on or off. */
+export const CHAT_NOTE_LINKS_INSTRUCTION =
+  'When you link a note in the vault, use an Obsidian wikilink and always give the note\'s name, since the chat has no current note: [[Note]], or [[Folder/Note]] when the name is ambiguous. '
+  + 'To link a heading, write [[Note#Heading]] with the heading text exactly as written in the note: no #-slug, no lower-casing, no hyphens. To link a block, write [[Note#^block-id]]. For other link text, write [[Note|shown text]]. '
+  + 'Never write Markdown links such as [text](#anchor) or [text](Note.md) for notes. Link a heading or block only when you have seen it in the note\'s text.';
+
+export const CHAT_SYSTEM_MESSAGE = 'You are a helpful AI assistant integrated into Obsidian. When helping users with their documents, provide suggestions, explanations, and content they can use. Never attempt to create, modify, or save files yourself - only provide the content or suggestions. If the user asks you to make changes to their document, provide the modified content that they can review and apply. ' + CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION + ' ' + CHAT_NOTE_LINKS_INSTRUCTION;
+
+/** The system message while vault tools are on (design.md of vault-write-tools, Decision 9; it replaces the read-only text of vault-read-tools). */
+export const CHAT_SYSTEM_MESSAGE_VAULT_TOOLS = 'You are a helpful AI assistant integrated into Obsidian. You can read, list and search the user\'s Markdown notes with the vault tools. '
+  + 'You may change notes only with vault_create_note and vault_edit_note. The user sees each change as a diff and approves or denies it; '
+  + 'never claim a change was made unless the tool reported success. Do not create, modify or save files any other way. '
+  + 'Read a note before you edit it and copy old_text exactly from it. If a change is denied or refused, do not repeat it unchanged; '
+  + 'tell the user what happened. When the user wants content rather than a change to a note, give it in your reply. '
+  + CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION + ' '
+  + CHAT_NOTE_LINKS_INSTRUCTION;
+
+/** A new chat session's system message for the "Vault tools in chat" setting (chat-session). */
+export function chatSystemMessage(vaultToolsOn: boolean): string {
+  return vaultToolsOn ? CHAT_SYSTEM_MESSAGE_VAULT_TOOLS : CHAT_SYSTEM_MESSAGE;
+}
+
+/** Which chat system message a session got, for the debug line: never its text (obsidian-markdown-guidance). */
+export function systemMessageKind(message: string): 'vault-tools' | 'no-vault-tools' | 'other' {
+  if (message === CHAT_SYSTEM_MESSAGE_VAULT_TOOLS) return 'vault-tools';
+  if (message === CHAT_SYSTEM_MESSAGE) return 'no-vault-tools';
+  return 'other';
+}
+
+/**
+ * Built-in sub-agents every chat session hides (notes-explorer-agent, Decision 4; ADR 0024):
+ * `explore` has no tool the chat filter offers, with vault tools on or off.
+ */
+export const CHAT_HIDDEN_BUILTIN_AGENTS: readonly string[] = Object.freeze(['explore']);
+
+/** What the debug lines show instead of a plugin tool's arguments and output: they hold note text and queries. */
+export const PLUGIN_TOOL_CONTENT_NOT_LOGGED = '[plugin tool: not logged]';
+
+// The sub-agent shaping lives in diagnostics, shared with the permission broker's debug line (vault-write-tools, manual check 11).
+export { SUBAGENT_OUTPUT_TOOLS, SUBAGENT_PROMPT_TOOLS, subagentArguments, subagentOutputLength } from '../diagnostics/subagent-log';
+
+/** Tool output logged at debug is cut here. */
+export const LOGGED_OUTPUT_MAX = 2_048;
+
+/** Notes for the agent that go before a conversation's next prompt (vault-undo: undo notes). */
+export interface ConversationNotes {
+  /** An approval card for this tool call opened in this conversation. */
+  bind(toolCallId: string, conversationId: string): void;
+  /** The conversation's notes as one block, or null; taking clears them. */
+  take(conversationId: string): string | null;
+}
+
+/** The part of the runtime manager chat uses (runtime-connection). */
+export interface ChatRuntime {
+  /** Waits while Copilot is starting; rejects with RuntimeNotRunning, or an AbortError when `signal` aborts. */
+  createSession(options: SessionOptions, signal?: AbortSignal): Promise<CopilotSession>;
+  /** Counts a running turn, so a settings restart waits for it. */
+  beginActivity(): () => void;
+}
+
+export interface ChatSessionManagerOptions extends Pick<RunTurnOptions, 'inactivityMs' | 'abortConfirmMs' | 'timers'> {
+  now?: () => number;
+  /** A conversation's todo list changed: the new list, or null when it is unavailable for the session. */
+  onTodos?: (threadId: string, items: TodoItem[] | null) => void;
+  /** The plugin tools for a new chat session (vault-tools, ADR 0022); called per new session. Default: none. */
+  tools?: () => readonly PluginTool[];
+  /** The sub-agents for a new chat session (ADR 0024); called per new session. Default: none. */
+  agents?: () => readonly AgentDefinition[];
+  /** The system message for a new chat session; called per new session. Default: CHAT_SYSTEM_MESSAGE. */
+  systemMessage?: () => string;
+  /** Undo notes (vault-undo); none by default. */
+  undoNotes?: ConversationNotes;
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+export class ChatSessionManager {
+  private readonly activeSessions = new Map<string, CopilotSession>();
+  private readonly todoTrackers = new Map<string, TodoTracker>();
+  /** The plugin tool names each session was created with: their arguments and output are not logged. */
+  private readonly pluginToolNames = new Map<string, ReadonlySet<string>>();
+  private readonly now: () => number;
+
+  /**
+   * @param runtime the current runtime, or null while there is none (after unload).
+   * @param log the chat-session Log (diagnostics-logging).
+   */
+  constructor(
+    private readonly runtime: () => ChatRuntime | null,
+    private readonly log: Log,
+    private readonly options: ChatSessionManagerOptions = {},
+  ) {
+    this.now = options.now ?? Date.now;
+  }
+
+  /**
+   * Get or create a Copilot session for a thread. Waits while Copilot is
+   * starting; rejects with RuntimeNotRunning when it isn't running, and with an
+   * AbortError when `signal` aborts the wait. Other failures resolve to null.
+   */
+  async getOrCreateSession(thread: ChatThread, signal?: AbortSignal): Promise<CopilotSession | null> {
+    const existing = this.activeSessions.get(thread.id);
+    if (existing) return existing;
+
+    const runtime = this.runtime();
+    if (!runtime) throw new RuntimeNotRunning({ status: 'stopped' });
+
+    try {
+      // Streaming, the denied tools and the working directory (ADR 0009) are set by the runtime.
+      // Tools, sub-agents and system message are read per new session, so a settings change applies to the next conversation.
+      const tools = this.options.tools?.() ?? [];
+      const agents = this.options.agents?.() ?? [];
+      const hiddenBuiltinAgents = CHAT_HIDDEN_BUILTIN_AGENTS;
+      const systemMessage = this.options.systemMessage?.() ?? CHAT_SYSTEM_MESSAGE;
+      const session = await runtime.createSession({ kind: 'chat', model: thread.model, systemMessage, tools, agents, hiddenBuiltinAgents }, signal);
+      this.activeSessions.set(thread.id, session);
+      this.pluginToolNames.set(thread.id, new Set(tools.map((tool) => tool.name)));
+      this.log.debug('Session created', { conversation: thread.id, model: thread.model, systemMessage: systemMessageKind(systemMessage), systemMessageLength: systemMessage.length, tools: tools.length, agents: agents.map((agent) => agent.name), hiddenBuiltinAgents: [...hiddenBuiltinAgents] });
+      this.todoTrackers.set(thread.id, new TodoTracker(session, this.log, (items) => this.options.onTodos?.(thread.id, items), this.now));
+      return session;
+    } catch (error) {
+      if (isRuntimeNotRunning(error) || (error instanceof Error && error.name === 'AbortError')) throw error;
+      this.log.error('Failed to create Copilot session:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Run one turn in the thread's session. Events reach onEvent only while the
+   * turn runs; aborting the signal cancels the turn on the CLI.
+   */
+  async sendMessage(
+    thread: ChatThread,
+    content: string,
+    onEvent: (event: TurnEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<TurnResult> {
+    // A settings restart waits until this turn has ended.
+    const endActivity = this.runtime()?.beginActivity() ?? (() => {});
+    try {
+      const session = await this.getOrCreateSession(thread, signal);
+      if (!session) {
+        throw new Error('Failed to create session');
+      }
+      const tracker = this.todoTrackers.get(thread.id);
+      const stats = new TurnStats(this.pluginToolNames.get(thread.id) ?? new Set());
+      const started = this.now();
+      this.log.info('Turn started', { thread: thread.id, model: thread.model });
+
+      // Undo notes queued until now (also during an earlier turn) go before this prompt, once.
+      const undoNotes = this.options.undoNotes;
+      const notes = undoNotes?.take(thread.id) ?? null;
+      const prompt = notes ? `${notes}\n\n${content}` : content;
+
+      const result = await runTurn(session, prompt, {
+        inactivityMs: this.options.inactivityMs,
+        abortConfirmMs: this.options.abortConfirmMs,
+        timers: this.options.timers,
+        signal,
+        onEvent: (event) => {
+          stats.count(event, this.log);
+          if (event.type === 'permission-request' && event.toolCallId) undoNotes?.bind(event.toolCallId, thread.id);
+          if (event.type === 'todos-changed') void tracker?.changed();
+          onEvent(event);
+        },
+      });
+
+      this.logTurnEnd(result, this.now() - started, stats);
+      // One more read at the end, when the list changed during the turn.
+      if (stats.todosChanged && !result.runtimeLost) void tracker?.changed();
+
+      // The CLI stopped unexpectedly: its sessions are gone, so forget this one
+      // without disconnect(), which would wait on a dead connection.
+      if (result.runtimeLost) {
+        this.forget(thread.id);
+      } else if (result.cancelConfirmed === false) {
+        // The CLI did not confirm the end of the turn: the session may still be
+        // busy, so the next message in this thread gets a new one.
+        this.dropSession(thread.id);
+      }
+      return result;
+    } finally {
+      endActivity();
+    }
+  }
+
+  /** The thread's todo list as last read; empty when there is none or it is unavailable. */
+  todos(threadId: string): TodoItem[] {
+    return this.todoTrackers.get(threadId)?.current ?? [];
+  }
+
+  /** Waits for the thread's todo reads (tests). */
+  async todosSettled(threadId: string): Promise<void> {
+    await this.todoTrackers.get(threadId)?.settled();
+  }
+
+  private logTurnEnd(result: TurnResult, durationMs: number, stats: TurnStats): void {
+    const parts = [
+      result.runtimeLost ? 'stopped unexpectedly' : result.status,
+      `${durationMs} ms`,
+      plural(stats.tools, 'tool call', 'tool calls'),
+      `${stats.denied} denied`,
+    ];
+    if (stats.inputTokens || stats.outputTokens) parts.push(`tokens ${stats.inputTokens} in / ${stats.outputTokens} out`);
+    this.log.info(`Turn ended: ${parts.join(', ')}`);
+    this.log.debug('Turn events', { counts: stats.counts, dropped: stats.counts.activity ?? 0 });
+  }
+
+  /**
+   * Forgets every session without disconnecting: the CLI they belonged to
+   * stopped unexpectedly (runtime-crash-recovery, Decision 3).
+   */
+  forgetAllSessions(): void {
+    this.activeSessions.clear();
+    this.todoTrackers.clear();
+    this.pluginToolNames.clear();
+  }
+
+  private forget(threadId: string): void {
+    this.activeSessions.delete(threadId);
+    this.todoTrackers.delete(threadId);
+    this.pluginToolNames.delete(threadId);
+  }
+
+  /** Forget a session at once and disconnect it in the background. */
+  private dropSession(threadId: string): void {
+    const session = this.activeSessions.get(threadId);
+    if (!session) return;
+    this.forget(threadId);
+    denyOpen(session, 'closed', this.log);
+    session.disconnect().catch((error: unknown) => {
+      this.log.error('Error disconnecting session:', error);
+    });
+  }
+
+  /**
+   * Denies the open approval cards of a thread's session on the user's behalf
+   * (`left`: the user started another conversation). The session stays open.
+   */
+  denyOpenPermissions(threadId: string, reason: DenyOpenReason): void {
+    const session = this.activeSessions.get(threadId);
+    if (session) denyOpen(session, reason, this.log);
+  }
+
+  /** Sends an approval card's answer to the thread's session (tool-permissions, design.md Decision 8). */
+  answerPermission(threadId: string, requestId: string, answer: PermissionAnswer): void {
+    const session = this.activeSessions.get(threadId);
+    if (!session) {
+      this.log.warn('Approval card answered, but its conversation has no session', { requestId });
+      return;
+    }
+    session.answerPermission(requestId, answer);
+  }
+
+  /**
+   * Closes a thread's session: denies its open cards with `reason` first, then
+   * disconnects it. Its session approvals end with it. Used for a model change
+   * (`closed`) and a new conversation (`left`).
+   */
+  async closeSession(threadId: string, reason: DenyOpenReason = 'closed'): Promise<void> {
+    const session = this.activeSessions.get(threadId);
+    if (!session) return;
+    this.forget(threadId);
+    denyOpen(session, reason, this.log);
+    await this.disconnect(session);
+  }
+
+  /**
+   * Closes every session of the view (view closed, unload, Reconnect). The open
+   * cards of all sessions are denied before this returns its promise and before
+   * any disconnect, so a caller that cancels the turn right after sees the
+   * cards denied as closed.
+   */
+  async closeAll(): Promise<void> {
+    const sessions = Array.from(this.activeSessions.values());
+    this.forgetAllSessions();
+    for (const session of sessions) denyOpen(session, 'closed', this.log);
+    await Promise.all(sessions.map((session) => this.disconnect(session)));
+  }
+
+  private async disconnect(session: CopilotSession): Promise<void> {
+    try {
+      await session.disconnect();
+    } catch (error) {
+      this.log.error('Error closing session:', error);
+    }
+  }
+
+  /**
+   * Check if a session exists for a thread
+   */
+  hasSession(threadId: string): boolean {
+    return this.activeSessions.has(threadId);
+  }
+}
+
+/** Denies a session's open cards; a failure is logged and never stops a close. */
+function denyOpen(session: CopilotSession, reason: DenyOpenReason, log: Log): void {
+  try {
+    session.denyOpenPermissions(reason);
+  } catch (error) {
+    log.error('Denying open approval cards failed:', error);
+  }
+}
+
+/** What one turn did, for its log lines. */
+class TurnStats {
+  readonly counts: Record<string, number> = {};
+  tools = 0;
+  denied = 0;
+  inputTokens = 0;
+  outputTokens = 0;
+  todosChanged = false;
+  private readonly toolNames = new Map<string, string>();
+
+  /** @param quiet plugin tool names whose arguments and output are not logged. */
+  constructor(private readonly quiet: ReadonlySet<string>) {}
+
+  count(event: TurnEvent, log: Log): void {
+    this.counts[event.type] = (this.counts[event.type] ?? 0) + 1;
+    switch (event.type) {
+      case 'tool-start':
+        if (!this.toolNames.has(event.toolCallId)) this.tools++;
+        this.toolNames.set(event.toolCallId, event.toolName);
+        log.debug('Tool started', {
+          toolCallId: event.toolCallId,
+          tool: event.toolName,
+          arguments: this.quiet.has(event.toolName)
+            ? PLUGIN_TOOL_CONTENT_NOT_LOGGED
+            : SUBAGENT_PROMPT_TOOLS.has(event.toolName) ? subagentArguments(event.arguments) : event.arguments,
+        });
+        break;
+      case 'tool-complete': {
+        if (!this.toolNames.has(event.toolCallId)) this.tools++;
+        if (!event.success && event.errorCode === 'denied') this.denied++;
+        const tool = this.toolNames.get(event.toolCallId) ?? 'tool';
+        const full = event.detail ?? event.output ?? '';
+        const output = this.quiet.has(tool)
+          ? PLUGIN_TOOL_CONTENT_NOT_LOGGED
+          : SUBAGENT_OUTPUT_TOOLS.has(tool) ? subagentOutputLength(full) : full;
+        log.debug('Tool ended', {
+          toolCallId: event.toolCallId,
+          tool,
+          success: event.success,
+          ...(event.errorCode ? { code: event.errorCode } : {}),
+          ...(event.errorMessage ? { error: event.errorMessage } : {}),
+          output: output.length > LOGGED_OUTPUT_MAX ? `${output.slice(0, LOGGED_OUTPUT_MAX)}…` : output,
+        });
+        break;
+      }
+      case 'tool-ending':
+        // Never arguments, the reason text or the detail (tool-block-outcomes, Decision 8).
+        log.debug('Tool ending', { toolCallId: event.toolCallId, kind: event.kind, ending: event.ending, reasonCode: event.reasonCode });
+        break;
+      case 'usage':
+        this.inputTokens += event.inputTokens ?? 0;
+        this.outputTokens += event.outputTokens ?? 0;
+        break;
+      case 'todos-changed':
+        this.todosChanged = true;
+        break;
+    }
+  }
+}

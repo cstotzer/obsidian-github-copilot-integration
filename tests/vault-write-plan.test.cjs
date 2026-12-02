@@ -1,0 +1,263 @@
+// Planning a vault write (src/core/vault-tools/plan.ts) and the pending plans
+// (pending.ts): vault-write-tools design.md, Decisions 3 and 5, task 2.2.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+const { fakeVault } = require('./helpers/fake-vault.cjs');
+const { vaultToolContext } = require('./helpers/vault-tool-context.cjs');
+
+const P = loadSource('core/vault-tools/plan.ts');
+const { PendingWrites, MAX_PENDING_WRITES } = loadSource('core/vault-tools/pending.ts');
+const { REFUSAL_PREFIX } = loadSource('core/permissions/feedback.ts');
+const { refusal } = loadSource('core/vault-tools/results.ts');
+
+const PREFIX = 'Not a user decision: the plugin refused this call because ';
+
+function setup(notes = { 'VT/Plan.md': '# Plan\nStatus: draft\nTODO one\nTODO two\n' }, opts = {}) {
+  return vaultToolContext({ vault: fakeVault({ notes, ...opts.vault }), ...opts });
+}
+
+function refused(result, pattern) {
+  assert.equal(result.ok, false, 'refused');
+  assert.ok(result.feedback.startsWith(PREFIX), result.feedback);
+  assert.ok(result.feedback.endsWith('.'), 'reads as one sentence');
+  if (pattern) assert.match(result.feedback, pattern);
+}
+
+test('the refusal wording lives in one place: REFUSAL_PREFIX builds refusal()', () => {
+  assert.equal(REFUSAL_PREFIX, PREFIX);
+  assert.equal(refusal('x'), `${PREFIX}x.`);
+});
+
+// ── vault_edit_note ──
+
+test('edit: a passage found once is replaced; the rest of the note is kept', async () => {
+  const { ctx } = setup();
+  const result = await P.planEdit(ctx, { path: 'VT/Plan.md', old_text: 'Status: draft', new_text: 'Status: final' });
+  assert.deepEqual(result, {
+    ok: true,
+    plan: { tool: 'vault_edit_note', path: 'VT/Plan.md', before: '# Plan\nStatus: draft\nTODO one\nTODO two\n', after: '# Plan\nStatus: final\nTODO one\nTODO two\n' },
+  });
+});
+
+test('edit: the note is read fresh, not from the cache', async () => {
+  const { ctx, vault } = setup();
+  await P.planEdit(ctx, { path: 'VT/Plan.md', old_text: 'Status: draft', new_text: 'x' });
+  assert.equal(vault.freshReads, 1);
+  assert.equal(vault.readCount, 0);
+});
+
+test('edit: a passage found 0 times is refused with "read the note again"', async () => {
+  const { ctx } = setup();
+  const result = await P.planEdit(ctx, { path: 'VT/Plan.md', old_text: 'Status: done', new_text: 'x' });
+  refused(result, /old_text was not found in `VT\/Plan\.md`\. Read the note again and copy the passage exactly/);
+  assert.equal(result.reason, 'old text not found');
+});
+
+test('edit: a passage found 2 times is refused with the count', async () => {
+  const { ctx } = setup();
+  const result = await P.planEdit(ctx, { path: 'VT/Plan.md', old_text: 'TODO', new_text: 'DONE' });
+  refused(result, /old_text occurs 2 times in `VT\/Plan\.md`\. Include more of the surrounding text so it occurs once\.$/);
+  assert.equal(result.reason, 'old text found 2 times');
+});
+
+test('edit: overlapping occurrences count (`aa` in `aaa` is 2)', async () => {
+  const { ctx } = setup({ 'A.md': 'aaa' });
+  const result = await P.planEdit(ctx, { path: 'A.md', old_text: 'aa', new_text: 'b' });
+  refused(result, /occurs 2 times/);
+});
+
+test('edit: CRLF note, LF passage: found on retry; the note keeps its CRLF endings', async () => {
+  const { ctx } = setup({ 'W.md': 'one\r\ntwo\r\nthree\r\n' });
+  const result = await P.planEdit(ctx, { path: 'W.md', old_text: 'one\ntwo', new_text: 'uno\ndos' });
+  assert.equal(result.ok, true);
+  assert.equal(result.plan.after, 'uno\r\ndos\r\nthree\r\n');
+});
+
+test('edit: CRLF retry that still finds nothing is refused as not found', async () => {
+  const { ctx } = setup({ 'W.md': 'one\r\ntwo\r\n' });
+  refused(await P.planEdit(ctx, { path: 'W.md', old_text: 'one\nthree', new_text: 'x' }), /was not found/);
+});
+
+test('edit: old_text equal to new_text is refused as nothing to change', async () => {
+  const { ctx } = setup();
+  const result = await P.planEdit(ctx, { path: 'VT/Plan.md', old_text: 'Status: draft', new_text: 'Status: draft' });
+  refused(result, /nothing to change/);
+  assert.equal(result.reason, 'nothing to change');
+});
+
+test('edit: each cap and argument type is refused as invalid arguments', async () => {
+  const { ctx } = setup({ 'Big.md': 'x'.repeat(999_990) + 'MARK' });
+  const cases = [
+    [{ path: 'Big.md', old_text: '', new_text: 'x' }, /old_text/],
+    [{ path: 'Big.md', old_text: 'a'.repeat(50_001), new_text: 'x' }, /50,000/],
+    [{ path: 'Big.md', old_text: 'MARK', new_text: 'n'.repeat(200_001) }, /200,000/],
+    [{ path: 'Big.md', old_text: 3, new_text: 'x' }, /old_text/],
+    [{ path: 'Big.md', old_text: 'MARK' }, /new_text/],
+  ];
+  for (const [args, pattern] of cases) {
+    const result = await P.planEdit(ctx, args);
+    refused(result, pattern);
+    assert.match(result.feedback, /the arguments are invalid/);
+    assert.equal(result.reason, 'invalid arguments');
+  }
+  assert.equal((await P.planEdit(ctx, { path: 'Big.md', old_text: 'a'.repeat(50_000), new_text: 'x' })).reason, 'old text not found', '50,000 is allowed');
+  const big = await P.planEdit(ctx, { path: 'Big.md', old_text: 'MARK', new_text: 'n'.repeat(20) });
+  refused(big, /larger than 1,000,000 characters/);
+  assert.equal(big.reason, 'too large');
+});
+
+test('edit: a missing note and a folder are refused', async () => {
+  const { ctx } = setup();
+  const missing = await P.planEdit(ctx, { path: 'VT/Gone.md', old_text: 'a', new_text: 'b' });
+  refused(missing, /no note exists at `VT\/Gone\.md`\. Use vault_create_note/);
+  assert.equal(missing.reason, 'note missing');
+  const { ctx: ctx2 } = setup({ 'Dir.md/x.md': 'x' });
+  const folder = await P.planEdit(ctx2, { path: 'Dir.md', old_text: 'a', new_text: 'b' });
+  refused(folder, /`Dir\.md` is a folder/);
+  assert.equal(folder.reason, 'is a folder');
+});
+
+test('edit: outside the allowed folders is refused by the scope, with its warn line', async () => {
+  const { ctx, logText } = setup(undefined, { folders: ['Projects'] });
+  const result = await P.planEdit(ctx, { path: 'VT/Plan.md', old_text: 'Status: draft', new_text: 'x' });
+  refused(result, /outside the folders the user allows/);
+  assert.equal(result.reason, 'refused: allowed');
+  assert.match(logText(), /Path refused \(allowed\): vault_edit_note VT\/Plan\.md/);
+});
+
+test('edit: the config folder is refused by the scope', async () => {
+  const { ctx } = setup();
+  refused(await P.planEdit(ctx, { path: '.obsidian/app.md', old_text: 'a', new_text: 'b' }), /config folder/);
+});
+
+test('edit and create: vault tools off is refused before anything is read', async () => {
+  const { ctx, vault, logText } = setup(undefined, { enabled: false });
+  const edit = await P.planEdit(ctx, { path: 'VT/Plan.md', old_text: 'Status: draft', new_text: 'x' });
+  refused(edit, /vault tools are turned off/);
+  assert.equal(edit.reason, 'refused: vault tools off');
+  refused(await P.planCreate(ctx, { path: 'VT/New.md', content: 'x' }), /turned off/);
+  assert.equal(vault.freshReads, 0);
+  assert.match(logText(), /Called while vault tools are off: vault_edit_note/);
+  assert.match(logText(), /Called while vault tools are off: vault_create_note/);
+});
+
+test('edit: warn and debug lines name the tool, path and reason or size, never note text', async () => {
+  const { ctx, entries, clock } = setup();
+  clock.now = 5;
+  await P.planEdit(ctx, { path: 'VT/Plan.md', old_text: 'Status: draft', new_text: 'Status: final\nOwner: me' });
+  await P.planEdit(ctx, { path: 'VT/Plan.md', old_text: 'TODO', new_text: 'DONE' });
+  const planned = entries.find((e) => e.level === 'debug' && /^Planned/.test(e.text));
+  assert.equal(planned.source, 'vault-tools');
+  assert.match(planned.text, /^Planned vault_edit_note VT\/Plan\.md: 1 lines removed, 2 added, 0 ms$/);
+  const warn = entries.find((e) => e.level === 'warn');
+  assert.equal(warn.text, 'Write refused (old text found 2 times): vault_edit_note VT/Plan.md');
+  const all = entries.map((e) => e.text).join('\n');
+  for (const secret of ['Status', 'draft', 'final', 'Owner', 'TODO', 'DONE']) assert.ok(!all.includes(secret), secret);
+});
+
+// ── vault_create_note ──
+
+test('create: a new note is planned with no before text', async () => {
+  const { ctx, entries } = setup();
+  const result = await P.planCreate(ctx, { path: 'VT/New.md', content: '- a\n- b\n' });
+  assert.deepEqual(result, { ok: true, plan: { tool: 'vault_create_note', path: 'VT/New.md', before: null, after: '- a\n- b\n' } });
+  assert.ok(entries.some((e) => e.level === 'debug' && /^Planned vault_create_note VT\/New\.md: 0 lines removed, 2 added/.test(e.text)));
+});
+
+test('create: an existing note is refused with "use vault_edit_note"', async () => {
+  const { ctx, logText } = setup();
+  const result = await P.planCreate(ctx, { path: 'VT/Plan.md', content: 'x' });
+  refused(result, /`VT\/Plan\.md` exists\. Use vault_edit_note to change it\.$/);
+  assert.equal(result.reason, 'note exists');
+  assert.match(logText(), /Write refused \(note exists\): vault_create_note VT\/Plan\.md/);
+});
+
+test('create: a note or a parent folder in another case is refused, naming the existing path', async () => {
+  const { ctx } = setup();
+  const note = await P.planCreate(ctx, { path: 'vt/plan.md', content: 'x' });
+  refused(note, /`VT\/Plan\.md` exists with a different case; use that path\.$/);
+  assert.equal(note.reason, 'note exists with other case');
+  const folder = await P.planCreate(ctx, { path: 'vt/Other.md', content: 'x' });
+  refused(folder, /`VT` exists with a different case; use that path/);
+  assert.equal(folder.reason, 'folder exists with other case');
+});
+
+test('create: a parent that is a note is refused', async () => {
+  const { ctx } = setup();
+  const result = await P.planCreate(ctx, { path: 'VT/Plan.md/Sub.md', content: 'x' });
+  refused(result, /`VT\/Plan\.md` is not a folder/);
+});
+
+test('create: content cap and type, a missing path, and the scope', async () => {
+  const { ctx } = setup(undefined, { folders: ['Projects'] });
+  refused(await P.planCreate(ctx, { path: 'Projects/A.md', content: 'c'.repeat(200_001) }), /200,000/);
+  refused(await P.planCreate(ctx, { path: 'Projects/A.md' }), /content/);
+  refused(await P.planCreate(ctx, { content: 'x' }), /vault path/);
+  refused(await P.planCreate(ctx, { path: 'VT/A.md', content: 'x' }), /outside the folders/);
+  refused(await P.planCreate(ctx, { path: 'Projects/A.txt', content: 'x' }), /Markdown notes/);
+  assert.equal((await P.planCreate(ctx, { path: 'Projects/A.md', content: '' })).ok, true, 'an empty note is allowed');
+});
+
+test('every refusal reads correctly after "because" (no capital, one closing full stop)', async () => {
+  const { ctx } = setup();
+  const results = [
+    await P.planEdit(ctx, { path: 'VT/Plan.md', old_text: 'nope', new_text: 'x' }),
+    await P.planEdit(ctx, { path: 'VT/Plan.md', old_text: 'TODO', new_text: 'x' }),
+    await P.planEdit(ctx, { path: 'VT/Gone.md', old_text: 'a', new_text: 'b' }),
+    await P.planEdit(ctx, { path: 'VT/Plan.md', old_text: 'a', new_text: 'a' }),
+    await P.planEdit(ctx, { path: 'VT/Plan.md', old_text: '', new_text: 'a' }),
+    await P.planCreate(ctx, { path: 'VT/Plan.md', content: 'x' }),
+  ];
+  for (const r of results) {
+    const rest = r.feedback.slice(PREFIX.length);
+    assert.ok(/^[a-z`]/.test(rest), rest);
+    assert.ok(!rest.endsWith('..'), rest);
+  }
+});
+
+// ── diff line counts ──
+
+test('lineCounts: the changed stretch in lines; a new note is all added', () => {
+  assert.deepEqual(P.lineCounts('a\nb\nc\n', 'a\nB\nc\n'), { removed: 1, added: 1 });
+  assert.deepEqual(P.lineCounts('a\nb\n', 'a\nb\nc\nd\n'), { removed: 0, added: 2 });
+  assert.deepEqual(P.lineCounts(null, 'a\nb\nc\n'), { removed: 0, added: 3 });
+  assert.deepEqual(P.lineCounts(null, ''), { removed: 0, added: 0 });
+  assert.deepEqual(P.lineCounts('x\nx\n', 'x\n'), { removed: 1, added: 0 });
+});
+
+// ── PendingWrites ──
+
+const plan = (id) => ({ toolCallId: id, tool: 'vault_edit_note', path: 'a.md', before: 'a', after: 'b', preparedAt: 0 });
+
+test('pending: put, then take once; a second take finds nothing', () => {
+  const pending = new PendingWrites();
+  pending.put(plan('c1'));
+  assert.equal(pending.size, 1);
+  assert.deepEqual(pending.take('c1'), plan('c1'));
+  assert.equal(pending.take('c1'), undefined);
+  assert.equal(pending.size, 0);
+});
+
+test('pending: release removes; twice, unknown, or after take does nothing', () => {
+  const pending = new PendingWrites();
+  pending.put(plan('c1'));
+  pending.put(plan('c2'));
+  pending.release('c1');
+  pending.release('c1');
+  pending.release('nope');
+  assert.equal(pending.take('c1'), undefined);
+  assert.ok(pending.take('c2'));
+  pending.release('c2');
+  assert.equal(pending.size, 0);
+});
+
+test('pending: at most 20 plans; a 21st drops the oldest', () => {
+  assert.equal(MAX_PENDING_WRITES, 20);
+  const pending = new PendingWrites();
+  for (let i = 1; i <= 21; i++) pending.put(plan(`c${i}`));
+  assert.equal(pending.size, 20);
+  assert.equal(pending.take('c1'), undefined);
+  assert.ok(pending.take('c2'));
+  assert.ok(pending.take('c21'));
+});

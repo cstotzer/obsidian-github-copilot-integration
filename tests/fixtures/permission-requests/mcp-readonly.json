@@ -1,0 +1,30 @@
+{
+  "case": "mcp-readonly",
+  "cli": "1.0.117",
+  "request": {
+    "kind": "mcp",
+    "toolCallId": "call_de746751847f43cfa44da414266eb7b8",
+    "serverName": "probe",
+    "toolName": "probe-clock_now",
+    "toolTitle": "clock_now",
+    "args": {},
+    "readOnly": true
+  },
+  "invocation": {
+    "sessionId": "2fd2f3d2-53fa-45bb-b24c-2570250a8c1c",
+    "requestId": "c62daec6-c833-45d8-ae2e-b83bcc2b690e",
+    "managedSettingsEnabled": false,
+    "promptRequest": {
+      "kind": "mcp",
+      "serverName": "probe",
+      "toolName": "clock_now",
+      "toolTitle": "clock_now",
+      "args": {},
+      "toolCallId": "call_de746751847f43cfa44da414266eb7b8"
+    },
+    "assistedApprovalAssessment": {
+      "status": "not-run",
+      "reason": "inactive"
+    }
+  }
+}

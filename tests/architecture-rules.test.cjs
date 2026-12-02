@@ -17,6 +17,7 @@ const ARCHITECTURE_RULES = new Set([
   'architecture/folder-boundaries',
   '@typescript-eslint/no-restricted-imports',
   'no-restricted-syntax',
+  'no-console',
 ]);
 
 // Every forbidden import, by fixture file, exactly as it appears on its line.
@@ -45,6 +46,8 @@ const FORBIDDEN = {
     "type App = import('obsidian').App;",
     "const lazy = import('./other');",
     "const required = require('./other');",
+    "import { createStream } from 'rotating-file-stream';",
+    "console.log('not through the logger');",
   ],
   'src/adapters/a/forbidden.ts': [
     "import { view } from '../../ui/allowed';",
@@ -57,6 +60,23 @@ const FORBIDDEN = {
     "const lazy = import('../b/thing');",
     "type B = import('../b/thing').Other;",
   ],
+  // The first real adapter folder (runtime-manager): the SDK is its own system.
+  'src/adapters/sdk/forbidden.ts': [
+    "import { view } from '../../ui/allowed';",
+    "import { thing } from '../a/own';",
+    "import type { Other } from '../b/thing';",
+  ],
+  // A nested core folder (chat-transcript: src/core/turn/): the core rules reach it too.
+  'src/core/turn/forbidden.ts': [
+    "import type { SessionEvent } from '@microsoft/copilot-sdk';",
+    "import { MarkdownRenderer } from 'obsidian';",
+    "import { mapped } from '../../adapters/sdk/allowed';",
+  ],
+  // A nested ui folder (chat-transcript: src/ui/chat/): no SDK, no adapters.
+  'src/ui/chat/forbidden.ts': [
+    "import type { SessionEvent } from '@microsoft/copilot-sdk';",
+    "import { SdkSession } from '../../adapters/sdk/allowed';",
+  ],
   'src/ui/forbidden.ts': [
     "import { CopilotClient } from '@microsoft/copilot-sdk';",
     "import type { SessionEvent } from '@microsoft/copilot-sdk';",
@@ -66,6 +86,7 @@ const FORBIDDEN = {
     "import { all } from '../adapters';",
     "export * from '../adapters/b/thing';",
     "type T = import('../adapters/a/own').Thing2;",
+    "import { createStream } from 'rotating-file-stream';",
   ],
 };
 
@@ -75,6 +96,9 @@ const ALLOWED = [
   'src/adapters/a/allowed.ts',
   'src/adapters/a/own.ts',
   'src/adapters/b/thing.ts',
+  // May import the SDK, core, and a flat module in src/ (sessionPolicy.ts until chat-session moves it).
+  'src/adapters/sdk/allowed.ts',
+  'src/session-policy.ts',
   'src/ui/allowed.ts',
   'src/main.ts',
 ];
@@ -149,4 +173,10 @@ test('adapters: an import from another adapter names both folders', () => {
   const [error] = r.errors.filter((e) => e.line === line);
   assert.equal(error.ruleId, 'architecture/folder-boundaries');
   assert.match(error.message, /src\/adapters\/a\/ must not import from src\/adapters\/b\//);
+});
+
+test('src: console.* is reported by no-console', () => {
+  const r = results['src/core/forbidden.ts'];
+  const line = r.lines.indexOf("console.log('not through the logger');") + 1;
+  assert.ok(r.errors.some((e) => e.line === line && e.ruleId === 'no-console'));
 });

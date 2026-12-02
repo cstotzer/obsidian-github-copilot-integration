@@ -1,0 +1,34 @@
+{
+  "case": "mcp",
+  "cli": "1.0.117",
+  "request": {
+    "kind": "mcp",
+    "toolCallId": "call_d8f3b0965d484192b143353d967d0be1",
+    "serverName": "probe",
+    "toolName": "probe-echo_text",
+    "toolTitle": "echo_text",
+    "args": {
+      "text": "<text>"
+    },
+    "readOnly": false
+  },
+  "invocation": {
+    "sessionId": "813e7cdc-b55b-4b97-a82b-fa10e9d5464c",
+    "requestId": "7a05d6e2-faf2-4e94-98c4-8340e9e829df",
+    "managedSettingsEnabled": false,
+    "promptRequest": {
+      "kind": "mcp",
+      "serverName": "probe",
+      "toolName": "echo_text",
+      "toolTitle": "echo_text",
+      "args": {
+        "text": "<text>"
+      },
+      "toolCallId": "call_d8f3b0965d484192b143353d967d0be1"
+    },
+    "assistedApprovalAssessment": {
+      "status": "not-run",
+      "reason": "inactive"
+    }
+  }
+}

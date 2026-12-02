@@ -1,0 +1,729 @@
+// The rebuilt settings tab (plugin-settings-tab): sections in order, button
+// styles, Retry states, path texts per platform, both default models,
+// confirmations for Delete and Restore, and hidden sections.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
+const { createSettingStub } = require('./helpers/setting-stub.cjs');
+const { useRecordingLogger } = require('./helpers/recording-log.cjs');
+const { stubRuntime } = require('./helpers/plugin-runtime.cjs');
+
+const notices = [];
+class Notice {
+  constructor(message) { notices.push(message); }
+}
+const ui = createSettingStub();
+
+const diag = diagnosticsStubs();
+const mocks = {
+  ...diag.mocks,
+  obsidian: {
+    Plugin: class {}, PluginSettingTab: class { constructor(app, plugin) { this.app = app; this.plugin = plugin; } },
+    FuzzySuggestModal: class {}, ItemView: class {}, Notice, Setting: ui.Setting, Modal: class {},
+    normalizePath: require('./helpers/fake-vault.cjs').normalizePath,
+  },
+  '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
+  './spinnerPlugin': {},
+  './requestPositionTracker': { trackSelectionRange: () => null, getTrackedRange: () => null, releaseTrackedRange: () => {} },
+  './inlineEditPopup': {},
+  './inlineDiffView': {},
+  fs: { existsSync: () => false, mkdirSync: () => {} },
+};
+mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
+mocks['./core/turn/run-turn'] = loadSource('core/turn/run-turn.ts', mocks);
+mocks['./core/chat-session/session-manager'] = loadSource('core/chat-session/session-manager.ts', mocks);
+const { CopilotChatView } = loadSource('chatView.ts', mocks);
+mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+const Plugin = loadSource('main.ts', mocks).default;
+const { BUILT_IN_ACTIONS } = loadSource('core/actions/actions.ts');
+const { CopilotSettingTab } = loadSource('ui/settings/settings-tab.ts', mocks);
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
+const models = [{ id: 'auto', name: 'Auto' }, { id: 'gpt-x', name: 'GPT X' }];
+
+async function loadPlugin(initial, { listModels = async () => models } = {}) {
+  const plugin = Object.create(Plugin.prototype);
+  plugin.logged = useRecordingLogger(plugin);
+  const file = { data: initial === undefined ? null : structuredClone(initial), writes: 0 };
+  plugin.loadData = async () => { await tick(); return file.data === null ? null : structuredClone(file.data); };
+  plugin.saveData = async (data) => { await tick(); file.data = structuredClone(data); file.writes++; };
+  plugin.app = { workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
+  plugin.availableModels = [];
+  plugin.runtime = stubRuntime({ listModels: (...args) => listModels(...args) });
+  await plugin.loadSettings();
+  return { plugin, file };
+}
+
+/** In-memory "Environment variables" for the tab's context (secret storage available unless `available` is false). */
+function memoryVariables({ available = true, text = '' } = {}) {
+  const vars = { text, sets: [], available: () => available, get: () => vars.text, set: (t) => { vars.text = t; vars.sets.push(t); } };
+  return vars;
+}
+
+/** Opens the tab; `context` overrides parts of its context (platform, confirm, loadCatalog). */
+function openTab(plugin, context = {}) {
+  const tab = plugin.createSettingTab();
+  tab.context = { ...tab.context, confirm: async () => true, environmentVariables: memoryVariables(), ...context };
+  tab.containerEl = ui.container();
+  tab.display();
+  return tab;
+}
+
+const headings = () => ui.settings.filter((s) => s.heading).map((s) => s.name);
+/** The setting names between a heading and the next top-level heading (action blocks have their own headings). */
+function under(heading) {
+  const tops = ['Copilot CLI', 'Chat', 'Vault tools', 'Editor actions', 'Diagnostics'];
+  const start = ui.settings.findIndex((s) => s.heading && s.name === heading);
+  const names = [];
+  for (const s of ui.settings.slice(start + 1)) {
+    if (s.heading && tops.includes(s.name)) break;
+    if (!s.heading && s.name) names.push(s.name);
+  }
+  return names;
+}
+const buttons = () => ui.settings.flatMap((s) => s.controls).filter((c) => c.kind === 'button');
+const dropdown = (name) => ui.setting(name).controls.find((c) => c.kind === 'dropdown');
+
+// ── plugin-settings: sections and buttons ─────────────────────────────────────
+
+test('the tab shows the sections Copilot CLI, Chat, Vault tools, Editor actions and Diagnostics, each setting under its owner', async () => {
+  const { plugin } = await loadPlugin({ cliPathOverride: true });
+  plugin.availableModels = models;
+  openTab(plugin);
+  // The section headings in this order; the action blocks' own headings sit between Editor actions and Diagnostics.
+  // MODIFIED by vault-read-tools: "Vault tools" between Chat and Editor actions.
+  const top = headings().filter((h) => ['Copilot CLI', 'Chat', 'Vault tools', 'Editor actions', 'Diagnostics'].includes(h));
+  assert.deepEqual(top, ['Copilot CLI', 'Chat', 'Vault tools', 'Editor actions', 'Diagnostics']);
+  assert.equal(headings().at(-1), 'Diagnostics');
+  // MODIFIED by runtime-manager: the runtime status, and Reconnect always shown right below it.
+  // MODIFIED by cli-environment-and-discovery: the three environment settings after the path field.
+  assert.deepEqual(under('Copilot CLI'), [
+    'Status', 'Reconnect', 'Use custom CLI path', 'Path to Copilot executable',
+    'Use login shell environment', 'Extra PATH entries', 'Environment variables', 'Model catalog',
+  ]);
+  assert.deepEqual(under('Chat'), ['Default chat model']);
+  assert.deepEqual(under('Vault tools'), ['Vault tools in chat', 'Allowed folders']);
+  const actions = under('Editor actions');
+  assert.equal(actions[0], 'Default action model');
+  assert.equal(actions[1], 'Actions');
+  assert.ok(actions.includes('Prompt'), 'the action blocks are in this section');
+  assert.ok(!actions.includes('Log level'));
+  assert.deepEqual(under('Diagnostics'), ['Log level', 'Log-file path', 'Open log folder']);
+});
+
+test('button styles: only Reconnect is call to action; Delete and Restore are destructive; the rest default', async () => {
+  const { plugin } = await loadPlugin({ cliPathOverride: true });
+  plugin.availableModels = models;
+  openTab(plugin);
+  const all = buttons();
+  assert.deepEqual(all.filter((b) => b.cta).map((b) => b.text), ['Reconnect']);
+  const destructive = all.filter((b) => b.destructive).map((b) => b.text);
+  assert.equal(destructive.filter((t) => t === 'Delete').length, BUILT_IN_ACTIONS.length);
+  assert.ok(destructive.includes('Restore default actions'));
+  assert.deepEqual(all.filter((b) => b.warning), [], 'the deprecated setWarning() is not used when setDestructive() exists');
+  for (const text of ['Browse', 'Retry', 'Add action', 'Open log folder']) {
+    const button = all.find((b) => b.text === text);
+    assert.ok(button, text);
+    assert.equal(button.cta || button.destructive || button.warning, false, `${text} uses the default style`);
+  }
+  assert.deepEqual(all.flatMap((b) => b.classes), [], 'no plugin classes for button styles');
+});
+
+test('a section that does not apply is not rendered', async () => {
+  const { plugin } = await loadPlugin({});
+  const rendered = [];
+  const section = (id, order, applies) => ({
+    info: { id, heading: id, order }, applies: () => applies, render: () => rendered.push(id),
+  });
+  const tab = new CopilotSettingTab({}, plugin, { ...plugin.createSettingTab().context, runtimeState: () => ({ status: 'stopped' }) },
+    [section('shown', 2, true), section('hidden', 1, false), section('first', 1, true)]);
+  tab.containerEl = ui.container();
+  tab.display();
+  assert.deepEqual(rendered, ['first', 'shown']);
+  assert.deepEqual(headings(), ['first', 'shown']);
+});
+
+// ── runtime-connection: Retry ─────────────────────────────────────────────────
+
+test('Retry shows the loading state, ignores a second click, and reports the number of models', async () => {
+  const { plugin } = await loadPlugin({});
+  plugin.availableModels = [models[0]];
+  let finish;
+  let loads = 0;
+  openTab(plugin, { loadCatalog: () => { loads++; return new Promise((resolve) => { finish = resolve; }); } });
+  assert.equal(ui.setting('Model catalog').desc, '1 model available.');
+  ui.button('Retry').handler();
+  const retry = ui.setting('Model catalog').controls[0];
+  assert.equal(retry.text, 'Loading…');
+  assert.equal(retry.disabled, true);
+  assert.equal(ui.setting('Model catalog').desc, 'Loading models…');
+  retry.handler(); // a second click while loading
+  assert.equal(loads, 1);
+  plugin.availableModels = models;
+  finish(2);
+  await settle();
+  const after = ui.setting('Model catalog');
+  assert.equal(after.desc, 'Loaded 2 models.');
+  assert.equal(after.controls[0].text, 'Retry');
+  assert.equal(after.controls[0].disabled, false);
+  assert.deepEqual(dropdown('Default chat model').options.map((o) => o.value), ['auto', 'gpt-x']);
+});
+
+test('a failed Retry shows the notice, reports the failure, and Retry can be clicked again', async () => {
+  const { plugin } = await loadPlugin({});
+  plugin.availableModels = models;
+  notices.length = 0;
+  openTab(plugin, { loadCatalog: async () => { throw new Error('network down'); } });
+  ui.button('Retry').handler();
+  await settle();
+  assert.ok(notices.some((n) => n.includes('could not load models') && n.includes('network down')));
+  assert.ok(plugin.logged.some((e) => e.level === 'error' && e.source === 'runtime-connection' && e.text.startsWith('Failed to fetch available models: Error: network down')));
+  const catalog = ui.setting('Model catalog');
+  assert.equal(catalog.desc, 'Could not load models: network down');
+  assert.equal(catalog.controls[0].text, 'Retry');
+  assert.equal(catalog.controls[0].disabled, false);
+});
+
+test('opening the tab with an empty catalog loads it in the background, once', async () => {
+  let loads = 0;
+  const { plugin } = await loadPlugin({}, { listModels: async () => { loads++; throw new Error('offline'); } });
+  openTab(plugin);
+  await settle();
+  assert.equal(loads, 1, 'a failed background load is not retried in a loop');
+  assert.match(ui.setting('Model catalog').desc, /Could not load models: offline/);
+});
+
+// ── runtime-connection: path texts ────────────────────────────────────────────
+
+for (const [platform, must, mustNot] of [
+  ['darwin', ['/opt/homebrew/bin/copilot', 'which copilot', '⌘⇧G'], []],
+  ['win32', ['copilot.exe', 'GitHubCopilotCLI', 'where copilot'], ['⌘⇧G']],
+  ['linux', ['/home/you/.local/bin/copilot', 'which copilot'], ['⌘⇧G', 'copilot.cmd']],
+]) {
+  test(`the path field explains where to find the CLI on ${platform}`, async () => {
+    const { plugin } = await loadPlugin({ cliPathOverride: true });
+    plugin.availableModels = models;
+    openTab(plugin, { platform });
+    const desc = ui.setting('Path to Copilot executable').desc;
+    for (const text of must) assert.ok(desc.includes(text), `${platform}: ${text}`);
+    for (const text of mustNot) assert.ok(!desc.includes(text), `${platform}: not ${text}`);
+  });
+}
+
+// ── chat-session and editor-actions: two default models ──────────────────────
+
+test('Default chat model lists the catalog and keeps a saved model that is not in it', async () => {
+  const { plugin } = await loadPlugin({ defaultChatModel: 'old-chat-model' });
+  plugin.availableModels = models;
+  openTab(plugin);
+  const field = dropdown('Default chat model');
+  assert.deepEqual(field.options.map((o) => o.value), ['auto', 'gpt-x', 'old-chat-model']);
+  assert.equal(field.value, 'old-chat-model');
+});
+
+test('changing Default chat model applies to the next new conversation; the action model stays separate', async () => {
+  const { plugin, file } = await loadPlugin({ chatSettings: { threads: [{ id: 'a', model: 'auto', messages: [], created: 1, updated: 1 }], currentThreadId: 'a' } });
+  plugin.availableModels = models;
+  openTab(plugin);
+  await dropdown('Default chat model').handler('gpt-x');
+  assert.equal(file.data.defaultChatModel, 'gpt-x');
+  assert.equal(plugin.settingsStore.get('actions').defaultModel, 'auto', 'the action model is unchanged');
+
+  const chat = new CopilotChatView({}, plugin);
+  Object.assign(chat, {
+    messagesContainer: { empty() {}, appendChild() {} }, messageViews: new Map(), modelSelect: null,
+  });
+  await chat.loadSettings();
+  chat.createNewThread();
+  await settle();
+  const threads = file.data.chatSettings.threads;
+  assert.equal(threads[1].model, 'gpt-x');
+  assert.equal(threads[0].model, 'auto', 'the earlier conversation keeps its model');
+
+  await dropdown('Default action model').handler('gpt-y');
+  assert.equal(plugin.settingsStore.get('chatSession').defaultChatModel, 'gpt-x', 'the chat model is unchanged');
+});
+
+test('an action without its own model uses Default action model, not the chat model', async () => {
+  const { plugin } = await loadPlugin({ defaultModel: 'gpt-action', defaultChatModel: 'gpt-chat' });
+  const created = [];
+  plugin.workspaceDirectory = '/ws';
+  plugin.abortControllers = [];
+  plugin.runtime = stubRuntime({ createSession: async (options) => { created.push(options.model); throw new Error('stop here'); } });
+  const editor = {
+    getSelection: () => 'text', getCursor: () => ({ line: 0, ch: 0 }), posToOffset: () => 0,
+    offsetToPos: () => ({ line: 0, ch: 0 }), lastLine: () => 0, replaceRange: () => {}, cm: { plugin: () => undefined },
+  };
+  await plugin.executeAction(editor, { name: 'A', icon: '', system: 's', prompt: 'p' });
+  assert.deepEqual(created, ['gpt-action']);
+});
+
+// ── editor-actions: Delete and Restore with confirmation ──────────────────────
+
+test('Delete asks for confirmation naming the action; cancel changes nothing, confirm deletes and saves', async () => {
+  const { plugin, file } = await loadPlugin({});
+  plugin.availableModels = models;
+  const asked = [];
+  let answer = false;
+  openTab(plugin, { confirm: async (options) => { asked.push(options); return answer; } });
+  const first = plugin.settingsStore.get('actions').actions[0].name;
+
+  await ui.button('Delete').handler();
+  await settle();
+  assert.equal(asked.length, 1);
+  assert.match(asked[0].message, new RegExp(first));
+  assert.equal(asked[0].confirmText, 'Delete');
+  assert.equal(file.writes, 0, 'cancel writes nothing');
+  assert.equal(plugin.settingsStore.get('actions').actions[0].name, first);
+
+  answer = true;
+  await ui.button('Delete').handler();
+  await settle();
+  assert.ok(!plugin.settingsStore.get('actions').actions.some((a) => a.name === first));
+  assert.ok(!file.data.actions.some((a) => a.name === first));
+});
+
+test('Restore default actions: cancel changes nothing; confirm resets built-ins and keeps custom actions', async () => {
+  const builtIn = (name) => ({ ...BUILT_IN_ACTIONS.find((a) => a.name === name) });
+  const saved = [
+    { ...builtIn('Summarize'), prompt: 'my summary' },
+    { name: 'Translate to German', icon: 'DE', system: 's', prompt: 'Translate' },
+    { ...builtIn('Find action items'), name: 'Tasks' },
+    { name: 'General help', icon: '!', system: 'mine', prompt: 'my own help' },
+    ...BUILT_IN_ACTIONS.filter((a) => !['Summarize', 'Find action items', 'General help', 'Plan'].includes(a.name)),
+  ];
+  const { plugin, file } = await loadPlugin({ actions: saved });
+  plugin.availableModels = models;
+  // The load appends missing built-ins ("Find action items", "Plan"); delete "Plan" again as a user would.
+  const actions = plugin.settingsStore.get('actions');
+  actions.actions = actions.actions.filter((a) => a.name !== 'Plan');
+  const asked = [];
+  let answer = false;
+  openTab(plugin, { confirm: async (options) => { asked.push(options); return answer; } });
+
+  await ui.button('Restore default actions').handler();
+  await settle();
+  assert.equal(file.writes, 0, 'cancel writes nothing');
+  assert.match(asked[0].message, /built-in action's name is reset too/);
+  assert.equal(asked[0].confirmText, 'Restore');
+
+  answer = true;
+  await ui.button('Restore default actions').handler();
+  await settle();
+  const names = file.data.actions.map((a) => a.name);
+  assert.deepEqual(names, [...BUILT_IN_ACTIONS.map((a) => a.name), 'Translate to German', 'Tasks']);
+  assert.equal(file.data.actions.find((a) => a.name === 'Summarize').prompt, builtIn('Summarize').prompt);
+  assert.equal(file.data.actions.find((a) => a.name === 'General help').prompt, builtIn('General help').prompt, 'own action with a built-in name is reset');
+  assert.equal(file.data.actions.find((a) => a.name === 'Translate to German').prompt, 'Translate');
+  assert.deepEqual(plugin.settingsStore.get('actions').actions.map((a) => a.name), names, 'the live list the palette reads');
+});
+
+test('Add action adds an action in append mode with an empty prompt; naming it and entering a prompt saves it for the palette', async () => {
+  const { plugin, file } = await loadPlugin({});
+  plugin.availableModels = models;
+  openTab(plugin);
+  const before = plugin.settingsStore.get('actions').actions.length;
+  await ui.button('Add action').handler();
+  await settle();
+  const actions = plugin.settingsStore.get('actions').actions;
+  assert.equal(actions.length, before + 1);
+  const added = actions[actions.length - 1];
+  assert.equal(added.replaceSelection, false);
+  assert.equal(added.prompt, '');
+  assert.ok(added.system.length > 0, 'a generic system prompt');
+  // The redrawn tab shows the new block last; name it and enter a prompt.
+  const last = (name) => ui.settings.filter((s) => s.name === name).at(-1).controls[0];
+  await last('Name').handler('Translate to German');
+  await last('Prompt').handler('Translate the text to German.');
+  const saved = file.data.actions.at(-1);
+  assert.deepEqual([saved.name, saved.prompt], ['Translate to German', 'Translate the text to German.']);
+  // The action palette reads this list when it opens.
+  assert.equal(plugin.settingsStore.get('actions').actions.at(-1).name, 'Translate to German');
+});
+
+// ── diagnostics-logging: the Diagnostics section (task 5.3) ───────────────────
+
+test('Log level offers the four levels and saves the choice', async () => {
+  const { plugin, file } = await loadPlugin({});
+  openTab(plugin);
+  const level = dropdown('Log level');
+  assert.deepEqual(level.options, [
+    { value: 'error', label: 'Error' }, { value: 'warn', label: 'Warning' },
+    { value: 'info', label: 'Info' }, { value: 'debug', label: 'Debug' },
+  ]);
+  assert.equal(level.value, 'info');
+  await level.handler('debug');
+  await settle();
+  assert.equal(file.data.logLevel, 'debug');
+  await level.handler('verbose');
+  assert.equal(plugin.settingsStore.get('diagnostics').logLevel, 'debug', 'an unknown value is ignored');
+});
+
+test('the Log level description says the CLI uses a new level from its next start', async () => {
+  const { plugin } = await loadPlugin({});
+  openTab(plugin);
+  assert.match(ui.setting('Log level').desc, /at once/);
+  assert.match(ui.setting('Log level').desc, /Copilot CLI uses it from its next start/);
+});
+
+test('Log-file path shows the default as placeholder and saves what is typed', async () => {
+  const { plugin, file } = await loadPlugin({});
+  plugin.defaultLogFilePath = '/Users/me/Library/Logs/copilot-agents/Vault-abc123.log';
+  openTab(plugin);
+  const field = ui.setting('Log-file path').controls[0];
+  assert.equal(field.placeholder, '/Users/me/Library/Logs/copilot-agents/Vault-abc123.log');
+  assert.equal(field.value, '');
+  await field.handler('/tmp/a.log');
+  await settle();
+  assert.equal(file.data.logFilePath, '/tmp/a.log');
+});
+
+test('Open log folder uses the default style and calls openLogFolder', async () => {
+  const { plugin } = await loadPlugin({});
+  let opened = 0;
+  openTab(plugin, { openLogFolder: async () => { opened++; } });
+  const button = ui.button('Open log folder');
+  assert.equal(button.cta || button.destructive || button.warning, false);
+  button.handler();
+  assert.equal(opened, 1);
+});
+
+// ── runtime-manager: Status, Reconnect always shown, pending restart ─────────
+
+const { RuntimeManager } = loadSource('core/runtime/manager.ts');
+const { fakeRuntimeWorld } = require('./helpers/fake-runtime.cjs');
+const { fakeTimers } = require('./helpers/fake-timers.cjs');
+const { PENDING_RESTART_TEXT, RECONNECT_DESCRIPTION } = loadSource('ui/settings/runtime-section.ts', mocks);
+
+/** Gives the plugin a real runtime manager on fake ports, with manual timers. */
+function realRuntime(plugin, { holdStart = false } = {}) {
+  const world = fakeRuntimeWorld();
+  world.holdStart = holdStart;
+  const timers = fakeTimers();
+  plugin.runtime = new RuntimeManager({
+    launcher: world.launcher, factory: world.factory, store: plugin.settingsStore,
+    log: plugin.logger.forSource('runtime-connection'), timers,
+  });
+  return { world, timers };
+}
+
+test('Status shows the runtime state and updates in place, without a redraw', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world } = realRuntime(plugin, { holdStart: true });
+  void plugin.runtime.start();
+  await settle();
+  openTab(plugin);
+  const status = ui.setting('Status');
+  assert.match(status.desc, /^Starting… — Copilot is starting\.$/);
+  world.created[0].startGate.resolve();
+  await settle();
+  assert.equal(ui.setting('Status'), status, 'the same setting, not a redrawn one');
+  assert.equal(status.desc, 'Ready — Running /bin/copilot (known location), CLI 1.0.117. Signed in as octo through copilot login.');
+});
+
+test('Status shows a failed start with its error and a missing CLI with its reason', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world } = realRuntime(plugin);
+  world.startError = new Error('spawn EACCES');
+  await plugin.runtime.start();
+  openTab(plugin);
+  assert.equal(ui.setting('Status').desc, 'Failed — Copilot could not be started: spawn EACCES.');
+  world.startError = null;
+  world.plans.push({ kind: 'missing', reason: 'GitHub Copilot CLI not found.' });
+  await plugin.runtime.reconnect('test');
+  assert.equal(ui.setting('Status').desc, 'Not found — GitHub Copilot CLI not found.');
+});
+
+test('Reconnect is shown with "Use custom CLI path" off, in the call-to-action style, right below Status', async () => {
+  const { plugin } = await loadPlugin({ cliPathOverride: false });
+  openTab(plugin);
+  const reconnect = ui.setting('Reconnect');
+  assert.notEqual(reconnect.settingEl.style.display, 'none');
+  assert.equal(reconnect.desc, RECONNECT_DESCRIPTION);
+  assert.deepEqual(buttons().filter((b) => b.cta).map((b) => b.text), ['Reconnect']);
+  const names = under('Copilot CLI');
+  assert.equal(names.indexOf('Reconnect'), names.indexOf('Status') + 1);
+});
+
+test('Reconnect shows that it runs, ignores a second click, and redraws when done', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world } = realRuntime(plugin);
+  await plugin.runtime.start();
+  openTab(plugin);
+  world.holdStart = true;
+  const button = ui.button('Reconnect');
+  const first = button.handler();
+  await settle();
+  assert.equal(button.text, 'Reconnecting…');
+  assert.equal(button.disabled, true);
+  await button.handler();
+  world.created[1].startGate.resolve();
+  await first;
+  await settle();
+  assert.equal(world.created.length, 2, 'one restart');
+  assert.equal(ui.button('Reconnect').text, 'Reconnect');
+});
+
+test('a restart that waits for a running reply is shown in Status', async () => {
+  const { plugin } = await loadPlugin({ cliPathOverride: true, cliPath: '/a' });
+  const { timers } = realRuntime(plugin);
+  await plugin.runtime.start();
+  const end = plugin.runtime.beginActivity();
+  openTab(plugin);
+  await settle(); // the empty catalog loads and the tab redraws once
+  const status = ui.setting('Status');
+  plugin.settingsStore.get('runtime').cliPath = '/b';
+  await plugin.settingsStore.save('runtime');
+  timers.advance(1000);
+  assert.ok(status.desc.endsWith(PENDING_RESTART_TEXT), status.desc);
+  end();
+  await settle();
+  assert.ok(!ui.setting('Status').desc.includes('restart is pending'));
+});
+
+test('closing the tab stops the Status updates', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world } = realRuntime(plugin, { holdStart: true });
+  void plugin.runtime.start();
+  await settle();
+  const tab = openTab(plugin);
+  const status = ui.setting('Status');
+  tab.hide();
+  world.created[0].startGate.resolve();
+  await settle();
+  assert.match(status.desc, /^Starting…/, 'no update after hide()');
+});
+
+// ── cli-environment-and-discovery: environment settings, Status environment line, path hint ──
+
+test('"Use login shell environment" is shown on macOS and Linux, not on Windows; Extra PATH and variables on all three', async () => {
+  for (const [platform, shown] of [['darwin', true], ['linux', true], ['win32', false]]) {
+    const { plugin } = await loadPlugin({});
+    openTab(plugin, { platform });
+    const names = under('Copilot CLI');
+    assert.equal(names.includes('Use login shell environment'), shown, platform);
+    assert.ok(names.includes('Extra PATH entries') && names.includes('Environment variables'), platform);
+  }
+});
+
+test('the login-shell toggle and Extra PATH entries save to the runtime settings', async () => {
+  const { plugin, file } = await loadPlugin({});
+  openTab(plugin, { platform: 'darwin' });
+  const toggle = ui.setting('Use login shell environment').controls[0];
+  assert.equal(toggle.value, true, 'on by default');
+  await toggle.handler(false);
+  const area = ui.setting('Extra PATH entries').controls.find((c) => c.kind === 'textarea');
+  await area.handler('/opt/tools\n~/bin');
+  assert.equal(file.data.useLoginShellEnvironment, false);
+  assert.equal(file.data.extraPathEntries, '/opt/tools\n~/bin');
+});
+
+test('"Environment variables" goes to secret storage, not data.json, and names ignored lines by number', async () => {
+  const { plugin, file } = await loadPlugin({});
+  const vars = memoryVariables();
+  openTab(plugin, { platform: 'linux', environmentVariables: vars });
+  const setting = ui.setting('Environment variables');
+  const area = setting.controls.find((c) => c.kind === 'textarea');
+  await area.handler('HTTPS_PROXY=http://proxy.example:8080\nNOEQUALS\n1BAD=x');
+  assert.deepEqual(vars.sets, ['HTTPS_PROXY=http://proxy.example:8080\nNOEQUALS\n1BAD=x']);
+  assert.ok(!JSON.stringify(file.data ?? {}).includes('proxy.example'));
+  assert.ok(setting.desc.includes("Line 2 ignored: no '='."), setting.desc);
+  assert.ok(setting.desc.includes('Line 3 ignored: invalid name "1BAD".'), setting.desc);
+  assert.ok(setting.desc.includes('secret storage'));
+});
+
+test('without secret storage "Environment variables" is not shown, and Extra PATH entries says why', async () => {
+  const { plugin } = await loadPlugin({});
+  openTab(plugin, { platform: 'darwin', environmentVariables: memoryVariables({ available: false }) });
+  assert.ok(!under('Copilot CLI').includes('Environment variables'));
+  assert.ok(ui.setting('Extra PATH entries').desc.includes('Obsidian 1.11.4 or newer'));
+});
+
+test('Status says where the CLI environment came from, including a fallback and why', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world } = realRuntime(plugin);
+  world.plans.push({ ...world.defaultPlan, environment: { source: 'login-shell', shell: 'zsh', durationMs: 412 } });
+  await plugin.runtime.start();
+  openTab(plugin);
+  assert.equal(ui.setting('Status').desc, 'Ready — Running /bin/copilot (known location), CLI 1.0.117. Signed in as octo through copilot login. Environment: login shell (zsh, 0.4 s).');
+  world.plans.push({ ...world.defaultPlan, environment: { source: 'process', shell: 'zsh', durationMs: 10000, fallbackReason: 'the login shell took longer than 10 s' } });
+  await plugin.runtime.reconnect('test');
+  assert.equal(ui.setting('Status').desc, "Ready — Running /bin/copilot (known location), CLI 1.0.117. Signed in as octo through copilot login. Environment: Obsidian's environment (fallback: the login shell took longer than 10 s).");
+  world.plans.push({ ...world.defaultPlan, environment: { source: 'process', durationMs: 0, loginShellOff: true } });
+  await plugin.runtime.reconnect('test');
+  assert.match(ui.setting('Status').desc, /Environment: Obsidian's environment \(login shell off\)\.$/);
+  world.plans.push({ ...world.defaultPlan, environment: { source: 'windows-registry', durationMs: 30 } });
+  await plugin.runtime.reconnect('test');
+  assert.match(ui.setting('Status').desc, /Environment: Windows environment with the registry Path\.$/);
+  world.plans.push({ kind: 'missing', reason: 'GitHub Copilot CLI not found.', environment: { source: 'login-shell', shell: 'bash', durationMs: 90 } });
+  await plugin.runtime.reconnect('test');
+  assert.equal(ui.setting('Status').desc, 'Not found — GitHub Copilot CLI not found. Environment: login shell (bash, 0.1 s).');
+});
+
+test('Browse on Windows offers .exe, .cmd and .bat, not .js', async () => {
+  const { plugin } = await loadPlugin({ cliPathOverride: true });
+  const inputs = [];
+  ui.Setting.document = {
+    createElement: () => { const el = { style: {}, addEventListener() {}, click() {} }; inputs.push(el); return el; },
+    body: { appendChild() {}, removeChild() {} },
+  };
+  openTab(plugin, { platform: 'win32' });
+  ui.button('Browse').handler();
+  assert.equal(inputs[0].accept, '.exe,.cmd,.bat');
+  ui.Setting.document = null;
+});
+
+// ── runtime-health-checks: signed out, Check again, update needed (task 5.1) ──
+
+const checkAgain = () => ui.setting('Status').controls.find((c) => c.kind === 'button' && c.text === 'Check again');
+const reconnectButton = () => ui.setting('Reconnect').controls.find((c) => c.kind === 'button');
+
+test('signed out: Status says to run copilot login; Check again is the call-to-action, Reconnect the default style', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world } = realRuntime(plugin);
+  world.auth = { signedIn: false, kind: null };
+  await plugin.runtime.start();
+  openTab(plugin);
+  assert.equal(ui.setting('Status').desc, 'Signed out — The Copilot CLI is not signed in. Run copilot login in a terminal, then click Check again.');
+  assert.notEqual(checkAgain().buttonEl.style.display, 'none');
+  assert.equal(checkAgain().cta, true);
+  assert.equal(reconnectButton().cta, false);
+  assert.deepEqual(buttons().filter((b) => b.cta).map((b) => b.text), ['Check again'], 'one call-to-action');
+});
+
+test('Check again runs the sign-in check; once ready, Check again hides and Reconnect is the call-to-action again, in place', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world } = realRuntime(plugin);
+  world.auth = { signedIn: false, kind: null };
+  await plugin.runtime.start();
+  openTab(plugin);
+  const status = ui.setting('Status');
+  world.auth = { signedIn: true, kind: 'copilot-login', login: 'octo' };
+  await checkAgain().handler();
+  await settle();
+  assert.equal(ui.setting('Status'), status, 'updated in place');
+  assert.match(status.desc, /^Ready — .*Signed in as octo through copilot login\./);
+  assert.equal(checkAgain().buttonEl.style.display, 'none');
+  assert.equal(checkAgain().cta, false);
+  assert.equal(reconnectButton().cta, true);
+});
+
+test('ready and other states: Check again is hidden and Reconnect stays the call-to-action', async () => {
+  const { plugin } = await loadPlugin({});
+  realRuntime(plugin);
+  await plugin.runtime.start();
+  openTab(plugin);
+  assert.equal(checkAgain().buttonEl.style.display, 'none');
+  assert.equal(reconnectButton().cta, true);
+});
+
+test('update needed: Status names the version found, the version needed and the update command', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world } = realRuntime(plugin);
+  world.factory.minCliVersion = '1.0.117';
+  world.status = { version: '1.0.100', protocolVersion: 4 };
+  await plugin.runtime.start();
+  openTab(plugin);
+  assert.match(ui.setting('Status').desc, /^Update needed — Copilot CLI 1\.0\.100 is too old: 1\.0\.117 or newer is needed\. Update it /);
+});
+
+// ── runtime-crash-recovery: Status after a crash (task 4.5) ──
+
+test('crashed: Status says how the CLI ended, when it restarts, and the last 5 stderr lines, updated in place', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world, timers } = realRuntime(plugin);
+  await plugin.runtime.start();
+  openTab(plugin);
+  await settle(); // the tab's own catalog load redraws it once
+  const status = ui.setting('Status');
+  world.created[0].crash({ code: null, signal: 'SIGKILL', lastStderr: ['a', 'b', 'c', 'd', 'e', 'f'] });
+  await settle();
+  assert.equal(ui.setting('Status'), status, 'updated in place');
+  assert.equal(status.desc,
+    'Stopped unexpectedly — The Copilot CLI exited (signal SIGKILL). Restarting in 2 s (restart 1 of 3).\nLast error output:\nb\nc\nd\ne\nf');
+  assert.equal(reconnectButton().cta, true);
+  timers.advance(2000);
+  await settle();
+  assert.match(status.desc, /^Ready — /);
+});
+
+test('crashed after the limit: Status points to Reconnect, which stays the call-to-action; Check again is hidden', async () => {
+  const { plugin } = await loadPlugin({});
+  const { world, timers } = realRuntime(plugin);
+  await plugin.runtime.start();
+  for (const delay of [2000, 10_000, 30_000]) {
+    world.created.at(-1).crash({ code: 1, signal: null });
+    await settle();
+    timers.advance(delay);
+    await settle();
+  }
+  world.created.at(-1).crash({ code: 1, signal: null, lastStderr: [] });
+  await settle();
+  openTab(plugin);
+  assert.equal(ui.setting('Status').desc, 'Stopped unexpectedly — The Copilot CLI exited (code 1) again after 3 restarts within 10 minutes. Use Reconnect to start it again.');
+  assert.equal(reconnectButton().cta, true);
+  assert.equal(checkAgain().buttonEl.style.display, 'none');
+});
+
+// ── vault-tools (vault-read-tools, task 4.2) ─────────────────────────────────
+
+/** The text area of "Allowed folders" and the notes block right after it. */
+function allowedFolders(tab) {
+  const area = ui.setting('Allowed folders').controls.find((c) => c.kind === 'textarea');
+  const block = tab.containerEl.children.find((c) => c.cls === 'copilot-vault-tools-folder-notes');
+  const notes = () => block.children.map((c) => [c.cls, c.text]);
+  return { area, notes };
+}
+
+test('Vault tools: the toggle (on by default) and the folders field with their descriptions; a toggle change saves the section', async () => {
+  const { plugin, file } = await loadPlugin(null);
+  openTab(plugin);
+  const toggle = ui.setting('Vault tools in chat').controls.find((c) => c.kind === 'toggle');
+  assert.equal(toggle.value, true);
+  assert.match(ui.setting('Vault tools in chat').desc, /read, list and search your notes, without asking/);
+  assert.match(ui.setting('Allowed folders').desc, /Empty: the whole vault\. The config folder and \.trash are never available\./);
+  await toggle.handler(false);
+  assert.equal(file.data.vaultToolsEnabled, false);
+  assert.equal(file.data.settingsVersion, 3);
+});
+
+test('Vault tools: ignored entries are listed with their reason, under the field', async () => {
+  const { plugin } = await loadPlugin({ vaultToolsFolders: ['Projects', '../outside', '.obsidian'] });
+  plugin.app.vault = { configDir: '.obsidian' };
+  const tab = openTab(plugin);
+  const { area, notes } = allowedFolders(tab);
+  assert.equal(area.value, 'Projects\n../outside\n.obsidian');
+  assert.deepEqual(notes(), [['setting-item-description', 'Ignored: ../outside (outside the vault), .obsidian (config folder)']]);
+});
+
+test('Vault tools: with only invalid entries a mod-warning says no folder is available; it goes away when a valid entry is typed, before saving', async () => {
+  const { plugin, file } = await loadPlugin({ vaultToolsFolders: ['../outside'] });
+  plugin.app.vault = { configDir: '.obsidian' };
+  const tab = openTab(plugin);
+  const { area, notes } = allowedFolders(tab);
+  const warning = () => notes().find(([cls]) => cls === 'mod-warning');
+  assert.deepEqual(warning(), ['mod-warning', 'No folder is available to vault tools: every entry is ignored. Agents can\'t read any note until you fix or clear this list.']);
+  const writes = file.writes;
+  area.handler('../outside\nProjects');
+  assert.equal(warning(), undefined);
+  assert.deepEqual(notes(), [['setting-item-description', 'Ignored: ../outside (outside the vault)']]);
+  assert.equal(file.writes, writes, 'typing does not save');
+});
+
+test('Vault tools: the folders save when the field loses focus, trimmed and without empty lines', async () => {
+  const { plugin, file } = await loadPlugin(null);
+  plugin.app.vault = { configDir: '.obsidian' };
+  const tab = openTab(plugin);
+  const { area } = allowedFolders(tab);
+  area.handler(' Projects \n\nJournal/2026\n');
+  area.inputEl.fire('blur');
+  await settle();
+  assert.deepEqual(file.data.vaultToolsFolders, ['Projects', 'Journal/2026']);
+  assert.deepEqual(plugin.settingsStore.get('vaultTools').vaultToolsFolders, ['Projects', 'Journal/2026']);
+  const writes = file.writes;
+  area.inputEl.fire('blur');
+  await settle();
+  assert.equal(file.writes, writes, 'no save without a change');
+});

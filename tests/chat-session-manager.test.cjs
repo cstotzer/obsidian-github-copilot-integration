@@ -1,0 +1,646 @@
+// The chat session manager's turn log points and todo reads (chat-transcript,
+// design.md Decisions 8 and 12), with the recording logger and fake sessions.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+const { recordingLogger } = require('./helpers/recording-log.cjs');
+const { fakeSession, mapSessionEvent } = require('./helpers/fake-session.cjs');
+const { fakeTimers } = require('./helpers/fake-timers.cjs');
+
+const { ChatSessionManager, CHAT_SYSTEM_MESSAGE } = loadSource('core/chat-session/session-manager.ts');
+const { TodoTracker } = loadSource('core/chat-session/todos.ts');
+const { TodosUnavailable } = loadSource('core/ports/copilot-session.ts');
+
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+const thread = (id = 't1') => ({ id, model: 'auto', messages: [], created: 0, updated: 0 });
+
+function setup(options = {}) {
+  const { logger, entries } = recordingLogger();
+  const sessions = [];
+  const runtime = {
+    beginActivity: () => () => {},
+    created: [],
+    createSession: async (sessionOptions) => {
+      runtime.created.push(sessionOptions);
+      const s = fakeSession(options.session);
+      sessions.push(s);
+      return s;
+    },
+  };
+  let now = 1000;
+  const manager = new ChatSessionManager(() => runtime, logger.forSource('chat-session'), {
+    timers: fakeTimers(),
+    now: () => now,
+    onTodos: options.onTodos,
+    ...(options.undoNotes ? { undoNotes: options.undoNotes } : {}),
+  });
+  return { manager, sessions, runtime, entries, logger, advance: (ms) => { now += ms; } };
+}
+
+/** Plays a fixture's SDK events into the session (as the CLI would). */
+function play(session, name) {
+  for (const e of require(`./fixtures/turn-events/${name}.json`).events) {
+    const mapped = mapSessionEvent(e) ?? { type: 'activity', at: 0 };
+    session.emitEvent(mapped);
+  }
+}
+
+test('log: a turn with a denied call logs its start and end at info with duration, tool calls and denied calls, and no text', async () => {
+  const { manager, sessions, entries, advance } = setup();
+  const turn = manager.sendMessage(thread(), 'SECRET PROMPT TEXT', () => {});
+  await flush();
+  advance(4200);
+  play(sessions[0], 'denied-tool');
+  await turn;
+  const info = entries.filter((e) => e.level === 'info' && e.source === 'chat-session');
+  assert.equal(info.length, 2);
+  assert.match(info[0].text, /^Turn started/);
+  assert.match(info[0].text, /t1/);
+  assert.match(info[1].text, /^Turn ended: completed, 4200 ms, 1 tool call, 1 denied, tokens \d+ in \/ \d+ out$/);
+  for (const line of info) {
+    assert.ok(!line.text.includes('SECRET PROMPT TEXT'));
+    assert.ok(!/xxxxx/.test(line.text), 'no placeholder text of the reply');
+  }
+});
+
+test('log: event counts at turn end and tool start and end at debug', async () => {
+  const { manager, sessions, entries } = setup();
+  const turn = manager.sendMessage(thread(), 'p', () => {});
+  await flush();
+  play(sessions[0], 'denied-tool');
+  await turn;
+  const debug = entries.filter((e) => e.level === 'debug' && e.source === 'chat-session');
+  const counts = debug.find((e) => e.text.startsWith('Turn events'));
+  assert.match(counts.text, /"tool-start":1/);
+  assert.match(counts.text, /"message-delta":\d+/);
+  assert.ok(debug.some((e) => e.text.startsWith('Tool started') && /"tool":"view"/.test(e.text)));
+  assert.ok(debug.some((e) => e.text.startsWith('Tool ended') && /"code":"denied"/.test(e.text)));
+});
+
+test('log: a registered secret inside a tool argument is masked in the debug line', async () => {
+  const { manager, sessions, entries, logger } = setup();
+  logger.addSecret('hunter2-very-secret');
+  const turn = manager.sendMessage(thread(), 'p', () => {});
+  await flush();
+  sessions[0].emit('tool.execution_start', { toolCallId: 'c', toolName: 'bash', arguments: { command: 'curl -u me:hunter2-very-secret x' } });
+  sessions[0].emit('tool.execution_complete', { toolCallId: 'c', success: false, error: { code: 'denied', message: 'no' } });
+  sessions[0].emit('session.idle');
+  await turn;
+  const line = entries.find((e) => e.text.startsWith('Tool started'));
+  assert.ok(line);
+  assert.ok(!line.text.includes('hunter2-very-secret'));
+});
+
+test('onEvent gets every event of the turn', async () => {
+  const { manager, sessions } = setup();
+  const types = [];
+  const turn = manager.sendMessage(thread(), 'p', (e) => types.push(e.type));
+  await flush();
+  sessions[0].emit('assistant.message_delta', { messageId: 'm', deltaContent: 'x' });
+  sessions[0].emit('session.idle');
+  await turn;
+  assert.deepEqual(types, ['message-delta', 'idle']);
+});
+
+test('todos: a change during the turn reads the list, and once more at the end; the list reaches onTodos', async () => {
+  const lists = [];
+  const items = [{ id: 'a', title: 'A', status: 'pending' }];
+  const { manager, sessions } = setup({ session: { todos: () => items }, onTodos: (id, list) => lists.push([id, list]) });
+  const turn = manager.sendMessage(thread(), 'p', () => {});
+  await flush();
+  sessions[0].emit('session.todos_changed');
+  await manager.todosSettled('t1');
+  sessions[0].emit('session.idle');
+  await turn;
+  await manager.todosSettled('t1');
+  assert.equal(sessions[0].todoReads, 2);
+  assert.deepEqual(lists.at(-1), ['t1', items]);
+  assert.deepEqual(manager.todos('t1'), items);
+});
+
+test('todos: a turn without changes reads nothing', async () => {
+  const { manager, sessions } = setup();
+  const turn = manager.sendMessage(thread(), 'p', () => {});
+  await flush();
+  sessions[0].emit('session.idle');
+  await turn;
+  assert.equal(sessions[0].todoReads, 0);
+});
+
+// ── TodoTracker ──────────────────────────────────────────────────────────────
+
+function tracker(readTodos) {
+  const { logger, entries } = recordingLogger();
+  const changes = [];
+  const t = new TodoTracker({ readTodos }, logger.forSource('chat-session'), (items) => changes.push(items), () => 0);
+  return { t, entries, changes };
+}
+
+test('TodoTracker: three changes in a row give at most two reads (one in flight, one queued)', async () => {
+  let reads = 0;
+  let release;
+  const { t } = tracker(() => { reads++; return new Promise((resolve) => { release = () => resolve([]); }); });
+  void t.changed();
+  void t.changed();
+  void t.changed();
+  assert.equal(reads, 1);
+  release();
+  await flush();
+  assert.equal(reads, 2);
+  release();
+  await t.settled();
+  assert.equal(reads, 2);
+});
+
+test('TodoTracker: a failure hides the list for the session with one warn line; later changes read nothing', async () => {
+  let reads = 0;
+  const { t, entries, changes } = tracker(async () => { reads++; throw new TodosUnavailable('unexpected answer (keys: items)'); });
+  await t.changed();
+  await t.changed();
+  assert.equal(reads, 1);
+  assert.deepEqual(changes, [null]);
+  assert.equal(t.available, false);
+  assert.deepEqual(t.current, []);
+  const warns = entries.filter((e) => e.level === 'warn');
+  assert.equal(warns.length, 1);
+  assert.match(warns[0].text, /^Todo list unavailable for this session/);
+  assert.match(warns[0].text, /keys: items/);
+});
+
+test('TodoTracker: each read is logged at debug with the number of rows, not their titles', async () => {
+  const { t, entries } = tracker(async () => [{ id: 'a', title: 'Private title', status: 'done' }]);
+  await t.changed();
+  const line = entries.find((e) => e.text.startsWith('Todos read'));
+  assert.equal(line.level, 'debug');
+  assert.match(line.text, /"rows":1/);
+  assert.ok(!line.text.includes('Private title'));
+});
+
+test('a new session gets a new tracker: after a failure the next session reads again', async () => {
+  let fail = true;
+  const { manager, sessions } = setup({ session: { todos: () => { if (fail) throw new TodosUnavailable('x'); return []; } } });
+  const t = thread();
+  let turn = manager.sendMessage(t, 'p', () => {});
+  await flush();
+  sessions[0].emit('session.todos_changed');
+  sessions[0].emit('session.idle');
+  await turn;
+  await manager.todosSettled('t1');
+  assert.equal(sessions[0].todoReads, 1, 'disabled after the failure: no read at the end');
+
+  await manager.closeSession('t1');
+  fail = false;
+  turn = manager.sendMessage(t, 'p', () => {});
+  await flush();
+  sessions[1].emit('session.todos_changed');
+  sessions[1].emit('session.idle');
+  await turn;
+  await manager.todosSettled('t1');
+  assert.ok(sessions[1].todoReads >= 1);
+});
+
+// ── Approval card answers (tool-permissions, task 5.2) ───────────────────────
+
+test('answerPermission forwards a card\'s answer to the thread\'s session', async () => {
+  const { manager, sessions } = setup();
+  const turn = manager.sendMessage(thread(), 'hi', () => {});
+  await flush();
+  manager.answerPermission('t1', 'r1', { type: 'deny', comment: 'no' });
+  assert.deepEqual(sessions[0].permissionAnswers, [['r1', { type: 'deny', comment: 'no' }]]);
+  sessions[0].emit('session.idle');
+  await turn;
+});
+
+test('answerPermission without a session for the thread does nothing and logs a warn', () => {
+  const { manager, entries } = setup();
+  manager.answerPermission('gone', 'r1', { type: 'allow-once' });
+  const warn = entries.find((e) => e.level === 'warn');
+  assert.match(warn.text, /Approval card answered, but its conversation has no session/);
+});
+
+test('system message: a created session is told to link the notes it mentions as wikilinks, and still to provide changed content (note-links)', async () => {
+  const { logger } = recordingLogger();
+  const options = [];
+  const runtime = {
+    beginActivity: () => () => {},
+    createSession: async (o) => { options.push(o); return fakeSession(); },
+  };
+  const manager = new ChatSessionManager(() => runtime, logger.forSource('chat-session'), { timers: fakeTimers() });
+  void manager.sendMessage(thread(), 'hi', () => {});
+  await flush();
+  const { systemMessage } = options[0];
+  const { CHAT_NOTE_LINKS_INSTRUCTION } = loadSource('core/chat-session/session-manager.ts');
+  assert.ok(systemMessage.endsWith(` ${CHAT_NOTE_LINKS_INSTRUCTION}`));
+  assert.match(systemMessage, /provide the modified content/);
+});
+
+test('system message: the link guidance names the heading form and forbids Markdown links to notes, in both messages (wikilink-guidance)', async () => {
+  const { CHAT_NOTE_LINKS_INSTRUCTION, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS } = loadSource('core/chat-session/session-manager.ts');
+  for (const message of [CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS]) {
+    assert.ok(message.includes(CHAT_NOTE_LINKS_INSTRUCTION), 'the sentence is in the message');
+  }
+  assert.ok(CHAT_NOTE_LINKS_INSTRUCTION.includes('[[Note#Heading]]'), 'heading form');
+  assert.match(CHAT_NOTE_LINKS_INSTRUCTION, /Never write Markdown links such as \[text\]\(#anchor\)/);
+  assert.match(CHAT_NOTE_LINKS_INSTRUCTION, /exactly as written in the note/);
+  assert.ok(CHAT_NOTE_LINKS_INSTRUCTION.includes('[[Note#^block-id]]'), 'block form');
+  assert.ok(CHAT_NOTE_LINKS_INSTRUCTION.includes('[[Note|shown text]]'), 'alias form');
+});
+
+// ── Session options (vault-read-tools, task 1.1) ─────────────────────────────
+
+const TODAYS_CHAT_SYSTEM_MESSAGE = 'You are a helpful AI assistant integrated into Obsidian. When helping users with their documents, provide suggestions, explanations, and content they can use. Never attempt to create, modify, or save files yourself - only provide the content or suggestions. If the user asks you to make changes to their document, provide the modified content that they can review and apply. '
+  + 'Notes in this vault are Obsidian Flavored Markdown, not GitHub or plain Markdown, for everything you write into a note and for note content in a reply. Write a note\'s text as it should be saved, never wrapped in a ```markdown fence. Properties go in YAML frontmatter at the very top, between --- lines; tags and aliases are lists. Tags are #tag or #parent/child, without spaces. Embed with ![[Note]], ![[Note#Heading]] or ![[image.png]]. Callouts are > [!note] Title (or tip, warning, info; a - after the type folds it). Where they fit, use ==highlight==, %%comment%%, ^block-id at a block\'s end, $math$ or $$math$$, ```mermaid, - [ ] tasks, [^1] footnotes. When editing, keep the note\'s conventions: frontmatter keys, tag style, heading levels. '
+  + 'When you link a note in the vault, use an Obsidian wikilink and always give the note\'s name, since the chat has no current note: [[Note]], or [[Folder/Note]] when the name is ambiguous. To link a heading, write [[Note#Heading]] with the heading text exactly as written in the note: no #-slug, no lower-casing, no hyphens. To link a block, write [[Note#^block-id]]. For other link text, write [[Note|shown text]]. Never write Markdown links such as [text](#anchor) or [text](Note.md) for notes. Link a heading or block only when you have seen it in the note\'s text.';
+
+test('a new chat session is created with kind chat, the thread\'s model, today\'s system message and no tools', async () => {
+  const { manager, runtime } = setup();
+  await manager.getOrCreateSession({ ...thread(), model: 'gpt-x' });
+  assert.equal(runtime.created.length, 1);
+  const created = runtime.created[0];
+  assert.equal(created.kind, 'chat');
+  assert.equal(created.model, 'gpt-x');
+  assert.equal(created.systemMessage, TODAYS_CHAT_SYSTEM_MESSAGE);
+  assert.equal(CHAT_SYSTEM_MESSAGE, TODAYS_CHAT_SYSTEM_MESSAGE);
+  assert.ok(!created.tools || created.tools.length === 0, 'no tools');
+});
+
+// ── Plugin tools and system message per new session (vault-read-tools, tasks 4.3 and 4.4) ──
+
+const { chatSystemMessage, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS } = loadSource('core/chat-session/session-manager.ts');
+
+function providerSetup() {
+  const { logger, entries } = recordingLogger();
+  const created = [];
+  const sessions = [];
+  const runtime = {
+    beginActivity: () => () => {},
+    createSession: async (options) => { created.push(options); const s = fakeSession(); sessions.push(s); return s; },
+  };
+  const state = { on: true, toolCalls: 0, messageCalls: 0 };
+  const tool = { name: 'vault_read_note', description: 'd', parameters: {}, access: 'read', handler: async () => ({ ok: true, text: '' }) };
+  const search = { ...tool, name: 'vault_search_notes' };
+  const manager = new ChatSessionManager(() => runtime, logger.forSource('chat-session'), {
+    timers: fakeTimers(),
+    tools: () => { state.toolCalls++; return state.on ? (state.withSearch ? [tool, search] : [tool]) : []; },
+    systemMessage: () => { state.messageCalls++; return chatSystemMessage(state.on); },
+  });
+  return { manager, created, sessions, state, entries, tool };
+}
+
+test('a new chat session gets the provider\'s tools, none when off; the provider is called per new session only', async () => {
+  const { manager, created, state, tool } = providerSetup();
+  await manager.getOrCreateSession(thread('a'));
+  await manager.getOrCreateSession(thread('a'));
+  assert.equal(state.toolCalls, 1, 'an existing session is reused without calling the provider');
+  assert.deepEqual(created[0].tools, [tool]);
+  state.on = false;
+  await manager.getOrCreateSession(thread('b'));
+  assert.deepEqual(created[1].tools, []);
+  assert.equal(state.toolCalls, 2);
+});
+
+test('system message: on names the write tools and says the user approves every change; off is today\'s message', async () => {
+  const { manager, created, state } = providerSetup();
+  await manager.getOrCreateSession(thread('a'));
+  state.on = false;
+  await manager.getOrCreateSession(thread('b'));
+  state.on = true;
+  await manager.getOrCreateSession(thread('c'));
+  assert.equal(state.messageCalls, 3, 'called per new session, so a toggle applies to the next conversation');
+  const on = created[0].systemMessage;
+  assert.equal(on, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS);
+  for (const name of ['vault_create_note', 'vault_edit_note']) assert.ok(on.includes(name), name);
+  assert.match(on, /read, list and search the user's Markdown notes with the vault tools/);
+  assert.match(on, /You may change notes only with vault_create_note and vault_edit_note\./);
+  assert.match(on, /The user sees each change as a diff and approves or denies it/);
+  assert.match(on, /never claim a change was made unless the tool reported success/);
+  assert.match(on, /Do not create, modify or save files any other way\./);
+  assert.ok(!/only provide the content or suggestions/.test(on), 'the read-only wording is gone');
+  assert.equal(created[1].systemMessage, CHAT_SYSTEM_MESSAGE);
+  assert.equal(created[1].systemMessage, TODAYS_CHAT_SYSTEM_MESSAGE);
+  assert.equal(created[2].systemMessage, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS);
+  assert.equal(chatSystemMessage(false), CHAT_SYSTEM_MESSAGE);
+});
+
+test('log: a plugin tool\'s arguments and output stay out of the debug lines; other tools are logged as before', async () => {
+  const { manager, sessions, entries, state } = providerSetup();
+  state.withSearch = true;
+  const turn = manager.sendMessage(thread('a'), 'hi', () => {});
+  await flush();
+  const s = sessions[0];
+  s.emitEvent({ type: 'tool-start', toolCallId: 'c1', toolName: 'vault_search_notes', arguments: { query: 'salary review' }, at: 0 });
+  s.emitEvent({ type: 'tool-complete', toolCallId: 'c1', success: true, output: 'HR/Pay.md — "the salary review is due"', at: 0 });
+  s.emitEvent({ type: 'tool-start', toolCallId: 'c2', toolName: 'web_fetch', arguments: { url: 'https://example.com' }, at: 0 });
+  s.emit('session.idle');
+  await turn;
+  const text = entries.map((e) => e.text).join('\n');
+  assert.ok(!/salary|HR\/Pay/.test(text), 'no query or note text');
+  assert.ok(entries.some((e) => e.text.startsWith('Tool started') && /vault_search_notes/.test(e.text) && /plugin tool: not logged/.test(e.text)));
+  assert.ok(entries.some((e) => e.text.startsWith('Tool ended') && /vault_search_notes/.test(e.text) && /plugin tool: not logged/.test(e.text)));
+  assert.ok(entries.some((e) => e.text.startsWith('Tool started') && /example\.com/.test(e.text)), 'other tools keep their arguments');
+});
+
+test('log: the output of task, read_agent and write_agent is logged as its length only; other built-ins keep their output', async () => {
+  const { manager, sessions, entries } = providerSetup();
+  const turn = manager.sendMessage(thread('a'), 'hi', () => {});
+  await flush();
+  const s = sessions[0];
+  const reply = `Milestones: kickoff in January. ${'x'.repeat(1200)}`;
+  ['task', 'read_agent', 'write_agent'].forEach((tool, i) => {
+    s.emitEvent({ type: 'tool-start', toolCallId: `s${i}`, toolName: tool, arguments: { prompt: 'read the plan' }, at: 0 });
+    s.emitEvent({ type: 'tool-complete', toolCallId: `s${i}`, success: true, output: reply, at: 0 });
+  });
+  s.emitEvent({ type: 'tool-start', toolCallId: 'w', toolName: 'web_fetch', arguments: { url: 'https://example.com' }, at: 0 });
+  s.emitEvent({ type: 'tool-complete', toolCallId: 'w', success: true, output: 'Example Domain page', at: 0 });
+  s.emit('session.idle');
+  await turn;
+  const ended = entries.filter((e) => e.text.startsWith('Tool ended'));
+  for (const tool of ['task', 'read_agent', 'write_agent']) {
+    const line = ended.find((e) => e.text.includes(`"tool":"${tool}"`));
+    assert.ok(line, tool);
+    assert.match(line.text, /"output":"\[sub-agent output: 1,232 characters\]"/, tool);
+  }
+  assert.ok(!entries.some((e) => /Milestones|kickoff/.test(e.text)), 'no sub-agent reply text');
+  assert.ok(ended.some((e) => /"tool":"web_fetch"/.test(e.text) && /Example Domain page/.test(e.text)), 'other built-ins keep their output');
+});
+
+test('log: task and write_agent arguments keep their labels; the prompt, the description and other text are logged as lengths', async () => {
+  const { manager, sessions, entries } = providerSetup();
+  const turn = manager.sendMessage(thread('a'), 'hi', () => {});
+  await flush();
+  const s = sessions[0];
+  const prompt = `Read VT/Plan.md. The plan says the salary review is due in March. ${'y'.repeat(1100)}`;
+  s.emitEvent({ type: 'tool-start', toolCallId: 't1', toolName: 'task', arguments: { name: 'read-plan', agent_type: 'general-purpose', mode: 'sync', description: 'Salary review summary', prompt }, at: 0 });
+  s.emitEvent({ type: 'tool-start', toolCallId: 't2', toolName: 'write_agent', arguments: { agent_id: 'agent-7', message: 'The salary review moved to April.', priority: 2 }, at: 0 });
+  s.emitEvent({ type: 'tool-start', toolCallId: 't3', toolName: 'read_agent', arguments: { agent_id: 'agent-7' }, at: 0 });
+  s.emit('session.idle');
+  await turn;
+  const started = (tool) => JSON.parse(entries.find((e) => e.text.startsWith('Tool started') && e.text.includes(`"tool":"${tool}"`)).text.slice('Tool started '.length)).arguments;
+  assert.deepEqual(started('task'), {
+    name: 'read-plan', agent_type: 'general-purpose', mode: 'sync',
+    description: '[21 characters]',
+    prompt: `[sub-agent prompt: ${prompt.length.toLocaleString('en-US')} characters]`,
+  });
+  assert.deepEqual(started('write_agent'), { agent_id: 'agent-7', message: '[sub-agent prompt: 33 characters]', priority: 2 });
+  assert.deepEqual(started('read_agent'), { agent_id: 'agent-7' }, 'read_agent sends no text; its arguments stay');
+  assert.ok(!entries.some((e) => /salary|Salary/.test(e.text)), 'no prompt or description text');
+});
+
+// ── Pending write plans end with the conversation and the view (vault-write-tools, task 3.2) ──
+
+test('a new conversation (left) and closing the view (closed) leave no pending write plan', async () => {
+  const { PermissionBroker } = loadSource('core/permissions/broker.ts');
+  const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
+  const { VaultTools } = loadSource('core/vault-tools/service.ts');
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const { logger } = recordingLogger();
+  const vaultTools = new VaultTools({
+    port: fakeVault({ notes: { 'VT/Plan.md': 'Status: draft\n' } }),
+    log: logger.forSource('vault-tools'),
+    settings: () => ({ vaultToolsEnabled: true, vaultToolsFolders: [] }),
+  });
+  const rules = new ToolRuleRegistry();
+  vaultTools.registerRules(rules);
+
+  const { manager, sessions } = setup();
+  const brokers = [];
+  const prepareIn = async (threadId, callId) => {
+    await manager.getOrCreateSession(thread(threadId));
+    const session = sessions[sessions.length - 1];
+    if (!session.broker) {
+      session.broker = new PermissionBroker({ kind: 'chat', rules, log: logger.forSource('tool-permissions'), now: () => 0 });
+      session.denyOpenPermissions = (reason) => session.broker.denyOpen(reason);
+      brokers.push(session.broker);
+    }
+    session.broker.handle({
+      requestId: `r-${callId}`, kind: 'custom-tool', rawKind: 'custom-tool', toolName: 'vault_edit_note', toolCallId: callId,
+      args: { path: 'VT/Plan.md', old_text: 'Status: draft', new_text: 'Status: final' },
+    });
+    await flush();
+  };
+
+  await prepareIn('a', 'c1');
+  assert.equal(vaultTools.pendingWrites, 1);
+  await manager.closeSession('a', 'left');
+  assert.equal(vaultTools.pendingWrites, 0, 'left');
+
+  await prepareIn('b', 'c2');
+  await prepareIn('c', 'c3');
+  assert.equal(vaultTools.pendingWrites, 2);
+  await manager.closeAll();
+  assert.equal(vaultTools.pendingWrites, 0, 'closed');
+});
+
+test('system message: with vault tools on or off, it ends with the wikilink sentence (note-links merged into vault-tools)', async () => {
+  const { CHAT_NOTE_LINKS_INSTRUCTION } = loadSource('core/chat-session/session-manager.ts');
+  const { manager, created, state } = providerSetup();
+  await manager.getOrCreateSession(thread('on'));
+  state.on = false;
+  await manager.getOrCreateSession(thread('off'));
+  for (const message of [created[0].systemMessage, created[1].systemMessage]) {
+    assert.ok(message.endsWith(` ${CHAT_NOTE_LINKS_INSTRUCTION}`), message);
+  }
+  assert.match(created[0].systemMessage, /vault_create_note/);
+  assert.match(created[1].systemMessage, /provide the modified content/);
+});
+
+// tool-block-outcomes, Decision 8.
+test('log: a tool-ending is one debug line from chat-session with id, kind, ending and reason code; no arguments, reason or detail', async () => {
+  const { manager, sessions, entries } = providerSetup();
+  const turn = manager.sendMessage(thread('a'), 'hi', () => {});
+  await flush();
+  const s = sessions[0];
+  s.emitEvent({ type: 'tool-start', toolCallId: 'c1', toolName: 'vault_edit_note', arguments: { path: 'VT/Secret plan.md', old_text: 'hidden words' }, at: 0 });
+  s.emitEvent({ type: 'tool-ending', toolCallId: 'c1', kind: 'custom-tool', ending: 'refused', reason: 'refused: old text found 2 times', reasonCode: 'refused', detail: 'Not a user decision: old_text occurs 2 times in `VT/Secret plan.md`.', at: 0 });
+  s.emit('session.idle');
+  await turn;
+  const lines = entries.filter((e) => e.text.startsWith('Tool ending'));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].level, 'debug');
+  assert.equal(lines[0].source, 'chat-session');
+  assert.deepEqual(JSON.parse(lines[0].text.slice('Tool ending '.length)), { toolCallId: 'c1', kind: 'custom-tool', ending: 'refused', reasonCode: 'refused' });
+  assert.ok(!/old text found|occurs 2 times|Secret plan|hidden words/.test(lines[0].text));
+});
+
+// ── vault-undo: undo notes go before the next message (design.md Decision 7, task 3.3) ──
+
+const { UndoNotes } = loadSource('core/vault-tools/undo-notes.ts');
+
+function undoSetup() {
+  const { logger } = recordingLogger();
+  const notes = new UndoNotes({ log: logger.forSource('vault-tools'), conversationExists: () => true });
+  return { notes, ...setup({ undoNotes: notes }) };
+}
+const undone = (id, path) => ({ id, tool: 'vault_edit_note', path, before: 'b', after: 'a', at: 1, state: 'undone' });
+const writeCard = { requestKind: 'custom-tool', toolName: 'vault_edit_note' };
+async function turnWith(manager, sessions, t, prompt, during = () => {}) {
+  const turn = manager.sendMessage(t, prompt, () => {});
+  await flush();
+  const session = sessions[sessions.length - 1];
+  during(session);
+  session.emit('session.idle');
+  await turn;
+  return session;
+}
+
+test('undo notes: a write card binds its tool call to the thread; the next message carries the note before the prompt, once', async () => {
+  const { manager, sessions, notes } = undoSetup();
+  const t = thread('t1');
+  const session = await turnWith(manager, sessions, t, 'Edit the plan', (s) => {
+    s.emitEvent({ type: 'permission-request', requestId: 'r1', toolCallId: 'c1', card: writeCard });
+  });
+  notes.queue(undone('c1', 'VT/Plan.md'));
+  await turnWith(manager, sessions, t, 'What did you change?');
+  await turnWith(manager, sessions, t, 'Thanks');
+  assert.equal(session.sent.length, 3);
+  assert.equal(session.sent[0], 'Edit the plan');
+  assert.match(session.sent[1], /^\[Copilot Agents plugin note, not written by the user\]\n- The user undid your vault_edit_note of VT\/Plan\.md\. .*\n\[End of plugin note\]\n\nWhat did you change\?$/s);
+  assert.equal(session.sent[2], 'Thanks', 'the note is sent once');
+});
+
+test('undo notes: a thread with no notes sends the prompt unchanged; another thread\'s note is not sent here', async () => {
+  const { manager, sessions, notes } = undoSetup();
+  await turnWith(manager, sessions, thread('t1'), 'one', (s) => s.emitEvent({ type: 'permission-request', requestId: 'r1', toolCallId: 'c1', card: writeCard }));
+  notes.queue(undone('c1', 'VT/Plan.md'));
+  const other = await turnWith(manager, sessions, thread('t2'), 'other thread');
+  assert.deepEqual(other.sent, ['other thread']);
+});
+
+test('undo notes: a note queued while a turn runs is not in that turn and goes with the next message', async () => {
+  const { manager, sessions, notes } = undoSetup();
+  const t = thread('t1');
+  const session = await turnWith(manager, sessions, t, 'first', (s) => {
+    s.emitEvent({ type: 'permission-request', requestId: 'r1', toolCallId: 'c1', card: writeCard });
+    notes.queue(undone('c1', 'VT/Plan.md')); // the user undoes while the reply still runs
+  });
+  assert.equal(session.sent[0], 'first');
+  await turnWith(manager, sessions, t, 'second');
+  assert.match(session.sent[1], /VT\/Plan\.md[\s\S]*\n\nsecond$/);
+});
+
+// ── Obsidian Markdown guidance (obsidian-markdown-guidance) ──────────────────
+
+test('system message: the Obsidian Markdown guidance is in both messages, before the link sentence, which still ends them', () => {
+  const { CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION, CHAT_NOTE_LINKS_INSTRUCTION, CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS } = loadSource('core/chat-session/session-manager.ts');
+  for (const message of [CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS]) {
+    const at = message.indexOf(CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION);
+    assert.ok(at > 0, 'the guidance is in the message');
+    assert.ok(at < message.indexOf(CHAT_NOTE_LINKS_INSTRUCTION), 'the guidance comes before the link sentence');
+    assert.ok(message.endsWith(` ${CHAT_NOTE_LINKS_INSTRUCTION}`), 'the link sentence still ends the message');
+  }
+});
+
+test('the Obsidian Markdown guidance names the dialect, the forms and the no-fence rule, and stays at or under 800 characters', () => {
+  const { CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION: text } = loadSource('core/chat-session/session-manager.ts');
+  assert.ok(text.includes('Obsidian Flavored Markdown'), 'the dialect');
+  assert.ok(text.includes('between --- lines'), 'frontmatter between --- lines');
+  assert.ok(text.includes('![['), 'embeds');
+  assert.ok(text.includes('> [!'), 'callouts');
+  assert.ok(text.includes('never wrapped in a ```markdown fence'), 'no code fence');
+  assert.ok(text.length <= 800, `length ${text.length}`);
+});
+
+test('log: a created chat session logs one debug "Session created" line with its message kind, length and tool count, never the message text', async () => {
+  const { manager, entries, created, state } = providerSetup();
+  await manager.getOrCreateSession(thread('on'));
+  state.on = false;
+  await manager.getOrCreateSession(thread('off'));
+  const { CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS } = loadSource('core/chat-session/session-manager.ts');
+  const lines = entries.filter((e) => e.text.includes('Session created'));
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0].level, 'debug');
+  assert.match(lines[0].text, /vault-tools/);
+  assert.ok(lines[0].text.includes(String(CHAT_SYSTEM_MESSAGE_VAULT_TOOLS.length)), 'the length');
+  assert.match(lines[1].text, /no-vault-tools/);
+  assert.ok(lines[1].text.includes(String(CHAT_SYSTEM_MESSAGE.length)), 'the length');
+  assert.equal(created.length, 2);
+  for (const entry of entries) {
+    assert.ok(!entry.text.includes('You may change notes only with'), 'no system message text in the log');
+  }
+});
+
+test('log: the message kind is "other" for any other system message, and there is no "Session created" line at level info', async () => {
+  const { logger, entries } = recordingLogger();
+  const runtime = { beginActivity: () => () => {}, createSession: async () => fakeSession() };
+  const manager = new ChatSessionManager(() => runtime, logger.forSource('chat-session'), { timers: fakeTimers(), systemMessage: () => 'Custom message.' });
+  await manager.getOrCreateSession(thread('x'));
+  const line = entries.find((e) => e.text.includes('Session created'));
+  assert.match(line.text, /other/);
+  assert.ok(!line.text.includes('Custom message.'), 'no message text');
+
+  const quiet = recordingLogger('info');
+  const infoManager = new ChatSessionManager(() => runtime, quiet.logger.forSource('chat-session'), { timers: fakeTimers() });
+  await infoManager.getOrCreateSession(thread('y'));
+  assert.equal(quiet.entries.filter((e) => e.text.includes('Session created')).length, 0);
+});
+
+// ── Sub-agents (notes-explorer-agent, task 1.4; ADR 0024) ────────────────────
+
+const explorerAgent = {
+  name: 'notes-explorer',
+  displayName: 'Notes Explorer',
+  description: 'AGENT DESCRIPTION TEXT about notes',
+  prompt: 'AGENT PROMPT TEXT for notes',
+  tools: ['vault_read_note', 'vault_list_folder', 'vault_search_notes'],
+};
+
+function agentSetup({ withProvider = true, level = 'debug' } = {}) {
+  const { logger, entries } = recordingLogger(level);
+  const created = [];
+  const runtime = {
+    beginActivity: () => () => {},
+    createSession: async (options) => { created.push(options); return fakeSession(); },
+  };
+  const state = { on: true, agentCalls: 0 };
+  const manager = new ChatSessionManager(() => runtime, logger.forSource('chat-session'), {
+    timers: fakeTimers(),
+    ...(withProvider ? { agents: () => { state.agentCalls++; return state.on ? [explorerAgent] : []; } } : {}),
+  });
+  return { manager, created, state, entries };
+}
+
+test('sub-agents: a new chat session gets the provider\'s agents and hides explore; with the provider empty, explore is still hidden', async () => {
+  const { CHAT_HIDDEN_BUILTIN_AGENTS } = loadSource('core/chat-session/session-manager.ts');
+  assert.deepEqual([...CHAT_HIDDEN_BUILTIN_AGENTS], ['explore']);
+  const { manager, created, state } = agentSetup();
+  await manager.getOrCreateSession(thread('a'));
+  await manager.getOrCreateSession(thread('a'));
+  assert.equal(state.agentCalls, 1, 'read per new session only');
+  assert.deepEqual(created[0].agents, [explorerAgent]);
+  assert.deepEqual([...created[0].hiddenBuiltinAgents], ['explore']);
+  state.on = false;
+  await manager.getOrCreateSession(thread('b'));
+  assert.deepEqual(created[1].agents, []);
+  assert.deepEqual([...created[1].hiddenBuiltinAgents], ['explore']);
+});
+
+test('sub-agents: with no agents option, agents is [] and explore is still hidden', async () => {
+  const { manager, created } = agentSetup({ withProvider: false });
+  await manager.getOrCreateSession(thread('a'));
+  assert.deepEqual(created[0].agents, []);
+  assert.deepEqual([...created[0].hiddenBuiltinAgents], ['explore']);
+});
+
+test('log: "Session created" names the sub-agents and the hidden built-ins, never an agent\'s prompt or description', async () => {
+  const { manager, state, entries } = agentSetup();
+  await manager.getOrCreateSession(thread('on'));
+  state.on = false;
+  await manager.getOrCreateSession(thread('off'));
+  const lines = entries.filter((e) => e.text.includes('Session created'));
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0].level, 'debug');
+  assert.match(lines[0].text, /agents[^\n]*notes-explorer/);
+  assert.match(lines[0].text, /hiddenBuiltinAgents[^\n]*explore/);
+  assert.ok(!lines[1].text.includes('notes-explorer'), 'off: no agent named');
+  assert.match(lines[1].text, /hiddenBuiltinAgents[^\n]*explore/);
+  for (const entry of entries) {
+    assert.ok(!entry.text.includes('AGENT PROMPT TEXT'), 'no prompt in the log');
+    assert.ok(!entry.text.includes('AGENT DESCRIPTION TEXT'), 'no description in the log');
+  }
+});
+
+test('log: at level info there is no "Session created" line with the sub-agents', async () => {
+  const { manager, entries } = agentSetup({ level: 'info' });
+  await manager.getOrCreateSession(thread('a'));
+  assert.equal(entries.filter((e) => e.text.includes('Session created') || e.text.includes('notes-explorer')).length, 0);
+});

@@ -41,7 +41,7 @@ A chat turn SHALL run until the reply completes, the user cancels, the CLI repor
 - **THEN** the reply streams to the end and is shown as complete, without an error
 
 ### Requirement: A chat turn ends after 5 minutes without activity
-When the CLI has sent no event for a running turn for 5 minutes, the plugin SHALL stop the turn on the CLI and show an error in the message saying that Copilot did not respond for 5 minutes.
+When the CLI has sent no event for a running turn for 5 minutes, the plugin SHALL stop the turn on the CLI and show an error in the message saying that Copilot did not respond for 5 minutes. While an approval card of the turn waits for the user, this limit SHALL be paused; when the last open card is answered, the 5 minutes SHALL start again.
 
 #### Scenario: CLI stops responding
 - **GIVEN** a chat turn is running
@@ -53,8 +53,18 @@ When the CLI has sent no event for a running turn for 5 minutes, the plugin SHAL
 - **WHEN** the CLI sends at least one event every few minutes, for a total of more than 5 minutes
 - **THEN** the turn is not stopped
 
+#### Scenario: A card left open
+- **GIVEN** an approval card of a running turn is open
+- **WHEN** the user leaves it unanswered for 6 minutes and then allows the call
+- **THEN** the turn was not stopped, and the call runs
+
+#### Scenario: Silence after the card
+- **GIVEN** the user answered the last open card
+- **WHEN** no event arrives from the CLI for 5 minutes after the answer
+- **THEN** the turn is stopped with the inactivity error
+
 ### Requirement: Cancel stops the chat turn on the CLI
-When the user cancels a running chat turn, with the Stop button or with Escape in the chat input, the plugin SHALL stop the turn on the CLI, keep the text received so far, mark the message as cancelled, and add no further text to it.
+When the user cancels a running chat turn, with the Stop button or with Escape in the chat input, the plugin SHALL deny every open approval card of the turn, stop the turn on the CLI, keep the text and the blocks received so far, show tool calls and sub-agents that were still running as stopped, mark the message as cancelled, and add nothing further to it.
 
 #### Scenario: Cancel with the Stop button
 - **GIVEN** a reply is streaming
@@ -67,6 +77,16 @@ When the user cancels a running chat turn, with the Stop button or with Escape i
 - **WHEN** the user presses Escape in the chat input
 - **THEN** the CLI is told to stop the turn
 - **AND** the message keeps the text received so far, is marked as cancelled, and does not grow afterwards
+
+#### Scenario: Cancel while a tool runs
+- **GIVEN** a tool call of the reply is running
+- **WHEN** the user cancels the turn
+- **THEN** the tool's block shows it as stopped, the earlier blocks keep their status, and the message is marked as cancelled
+
+#### Scenario: Cancel while a card is open
+- **GIVEN** an approval card of the reply is open
+- **WHEN** the user clicks Stop
+- **THEN** the card's call is denied and does not run, the card shrinks to one line saying the turn was stopped, and the message is marked as cancelled
 
 ### Requirement: The chat shows a Stop button while a turn runs
 While a chat turn runs, the button next to the chat input SHALL read Stop instead of Send and cancel the turn when clicked. After a cancel it SHALL stay disabled until the turn has ended, and then read Send again.
@@ -106,13 +126,18 @@ When the CLI does not confirm a cancel within 10 seconds, the plugin SHALL end t
 - **AND** the next message in that conversation runs in a new session
 
 ### Requirement: A failed chat turn shows the error and stays final
-When the CLI reports an error for a running turn, the plugin SHALL keep the text received so far, show the error in the message, and ignore any later output for that turn.
+When the CLI reports an error for a running turn, the plugin SHALL keep the text and the blocks received so far, show the error below them, and ignore any later output for that turn.
 
 #### Scenario: Error mid-reply
 - **GIVEN** part of a reply has streamed
 - **WHEN** the CLI reports an error for the turn
 - **THEN** the message shows the partial text and the error
 - **AND** the message does not change afterwards
+
+#### Scenario: Error after a tool call
+- **GIVEN** a reply shows a finished tool call
+- **WHEN** the CLI reports an error for the turn
+- **THEN** the tool's block stays, and the error is shown below it
 
 ### Requirement: The chat opens from the ribbon and commands
 The plugin SHALL offer a ribbon icon and an "Open chat" command that open the chat view in the right sidebar, or focus it when it is already open, and a "Toggle chat" command that closes every open chat view, or opens one when none is open.
@@ -148,12 +173,21 @@ Pressing Enter in the chat input, or clicking Send, SHALL send the input's text 
 - **THEN** nothing is sent and no message appears
 
 ### Requirement: The reply streams into the chat
-While a reply streams, the chat SHALL show the text received so far as plain text and grow it as more arrives. When the reply completes, the chat SHALL show it rendered as Markdown. A reply that completes without streamed text SHALL show the CLI's final message.
+While a reply streams, the chat SHALL show the text received so far rendered as Markdown and grow it as more arrives. Finished parts of the text, such as completed paragraphs and code blocks, SHALL keep their rendered form while later text arrives. When the reply completes, the chat SHALL show it rendered as Markdown. A reply that completes without streamed text SHALL show the CLI's final message.
 
 #### Scenario: Streaming reply
 - **WHEN** the CLI streams a reply in several chunks
-- **THEN** the reply message shows the text received so far after each chunk
+- **THEN** the reply message shows the text received so far after each chunk, rendered as Markdown
 - **AND** once the reply completes it is shown rendered as Markdown
+
+#### Scenario: A finished paragraph stays rendered
+- **GIVEN** a reply has streamed a heading and a finished paragraph, and a second paragraph is still arriving
+- **WHEN** more text arrives for the second paragraph
+- **THEN** the heading and the first paragraph keep their rendered form, and only the second paragraph changes
+
+#### Scenario: An open code block
+- **WHEN** a reply streams a code block whose closing fence has not arrived yet
+- **THEN** the received lines show as a code block
 
 #### Scenario: Reply without streamed chunks
 - **WHEN** the CLI completes a turn with a final message but sent no streamed text
@@ -172,12 +206,26 @@ The plugin SHALL create one Copilot session per conversation when the conversati
 - **WHEN** the user starts a new conversation and sends a message
 - **THEN** that message runs in a new session
 
-### Requirement: Chat sessions are told to suggest content, not change files
-Every chat session SHALL get a system message saying that it is an assistant inside Obsidian, that it provides suggestions, explanations and content the user can use, and that it never creates, modifies or saves files itself but provides modified content for the user to review and apply.
+### Requirement: Chat sessions are told how they may change notes
+Every chat session SHALL get a system message saying that it is an assistant inside Obsidian. With "Vault tools in chat" on when the session is created, it SHALL say that the agent reads notes with the vault tools, changes notes only with the vault write tools, each change approved by the user, and changes no files any other way. With the setting off, it SHALL say that the agent changes no files itself and gives modified content for the user to apply, and SHALL name no vault tools. With the setting on or off, it SHALL also tell the model that when it mentions a note in the vault, it links it as a wikilink with the note's vault path. With the setting on or off, it SHALL also tell the model that notes are Obsidian Flavored Markdown.
+
+#### Scenario: Vault tools on
+- **GIVEN** "Vault tools in chat" is on
+- **WHEN** a chat session is created
+- **THEN** its system message tells the model that it can read, list and search notes with the vault tools, and to change notes only with the vault write tools, each change approved by the user
 
 #### Scenario: Ask for an edit
+- **GIVEN** "Vault tools in chat" is off
 - **WHEN** a chat session is created
-- **THEN** its system message tells the model to provide the changed content for the user to apply instead of changing files
+- **THEN** its system message tells the model to provide the changed content for the user to apply instead of changing files, and names no vault tools
+
+#### Scenario: Notes are named by links
+- **WHEN** a chat session is created, with "Vault tools in chat" on or off
+- **THEN** its system message tells the model to link notes only with Obsidian wikilinks and always with the note's name, since the chat has no current note: `[[Note]]`, `[[Folder/Note]]` when the name is ambiguous; to link a heading as `[[Note#Heading]]` with the heading text exactly as written in the note; to link a block as `[[Note#^block-id]]`; to give other link text as `[[Note|shown text]]`; never to write a Markdown link such as `[text](#anchor)` or `[text](Note.md)` for a note; and to link a heading or block only when it has seen that heading or block in the note's text
+
+#### Scenario: Note content is Obsidian Flavored Markdown
+- **WHEN** a chat session is created, with "Vault tools in chat" on or off
+- **THEN** its system message tells the model that notes are Obsidian Flavored Markdown, for everything written into a note and for note content given in a reply; to put properties in YAML frontmatter at the very top between `---` lines, with `tags` and `aliases` as lists; to write tags as `#tag` or `#parent/child`; to embed with `![[Note]]`, `![[Note#Heading]]` or `![[image.png]]`; to write callouts as `> [!note] Title`; never to wrap a note's text in a code fence; and, when editing, to keep the note's existing conventions
 
 ### Requirement: The user picks the model per conversation
 The chat SHALL show a model picker below the input that lists the connection's model catalog and shows the current conversation's model. Choosing a model SHALL store it with the conversation and close its session, so the next message runs in a new session with that model. The picker SHALL be disabled while a turn runs.
@@ -212,12 +260,23 @@ When the catalog does not contain the current conversation's model, the picker S
 - **THEN** the conversation keeps Auto and its session
 
 ### Requirement: A new conversation starts with the chat default model
-A new conversation SHALL use the chat default model (today `defaultChatModel`: a model id, default `auto`, stored with the chat data).
+The plugin SHALL offer the setting `defaultChatModel` ("Default chat model" in the settings tab's Chat section; a model id from the connection's model catalog; default `auto`), stored with the plugin options. A new conversation SHALL start with it; existing conversations keep their model. The field SHALL list the catalog's models, and a saved model that is not in the catalog SHALL still be shown as selected.
 
 #### Scenario: Fresh install
 - **GIVEN** no chat data has been saved, and the model catalog is empty or contains `auto`
 - **WHEN** the chat view opens and creates its first conversation
 - **THEN** the conversation's model is `auto`
+
+#### Scenario: Change the default chat model
+- **GIVEN** the chat shows a conversation that uses `auto`
+- **WHEN** the user sets "Default chat model" to GPT in the settings tab and starts a new conversation
+- **THEN** the new conversation uses GPT, without a restart
+- **AND** the earlier conversation still uses `auto`
+
+#### Scenario: Saved chat model not in the catalog
+- **GIVEN** `defaultChatModel` holds a model id that the current catalog does not contain
+- **WHEN** the user opens the settings tab
+- **THEN** the "Default chat model" field shows that model id as selected
 
 ### Requirement: Without a connection the chat sends nothing
 When no Copilot connection exists, sending SHALL show a notice reporting that Copilot is not connected, add no message to the conversation, and leave the typed text in the input.
@@ -238,9 +297,410 @@ When the session for a conversation cannot be created, the turn SHALL fail: the 
 - **AND** sending is possible again, and the next message tries to create a new session
 
 ### Requirement: Closing the chat view ends its sessions
-When a chat view closes, including when the plugin unloads, the plugin SHALL close every session of that view and cancel a turn that is still running.
+When a chat view closes, including when the plugin unloads, the plugin SHALL deny every open approval card of the view, close every session of that view and cancel a turn that is still running.
 
 #### Scenario: Close the chat while a reply streams
 - **GIVEN** a reply is streaming in a chat view
 - **WHEN** the user closes that chat view
 - **THEN** the view's sessions are closed and the running turn is cancelled
+
+#### Scenario: Close the chat while a card is open
+- **GIVEN** an approval card is open in a chat view
+- **WHEN** the user closes that chat view
+- **THEN** the card's call is denied and does not run, and the view's sessions are closed
+
+### Requirement: The reply shows the agent's work as a timeline
+A reply SHALL show what the agent does, in the order it happens: its text, its tool calls, its sub-agents, its reasoning when the model sends any, and notes about how the turn went. Each part SHALL appear while the turn runs, as soon as the CLI reports it, and SHALL keep its place when later parts arrive. Text written in separate model steps SHALL show as separate paragraphs, not run together.
+
+#### Scenario: Text, a tool call, then more text
+- **GIVEN** the user asks something the agent first comments on, then tries to read a file for, then answers
+- **WHEN** the turn runs
+- **THEN** the reply shows the first text, then a block for the file read, then the answer below it, in that order
+
+#### Scenario: Activity before the first text
+- **WHEN** the agent calls a tool before it writes any text
+- **THEN** the tool's block appears while it runs, before any text is shown
+
+#### Scenario: A tool result the CLI reports without its start
+- **WHEN** the CLI reports the end of a tool call the chat has not seen start
+- **THEN** the reply still shows a block for that call, with its result
+
+### Requirement: Tool calls show as compact blocks that expand
+Each tool call SHALL show as one row with its state (running, or how it ended), its name, its title or an argument summary, the MCP server for an MCP tool, its short reason when it did not succeed, and its duration once it ends. Clicking the row, outside a link in it, SHALL expand it to show the arguments, main argument first, and the output or the full reason. Output longer than the display limit SHALL be cut and offer "Show all"; a diff SHALL show as a diff.
+
+#### Scenario: A running tool
+- **WHEN** the agent starts a tool call
+- **THEN** a row with a running status, the tool's name and its title appears in the reply
+
+#### Scenario: Expand a finished call
+- **GIVEN** a tool call has succeeded
+- **WHEN** the user clicks its row
+- **THEN** the row expands and shows the call's arguments and its output
+- **AND** clicking the row again collapses it
+
+#### Scenario: Long output
+- **GIVEN** an expanded tool call whose output is longer than the display limit
+- **THEN** the output is cut and a "Show all" control is shown
+- **AND** clicking "Show all" shows the whole output
+
+#### Scenario: An MCP tool
+- **WHEN** the agent calls a tool of an MCP server
+- **THEN** the row names the MCP server next to the tool
+
+#### Scenario: A click on a link in the row
+- **GIVEN** a collapsed tool row whose path links to a file
+- **WHEN** the user clicks the link
+- **THEN** the file opens and the row stays collapsed
+
+### Requirement: A denied tool call shows as denied, with the reason
+A tool call that the user or the policy did not allow to run SHALL show as denied, not as failed, with who denied it on its row and the reason when expanded. A call the plugin refused SHALL show as refused, not as denied.
+
+#### Scenario: A call the user denied
+- **GIVEN** the user denied a web fetch with the comment "not needed"
+- **WHEN** the user expands the fetch's block
+- **THEN** the block shows the fetch as denied by the user, with "not needed" as the reason
+
+#### Scenario: A file read under the deny-all policy
+- **GIVEN** chat does not offer the built-in file tools, and the deny-all rule now covers only requests for tools the plugin does not offer
+- **WHEN** a request to read a file reaches the plugin anyway and is denied without a card
+- **THEN** the reply shows the file read as denied, with "not allowed: <reason>" on its row
+- **AND** expanding it shows that tools are not available in this plugin
+
+### Requirement: Calls in a row of the same MCP tool fold into one row
+Two or more calls of the same tool of the same MCP server, with nothing else between them, SHALL show as one row with the tool's name and the number of calls. Expanding that row SHALL show each call as its own block.
+
+#### Scenario: Three searches in a row
+- **WHEN** the agent calls the same MCP search tool three times in a row
+- **THEN** the reply shows one row for that tool with the count 3
+- **AND** expanding it shows the three calls
+
+#### Scenario: A call in between
+- **WHEN** the agent calls an MCP tool, then another tool, then the first MCP tool again
+- **THEN** the reply shows three rows
+
+### Requirement: Sub-agent work is grouped under its sub-agent
+When the agent hands work to a sub-agent, the reply SHALL show one block for the sub-agent with its name, its status and its duration, and the sub-agent's own text and tool calls SHALL show nested inside that block, not in the main timeline. A sub-agent that did not succeed SHALL show its short reason on its row, as a tool call does.
+
+#### Scenario: A delegated task
+- **WHEN** the agent starts a sub-agent that writes a short answer
+- **THEN** the reply shows a block with the sub-agent's name and a running status
+- **AND** the sub-agent's answer shows inside that block when it arrives
+- **AND** the block shows the sub-agent as finished, with its duration, when it ends
+
+#### Scenario: A sub-agent that fails
+- **WHEN** a sub-agent ends with an error
+- **THEN** its block shows it as failed, with the error's first line on its row
+- **AND** expanding it shows the whole error
+
+### Requirement: Reasoning shows collapsed, only when the model sends it
+When the model sends reasoning, the reply SHALL show one collapsed line "Thought for N s", where N is the time from the first to the last piece of that reasoning in whole seconds, and at least 1. Expanding it SHALL show the reasoning text. A reply whose model sends no reasoning SHALL show no reasoning line.
+
+#### Scenario: A reasoning model
+- **WHEN** the model sends reasoning for 3 seconds before it answers
+- **THEN** the reply shows the line "Thought for 3 s" above the answer, collapsed
+- **AND** clicking it shows the reasoning text
+
+#### Scenario: No reasoning
+- **WHEN** the model answers without sending reasoning
+- **THEN** the reply shows no reasoning line
+
+### Requirement: The chat shows a status line
+Below the conversation the chat SHALL show a status line. While a turn runs it SHALL show that the turn is working, what the agent says it is doing ("Working" when it says nothing), the time since the message was sent, and "Esc to stop". When no turn runs it SHALL show the conversation's model and, once known, the share of the model's context window the conversation uses. A part the CLI gave no data for SHALL be hidden.
+
+#### Scenario: A running turn
+- **WHEN** a turn has run for 12 seconds and the agent reported that it is reading files
+- **THEN** the status line shows a working indicator, what the agent is doing, "12 s" and "Esc to stop"
+
+#### Scenario: Nothing reported
+- **WHEN** a turn runs and the agent has reported nothing about what it is doing
+- **THEN** the status line shows "Working"
+
+#### Scenario: Idle after a turn
+- **GIVEN** a turn ended and the CLI reported that the conversation uses 30,000 of 200,000 tokens
+- **THEN** the status line shows the conversation's model and "15%" context use
+
+#### Scenario: Context use not known
+- **GIVEN** the chat has just opened and no turn has run in this session
+- **THEN** the status line shows the model and no context use
+
+### Requirement: The chat shows the agent's todo list
+When the agent keeps a todo list in a conversation, the chat SHALL show it as a checklist above the status line, with each item's title and whether it is pending, in progress or done, and SHALL update it when the agent changes the list. When the list cannot be read, the chat SHALL hide the checklist for that conversation's session and go on without it.
+
+#### Scenario: A three-step task
+- **WHEN** the agent creates a todo list with three items and later marks them done
+- **THEN** the checklist shows the three items, first unchecked, then checked
+
+#### Scenario: The list cannot be read
+- **WHEN** reading the todo list fails
+- **THEN** no checklist is shown for the rest of that session, the reply is not affected, and the failure is logged
+
+### Requirement: The conversation shows as one column on a line of markers
+The chat SHALL show the conversation as one column at the full width of the chat view, with no message aligned to the right. A vertical line SHALL run along the left of each reply, with a marker for each part: text a neutral marker; tool calls, sub-agents, reasoning and notes their status. The line SHALL break at each user message, so each turn has its own segment. The user's message SHALL be set apart by a background and SHALL have no marker.
+
+#### Scenario: A reply with only text
+- **GIVEN** the user asked a question the agent answers without tools
+- **WHEN** the reply is shown
+- **THEN** the reply's text runs at the full width of the chat, with a neutral marker on the line next to it
+
+#### Scenario: A reply with a denied tool call and a sub-agent
+- **WHEN** a reply shows text, a denied tool call, a sub-agent and more text
+- **THEN** each of the four parts has its own marker on the same line, in that order, and the tool call's marker shows it was denied
+
+#### Scenario: The user's message
+- **WHEN** the user sends a message
+- **THEN** it shows at the full width of the column, on a background of its own, with no marker and not aligned to the right
+- **AND** the line of the reply above it ends before it, and the line of the next reply starts below it
+
+#### Scenario: A cancelled reply
+- **GIVEN** the user cancelled a reply after a paragraph streamed
+- **THEN** the paragraph and the cancel note each have a marker on the line, and the note's marker shows the reply was stopped
+
+### Requirement: Each message shows its time
+Each reply SHALL show the time it started below it, in compact and in verbose, without the pointer over it. The user's message SHALL show the time it was sent below its text, inside the message, without the pointer over it. Both times SHALL end at the same right edge.
+
+#### Scenario: Reply time in verbose
+- **GIVEN** the chat shows a reply in verbose
+- **THEN** the reply shows the time it started below it, next to its duration and tokens, without the pointer over it
+
+#### Scenario: The user's message time
+- **GIVEN** the chat shows a message the user sent
+- **THEN** the time it was sent shows below its text, inside the message, without the pointer over it
+
+### Requirement: The user switches the transcript between compact and verbose
+The chat SHALL show the transcript compact by default. A toolbar button and the command "Toggle verbose transcript" (no default hotkey) SHALL switch the chat view between compact and verbose. Verbose SHALL also show the start time of each block, each reply's duration and tokens when known, all of a tool call's arguments, and reasoning expanded. The choice SHALL apply to that chat view until it closes, and SHALL NOT be saved.
+
+#### Scenario: Switch to verbose
+- **GIVEN** the chat shows a reply with a tool call and reasoning in compact form
+- **WHEN** the user clicks the verbose button in the toolbar
+- **THEN** the reply shows the start time of each block, its duration and tokens, the reasoning text and every argument of the tool call
+
+#### Scenario: Message times in compact
+- **GIVEN** the chat shows the transcript compact
+- **THEN** each reply shows the time it started below it, and the user's message shows the time it was sent
+
+#### Scenario: Command
+- **WHEN** the user runs "Toggle verbose transcript" from the command palette
+- **THEN** the chat view switches between compact and verbose
+
+#### Scenario: Reopen the chat
+- **GIVEN** the user switched a chat view to verbose
+- **WHEN** the chat view is closed and opened again
+- **THEN** it shows the transcript compact
+
+### Requirement: A part of the transcript that fails to render does not break the chat
+When one part of a reply cannot be shown, the chat SHALL show an error line in its place, keep showing every other part, and keep accepting messages. When Markdown cannot be rendered, the text SHALL show as plain text instead.
+
+#### Scenario: One block fails
+- **WHEN** showing one tool block throws an error
+- **THEN** that block shows an error line, the rest of the reply is shown, and the next message can be sent
+
+#### Scenario: Markdown fails
+- **WHEN** rendering a text part as Markdown fails
+- **THEN** the text shows as plain text
+
+### Requirement: Chat turns are logged without their content
+For each chat turn the plugin SHALL log, from `chat-session` at info, that it started and how it ended: its status, its duration, the number of tool calls and of denied calls, and the tokens when known. Prompt text, reply text, reasoning, tool arguments and tool output SHALL NOT be logged at info; tool arguments and output MAY be logged at debug, after redaction.
+
+#### Scenario: A turn at level info
+- **GIVEN** "Log level" is info
+- **WHEN** a turn with two tool calls, one of them denied, completes
+- **THEN** the log has a `chat-session` line that the turn started and one that it completed, with its duration, "2 tool calls" and "1 denied"
+- **AND** the log holds neither the prompt nor the reply text
+
+#### Scenario: A tool event out of order
+- **WHEN** the CLI reports progress for a tool call the chat has not seen start
+- **THEN** the log has a `chat-session` warning naming the tool call id
+
+### Requirement: Links to notes in the chat behave as in Obsidian
+A note link in a chat message, from the user or the agent, SHALL look and act as in Obsidian's reading view: wikilinks, embeds, and in replies Markdown links to a vault note. Links SHALL resolve from the vault root, live and reopened, whatever note is active. Cmd/Ctrl-click or a middle click SHALL open a new tab. With page preview on, hovering SHALL show the preview as in Obsidian's own views.
+
+#### Scenario: Click a note link
+- **GIVEN** a reply contains a link to the note "SQL Guide"
+- **WHEN** the user clicks the link
+- **THEN** the note "SQL Guide" opens in the current tab
+
+#### Scenario: A link with an alias
+- **GIVEN** a reply contains a link to the note "Projects/Plan" shown as "the plan"
+- **THEN** the reply shows "the plan" as a link
+- **AND** clicking it opens "Projects/Plan"
+
+#### Scenario: A link to a heading or a block
+- **GIVEN** a reply contains a link to the heading "Agenda" of the note "Meeting notes", and one to a block of that note
+- **WHEN** the user clicks either link
+- **THEN** "Meeting notes" opens at that heading or block
+
+#### Scenario: An embedded note
+- **GIVEN** a reply embeds the note "Plan"
+- **WHEN** the user clicks the embed
+- **THEN** the note "Plan" opens
+
+#### Scenario: A Markdown link to a note in a reply
+- **GIVEN** a reply contains a Markdown link to `Folder/My%20Note.md` and the vault has the note "Folder/My Note.md"
+- **WHEN** the user clicks the link
+- **THEN** "Folder/My Note.md" opens
+
+#### Scenario: Open in a new tab
+- **GIVEN** a message contains a link to a note
+- **WHEN** the user clicks it with Cmd/Ctrl held, or with the middle mouse button
+- **THEN** the note opens in a new tab
+
+#### Scenario: Preview on hover
+- **GIVEN** page preview is on and a message contains a link to a note
+- **WHEN** the user hovers the link with Cmd/Ctrl held
+- **THEN** the note's preview is shown
+
+#### Scenario: A reopened conversation with another note active
+- **GIVEN** a saved reply links "Plan", and the vault has both "Plan.md" and "Archive/Plan.md"
+- **WHEN** the user reopens the conversation while a note in "Archive" is active and clicks the link
+- **THEN** the same note opens as when the reply was first shown, resolved from the vault root and not from the active note
+
+#### Scenario: An external link
+- **GIVEN** a reply contains a link to `https://obsidian.md`
+- **WHEN** the user clicks it
+- **THEN** it behaves as an external link in Obsidian and opens no note
+
+### Requirement: Starting another conversation denies open approval cards
+When the user starts a new conversation while an approval card of the current conversation is open, the plugin SHALL deny that card's call and cancel the running turn before the new conversation starts.
+
+#### Scenario: New conversation while a card waits
+- **GIVEN** an approval card is open in the current conversation
+- **WHEN** the user starts a new conversation
+- **THEN** the card's call is denied and does not run, the earlier turn is marked as cancelled, and the new conversation starts empty
+
+### Requirement: A link to a note that does not exist shows as unresolved
+A note link in a chat message whose note does not exist SHALL show as unresolved, as in Obsidian, and clicking it SHALL create the note and open it, as in reading view. A link's resolved or unresolved look SHALL reflect the vault when the message was shown; a click SHALL act on the vault as it is when clicked.
+
+#### Scenario: A link to a note that does not exist
+- **GIVEN** the vault has no note "Ideas"
+- **WHEN** a reply or the user's message contains a link to "Ideas"
+- **THEN** the link shows as unresolved, as in Obsidian
+- **AND** clicking it creates the note "Ideas" and opens it
+
+#### Scenario: The note is created after the message was shown
+- **GIVEN** a reply shows an unresolved link to "Ideas"
+- **WHEN** the note "Ideas" is created and the user then clicks the link
+- **THEN** the existing note "Ideas" opens and no second note is created
+- **AND** when the conversation is shown again, the link shows as resolved
+
+### Requirement: The user's message shows its wikilinks as links
+The user's message SHALL stay plain text, without Markdown formatting. Each wikilink in it, with or without an alias, a heading or a block, and each embed SHALL show as a note link that looks and acts as the same link in a reply, including the unresolved look for a note that does not exist. An embed SHALL show as a link, not as the note's content. A wikilink inside backticks, and Markdown link syntax, SHALL stay as typed.
+
+#### Scenario: A wikilink in the user's message
+- **GIVEN** the vault has the note "Plan"
+- **WHEN** the user sends "See [[Plan]] and *this*"
+- **THEN** the message shows "Plan" as a link to the note "Plan"
+- **AND** "*this*" shows as typed, with its asterisks and without emphasis
+
+#### Scenario: An alias in the user's message
+- **WHEN** the user sends "Read [[Projects/Plan|the plan]]" and the vault has "Projects/Plan.md"
+- **THEN** the message shows "the plan" as a link to "Projects/Plan"
+
+#### Scenario: A link to a missing note in the user's message
+- **GIVEN** the vault has no note "Ideas"
+- **WHEN** the user sends "Maybe [[Ideas]]"
+- **THEN** "Ideas" shows as an unresolved link, as in a reply
+
+#### Scenario: A wikilink in backticks
+- **WHEN** the user sends "Type `[[Plan]]` to link"
+- **THEN** "`[[Plan]]`" shows as typed and is not a link
+
+#### Scenario: An embed in the user's message
+- **GIVEN** the vault has the note "Plan"
+- **WHEN** the user sends "![[Plan]]"
+- **THEN** the message shows "Plan" as a link to the note, not the note's content
+
+### Requirement: A tool call's path to a vault file links to it
+When a tool call's main argument is a path that names an existing file in the vault, the path SHALL show as a link to that file in the tool's row and in its expanded arguments. A path that names no existing vault file, or lies outside the vault folder, SHALL show as text, as before. Clicking such a link SHALL never create a file: when the file was removed after the row was shown, the chat SHALL say that the file was not found.
+
+#### Scenario: A tool reads a vault note
+- **GIVEN** the vault has "notes/today.md"
+- **WHEN** the agent calls a tool with that path as its main argument
+- **THEN** the row's shortened path is a link to "notes/today.md"
+- **AND** clicking it opens the note without expanding the row
+
+#### Scenario: A path outside the vault
+- **WHEN** the agent calls a tool with a path outside the vault folder
+- **THEN** the row shows the shortened path as text
+
+#### Scenario: The file was removed after the row was shown
+- **GIVEN** a tool row links "notes/today.md"
+- **WHEN** the file is deleted and the user then clicks the link
+- **THEN** the chat says the file was not found
+- **AND** no file is created
+
+### Requirement: A tool block shows how the call ended and why, whatever the route
+A finished tool call or sub-agent SHALL show how it ended: succeeded, failed, refused by the plugin, denied by the user, denied by policy, or cancelled. Its look SHALL depend only on that ending, never on how the ending was reported. Every ending other than succeeded SHALL show a short reason on its row, and the full text SHALL show only when the block is expanded.
+
+#### Scenario: Succeeded
+- **WHEN** a tool call succeeds
+- **THEN** its block shows a green check and no reason
+
+#### Scenario: A refused read and a refused write look the same
+- **WHEN** the agent reads `.obsidian/app.json`, and then creates `.obsidian/Notes.md`
+- **THEN** both blocks show a red cross, the read's row reads "refused: config", and the write's row reads "refused: config"
+- **AND** neither block shows the denied icon
+
+#### Scenario: A failed call
+- **WHEN** an MCP tool call fails with a long error message
+- **THEN** its block shows a red cross and the message's first line on its row, in the error colour
+- **AND** expanding it shows the whole message
+
+#### Scenario: Denied by the user
+- **WHEN** the user denies a card with the comment "keep it"
+- **THEN** the call's block shows the denied icon and "denied by you" on its row
+- **AND** expanding it shows "keep it"
+
+#### Scenario: Denied by policy
+- **WHEN** a request the plugin does not offer is denied without a card
+- **THEN** the call's block shows the denied icon and "not allowed: <reason>" on its row
+
+#### Scenario: Cancelled with a card open
+- **GIVEN** a card is open
+- **WHEN** the user presses Stop
+- **THEN** the call's block shows a muted marker and "cancelled: turn stopped", however the Copilot CLI reports the end of the call
+
+#### Scenario: Cancelled by another conversation
+- **GIVEN** a card is open
+- **WHEN** the user starts a new conversation
+- **THEN** the call's block in the earlier conversation shows "cancelled: conversation switched"
+
+#### Scenario: A denied sub-agent start
+- **WHEN** the user denies the card for starting a sub-agent
+- **THEN** the call's block shows the denied icon and "denied by you"
+
+#### Scenario: Vault tools off
+- **GIVEN** "Vault tools in chat" was turned off while the conversation was open
+- **WHEN** the agent reads a note, and then edits a note
+- **THEN** both blocks show a red cross and "refused: vault tools off"
+
+#### Scenario: The full text shows once
+- **WHEN** a call is refused
+- **THEN** its collapsed row shows only the short reason
+- **AND** expanding it shows the full refusal, without "The user rejected this tool call"
+
+#### Scenario: Inside a sub-agent
+- **WHEN** a tool call inside a sub-agent's block is refused
+- **THEN** that block shows a red cross and "refused: <reason>", as it would outside the sub-agent
+
+### Requirement: A new chat session's system message is logged by kind, not text
+When a chat session is created, the plugin SHALL log from `chat-session` at debug one line with the conversation, the model, the kind of system message, its length in characters, the number of plugin tools, the names of the sub-agents the plugin defines for the session and the names of the built-in sub-agents it hides. The line SHALL NOT contain the system message's text or a sub-agent's prompt.
+
+#### Scenario: A session is created at level debug
+- **GIVEN** "Log level" is debug
+- **WHEN** a chat session is created with "Vault tools in chat" on
+- **THEN** the log has one `chat-session` debug line "Session created" with the conversation, the model, `vault-tools`, the message's length, the tool count, the sub-agent `notes-explorer` and the hidden built-in `explore`
+- **AND** the log holds none of the system message's text and none of the sub-agent's prompt
+
+#### Scenario: Vault tools off at level debug
+- **GIVEN** "Log level" is debug
+- **WHEN** a chat session is created with "Vault tools in chat" off
+- **THEN** the "Session created" line names no sub-agent and names the hidden built-in `explore`
+
+#### Scenario: The kind of system message
+- **WHEN** a chat session is created
+- **THEN** the line names `vault-tools` when the session got the message with vault tools on, `no-vault-tools` when it got the message with vault tools off, and `other` otherwise
+
+#### Scenario: Level info
+- **GIVEN** "Log level" is info
+- **WHEN** a chat session is created
+- **THEN** the log has no "Session created" line

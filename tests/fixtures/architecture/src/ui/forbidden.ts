@@ -6,3 +6,4 @@ import type { Thing2 } from '../adapters/a/own';
 import { all } from '../adapters';
 export * from '../adapters/b/thing';
 type T = import('../adapters/a/own').Thing2;
+import { createStream } from 'rotating-file-stream';

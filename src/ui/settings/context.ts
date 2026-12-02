@@ -1,0 +1,92 @@
+// What a settings tab section gets to work with (ADR 0014). Sections reach
+// plugin services only through this context; they never import main.ts.
+
+import type { SettingsAccess } from '../../core/settings/store';
+import type { TabSectionInfo } from '../../core/settings/tab-sections';
+import type { RuntimeSettings } from '../../core/runtime/settings';
+import type { ChatSessionSettings } from '../../core/chat-session/settings';
+import type { ActionSettings } from '../../core/actions/settings';
+import type { DiagnosticsSettings } from '../../core/diagnostics/settings';
+import type { VaultToolsSettings } from '../../core/vault-tools/settings';
+import type { EffectiveFolders } from '../../core/vault-tools/scope';
+import type { Log } from '../../core/diagnostics/logger';
+import type { PendingRestart, RuntimeState, RuntimeStateChanged } from '../../core/runtime/state';
+
+/** The settings sections the tab reads and writes. */
+export type TabSettings = {
+  runtime: RuntimeSettings;
+  chatSession: ChatSessionSettings;
+  vaultTools: VaultToolsSettings;
+  actions: ActionSettings;
+  diagnostics: DiagnosticsSettings;
+};
+
+export interface ConfirmOptions {
+  title: string;
+  message: string;
+  /** Text of the confirm button (warning style). */
+  confirmText: string;
+}
+
+export interface SettingsTabContext {
+  store: SettingsAccess<TabSettings>;
+  /** `process.platform`, injectable for tests: picks the path texts. */
+  platform: string;
+  /** The current model catalog. */
+  models(): readonly { id: string; name: string }[];
+  /** The current runtime state (runtime-connection). */
+  runtimeState(): RuntimeState;
+  /** A settings restart waiting for running replies and actions, or null. */
+  pendingRestart(): PendingRestart | null;
+  /** Listens for runtime state changes; the returned function stops listening. */
+  subscribeRuntime(listener: (event: RuntimeStateChanged) => void): () => void;
+  /** Loads the model catalog again; resolves to the number of models, rejects on failure. */
+  loadCatalog(): Promise<number>;
+  /** Restarts the Copilot connection with the current settings; resolves with the state afterwards. */
+  reconnect(): Promise<RuntimeState>;
+  /** "Check again" in signed-out: asks the CLI again, restarting it once if needed. */
+  checkSignIn(): Promise<RuntimeState>;
+  /** Asks the user to confirm; resolves true only when the user confirms. */
+  confirm(options: ConfirmOptions): Promise<boolean>;
+  /** The default log file for this vault, shown as the placeholder of "Log-file path". */
+  defaultLogFilePath: string;
+  /** Opens the folder of the current log file, or shows a notice that it does not exist. */
+  openLogFolder(): Promise<void>;
+  /** "Allowed folders" entries as vault tools use them: the usable folders and the ignored entries (vault-tools). */
+  checkFolders(entries: readonly string[]): EffectiveFolders;
+  /** Log for the tab's own diagnostics (diagnostics-logging). */
+  log: Log;
+  /** "Environment variables" (KEY=value lines) in Obsidian's secret storage; not in data.json. */
+  environmentVariables: {
+    /** False without secret storage (Obsidian before 1.11.4): the setting is not shown. */
+    available(): boolean;
+    get(): string;
+    set(text: string): void;
+  };
+}
+
+export type CatalogState =
+  | { state: 'idle' }
+  | { state: 'loading' }
+  | { state: 'loaded'; count: number }
+  | { state: 'failed'; error: string };
+
+/** What the tab shell offers its sections. */
+export interface SettingsTabShell {
+  /** Renders the whole tab again (after structural changes). */
+  redraw(): void;
+  readonly catalog: CatalogState;
+  /** Loads the catalog again, unless it is already loading; then redraws. */
+  reloadCatalog(): Promise<void>;
+  /** Lets the runtime section show the loading state in place, without a redraw. */
+  showCatalogLoading?: () => void;
+  /** Runs `cleanup` when the tab is redrawn or closed (e.g. to stop a subscription). */
+  onCleanup(cleanup: () => void): void;
+}
+
+export interface SettingsTabSection {
+  info: TabSectionInfo;
+  /** False hides the section (default: it applies). */
+  applies?(context: SettingsTabContext): boolean;
+  render(containerEl: HTMLElement, context: SettingsTabContext, tab: SettingsTabShell): void;
+}

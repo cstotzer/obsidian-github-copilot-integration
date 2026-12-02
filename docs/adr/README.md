@@ -14,7 +14,20 @@ Decisions that span more than one capability or constrain future changes. Per-ch
 | [0005](0005-smart-connections-in-process-adapter.md) | Integrate Smart Connections in-process through one adapter | Accepted |
 | [0006](0006-use-user-installed-copilot-cli.md) | Use the user-installed Copilot CLI | Accepted |
 | [0007](0007-sign-in-via-copilot-cli-login.md) | Sign in through the Copilot CLI's login | Accepted |
-| [0008](0008-log-location-rotation-and-cli-level.md) | Log outside the vault, rotate by size, CLI follows the plugin level | Accepted |
-| [0009](0009-deny-tools-and-own-working-directory.md) | Deny all tool requests until approval exists, and run sessions in a plugin-owned directory | Accepted |
+| [0008](0008-log-location-rotation-and-cli-level.md) | Log outside the vault, rotate by size, CLI follows the plugin level | Accepted; file name superseded by 0016 |
+| [0009](0009-deny-tools-and-own-working-directory.md) | Deny all tool requests until approval exists, and run sessions in a plugin-owned directory | Accepted; deny-by-default superseded by 0021 |
 | [0010](0010-use-the-users-copilot-cli-configuration.md) | Use the user's Copilot CLI configuration, no isolation | Accepted |
 | [0011](0011-hexagonal-light-architecture.md) | Hexagonal-light architecture: core, ports, adapters, UI | Accepted |
+| [0012](0012-settings-sections-and-change-events.md) | Settings are sections owned by capabilities, with typed change events per section | Accepted |
+| [0013](0013-settings-versions-and-newer-data.md) | One settings version, forward migrations, and no writes over data the plugin cannot handle | Accepted |
+| [0014](0014-settings-tab-sections-and-button-styles.md) | Settings tab: one section per capability in a fixed order, and one button-style rule | Accepted |
+| [0015](0015-one-logger-with-named-sources.md) | One logger with named sources, redaction in core, no direct console use | Accepted |
+| [0016](0016-log-file-name-with-vault-path-id.md) | The default log file name carries a short id of the vault's path | Accepted |
+| [0017](0017-cli-environment-policy.md) | The Copilot CLI gets the environment a terminal would give it | Accepted |
+| [0018](0018-end-only-processes-the-plugin-can-prove-it-started.md) | The plugin ends only processes it can prove it started | Accepted |
+| [0019](0019-chat-transcript-as-a-timeline-of-typed-items.md) | The chat transcript is a timeline of typed items, built in core from core turn events | Accepted |
+| [0020](0020-the-chat-transcript-is-one-column-on-a-line-of-markers.md) | The chat transcript is one column on a line of markers | Accepted |
+| [0021](0021-tool-permission-policy-filter-and-approval-card.md) | Tool requests go through a policy in core, a tool filter per session kind and an approval card | Accepted |
+| [0022](0022-plugin-tools-and-writes-against-an-approved-plan.md) | Plugin tools are core definitions passed per session, and a write runs only against the plan the user approved | Accepted |
+| [0023](0023-a-tool-block-ending-is-set-where-it-is-known.md) | A tool block's ending is set where it is known, not inferred from the CLI's error code | Accepted |
+| [0024](0024-agents-skills-and-instructions-reach-the-cli-as-data.md) | Agents, skills and instructions reach the CLI as data, never as vault paths | Accepted |

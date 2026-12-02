@@ -19,6 +19,12 @@ const sdkBan = {
   patterns: [{ group: [`${SDK}/*`], message: 'Only src/adapters/sdk/ may use the Copilot SDK (ADR 0011).' }],
 };
 
+// Sink libraries stay inside their adapter (ADR 0015).
+const sinkLibraryBan = {
+  name: 'rotating-file-stream',
+  message: 'Only src/adapters/node/ may use rotating-file-stream; core and UI use the LogSink port (ADR 0015).',
+};
+
 // Bare names of every Node built-in (fs, fs/promises, path, child_process, os, …).
 const nodeBuiltins = builtinModules.filter((name) => !name.startsWith('node:') && !name.startsWith('_'));
 const coreMessage = 'src/core/ must not depend on outside systems, not even for types (ADR 0011). Define a port instead.';
@@ -40,6 +46,13 @@ export default defineConfig(
   {
     files: ['src/**/*.ts'],
     extends: [js.configs.recommended, tseslint.configs.recommended],
+    // Log through the core logger (ADR 0015), never console.* directly.
+    rules: { 'no-console': 'error' },
+  },
+  {
+    // The logger's developer-console sink is the one place that writes to console.
+    files: ['src/core/diagnostics/console-sink.ts'],
+    rules: { 'no-console': 'off' },
   },
   {
     files: ['tests/**/*.cjs'],
@@ -64,6 +77,7 @@ export default defineConfig(
           paths: [
             { name: 'obsidian', message: coreMessage },
             { name: SDK, message: coreMessage },
+            sinkLibraryBan,
             ...nodeBuiltins.map((name) => ({ name, message: coreMessage })),
           ],
           patterns: [{ group: [`${SDK}/*`, '@codemirror/*', 'node:*'], message: coreMessage }],
@@ -91,7 +105,7 @@ export default defineConfig(
     plugins: { architecture },
     rules: {
       'architecture/folder-boundaries': 'error',
-      '@typescript-eslint/no-restricted-imports': ['error', sdkBan],
+      '@typescript-eslint/no-restricted-imports': ['error', { ...sdkBan, paths: [...sdkBan.paths, sinkLibraryBan] }],
     },
   },
   // src/main.ts (composition root) and the flat modules in src/: unrestricted.

@@ -3,7 +3,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
+const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
 const { fakeTimers } = require('./helpers/fake-timers.cjs');
+const { storeWith } = require('./helpers/settings-store.cjs');
+const { recordingLogger } = require('./helpers/recording-log.cjs');
+
+/** One recording logger for the whole file; tests that check log lines clear `logged` first. */
+const { logger: testLogger, entries: logged } = recordingLogger();
+const chatLog = testLogger.forSource('chat-session');
 
 const notices = [];
 class Notice {
@@ -12,9 +19,22 @@ class Notice {
   }
 }
 
+const diag = diagnosticsStubs();
+class MarkdownView {}
+
 const mocks = {
+  ...diag.mocks,
+  // The write diff's CodeMirror view (vault-write-tools); renderer tests load the real one.
+  './diff-view': { mountDiffView: () => ({ destroy() {} }) },
   obsidian: {
-    Plugin: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice,
+    Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice,
+    MarkdownView,
+    // For the tests that render real elements on the fake DOM (chat-transcript).
+    MarkdownRenderer: { render: async (app, markdown, el) => { el.setText(markdown); } },
+    setIcon: require('./helpers/fake-dom.cjs').setIcon,
+    Keymap: { isModEvent: (event) => (event.button === 1 || event.metaKey ? 'tab' : false) },
+    getLinkpath: (linktext) => linktext.split('#')[0],
+    Platform: { isWin: false },
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
   './chatTypes': { VIEW_TYPE_COPILOT_CHAT: 'copilot-chat', DEFAULT_CHAT_SETTINGS: {} },
@@ -30,28 +50,15 @@ const mocks = {
 };
 
 mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
-const turnRunner = loadSource('turnRunner.ts', mocks);
-mocks['./turnRunner'] = turnRunner;
-const { ChatSessionManager } = loadSource('chatSession.ts', mocks);
-mocks['./chatSession'] = { ChatSessionManager };
+const turnRunner = loadSource('core/turn/run-turn.ts', mocks);
+mocks['./core/turn/run-turn'] = turnRunner;
+const { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS } = loadSource('core/chat-session/session-manager.ts', mocks);
+mocks['./core/chat-session/session-manager'] = { ChatSessionManager, chatSystemMessage };
 const { CopilotChatView } = loadSource('chatView.ts', mocks);
 mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
 const Plugin = loadSource('main.ts', mocks).default;
 
-function fakeSession() {
-  const handlers = new Set();
-  const session = {
-    sent: [],
-    aborts: 0,
-    disconnected: false,
-    on(handler) { handlers.add(handler); return () => handlers.delete(handler); },
-    async send(options) { session.sent.push(options.prompt); return 'id'; },
-    async abort() { session.aborts++; },
-    async disconnect() { session.disconnected = true; },
-    emit(type, data = {}) { for (const handler of [...handlers]) handler({ type, data }); },
-  };
-  return session;
-}
+const { fakeSession } = require('./helpers/fake-session.cjs');
 
 function fakeClient() {
   const client = {
@@ -65,7 +72,19 @@ function fakeClient() {
   return client;
 }
 
+/** The ChatRuntime (runtime manager) chat and actions see: ready, sessions from `client`. */
+function readyRuntime(client) {
+  return {
+    state: { status: 'ready' },
+    activity: 0,
+    beginActivity() { this.activity++; return () => { this.activity--; }; },
+    createSession: (options) => client.createSession(options),
+  };
+}
+
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+/** The reply's note (chat-transcript: a notice item, no longer part of its text). */
+const noteOf = (m) => (m.items ?? []).filter((i) => i.kind === 'notice').map((i) => i.text).at(-1);
 const thread = () => ({ id: 't1', model: 'auto', messages: [], created: 0, updated: 0 });
 
 // ── ChatSessionManager ────────────────────────────────────────────────────────
@@ -73,7 +92,7 @@ const thread = () => ({ id: 't1', model: 'auto', messages: [], created: 0, updat
 test('chat: an unconfirmed cancel drops the session and the next message gets a new one', async () => {
   const timers = fakeTimers();
   const client = fakeClient();
-  const manager = new ChatSessionManager({ copilotClient: client, workspaceDirectory: '/ws' }, { timers });
+  const manager = new ChatSessionManager(() => readyRuntime(client), chatLog, { timers });
   const t = thread();
   const controller = new AbortController();
 
@@ -97,7 +116,7 @@ test('chat: an unconfirmed cancel drops the session and the next message gets a 
 test('chat: a confirmed cancel keeps the session for the next message', async () => {
   const timers = fakeTimers();
   const client = fakeClient();
-  const manager = new ChatSessionManager({ copilotClient: client, workspaceDirectory: '/ws' }, { timers });
+  const manager = new ChatSessionManager(() => readyRuntime(client), chatLog, { timers });
   const t = thread();
   const controller = new AbortController();
 
@@ -108,7 +127,7 @@ test('chat: a confirmed cancel keeps the session for the next message', async ()
   assert.equal((await first).cancelConfirmed, true);
 
   const deltas = [];
-  const second = manager.sendMessage(t, 'two', (d) => deltas.push(d));
+  const second = manager.sendMessage(t, 'two', (e) => { if (e.type === 'message-delta') deltas.push(e.delta); });
   await flush();
   assert.equal(client.sessions.length, 1);
   client.sessions[0].emit('assistant.message_delta', { deltaContent: 'new' });
@@ -123,8 +142,9 @@ test('chat: a confirmed cancel keeps the session for the next message', async ()
 function createChat() {
   const chat = Object.create(CopilotChatView.prototype);
   const t = thread();
-  chat.plugin = { copilotClient: {} };
+  chat.plugin = { runtime: readyRuntime(fakeClient()), logger: testLogger };
   chat.settings = { threads: [t], currentThreadId: t.id, defaultChatModel: 'auto', autoIncludeContext: false };
+  chat.currentThreadId = t.id;
   chat.messagesContainer = { appendChild() {} };
   chat.inputElement = { value: '', setCssProps() {} };
   chat.sendButton = {
@@ -138,11 +158,17 @@ function createChat() {
     removeClass(cls) { this.classes.delete(cls); },
   };
   chat.modelSelect = { disabled: false };
-  chat.messageElements = new Map();
+  // The shown messages (chat-transcript-layout); renderMessage is stubbed, so no message views are made.
+  chat.messageViews = new Map();
+  chat.contextUse = new Map();
+  chat.statusLine = null;
+  chat.todoList = null;
+  chat.verbose = false;
+  chat.renderCtx = null;
   chat.pendingSelectionContext = null;
   chat.selectionContextChip = null;
   chat.abortController = null;
-  chat.renderMessage = () => ({ removeClass() {} });
+  chat.renderMessage = () => ({ el: {}, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {} });
   chat.scrollToBottom = () => {};
   chat.saveCount = 0;
   chat.saveSettings = async () => { chat.saveCount++; };
@@ -150,10 +176,12 @@ function createChat() {
   chat.updateMessageContent = (id, content, streaming = true) => chat.updates.push({ id, content, streaming });
   chat.turns = [];
   chat.sessionManager = {
-    sendMessage(threadArg, prompt, onDelta, signal) {
+    sendMessage(threadArg, prompt, onEvent, signal) {
       let finish;
       const done = new Promise((resolve) => { finish = resolve; });
-      chat.turns.push({ prompt, onDelta, signal, finish });
+      // onDelta(text) sends the main agent's text as the session manager would (a message-delta event).
+      const onDelta = (delta) => onEvent({ type: 'message-delta', messageId: 'm1', delta, at: 0 });
+      chat.turns.push({ prompt, onEvent, onDelta, signal, finish });
       return done;
     },
   };
@@ -187,7 +215,8 @@ test('chat view: after Escape no new turn starts until the turn has ended', asyn
   assert.equal(chat.modelSelect.disabled, false);
   const reply = t.messages[1];
   assert.equal(reply.streaming, false);
-  assert.equal(reply.content, 'partial\n\n_Cancelled_');
+  assert.equal(reply.content, 'partial');
+  assert.equal(noteOf(reply), 'Cancelled');
   assert.ok(chat.saveCount > 0);
 });
 
@@ -214,7 +243,8 @@ test('chat view: the button reads Stop during a turn and a click cancels it', as
   assert.equal(chat.sendButton.text, 'Send');
   assert.equal(chat.sendButton.disabled, false);
   assert.equal(chat.sendButton.classes.has('mod-cta'), true);
-  assert.equal(t.messages[1].content, 'part\n\n_Cancelled_');
+  assert.equal(t.messages[1].content, 'part');
+  assert.equal(noteOf(t.messages[1]), 'Cancelled');
 });
 
 test('chat view: the button reads Send again after a completed or failed turn', async () => {
@@ -249,6 +279,125 @@ test('chat view: output of a second turn is not added to the first message', asy
   assert.equal(t.messages[3].content, 'second reply');
 });
 
+// chat-transcript task 1.2: baseline for "The reply streams into the chat" and
+// "A conversation is saved when a reply ends", written against the code before
+// the transcript replaced the plain-text reply.
+
+test('chat view: the reply shows the text received so far after each chunk, then the final text', async () => {
+  const { chat, thread: t } = createChat();
+  const pending = chat.send('one');
+  await flush();
+  const reply = t.messages[1];
+  assert.equal(reply.streaming, true);
+  chat.turns[0].onDelta('Hel');
+  assert.equal(reply.content, 'Hel');
+  chat.turns[0].onDelta('lo');
+  assert.equal(reply.content, 'Hello');
+  chat.turns[0].finish({ status: 'completed', text: 'Hello' });
+  await pending;
+  assert.equal(reply.content, 'Hello');
+  assert.equal(reply.streaming, false, 'shown as a finished (Markdown) reply');
+});
+
+test('chat view: a reply without streamed chunks shows the final message', async () => {
+  const { chat, thread: t } = createChat();
+  const pending = chat.send('one');
+  await flush();
+  chat.turns[0].finish({ status: 'completed', text: 'Final message.' });
+  await pending;
+  assert.equal(t.messages[1].content, 'Final message.');
+  assert.equal(t.messages[1].streaming, false);
+});
+
+test('chat view: a reply that completes, fails or is cancelled is saved with the conversation', async () => {
+  for (const result of [
+    { status: 'completed', text: 'ok' },
+    { status: 'failed', text: 'part', error: 'x', cancelConfirmed: true },
+    { status: 'cancelled', text: 'part', cancelConfirmed: true },
+  ]) {
+    const { chat, thread: t } = createChat();
+    const pending = chat.send('one');
+    await flush();
+    const before = chat.saveCount;
+    chat.turns[0].finish(result);
+    await pending;
+    assert.ok(chat.saveCount > before, `saved after ${result.status}`);
+    assert.deepEqual(t.messages.map((m) => m.role), ['user', 'assistant'], result.status);
+    assert.equal(t.messages[1].streaming, false, result.status);
+  }
+});
+
+// chat-transcript task 1.2: baseline for chat-controls "Copy puts the reply on
+// the clipboard" and "Insert puts the reply into an open note".
+
+test('chat view: Copy puts the reply\'s Markdown source on the clipboard; Insert puts it at the cursor on lines of its own', async () => {
+  const { createDiv } = require('./helpers/fake-dom.cjs');
+  const { chat } = createChat();
+  const originalCreateDiv = globalThis.createDiv;
+  globalThis.createDiv = createDiv;
+  delete chat.renderMessage; // the real one, on the fake DOM
+  chat.addChild = () => {};
+  const copied = [];
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async (text) => { copied.push(text); } } }, configurable: true });
+  const inserted = [];
+  const editor = { getCursor: () => ({ line: 3, ch: 7 }), replaceRange: (text, at) => inserted.push({ text, at }) };
+  chat.app = { workspace: { getActiveViewOfType: () => ({ editor }), getLeavesOfType: () => [] } };
+  try {
+    const message = { id: 'm', role: 'assistant', content: '# Title\n\n- one\n- two', timestamp: 0 };
+    const messageEl = chat.renderMessage(message).el;
+    const [copy, insert] = messageEl.findAll('copilot-message-action-btn');
+    copy.click();
+    await flush();
+    assert.deepEqual(copied, ['# Title\n\n- one\n- two']);
+    insert.click();
+    assert.deepEqual(inserted, [{ text: '\n# Title\n\n- one\n- two\n', at: { line: 3, ch: 7 } }]);
+  } finally {
+    if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+    else delete globalThis.navigator;
+    globalThis.createDiv = originalCreateDiv;
+  }
+});
+
+test('chat view: Insert from the focused chat goes to the last active note, not to a tab Obsidian has not loaded yet', () => {
+  notices.length = 0;
+  const { chat } = createChat();
+  const inserted = [];
+  const note = Object.assign(new MarkdownView(), { editor: { getCursor: () => ({ line: 1, ch: 0 }), replaceRange: (text, at) => inserted.push({ text, at }) } });
+  const deferred = { view: { getViewType: () => 'markdown' } }; // a background tab: no editor until it is shown
+  chat.app = { workspace: {
+    rootSplit: {},
+    getActiveViewOfType: () => null, // the chat has focus
+    getMostRecentLeaf: () => ({ view: note }),
+    getLeavesOfType: () => [deferred, { view: note }],
+  } };
+  chat.insertIntoDocument('text');
+  assert.deepEqual(inserted, [{ text: '\ntext\n', at: { line: 1, ch: 0 } }]);
+});
+
+test('chat view: Insert skips tabs that are not loaded when no note was active last', () => {
+  notices.length = 0;
+  const { chat } = createChat();
+  const inserted = [];
+  const note = Object.assign(new MarkdownView(), { editor: { getCursor: () => ({ line: 0, ch: 0 }), replaceRange: (text) => inserted.push(text) } });
+  chat.app = { workspace: {
+    rootSplit: {},
+    getActiveViewOfType: () => null,
+    getMostRecentLeaf: () => null,
+    getLeavesOfType: () => [{ view: {} }, { view: note }],
+  } };
+  chat.insertIntoDocument('text');
+  assert.deepEqual(inserted, ['\ntext\n']);
+});
+
+test('chat view: Insert without an open note inserts nothing and says so', () => {
+  notices.length = 0;
+  const { chat } = createChat();
+  chat.app = { workspace: { getActiveViewOfType: () => null, getMostRecentLeaf: () => null, getLeavesOfType: () => [] } };
+  chat.insertIntoDocument('text');
+  assert.ok(notices.some((n) => /no document open/i.test(n)));
+});
+
 test('chat view: a failed turn shows the received text and the error', async () => {
   notices.length = 0;
   const { chat, thread: t } = createChat();
@@ -257,7 +406,8 @@ test('chat view: a failed turn shows the received text and the error', async () 
   chat.turns[0].onDelta('part');
   chat.turns[0].finish({ status: 'failed', text: 'part', error: 'model unavailable', cancelConfirmed: true });
   await pending;
-  assert.equal(t.messages[1].content, 'part\n\n_Error: model unavailable_');
+  assert.equal(t.messages[1].content, 'part');
+  assert.equal(noteOf(t.messages[1]), 'Error: model unavailable');
   assert.equal(t.messages[1].streaming, false);
   assert.ok(notices.some((n) => n.includes('model unavailable')));
 });
@@ -268,17 +418,71 @@ test('chat view: an inactive turn shows the inactivity message', async () => {
   await flush();
   chat.turns[0].finish({ status: 'inactive', text: '', error: turnRunner.INACTIVITY_MESSAGE, cancelConfirmed: true });
   await pending;
-  assert.equal(t.messages[1].content, `_Error: ${turnRunner.INACTIVITY_MESSAGE}_`);
+  assert.equal(t.messages[1].content, '');
+  assert.equal(noteOf(t.messages[1]), `Error: ${turnRunner.INACTIVITY_MESSAGE}`);
+});
+
+// Baseline next to the replaced console calls (diagnostics-logging, task 1.3).
+
+test('chat view: a session that cannot be created fails the turn with "Failed to create session"', async () => {
+  notices.length = 0;
+  const { chat, thread: t } = createChat();
+  chat.plugin = { runtime: readyRuntime({ createSession: async () => { throw new Error('not signed in'); } }), logger: testLogger };
+  chat.sessionManager = new ChatSessionManager(() => chat.plugin.runtime, chatLog);
+  await chat.send('one');
+  assert.equal(t.messages[1].content, '');
+  assert.equal(noteOf(t.messages[1]), 'Error: Failed to create session');
+  assert.equal(t.messages[1].streaming, false);
+  assert.ok(notices.some((n) => n.includes('Failed to create session')));
+});
+
+test('chat view: when the active note cannot be read, the message is still sent without it', async () => {
+  const { chat } = createChat();
+  chat.settings.autoIncludeContext = true;
+  chat.app = {
+    workspace: { getActiveFile: () => ({ basename: 'Note' }) },
+    vault: { read: async () => { throw new Error('EIO'); } },
+  };
+  const pending = chat.send('hello');
+  await flush();
+  assert.equal(chat.turns.length, 1);
+  assert.equal(chat.turns[0].prompt, 'hello');
+  chat.turns[0].finish({ status: 'completed', text: 'ok', cancelConfirmed: true });
+  await pending;
+});
+
+// diagnostics-logging "Messages the plugin already reports are logged" (task 6.2).
+
+test('log: a session that cannot be created and the failed send are logged at error from chat-session', async () => {
+  logged.length = 0;
+  const { chat } = createChat();
+  chat.plugin = { runtime: readyRuntime({ createSession: async () => { throw new Error('not signed in'); } }), logger: testLogger };
+  chat.sessionManager = new ChatSessionManager(() => chat.plugin.runtime, chatLog);
+  await chat.send('one');
+  assert.ok(logged.some((e) => e.level === 'error' && e.source === 'chat-session' && e.text.startsWith('Failed to create Copilot session: Error: not signed in')));
+  assert.ok(logged.some((e) => e.level === 'error' && e.source === 'chat-session' && e.text === 'Error sending message: Failed to create session'));
+});
+
+test('log: a note that cannot be read for context is logged at error from vault-context', async () => {
+  logged.length = 0;
+  const { chat } = createChat();
+  chat.settings.autoIncludeContext = true;
+  chat.app = { workspace: { getActiveFile: () => ({ basename: 'Note' }) }, vault: { read: async () => { throw new Error('EIO'); } } };
+  const pending = chat.send('hello');
+  await flush();
+  chat.turns[0].finish({ status: 'completed', text: 'ok', cancelConfirmed: true });
+  await pending;
+  assert.ok(logged.some((e) => e.level === 'error' && e.source === 'vault-context' && e.text.startsWith('Error reading file for context: Error: EIO')));
 });
 
 // ── executeAction ─────────────────────────────────────────────────────────────
 
 function createActionPlugin() {
   const plugin = Object.create(Plugin.prototype);
+  Object.defineProperty(plugin, 'logger', { value: testLogger, configurable: true });
   const client = fakeClient();
-  plugin.copilotClient = client;
-  plugin.workspaceDirectory = '/ws';
-  plugin.settings = { defaultModel: 'auto', actions: [] };
+  plugin.runtime = readyRuntime(client);
+  plugin.settingsStore = storeWith({ defaultModel: 'auto', actions: [] });
   plugin.abortControllers = [];
   plugin.pendingDiffReview = false;
   plugin.escapeHandler = (event) => {
@@ -330,6 +534,18 @@ test('action: a failed turn inserts nothing and shows a notice', async () => {
   assert.ok(notices.some((n) => n.includes('model unavailable')));
 });
 
+test('log: a failed action is logged at error from editor-actions', async () => {
+  const { plugin, client, editor } = createActionPlugin();
+  logged.length = 0;
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  const session = client.sessions[0];
+  session.emit('session.error', { message: 'model unavailable' });
+  session.emit('session.idle');
+  await run;
+  assert.ok(logged.some((e) => e.level === 'error' && e.source === 'editor-actions' && e.text === 'Copilot SDK error: model unavailable'));
+});
+
 test('action: Escape stops the turn on the CLI and inserts nothing', async () => {
   const { plugin, client, editor, inserted } = createActionPlugin();
   const run = plugin.executeAction(editor, { ...appendAction, replaceSelection: true });
@@ -341,4 +557,973 @@ test('action: Escape stops the turn on the CLI and inserts nothing', async () =>
   session.emit('session.idle');
   await run;
   assert.deepEqual(inserted, []);
+});
+
+// The action path through executeAction, with node:test's mock timers
+// (executeAction uses runTurn's default timers).
+
+test('action: a reply that streams for more than 60 seconds is inserted when it completes', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { plugin, client, editor, inserted } = createActionPlugin();
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  const session = client.sessions[0];
+  session.emit('assistant.message_delta', { deltaContent: 'Part one. ' });
+  t.mock.timers.tick(90_000);
+  session.emit('assistant.message_delta', { deltaContent: 'Part two. ' });
+  t.mock.timers.tick(90_000);
+  session.emit('assistant.message_delta', { deltaContent: 'Part three.' });
+  session.emit('session.idle');
+  await run;
+  assert.equal(inserted.length, 1);
+  assert.match(inserted[0], /Part one\. Part two\. Part three\./);
+  assert.equal(session.aborts, 0);
+});
+
+test('action: 5 minutes without an event stops the turn on the CLI, inserts nothing and says Copilot did not respond', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  notices.length = 0;
+  const { plugin, client, editor, inserted } = createActionPlugin();
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  const session = client.sessions[0];
+  session.emit('assistant.message_delta', { deltaContent: 'partial' });
+  t.mock.timers.tick(turnRunner.INACTIVITY_LIMIT_MS - 1);
+  assert.equal(session.aborts, 0, 'not before the limit');
+  t.mock.timers.tick(1);
+  assert.equal(session.aborts, 1, 'stopped on the CLI');
+  session.emit('session.idle');
+  await run;
+  assert.deepEqual(inserted, []);
+  assert.ok(notices.some((n) => n.includes(turnRunner.INACTIVITY_MESSAGE)), notices.join(' | '));
+});
+
+// ── runtime-manager: chat and actions while Copilot is starting or not running ──
+
+const { RuntimeManager } = loadSource('core/runtime/manager.ts');
+const { fakeRuntimeWorld } = require('./helpers/fake-runtime.cjs');
+const { STARTING_TEXT } = loadSource('chatView.ts', mocks);
+
+/** A real runtime manager on fake ports whose sessions are fakeSession()s; `holdStart` keeps it starting. */
+function managerWorld({ holdStart = false, plan, timers } = {}) {
+  const world = fakeRuntimeWorld();
+  world.holdStart = holdStart;
+  if (plan) world.plans.push(plan);
+  const sessions = [];
+  const factory = {
+    get minCliVersion() { return world.factory.minCliVersion; },
+    create() {
+      const runtime = world.factory.create();
+      runtime.createSession = async () => { const s = fakeSession(); sessions.push(s); return s; };
+      return runtime;
+    },
+  };
+  const manager = new RuntimeManager({
+    launcher: world.launcher, factory, store: storeWith({}), log: testLogger.forSource('runtime-connection'),
+    ...(timers ? { timers } : {}),
+  });
+  return { world, manager, sessions };
+}
+
+function chatOn(manager) {
+  const { chat, thread: t } = createChat();
+  chat.plugin = { runtime: manager, logger: testLogger };
+  chat.sessionManager = new ChatSessionManager(() => manager, chatLog);
+  return { chat, thread: t };
+}
+
+test('chat view: a message during startup shows that Copilot is starting, then is sent once it is ready', async () => {
+  const { world, manager, sessions } = managerWorld({ holdStart: true });
+  void manager.start();
+  await flush();
+  const { chat, thread: t } = chatOn(manager);
+  const pending = chat.send('hello');
+  await flush();
+  assert.ok(chat.updates.some((u) => u.content === STARTING_TEXT), 'the reply says Copilot is starting');
+  assert.equal(sessions.length, 0, 'nothing is sent yet');
+  world.created[0].startGate.resolve();
+  for (let i = 0; i < 10; i++) await flush();
+  assert.equal(sessions.length, 1);
+  assert.deepEqual(sessions[0].sent, ['hello']);
+  sessions[0].emit('assistant.message_delta', { deltaContent: 'Hi' });
+  sessions[0].emit('session.idle');
+  await pending;
+  assert.equal(t.messages[1].content, 'Hi');
+});
+
+test('chat view: Stop while waiting for the start sends nothing and the chat is ready again', async () => {
+  notices.length = 0;
+  const { world, manager, sessions } = managerWorld({ holdStart: true });
+  void manager.start();
+  await flush();
+  const { chat, thread: t } = chatOn(manager);
+  const pending = chat.send('hello');
+  await flush();
+  chat.handleSendButtonClick(); // the button reads Stop
+  await pending;
+  assert.equal(t.messages[1].content, '');
+  assert.equal(noteOf(t.messages[1]), 'Cancelled');
+  assert.equal(chat.sendButton.text, 'Send');
+  assert.equal(chat.abortController, null);
+  world.created[0].startGate.resolve();
+  await flush();
+  assert.equal(sessions.length, 0, 'the message was not sent');
+});
+
+test('chat view: after a failed start no session is created; the reply says why and points to Reconnect', async () => {
+  notices.length = 0;
+  const { world, manager, sessions } = managerWorld();
+  world.startError = new Error('spawn EACCES');
+  await manager.start();
+  const { chat, thread: t } = chatOn(manager);
+  await chat.send('hello');
+  assert.equal(sessions.length, 0);
+  assert.equal(t.messages[1].content, '');
+  assert.match(noteOf(t.messages[1]), /^Error: Copilot isn't running: spawn EACCES\. Use Reconnect in Settings → Copilot Agents → Copilot CLI to try again\.$/);
+  assert.ok(notices.some((n) => n.includes("Copilot isn't running: spawn EACCES")));
+});
+
+test('chat: a turn counts as running for the runtime until it ends', async () => {
+  const { manager, sessions } = managerWorld();
+  await manager.start();
+  const sessionManager = new ChatSessionManager(() => manager, chatLog);
+  const ended = [];
+  const realBegin = manager.beginActivity.bind(manager);
+  manager.beginActivity = () => { const end = realBegin(); return () => { ended.push(true); end(); }; };
+  const turn = sessionManager.sendMessage(thread(), 'one', () => {});
+  await flush();
+  await flush();
+  assert.equal(ended.length, 0);
+  sessions[0].emit('session.idle');
+  await turn;
+  assert.equal(ended.length, 1);
+});
+
+test('action: without a CLI a notice says why and points to Reconnect, and the note is unchanged', async () => {
+  notices.length = 0;
+  const { manager } = managerWorld({ plan: { kind: 'missing', reason: 'GitHub Copilot CLI not found. Please install it.' } });
+  await manager.start();
+  const { plugin, editor, inserted } = createActionPlugin();
+  plugin.runtime = manager;
+  await plugin.executeAction(editor, appendAction);
+  assert.deepEqual(inserted, []);
+  assert.ok(notices.some((n) => n === "Copilot isn't running: GitHub Copilot CLI not found. Please install it. Use Reconnect in Settings → Copilot Agents → Copilot CLI after installing it."));
+});
+
+test('action: during startup it says Copilot is starting, waits, and then runs', async () => {
+  notices.length = 0;
+  const { world, manager, sessions } = managerWorld({ holdStart: true });
+  void manager.start();
+  await flush();
+  const { plugin, editor, inserted } = createActionPlugin();
+  plugin.runtime = manager;
+  const pending = plugin.executeAction(editor, appendAction);
+  await flush();
+  assert.ok(notices.includes('Copilot is starting…'));
+  assert.equal(sessions.length, 0);
+  world.created[0].startGate.resolve();
+  for (let i = 0; i < 10; i++) await flush();
+  assert.equal(sessions.length, 1);
+  sessions[0].emit('assistant.message_delta', { deltaContent: 'Summary' });
+  sessions[0].emit('session.idle');
+  await pending;
+  assert.equal(inserted.length, 1);
+});
+
+// ── Verify suggestions 2 and 3: no leaked activity; "starting" whenever a request waits ──
+
+const { deferred } = require('./helpers/fake-runtime.cjs');
+
+test('action: an insert that throws still ends the activity; a later settings change restarts instead of staying pending', async () => {
+  const world = fakeRuntimeWorld();
+  const timers = fakeTimers();
+  const store = storeWith({ cliPathOverride: true, cliPath: '/a' });
+  const sessions = [];
+  const factory = {
+    create() {
+      const runtime = world.factory.create();
+      runtime.createSession = async () => { const s = fakeSession(); sessions.push(s); return s; };
+      return runtime;
+    },
+  };
+  const manager = new RuntimeManager({
+    launcher: world.launcher, factory, store, log: testLogger.forSource('runtime-connection'), timers,
+  });
+  await manager.start();
+  const { plugin, editor } = createActionPlugin();
+  plugin.runtime = manager;
+  editor.replaceRange = () => { throw new Error('editor closed'); };
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  sessions[0].emit('assistant.message_delta', { deltaContent: 'Summary' });
+  sessions[0].emit('session.idle');
+  await run.catch(() => {});
+  assert.equal(manager['activity'], 0, 'the activity ended');
+
+  store.get('runtime').cliPath = '/b';
+  await store.save('runtime');
+  timers.advance(1000);
+  await flush();
+  assert.equal(manager.pendingRestart, null, 'not deferred behind a leaked activity');
+  for (let i = 0; i < 10; i++) await flush();
+  assert.equal(world.created.length, 2, 'the settings change restarted the CLI');
+});
+
+test('action: sent during a queued Reconnect, it says Copilot is starting, waits, and runs on the new CLI', async () => {
+  notices.length = 0;
+  const { world, manager, sessions } = managerWorld();
+  await manager.start();
+  world.created[0].stopGate = deferred();
+  const reconnecting = manager.reconnect('user');
+  await flush();
+  assert.equal(manager.state.status, 'ready', 'the old CLI has not stopped yet');
+  const { plugin, editor, inserted } = createActionPlugin();
+  plugin.runtime = manager;
+  const pending = plugin.executeAction(editor, appendAction);
+  await flush();
+  assert.ok(notices.includes('Copilot is starting…'), notices.join(' | '));
+  assert.equal(sessions.length, 0, 'no session on the CLI that is about to stop');
+  world.created[0].stopGate.resolve();
+  await reconnecting;
+  for (let i = 0; i < 10; i++) await flush();
+  assert.equal(sessions.length, 1);
+  sessions[0].emit('assistant.message_delta', { deltaContent: 'Summary' });
+  sessions[0].emit('session.idle');
+  await pending;
+  assert.equal(inserted.length, 1);
+});
+
+test('chat view: a message sent while stopped with a start queued shows that Copilot is starting', async () => {
+  const { world, manager, sessions } = managerWorld({ holdStart: true });
+  void manager.start(); // queued, not begun: the state is still stopped
+  assert.equal(manager.state.status, 'stopped');
+  const { chat } = chatOn(manager);
+  const pending = chat.send('hello');
+  assert.ok(chat.updates.some((u) => u.content === STARTING_TEXT), 'the reply says Copilot is starting');
+  await flush();
+  world.created[0].startGate.resolve();
+  for (let i = 0; i < 10; i++) await flush();
+  sessions[0].emit('session.idle');
+  await pending;
+});
+
+// ── runtime-health-checks: chat and actions while signed out or with a CLI that needs an update (task 5.3) ──
+
+test('chat while signed out: no session; the reply says to run copilot login and use Check again', async () => {
+  notices.length = 0;
+  const { world, manager, sessions } = managerWorld();
+  world.auth = { signedIn: false, kind: null };
+  await manager.start();
+  const { chat, thread: t } = chatOn(manager);
+  await chat.send('hello');
+  assert.equal(sessions.length, 0);
+  assert.equal(t.messages[1].content, '');
+  assert.equal(noteOf(t.messages[1]), "Error: Copilot isn't signed in. Run copilot login in a terminal, then use Check again in Settings → Copilot Agents → Copilot CLI.");
+});
+
+test('action with a CLI that needs an update: a notice with the versions; the note is unchanged', async () => {
+  notices.length = 0;
+  const { world, manager } = managerWorld();
+  world.factory.minCliVersion = '1.0.117';
+  world.status = { version: '1.0.100', protocolVersion: 4 };
+  await manager.start();
+  const { plugin, editor, inserted } = createActionPlugin();
+  plugin.runtime = manager;
+  await plugin.executeAction(editor, appendAction);
+  assert.deepEqual(inserted, []);
+  assert.ok(notices.some((n) => n.startsWith("Copilot isn't running: the Copilot CLI 1.0.100 is too old (1.0.117 or newer is needed).")), notices.join(' | '));
+});
+
+// ── runtime-crash-recovery: running replies and actions end on a crash (task 4.4) ──
+
+const LOST = 'Copilot stopped unexpectedly';
+
+test('runTurn: an abort with RuntimeLost ends the turn at once as failed, keeps the text, and does not ask the dead CLI', async () => {
+  const timers = fakeTimers();
+  const session = fakeSession();
+  const controller = new AbortController();
+  const running = turnRunner.runTurn(session, 'hi', { signal: controller.signal, timers });
+  await flush();
+  session.emit('assistant.message_delta', { deltaContent: 'partial' });
+  controller.abort(new turnRunner.RuntimeLost(LOST));
+  const result = await running;
+  assert.deepEqual(result, { status: 'failed', text: 'partial', error: LOST, cancelConfirmed: false, runtimeLost: true });
+  assert.equal(session.aborts, 0, 'no abort sent to a CLI that is gone');
+  assert.equal(timers.pendingCount, 0, 'no confirm wait');
+});
+
+test('chat: after a crash the session is forgotten without disconnect, and the next message gets a new one', async () => {
+  const timers = fakeTimers();
+  const client = fakeClient();
+  const manager = new ChatSessionManager(() => readyRuntime(client), chatLog, { timers });
+  const t = thread();
+  const controller = new AbortController();
+  const first = manager.sendMessage(t, 'one', () => {}, controller.signal);
+  await flush();
+  controller.abort(new turnRunner.RuntimeLost(LOST));
+  const result = await first;
+  assert.equal(result.runtimeLost, true);
+  assert.equal(client.sessions[0].disconnected, false, 'the connection is dead: no disconnect');
+  const second = manager.sendMessage(t, 'two', () => {});
+  await flush();
+  assert.equal(client.sessions.length, 2, 'a new session');
+  client.sessions[1].emit('session.idle');
+  await second;
+});
+
+test('chat: forgetAllSessions drops every session without disconnect', async () => {
+  const client = fakeClient();
+  const manager = new ChatSessionManager(() => readyRuntime(client), chatLog);
+  const a = thread();
+  const b = { ...thread(), id: 't2' };
+  for (const t of [a, b]) {
+    const turn = manager.sendMessage(t, 'x', () => {});
+    await flush();
+    client.sessions.at(-1).emit('session.idle');
+    await turn;
+  }
+  manager.forgetAllSessions();
+  assert.ok(client.sessions.every((s) => !s.disconnected));
+  const again = manager.sendMessage(a, 'y', () => {});
+  await flush();
+  assert.equal(client.sessions.length, 3, 'a new session for the old thread');
+  client.sessions[2].emit('session.idle');
+  await again;
+});
+
+test('chat view: endRunningTurn ends the reply with "Copilot stopped unexpectedly", keeps its text, and sends nothing again', async () => {
+  notices.length = 0;
+  const { chat, thread: t } = createChat();
+  chat.sessionManager.forgetAllSessions = () => { chat.forgotten = true; };
+  const pending = chat.send('one');
+  await flush();
+  chat.turns[0].onDelta('partial');
+  chat.endRunningTurn(LOST);
+  const signal = chat.turns[0].signal;
+  assert.equal(signal.aborted, true);
+  assert.equal(turnRunner.isRuntimeLost(signal.reason), true);
+  chat.turns[0].finish({ status: 'failed', text: 'partial', error: LOST, cancelConfirmed: false, runtimeLost: true });
+  await pending;
+  assert.equal(t.messages[1].content, 'partial');
+  assert.equal(noteOf(t.messages[1]), 'Copilot stopped unexpectedly');
+  assert.equal(chat.turns.length, 1, 'not sent again');
+  assert.ok(!notices.some((n) => n.startsWith('Error:')), notices.join(' | '));
+  assert.equal(chat.forgotten, true, 'every session of the dead CLI is forgotten');
+  assert.equal(chat.sendButton.text, 'Send');
+});
+
+test('chat view: endRunningTurn without a running turn only forgets the sessions', () => {
+  const { chat } = createChat();
+  chat.sessionManager.forgetAllSessions = () => { chat.forgotten = true; };
+  chat.endRunningTurn(LOST);
+  assert.equal(chat.forgotten, true);
+});
+
+test('action: a crash ends a running action with the notice "Copilot stopped unexpectedly"; nothing is inserted, the dead session is not disconnected', async () => {
+  notices.length = 0;
+  const { plugin, client, editor, inserted } = createActionPlugin();
+  plugin.app.workspace.getLeavesOfType = () => [];
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  const session = client.sessions[0];
+  session.emit('assistant.message_delta', { deltaContent: 'partial' });
+  plugin.onRuntimeLost(LOST);
+  await run;
+  assert.deepEqual(inserted, []);
+  assert.ok(notices.includes(LOST), notices.join(' | '));
+  assert.equal(session.aborts, 0);
+  assert.equal(session.disconnected, false);
+  assert.deepEqual(plugin.abortControllers, []);
+});
+
+test('main: onRuntimeLost ends the running turn of every chat view', () => {
+  const { plugin } = createActionPlugin();
+  const ended = [];
+  const view = Object.create(CopilotChatView.prototype);
+  view.endRunningTurn = (reason) => ended.push(reason);
+  plugin.app.workspace.getLeavesOfType = () => [{ view }, { view }];
+  plugin.onRuntimeLost(LOST);
+  assert.deepEqual(ended, [LOST, LOST]);
+});
+
+// ── runtime-crash-recovery: after the restart limit (verify suggestion 2) ──
+
+test('chat and action after the restart limit: no session; they say Copilot stopped unexpectedly and point to Reconnect', async () => {
+  notices.length = 0;
+  const timers = fakeTimers();
+  const { world, manager, sessions } = managerWorld({ timers });
+  await manager.start();
+  const settle = async () => { for (let i = 0; i < 20; i++) await flush(); };
+  for (const delay of [2000, 10_000, 30_000]) {
+    world.created.at(-1).crash();
+    await settle();
+    timers.advance(delay);
+    await settle();
+  }
+  world.created.at(-1).crash();
+  await settle();
+  assert.deepEqual([manager.state.status, manager.state.nextRestartAt], ['crashed', null]);
+  const expected = 'Copilot stopped unexpectedly and was not restarted. Use Reconnect in Settings → Copilot Agents → Copilot CLI.';
+
+  const { chat, thread: t } = chatOn(manager);
+  await chat.send('hello');
+  assert.equal(sessions.length, 0, 'no session on a CLI that is gone');
+  assert.equal(t.messages[1].content, '');
+  assert.equal(noteOf(t.messages[1]), `Error: ${expected}`);
+
+  const { plugin, editor, inserted } = createActionPlugin();
+  plugin.runtime = manager;
+  await plugin.executeAction(editor, appendAction);
+  assert.deepEqual(inserted, []);
+  assert.ok(notices.includes(expected), notices.join(' | '));
+});
+
+// ── chat-transcript task 7.5 ─────────────────────────────────────────────────
+
+const ev = (type, fields = {}) => ({ type, at: 0, ...fields });
+
+test('chat view: Copy and Insert use the reply text: two texts around a tool block, joined by a blank line', async () => {
+  const { chat, thread: t } = createChat();
+  const pending = chat.send('one');
+  await flush();
+  const { onEvent } = chat.turns[0];
+  onEvent(ev('message-delta', { messageId: 'a', delta: 'First.' }));
+  onEvent(ev('message', { messageId: 'a', content: 'First.' }));
+  onEvent(ev('tool-start', { toolCallId: 't', toolName: 'view', title: 'Viewing file' }));
+  // The broker's denial (tool-block-outcomes), then the CLI's end.
+  onEvent(ev('tool-ending', { toolCallId: 't', kind: 'read', ending: 'denied-policy', reason: 'not allowed: excluded tool', reasonCode: 'excluded', detail: 'no tools' }));
+  onEvent(ev('tool-complete', { toolCallId: 't', success: false, errorCode: 'denied', errorMessage: 'no tools' }));
+  onEvent(ev('message-delta', { messageId: 'b', delta: 'Second.' }));
+  chat.turns[0].finish({ status: 'completed', text: 'First.Second.' });
+  await pending;
+  const reply = t.messages[1];
+  assert.equal(reply.content, 'First.\n\nSecond.');
+  assert.deepEqual(reply.items.map((i) => i.kind), ['text', 'tool', 'text']);
+  assert.equal(reply.items[1].status, 'denied');
+  assert.equal(reply.items[1].ending, 'denied-policy');
+  assert.equal(reply.turn.status, 'completed');
+});
+
+test('chat view: cancel while a tool runs: the tool is stopped, earlier blocks keep their status, the reply is cancelled', async () => {
+  const { chat, thread: t } = createChat();
+  const pending = chat.send('one');
+  await flush();
+  const { onEvent } = chat.turns[0];
+  onEvent(ev('tool-start', { toolCallId: 'done', toolName: 'view' }));
+  onEvent(ev('tool-complete', { toolCallId: 'done', success: true }));
+  onEvent(ev('tool-start', { toolCallId: 'busy', toolName: 'bash' }));
+  chat.handleAbort(); // runTurn passes no events after this (turn-runner tests); the CLI confirms the end
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+  const items = t.messages[1].items;
+  assert.deepEqual(items.map((i) => [i.kind, i.status ?? i.notice]), [['tool', 'succeeded'], ['tool', 'stopped'], ['notice', 'cancelled']]);
+  assert.equal(t.messages[1].turn.status, 'cancelled');
+});
+
+test('chat view: an error after a tool call keeps the block and shows the error below it', async () => {
+  const { chat, thread: t } = createChat();
+  const pending = chat.send('one');
+  await flush();
+  chat.turns[0].onEvent(ev('tool-start', { toolCallId: 't', toolName: 'view' }));
+  chat.turns[0].onEvent(ev('tool-complete', { toolCallId: 't', success: true }));
+  chat.turns[0].finish({ status: 'failed', text: '', error: 'model unavailable', cancelConfirmed: true });
+  await pending;
+  assert.deepEqual(t.messages[1].items.map((i) => i.kind), ['tool', 'notice']);
+  assert.equal(noteOf(t.messages[1]), 'Error: model unavailable');
+});
+
+test('chat view: a reply with only a note shows no Copy or Insert; a reply with text does', () => {
+  const { FakeElement, createDiv } = require('./helpers/fake-dom.cjs');
+  const { chat, thread: t } = createChat();
+  const original = globalThis.createDiv;
+  globalThis.createDiv = createDiv;
+  try {
+    delete chat.renderMessage; // the real one, on the fake DOM
+    chat.app = {};
+    chat.addChild = () => {};
+    const noteOnly = { id: 'n', role: 'assistant', content: '', timestamp: 0, items: [{ kind: 'notice', id: 'x', notice: 'cancelled', text: 'Cancelled', at: 0 }] };
+    const withText = { id: 'w', role: 'assistant', content: 'Para', timestamp: 0, items: [{ kind: 'text', id: 'a', markdown: 'Para', streaming: false, at: 0 }, { kind: 'notice', id: 'y', notice: 'cancelled', text: 'Cancelled', at: 0 }] };
+    t.messages.push(noteOnly, withText);
+    const noteEl = chat.renderMessage(noteOnly).el;
+    const textEl = chat.renderMessage(withText).el;
+    assert.equal(noteEl.findAll('copilot-message-action-btn').length, 0);
+    assert.equal(textEl.findAll('copilot-message-action-btn').length, 2);
+    assert.match(noteEl.textContent, /Cancelled/);
+    assert.ok(noteEl.find('copilot-message-time'), 'the message time shows in compact mode');
+    assert.ok(new FakeElement() instanceof FakeElement);
+  } finally {
+    globalThis.createDiv = original;
+  }
+});
+
+test('log: a save that fails is logged at error as "Could not save the conversation"', async () => {
+  logged.length = 0;
+  const { chat } = createChat();
+  delete chat.saveSettings; // the real one
+  chat.plugin.settingsStore = { save: async () => { throw new Error('disk full'); } };
+  await chat.saveSettings();
+  const line = logged.find((e) => e.text.startsWith('Could not save the conversation'));
+  assert.equal(line.level, 'error');
+  assert.equal(line.source, 'chat-session');
+  assert.match(line.text, /disk full/);
+});
+
+test('verbose: the toggle switches this view only, logs at debug, and a new view starts compact', () => {
+  logged.length = 0;
+  const { chat } = createChat();
+  const other = createChat().chat;
+  chat.containerEl = new (require('./helpers/fake-dom.cjs').FakeElement)();
+  const rendered = [];
+  chat.messageViews.set('r', { setVerbose: (v) => rendered.push(v) });
+  chat.toggleVerbose();
+  assert.equal(chat.isVerbose, true);
+  assert.equal(other.isVerbose, false);
+  assert.deepEqual(rendered, [true]);
+  assert.ok(chat.containerEl.classes.has('is-verbose'));
+  assert.ok(logged.some((e) => e.level === 'debug' && e.text === 'Verbose transcript on'));
+  chat.toggleVerbose();
+  assert.deepEqual(rendered, [true, false]);
+  assert.equal(new CopilotChatView({}, { logger: testLogger }).isVerbose, false);
+});
+
+test('main: "Toggle verbose transcript" acts on the active chat view, else on the first one', () => {
+  const plugin = Object.create(Plugin.prototype);
+  const toggled = [];
+  const a = Object.create(CopilotChatView.prototype);
+  const b = Object.create(CopilotChatView.prototype);
+  a.toggleVerbose = () => toggled.push('a');
+  b.toggleVerbose = () => toggled.push('b');
+  let active = null;
+  plugin.app = { workspace: { getActiveViewOfType: () => active, getLeavesOfType: () => [{ view: a }, { view: b }] } };
+  plugin.toggleVerboseTranscript();
+  active = b;
+  plugin.toggleVerboseTranscript();
+  assert.deepEqual(toggled, ['a', 'b']);
+});
+
+test('chat view: new content is followed only within 40 px of the bottom', () => {
+  const { isNearBottom } = loadSource('chatView.ts', mocks);
+  assert.equal(isNearBottom({ scrollTop: 560, scrollHeight: 1000, clientHeight: 400 }), true);
+  assert.equal(isNearBottom({ scrollTop: 500, scrollHeight: 1000, clientHeight: 400 }), false, 'scrolled up 100 px');
+  const { chat } = createChat();
+  delete chat.scrollToBottom; // the real one
+  chat.messagesContainer = { scrollTop: 100, scrollHeight: 1000, clientHeight: 400 };
+  chat.scrollToBottom();
+  assert.equal(chat.messagesContainer.scrollTop, 100, 'a user who scrolled up stays');
+  chat.scrollToBottom(true);
+  assert.equal(chat.messagesContainer.scrollTop, 1000, 'a sent message scrolls anyway');
+});
+
+/** A chat view whose app has the files `paths`, recording opened links and hover events. */
+function linkChat(paths) {
+  const { chat } = createChat();
+  const files = new Map(paths.map((p) => [p, { path: p }]));
+  const opened = [];
+  const triggered = [];
+  chat.app = {
+    metadataCache: { getFirstLinkpathDest: (lp) => files.get(lp) ?? files.get(`${lp}.md`) ?? null },
+    vault: { adapter: { getBasePath: () => '/vault' }, getFileByPath: (p) => files.get(p) ?? null },
+    workspace: {
+      // An active note is set: links must not resolve from it.
+      getActiveFile: () => ({ path: 'Archive/Active.md' }),
+      openLinkText: async (...args) => { opened.push(args); },
+      trigger: (name, info) => triggered.push([name, info]),
+    },
+  };
+  return { chat, files, opened, triggered };
+}
+
+test('chat view: a clicked note link opens from the vault root; Cmd/Ctrl or a middle click in a new tab; other clicks are left alone', () => {
+  const { FakeElement } = require('./helpers/fake-dom.cjs');
+  const { chat, opened, triggered } = linkChat(['Meeting notes.md', 'Plan.md']);
+  logged.length = 0;
+  const p = new FakeElement('p');
+  const link = p.createEl('a', { cls: 'internal-link', text: 'Agenda', attr: { 'data-href': 'Meeting notes#Agenda', href: 'Meeting notes#Agenda' } });
+  const inner = link.createSpan({ text: 'x' });
+  const missing = p.createEl('a', { cls: 'internal-link is-unresolved', text: 'Ideas', attr: { 'data-href': 'Ideas', href: 'Ideas' } });
+  const embed = p.createSpan({ cls: 'internal-embed', attr: { src: 'Plan' } });
+  const embedText = embed.createDiv({ text: 'embedded content' });
+  const elsewhere = p.createSpan({ text: 'plain' });
+  const external = p.createEl('a', { cls: 'external-link', text: 'Obsidian', attr: { href: 'https://obsidian.md' } });
+  let prevented = 0;
+  const click = (target, extra = {}) => ({ target, button: 0, preventDefault: () => { prevented++; }, ...extra });
+  chat.openNoteLink(click(inner));
+  chat.openNoteLink(click(link, { metaKey: true }));
+  chat.openNoteLink(click(link, { button: 1 }));
+  chat.openNoteLink(click(missing));
+  chat.openNoteLink(click(embed));
+  chat.openNoteLink(click(embedText));
+  chat.openNoteLink(click(elsewhere));
+  chat.openNoteLink(click(external));
+  assert.deepEqual(opened, [
+    ['Meeting notes#Agenda', '', false],
+    ['Meeting notes#Agenda', '', 'tab'],
+    ['Meeting notes#Agenda', '', 'tab'],
+    ['Ideas', '', false],
+    ['Plan', '', false],
+    ['Plan', '', false],
+  ], 'from the vault root; a missing note is opened too (Obsidian creates it)');
+  assert.equal(prevented, 6, 'clicks outside a note link and on an external link are not prevented');
+  const debug = logged.filter((e) => e.text.startsWith('Note link opened'));
+  assert.equal(debug.length, 6);
+  for (const e of debug) assert.deepEqual([e.level, e.source], ['debug', 'chat-session']);
+  assert.match(debug[0].text, /"kind":"wikilink","newTab":false,"linktext":"Meeting notes#Agenda"/);
+  assert.match(debug[1].text, /"newTab":true/);
+  assert.match(debug[4].text, /"kind":"embed","newTab":false,"linktext":"Plan"/);
+
+  const hover = click(link);
+  chat.previewNoteLink(hover);
+  chat.previewNoteLink(click(embedText));
+  chat.previewNoteLink(click(elsewhere));
+  chat.previewNoteLink(click(external));
+  assert.equal(triggered.length, 2);
+  const [name, info] = triggered[0];
+  assert.equal(name, 'hover-link');
+  assert.deepEqual([info.event, info.source, info.hoverParent, info.targetEl, info.linktext, info.sourcePath], [hover, 'copilot-chat', chat, link, 'Meeting notes#Agenda', '']);
+  assert.deepEqual([triggered[1][1].targetEl, triggered[1][1].linktext, triggered[1][1].sourcePath], [embed, 'Plan', '']);
+});
+
+test('chat view: a tool-path link opens its vault file; when the file is gone a notice says so and nothing opens', () => {
+  const { FakeElement } = require('./helpers/fake-dom.cjs');
+  const { chat, files, opened } = linkChat(['Projects/Plan.md']);
+  const link = new FakeElement('p').createEl('a', { cls: 'internal-link', text: '…/Projects/Plan.md', attr: { 'data-href': 'Projects/Plan.md', 'data-tool-path': '' } });
+  logged.length = 0;
+  chat.openNoteLink({ target: link, button: 0, metaKey: true, preventDefault() {} });
+  assert.deepEqual(opened, [['Projects/Plan.md', '', 'tab']]);
+  assert.match(logged.find((e) => e.text.startsWith('Note link opened')).text, /"kind":"tool-path","newTab":true,"linktext":"Projects\/Plan.md"/);
+
+  files.delete('Projects/Plan.md');
+  notices.length = 0;
+  logged.length = 0;
+  let prevented = 0;
+  chat.openNoteLink({ target: link, button: 0, preventDefault: () => { prevented++; } });
+  assert.equal(opened.length, 1, 'nothing more opened, so nothing created');
+  assert.equal(prevented, 1);
+  assert.deepEqual(notices, ['File not found: Projects/Plan.md']);
+  const debug = logged.filter((e) => e.text.startsWith('Tool path not found'));
+  assert.equal(debug.length, 1);
+  assert.equal(debug[0].level, 'debug');
+  assert.match(debug[0].text, /"path":"Projects\/Plan.md"/);
+});
+
+test('chat view: openLinkText rejecting logs "Could not open note" at error with the link text', async () => {
+  const { FakeElement } = require('./helpers/fake-dom.cjs');
+  const { chat } = linkChat(['Plan.md']);
+  chat.app.workspace.openLinkText = async () => { throw new Error('nope'); };
+  const link = new FakeElement('p').createEl('a', { cls: 'internal-link', text: 'Plan', attr: { 'data-href': 'Plan' } });
+  logged.length = 0;
+  chat.openNoteLink({ target: link, button: 0, preventDefault() {} });
+  await flush();
+  const errors = logged.filter((e) => e.level === 'error');
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].source, 'chat-session');
+  assert.match(errors[0].text, /^Could not open note/);
+  assert.match(errors[0].text, /"linktext":"Plan"/);
+  assert.match(errors[0].text, /nope/);
+});
+
+test('chat view: a link in the user\'s message is found as a reply link is: same element, link text, hover parent and target', () => {
+  const fakeDom = require('./helpers/fake-dom.cjs');
+  const saved = { createEl: globalThis.createEl, createSpan: globalThis.createSpan };
+  globalThis.createEl = fakeDom.createEl;
+  globalThis.createSpan = fakeDom.createSpan;
+  try {
+    const { appendPlainWithLinks } = loadSource('ui/chat/note-links.ts');
+    const { fakeNotes } = require('./helpers/fake-notes.cjs');
+    const { chat, opened, triggered } = linkChat(['Plan.md']);
+    const message = new fakeDom.FakeElement('div');
+    message.addClass('copilot-message', 'user');
+    const prompt = message.createDiv({ cls: 'copilot-message-prompt' });
+    appendPlainWithLinks(prompt, 'See [[Plan#Agenda|the plan]]', { notes: fakeNotes(['Plan.md']), log: chatLog }, 'u1');
+    const userLink = prompt.querySelector('a.internal-link');
+    const reply = new fakeDom.FakeElement('div').createDiv({ cls: 'markdown-rendered' }).createEl('p');
+    const replyLink = reply.createEl('a', { cls: 'internal-link', text: 'the plan', attr: { 'data-href': 'Plan#Agenda', href: 'Plan#Agenda', target: '_blank', rel: 'noopener nofollow' } });
+    for (const el of [userLink, replyLink]) {
+      assert.equal(el.closest('a.internal-link'), el);
+      chat.openNoteLink({ target: el, button: 0, preventDefault() {} });
+      chat.previewNoteLink({ target: el });
+    }
+    assert.deepEqual(opened, [['Plan#Agenda', '', false], ['Plan#Agenda', '', false]]);
+    const infos = triggered.map(([, info]) => [info.linktext, info.hoverParent, info.sourcePath]);
+    assert.deepEqual(infos, [['Plan#Agenda', chat, ''], ['Plan#Agenda', chat, '']]);
+    assert.deepEqual(triggered.map(([, info]) => info.targetEl), [userLink, replyLink]);
+    for (const attr of ['data-href', 'href', 'target', 'rel']) assert.equal(userLink.getAttribute(attr), replyLink.getAttribute(attr), attr);
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});
+
+test('chat view: the note resolver finds notes from the vault root, and only existing files', () => {
+  const { chat } = createChat();
+  const files = new Map(['Plan.md', 'Archive/Plan.md', 'Projects/Plan.md'].map((p) => [p, { path: p }]));
+  const lookups = [];
+  chat.app = {
+    metadataCache: {
+      getFirstLinkpathDest: (linkpath, source) => {
+        lookups.push([linkpath, source]);
+        return files.get(linkpath) ?? files.get(`${linkpath}.md`) ?? null;
+      },
+    },
+    vault: {
+      adapter: { getBasePath: () => '/Users/me/Vault' },
+      // A folder is no file: getFileByPath returns only files.
+      getFileByPath: (p) => files.get(p) ?? null,
+    },
+    workspace: { getActiveFile: () => ({ path: 'Archive/Other.md' }) },
+  };
+  const notes = chat.renderContext().notes;
+  assert.equal(notes.resolveNote('Plan#Agenda'), 'Plan.md');
+  assert.deepEqual(lookups, [['Plan', '']], 'the subpath is stripped and the source path is the vault root');
+  assert.equal(notes.resolveNote('Missing'), null);
+  assert.equal(notes.vaultPathOf('Projects/Plan'), 'Projects/Plan.md');
+  assert.equal(notes.vaultPathOf('/Users/me/Vault/Projects/Plan.md'), 'Projects/Plan.md');
+  assert.equal(notes.vaultPathOf('/Users/me/Other/Plan.md'), null);
+  assert.equal(notes.vaultPathOf('Projects'), null, 'a folder is not a note');
+});
+
+// ── Baseline for tool-permissions (task 1.2), against the code before the change ──
+
+test('closeAll denies open cards, then disconnects every session of the view, also one whose turn still runs (moved from the 1.2 baseline)', async () => {
+  const timers = fakeTimers();
+  const client = fakeClient();
+  const manager = new ChatSessionManager(() => readyRuntime(client), chatLog, { timers });
+  const a = { ...thread(), id: 'a' };
+  const b = { ...thread(), id: 'b' };
+  const idle = manager.sendMessage(a, 'one', () => {});
+  await flush();
+  client.sessions[0].emit('session.idle');
+  await idle;
+  const controller = new AbortController();
+  const running = manager.sendMessage(b, 'two', () => {}, controller.signal);
+  await flush();
+  client.sessions[1].emitEvent({ type: 'permission-request', requestId: 'r1', card: { requestKind: 'url', toolName: 'web_fetch' } });
+  await manager.closeAll();
+  assert.deepEqual(client.sessions[0].calls, ['deny:turn-ended', 'deny:closed', 'disconnect']);
+  assert.deepEqual(client.sessions[1].calls, ['deny:closed', 'disconnect']);
+  assert.equal(manager.hasSession('a'), false);
+  assert.equal(manager.hasSession('b'), false);
+  // The view aborts the running turn (onClose); the CLI confirms.
+  controller.abort();
+  assert.equal(client.sessions[1].aborts, 1);
+  client.sessions[1].emit('session.idle');
+  assert.equal((await running).status, 'cancelled');
+});
+
+test('closeAll denies the cards of every session before it waits for any disconnect', async () => {
+  const client = fakeClient();
+  const manager = new ChatSessionManager(() => readyRuntime(client), chatLog, { timers: fakeTimers() });
+  await manager.getOrCreateSession({ ...thread(), id: 'a' });
+  await manager.getOrCreateSession({ ...thread(), id: 'b' });
+  const order = [];
+  for (const [i, session] of client.sessions.entries()) {
+    session.denyOpenPermissions = (reason) => order.push(`deny ${i} ${reason}`);
+    session.disconnect = async () => { order.push(`disconnect ${i}`); };
+  }
+  const closing = manager.closeAll();
+  assert.deepEqual(order, ['deny 0 closed', 'deny 1 closed', 'disconnect 0', 'disconnect 1'], 'denied synchronously');
+  await closing;
+});
+
+test('closeSession denies open cards with its reason before it disconnects the session', async () => {
+  const client = fakeClient();
+  const manager = new ChatSessionManager(() => readyRuntime(client), chatLog, { timers: fakeTimers() });
+  await manager.getOrCreateSession({ ...thread(), id: 'a' });
+  await manager.getOrCreateSession({ ...thread(), id: 'b' });
+  await manager.closeSession('a', 'left');
+  await manager.closeSession('b');
+  assert.deepEqual(client.sessions[0].calls, ['deny:left', 'disconnect']);
+  assert.deepEqual(client.sessions[1].calls, ['deny:closed', 'disconnect'], 'closed by default (model change)');
+  assert.equal(manager.hasSession('a'), false);
+  await manager.closeSession('missing');
+});
+
+test('a session dropped after an unconfirmed cancel denies open cards before it disconnects', async () => {
+  const timers = fakeTimers();
+  const client = fakeClient();
+  const manager = new ChatSessionManager(() => readyRuntime(client), chatLog, { timers });
+  const controller = new AbortController();
+  const first = manager.sendMessage(thread(), 'one', () => {}, controller.signal);
+  await flush();
+  controller.abort();
+  timers.advance(turnRunner.ABORT_CONFIRM_MS);
+  await first;
+  assert.deepEqual(client.sessions[0].calls, ['deny:cancelled', 'abort', 'deny:turn-ended', 'deny:closed', 'disconnect']);
+});
+
+test('closing the chat view denies open cards, closes its sessions and cancels the running turn (moved from the 1.2 baseline)', async () => {
+  const { chat } = createChat();
+  const order = [];
+  chat.sessionManager.closeAll = async () => { order.push('cards denied, sessions closed'); };
+  chat.app = { workspace: {} };
+  const pending = chat.send('one');
+  await flush();
+  const { signal } = chat.turns[0];
+  signal.addEventListener('abort', () => order.push('turn cancelled'));
+  await chat.onClose();
+  assert.equal(signal.aborted, true);
+  assert.deepEqual(order, ['cards denied, sessions closed', 'turn cancelled']);
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+});
+
+test('starting another conversation denies open cards, cancels the turn, closes the old session and starts empty', async () => {
+  const { chat, thread: t } = createChat();
+  const order = [];
+  chat.modelSelect = null;
+  chat.messagesContainer = { empty() {}, appendChild() {} };
+  chat.defaultChatModel = () => 'auto';
+  chat.sessionManager.denyOpenPermissions = (threadId, reason) => order.push(`deny ${threadId} ${reason}`);
+  chat.sessionManager.closeSession = async (threadId, reason) => { order.push(`close ${threadId} ${reason}`); };
+  chat.sessionManager.todos = () => [];
+  const pending = chat.send('one');
+  await flush();
+  const { signal } = chat.turns[0];
+  signal.addEventListener('abort', () => order.push('turn cancelled'));
+  chat.createNewThread();
+  assert.deepEqual(order, [`deny ${t.id} left`, 'turn cancelled', `close ${t.id} left`]);
+  assert.notEqual(chat.currentThreadId, t.id);
+  assert.deepEqual(chat.getCurrentThread().messages, []);
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+  assert.deepEqual(chat.getCurrentThread().messages, [], 'the old reply does not reach the new conversation');
+  assert.equal(t.messages.at(-1).turn.status, 'cancelled', 'the earlier turn is marked as cancelled');
+});
+
+test('starting another conversation while idle closes the old session', async () => {
+  const { chat, thread: t } = createChat();
+  const order = [];
+  chat.modelSelect = null;
+  chat.messagesContainer = { empty() {}, appendChild() {} };
+  chat.defaultChatModel = () => 'auto';
+  chat.sessionManager.denyOpenPermissions = (threadId, reason) => order.push(`deny ${threadId} ${reason}`);
+  chat.sessionManager.closeSession = async (threadId, reason) => { order.push(`close ${threadId} ${reason}`); };
+  chat.sessionManager.todos = () => [];
+  chat.createNewThread();
+  assert.deepEqual(order, [`deny ${t.id} left`, `close ${t.id} left`]);
+});
+
+test('Reconnect denies open cards before it cancels the turn, then waits for the sessions to close', async () => {
+  const { chat } = createChat();
+  const order = [];
+  chat.sessionManager.closeAll = () => {
+    order.push('cards denied');
+    return flush().then(() => { order.push('sessions closed'); });
+  };
+  const pending = chat.send('one');
+  await flush();
+  const { signal } = chat.turns[0];
+  signal.addEventListener('abort', () => order.push('turn cancelled'));
+  await chat.resetSessions();
+  assert.deepEqual(order, ['cards denied', 'turn cancelled', 'sessions closed']);
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+});
+
+test('baseline: an action run creates a new session, sends one prompt with the selection, and closes the session; a second run gets its own', async () => {
+  const { plugin, client, editor } = createActionPlugin();
+  const options = [];
+  const create = client.createSession;
+  client.createSession = (o) => { options.push(o); return create(o); };
+  for (let run = 0; run < 2; run++) {
+    const pending = plugin.executeAction(editor, appendAction);
+    await flush();
+    const session = client.sessions[run];
+    session.emit('assistant.message_delta', { deltaContent: 'done' });
+    session.emit('session.idle');
+    await pending;
+    await flush();
+    assert.deepEqual(session.sent, ['Summarize\n\nselected text']);
+    assert.equal(session.disconnected, true);
+  }
+  assert.equal(client.sessions.length, 2);
+  assert.deepEqual(options.map((o) => o.systemMessage), ['sys', 'sys']);
+});
+
+test('approval cards: an answer goes to the running turn\'s thread; after the turn it is dropped', async () => {
+  const { chat, thread: t } = createChat();
+  const answers = [];
+  chat.sessionManager.answerPermission = (threadId, requestId, answer) => answers.push([threadId, requestId, answer]);
+  const pending = chat.send('one');
+  await flush();
+  const host = chat.renderContext().permissions;
+  host.log.warn('probe line');
+  assert.equal(logged.find((e) => e.text === 'probe line').source, 'tool-permissions');
+  host.answer('r1', { type: 'allow-once' });
+  assert.deepEqual(answers, [[t.id, 'r1', { type: 'allow-once' }]]);
+  chat.turns[0].finish({ status: 'completed', text: 'done' });
+  await pending;
+  host.answer('r2', { type: 'allow-once' });
+  assert.equal(answers.length, 1, 'no turn, no answer');
+});
+
+test('approval cards: the chat input is busy only while it is focused and holds text', () => {
+  const { chat } = createChat();
+  const doc = { activeElement: null };
+  chat.inputElement = { value: 'draft', ownerDocument: doc, setCssProps() {} };
+  const host = chat.renderContext().permissions;
+  assert.equal(host.chatInputBusy(), false, 'not focused');
+  doc.activeElement = chat.inputElement;
+  assert.equal(host.chatInputBusy(), true);
+  chat.inputElement.value = '  ';
+  assert.equal(host.chatInputBusy(), false, 'focused but empty');
+});
+
+// ── vault-tools: the chat view passes the plugin's vault tools and system message (vault-read-tools, tasks 4.3 and 4.4) ──
+
+test('the chat view gives new sessions plugin.vaultTools.tools(), .agents() and the system message for its setting, read per call', () => {
+  const tools = [{ name: 'vault_read_note' }];
+  const agents = [{ name: 'notes-explorer' }];
+  const vaultTools = { enabled: true, tools: () => (vaultTools.enabled ? tools : []), agents: () => (vaultTools.enabled ? agents : []) };
+  const view = new CopilotChatView({}, { logger: testLogger, vaultTools });
+  const options = view.sessionManager.options;
+  assert.deepEqual(options.tools(), tools);
+  assert.deepEqual(options.agents(), agents);
+  assert.equal(options.systemMessage(), CHAT_SYSTEM_MESSAGE_VAULT_TOOLS);
+  vaultTools.enabled = false;
+  assert.deepEqual(options.tools(), []);
+  assert.deepEqual(options.agents(), []);
+  assert.equal(options.systemMessage(), CHAT_SYSTEM_MESSAGE);
+  const before = new CopilotChatView({}, { logger: testLogger });
+  assert.deepEqual(before.sessionManager.options.tools(), [], 'no vault tools before onload');
+  assert.deepEqual(before.sessionManager.options.agents(), [], 'no sub-agents before onload');
+  assert.equal(before.sessionManager.options.systemMessage(), CHAT_SYSTEM_MESSAGE);
+  assert.equal(chatSystemMessage(true), CHAT_SYSTEM_MESSAGE_VAULT_TOOLS);
+});
+
+// ── vault-undo: the undo note goes to the agent, not into the shown or saved user message (task 3.5, suggestion) ──
+
+test('chat view: an undo note reaches the agent with the next message, but not the shown or the saved user message', async () => {
+  const { UndoNotes } = loadSource('core/vault-tools/undo-notes.ts');
+  const { manager, sessions } = managerWorld();
+  void manager.start();
+  for (let i = 0; i < 10; i++) await flush();
+  const undoNotes = new UndoNotes({ log: testLogger.forSource('vault-tools'), conversationExists: () => true });
+  const { chat, thread: t } = createChat();
+  chat.plugin = { runtime: manager, logger: testLogger };
+  chat.sessionManager = new ChatSessionManager(() => manager, chatLog, { undoNotes });
+  const shown = [];
+  chat.renderMessage = (message) => {
+    shown.push(message);
+    return { el: {}, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {} };
+  };
+
+  undoNotes.bind('c1', t.id);
+  undoNotes.queue({ id: 'c1', tool: 'vault_edit_note', path: 'VT/Plan.md', before: 'Status: draft', after: 'Status: final', at: 1, state: 'undone' });
+
+  const pending = chat.send('What did you change?');
+  for (let i = 0; i < 10; i++) await flush();
+  assert.equal(sessions.length, 1);
+  sessions[0].emit('session.idle');
+  await pending;
+
+  const [prompt] = sessions[0].sent;
+  assert.match(prompt, /^\[Copilot Agents plugin note, not written by the user\]\n- The user undid your vault_edit_note of VT\/Plan\.md\./);
+  assert.ok(prompt.endsWith('\n\nWhat did you change?'), 'the user\'s text comes after the note');
+
+  const userShown = shown.find((m) => m.role === 'user');
+  assert.equal(userShown.content, 'What did you change?', 'the shown message is the user\'s text only');
+  const userSaved = t.messages.find((m) => m.role === 'user');
+  assert.equal(userSaved.content, 'What did you change?', 'the saved message is the user\'s text only');
+  assert.ok(!JSON.stringify(t.messages).includes('plugin note'), 'no note in the saved conversation');
+  assert.equal(undoNotes.take(t.id), null, 'the note was sent once, and is gone');
 });

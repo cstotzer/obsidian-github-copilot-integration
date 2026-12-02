@@ -1,0 +1,104 @@
+// VaultTools (vault-tools; design.md of vault-read-tools, Decisions 3 and 8,
+// and of vault-write-tools, Decisions 3 and 6, and of vault-undo, Decision 1):
+// the read and write tools on one port, log and live settings, the one store
+// of pending write plans and the undo journal of applied writes. New sessions get the
+// tools (and the Notes Explorer sub-agent, notes-explorer-agent) only while "Vault tools in chat" is on; each handler checks the
+// setting on every call, so open sessions stop using them when it is off.
+
+import type { Log } from '../diagnostics/logger';
+import type { ToolRule } from '../permissions/types';
+import type { AgentDefinition, PluginTool } from '../ports/copilot-runtime';
+import type { VaultPort } from '../ports/vault';
+import type { VaultToolContext } from './context';
+import { UndoJournal } from './journal';
+import { UndoNotes } from './undo-notes';
+import { PendingWrites } from './pending';
+import { NOTES_EXPLORER } from './notes-explorer';
+import { LIST_FOLDER, READ_NOTE, listFolderTool, readNoteTool } from './read-tools';
+import { SEARCH_NOTES, searchNotesTool } from './search';
+import type { VaultToolsSettings } from './settings';
+import { createNoteTool, editNoteTool, writeRules } from './write-tools';
+
+export interface VaultToolsOptions {
+  port: VaultPort;
+  /** The `vault-tools` log. */
+  log: Log;
+  /** The live settings section (ADR 0012: never a copy). */
+  settings(): VaultToolsSettings;
+  now?: () => number;
+  yieldNow?: () => Promise<void>;
+  /** Whether a conversation still exists, for the undo notes (vault-undo Decision 7). Default: always. */
+  conversationExists?: (conversationId: string) => boolean;
+}
+
+/** Where rules are registered (`plugin.toolRules`). */
+export interface ToolRuleSink {
+  register(rule: ToolRule): void;
+}
+
+const pathOf = (args: unknown): string | undefined => {
+  const path = typeof args === 'object' && args !== null ? (args as { path?: unknown }).path : undefined;
+  return typeof path === 'string' ? path : undefined;
+};
+
+/** A search's main argument: the query's length, never its text. */
+export function describeSearch(args: unknown): { mainArg?: string } {
+  const query = typeof args === 'object' && args !== null ? (args as { query?: unknown }).query : undefined;
+  return typeof query === 'string' ? { mainArg: `query of ${query.length} characters` } : {};
+}
+
+export class VaultTools {
+  private readonly all: readonly PluginTool[];
+  private readonly ctx: VaultToolContext;
+  /** Plans waiting for their approved write; one per plugin (tool call ids are unique across sessions). */
+  private readonly pending = new PendingWrites();
+  /** Applied writes of this plugin instance, for undo (vault-undo); empty after a reload. */
+  readonly journal: UndoJournal;
+  /** Notes that tell the agent about an undo with the conversation's next message (vault-undo). */
+  readonly undoNotes: UndoNotes;
+
+  constructor(private readonly options: VaultToolsOptions) {
+    const ctx: VaultToolContext = (this.ctx = {
+      port: options.port,
+      log: options.log,
+      settings: options.settings,
+      now: options.now ?? (() => Date.now()),
+      yieldNow: options.yieldNow ?? (() => new Promise((resolve) => setTimeout(resolve, 0))),
+    });
+    this.undoNotes = new UndoNotes({ log: options.log, conversationExists: options.conversationExists });
+    this.journal = new UndoJournal({ port: options.port, log: options.log, now: ctx.now, onUndone: (entry) => this.undoNotes.queue(entry) });
+    this.all = Object.freeze([
+      readNoteTool(ctx), listFolderTool(ctx), searchNotesTool(ctx),
+      createNoteTool(ctx, this.pending, this.journal), editNoteTool(ctx, this.pending, this.journal),
+    ]);
+  }
+
+  /** How many write plans wait for their handler (tests and diagnostics). */
+  get pendingWrites(): number {
+    return this.pending.size;
+  }
+
+  /** "Vault tools in chat", read live. */
+  get enabled(): boolean {
+    return this.options.settings().vaultToolsEnabled;
+  }
+
+  /** The tools for a new chat session: none while vault tools are off. */
+  tools(): readonly PluginTool[] {
+    return this.enabled ? this.all : [];
+  }
+
+  /** The sub-agents for a new chat session (ADR 0024): the Notes Explorer, none while vault tools are off. */
+  agents(): readonly AgentDefinition[] {
+    return this.enabled ? [NOTES_EXPLORER] : [];
+  }
+
+  /** Registers one rule per tool (read rules, and write rules with prepare and release), whatever the setting; a second call throws (one owner per name). */
+  registerRules(registry: ToolRuleSink): void {
+    for (const name of [READ_NOTE, LIST_FOLDER]) {
+      registry.register({ name, access: 'read', describe: (args) => { const path = pathOf(args); return path === undefined ? {} : { mainArg: path }; } });
+    }
+    registry.register({ name: SEARCH_NOTES, access: 'read', describe: describeSearch });
+    for (const rule of writeRules(this.ctx, this.pending)) registry.register(rule);
+  }
+}

@@ -33,6 +33,7 @@ rules:
     - Name the affected capabilities, using the names from docs/product-spec.md
     - State what is out of scope
     - Say whether the change adds or changes settings (plugin-settings) or log output (diagnostics-logging)
+    - Name the known gaps from docs/known-gaps.md the change fixes, partly fixes or adds; the change updates that file (status, notes, new rows). Archived changes are never edited
   specs:
     - Describe user-visible behaviour, not implementation details
     - Every requirement uses SHALL or MUST and has at least one WHEN/THEN scenario
@@ -43,6 +44,7 @@ rules:
     - Call out platform differences (Windows TCP vs stdio, CLI discovery paths)
     - A decision that affects more than one capability or constrains future changes becomes an ADR in docs/adr/ (copy docs/adr/template.md, next number); design.md links to it instead of repeating it
     - Check existing ADRs in docs/adr/ and do not contradict an accepted ADR; supersede it with a new ADR instead
+    - Name the log points the change adds, changes or removes - source (capability name), level, what is logged, and what must be redacted. Log where errors are translated (docs/architecture.md, Events and errors), not where they are only passed on. State "no log points" when there are none
   tasks:
     - Every task group ends with npm test and npm run build:release passing
     - Tests use the existing node:test harness in tests/; each new requirement gets at least one test where it can be tested without Obsidian
@@ -51,6 +53,7 @@ rules:
     - Manual checks are written so an agent can run them through the Obsidian CLI against the dev vault (see AGENTS.md, Manual checks in Obsidian); state the exact steps and expected result, and mark only what truly needs a human as "(human)"
     - Checks of Copilot CLI behaviour that do not need Obsidian go into the opt-in integration tests (npm run test:integration)
     - A change that refactors code covered by baseline requirements first adds tests for the requirements it touches, against the current code, before moving code
+    - Each log point the design names gets a test (recording Log fake - source, level, text, redaction) where it can be tested without Obsidian
 
 operations:
   apply:
@@ -64,3 +67,4 @@ operations:
       - The agent may fix critical issues and warnings on its own (code and tests, or the artifacts via openspec-update-change when the spec or design was wrong); it must not accept a warning without fixing it. Ask the human instead, and record each accepted warning with its reason in tasks.md
       - Checks verify reports as Not verified are listed in the summary; they do not count as passed
       - Before archiving, check that the capability table in docs/product-spec.md is still accurate
+      - Before archiving, check that docs/known-gaps.md reflects the gaps this change fixed, partly fixed or found. Never edit an archived change; record later notes in docs/known-gaps.md

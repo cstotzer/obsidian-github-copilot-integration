@@ -295,12 +295,14 @@
   margin-bottom: 12px;
 }
 
-.copilot-action-delete {
-  color: var(--text-error);
-}
-
 .copilot-textarea-full-width {
   width: 100%;
+}
+
+/* The CLI path field: wide enough for a full path next to its long description. */
+.copilot-cli-path-input {
+  width: 100%;
+  min-width: 22em;
 }
 
 /* ── Chat View ──────────────────────────────────────────────────────────── */
@@ -327,130 +329,148 @@
   font-size: var(--font-ui-smaller);
   color: var(--text-muted);
   flex: 1;
+  min-width: 0;
   text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Messages Container */
 .copilot-chat-messages {
+  /* The column left of each reply's rows, where its line of markers runs (ADR 0020). */
+  --copilot-gutter: var(--size-4-5);
+  --copilot-row-gap: var(--size-4-2);
+  /* The height of a row's first line; a marker sits on its middle. */
+  --copilot-first-line: calc(var(--font-text-size) * var(--line-height-normal));
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: var(--size-4-4);
   display: flex;
   flex-direction: column;
-  gap: var(--size-4-3);
+  gap: var(--size-4-2);
   background: var(--background-primary);
 }
 
-/* Message Bubbles */
+/* Messages: one column, no bubbles (chat-transcript-layout, design.md Decision 1). */
 .copilot-message {
   display: flex;
   flex-direction: column;
-  max-width: 85%;
-  padding: var(--size-4-2) var(--size-4-3);
-  border-radius: var(--radius-m);
-  word-wrap: break-word;
+  align-self: stretch;
+  min-width: 0;
+  overflow-wrap: break-word;
   animation: copilot-message-in var(--anim-duration-fast, 150ms) ease-out;
 }
 
+/* The user's message: a full-width block that breaks the line between two replies. */
 .copilot-message.user {
-  align-self: flex-end;
-  background: var(--interactive-accent);
-  color: var(--text-on-accent);
-  border-radius: var(--radius-m) var(--radius-m) 0 var(--radius-m);
-}
-
-.copilot-message.assistant {
-  align-self: flex-start;
   background: var(--background-secondary);
   color: var(--text-normal);
-  border: 1px solid var(--background-modifier-border);
-  border-radius: var(--radius-m) var(--radius-m) var(--radius-m) 0;
+  border-radius: var(--radius-m);
+  padding: var(--size-4-2) var(--size-4-3);
+}
+
+/* A turn starts with space above the user's message. */
+.copilot-message.user:not(:first-child) {
+  margin-top: var(--size-4-2);
+}
+
+.copilot-message-prompt {
+  white-space: pre-wrap;
+}
+
+/* A link to a missing note in plain user text (note-links): Obsidian's unresolved look,
+   which it applies only inside .markdown-rendered. */
+.copilot-message-prompt .internal-link.is-unresolved,
+.copilot-transcript-user .internal-link.is-unresolved {
+  opacity: var(--link-unresolved-opacity);
+  color: var(--link-unresolved-color);
+  text-decoration-color: var(--link-unresolved-decoration-color);
+}
+
+/* A reply is a column of rows on its own line segment. */
+.copilot-message.assistant {
+  color: var(--text-normal);
 }
 
 .copilot-message-streaming {
   opacity: 0.8;
 }
 
+/* Reply text looks as in a note (markdown-rendered), at the note's size. */
 .copilot-message-content {
   margin: 0;
-  line-height: 1.5;
+  font-size: var(--font-text-size);
+  line-height: var(--line-height-normal);
 }
 
-.copilot-message-content p {
-  margin: 0.5em 0;
-}
-
-.copilot-message-content p:first-child {
+.copilot-message-content > :first-child,
+.copilot-message-content > :first-child > :first-child {
   margin-top: 0;
 }
 
-.copilot-message-content p:last-child {
+.copilot-message-content > :last-child,
+.copilot-message-content > :last-child > :last-child {
   margin-bottom: 0;
 }
 
-.copilot-message-content pre {
-  margin: 0.5em 0;
-  padding: var(--size-4-2);
-  background: var(--background-primary-alt);
-  border-radius: var(--radius-s);
-  overflow-x: auto;
+/* Note headings are too large next to the chat's text (design.md Decision 6). */
+.copilot-message-content.markdown-rendered h1 {
+  font-size: 1.2em;
 }
 
-.copilot-message-content code {
-  font-family: var(--font-monospace);
-  font-size: 0.9em;
+.copilot-message-content.markdown-rendered h2 {
+  font-size: 1.1em;
 }
 
-.copilot-message-timestamp {
+.copilot-message-content.markdown-rendered :is(h3, h4, h5, h6) {
+  font-size: 1em;
+}
+
+/* The footer: actions, time and (verbose) meta on one right-aligned line. */
+.copilot-message-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--size-2-3);
+  margin-top: var(--size-2-2);
   font-size: var(--font-ui-smaller);
   color: var(--text-faint);
-  margin-top: var(--size-2-2);
-  opacity: 0;
-  transition: opacity var(--anim-duration-fast);
 }
 
-.copilot-message:hover .copilot-message-timestamp {
-  opacity: 1;
+/* The reply's time ends where the user's time ends, inside the user block's padding. */
+.copilot-message.assistant .copilot-message-footer {
+  padding-right: var(--size-4-3);
 }
 
+/* Copy and Insert: quiet, until the reply is hovered or focused (ADR 0020). */
 .copilot-message-actions {
   display: flex;
-  gap: var(--size-2-2);
-  margin-top: var(--size-4-2);
+  gap: var(--size-2-1);
   opacity: 0;
   transition: opacity var(--anim-duration-fast);
 }
 
-.copilot-message:hover .copilot-message-actions {
+.copilot-message:hover .copilot-message-actions,
+.copilot-message:focus-within .copilot-message-actions {
   opacity: 1;
 }
 
-.copilot-message-action-btn {
-  padding: var(--size-2-1) var(--size-4-2);
-  font-size: var(--font-ui-smaller);
-  background: var(--background-modifier-border-hover);
-  color: var(--text-muted);
-  border: 1px solid var(--background-modifier-border);
-  border-radius: var(--radius-s);
-  cursor: pointer;
-  transition: all var(--anim-duration-fast);
+.copilot-message-action-btn svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
 }
 
-.copilot-message-action-btn:hover {
-  background: var(--background-modifier-border-focus);
-  color: var(--text-normal);
-  border-color: var(--background-modifier-border-focus);
-}
+@media (prefers-reduced-motion: reduce) {
+  .copilot-message {
+    animation: none;
+  }
 
-.copilot-message-action-btn.mod-cta {
-  background: var(--interactive-accent);
-  color: var(--text-on-accent);
-  border-color: var(--interactive-accent);
-}
-
-.copilot-message-action-btn.mod-cta:hover {
-  background: var(--interactive-accent-hover);
-  border-color: var(--interactive-accent-hover);
+  .copilot-message-actions {
+    transition: none;
+  }
 }
 
 /* Input Container */
@@ -476,8 +496,7 @@
   gap: var(--size-4-1);
   padding: var(--size-2-2) var(--size-4-2);
   background: var(--background-secondary);
-  border: 1px solid var(--background-modifier-border);
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-m);
   font-size: var(--font-ui-smaller);
   color: var(--text-muted);
 }
@@ -493,18 +512,15 @@
   white-space: nowrap;
 }
 
+/* The chip's close button: a quiet icon button (clickable-icon). */
 .copilot-chat-selection-dismiss {
-  cursor: pointer;
-  color: var(--text-faint);
-  font-size: var(--font-ui-medium);
-  line-height: 1;
-  padding: 0 var(--size-2-1);
-  border-radius: var(--radius-s);
-  transition: color var(--anim-duration-fast);
+  flex-shrink: 0;
+  padding: var(--size-2-1);
 }
 
-.copilot-chat-selection-dismiss:hover {
-  color: var(--text-normal);
+.copilot-chat-selection-dismiss svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
 }
 
 .copilot-chat-attach {
@@ -568,4 +584,581 @@
     opacity: 1;
     transform: translateY(0);
   }
+}
+
+/* ── Chat transcript (chat-transcript) ───────────────────────────────────── */
+
+.copilot-transcript,
+.copilot-transcript-nested {
+  display: flex;
+  flex-direction: column;
+  gap: var(--copilot-row-gap);
+}
+
+/* Every row sits right of the gutter; its marker sits on the line in the gutter. */
+.copilot-transcript-entry {
+  position: relative;
+  padding-left: var(--copilot-gutter);
+  min-width: 0;
+}
+
+/*
+ * The reply's line (ADR 0020): each row draws the piece from its marker to the
+ * next row's marker, so the line runs from the first marker to the last, ends
+ * with the reply (the user's message breaks it), and a nested list draws its
+ * own. Every marker sits at the same height in its row, which makes this exact.
+ */
+.copilot-transcript-entry:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  left: calc(var(--copilot-gutter) / 2);
+  top: calc(var(--copilot-first-line) / 2);
+  bottom: calc(-1 * (var(--copilot-row-gap) + var(--copilot-first-line) / 2));
+  width: 1px;
+  background: var(--background-modifier-border);
+}
+
+.copilot-transcript-row {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2-3);
+  min-height: var(--copilot-first-line);
+  font-size: var(--font-ui-small);
+  line-height: 1.4;
+}
+
+.copilot-transcript-row.is-clickable {
+  cursor: pointer;
+}
+
+.copilot-transcript-row.is-clickable:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+  border-radius: var(--radius-s);
+}
+
+/* One marker per row, on the line, centred on the row's first line. */
+.copilot-transcript-dot {
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  top: calc(var(--copilot-first-line) / 2 - var(--size-4-4) / 2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--copilot-gutter);
+  height: var(--size-4-4);
+  background: var(--background-primary);
+  color: var(--text-muted);
+}
+
+/* The neutral marker of text: a small filled circle. */
+.copilot-transcript-dot.is-text::after,
+.copilot-message-starting::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+
+.copilot-transcript-dot svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.copilot-transcript-dot.is-running svg,
+.copilot-status-spinner svg {
+  animation: copilot-spin 1s linear infinite;
+}
+
+.copilot-transcript-dot.is-succeeded {
+  color: var(--color-green);
+}
+
+.copilot-transcript-dot.is-failed {
+  color: var(--text-error);
+}
+
+.copilot-transcript-dot.is-denied {
+  color: var(--color-orange);
+}
+
+.copilot-transcript-dot.is-stopped {
+  color: var(--text-faint);
+}
+
+@keyframes copilot-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.copilot-transcript-name {
+  font-weight: var(--font-semibold);
+  color: var(--text-normal);
+  white-space: nowrap;
+}
+
+.copilot-transcript-summary,
+.copilot-transcript-arg {
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.copilot-transcript-arg {
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+}
+
+/* A block's short reason on its row, in its ending's colour (vault-read-tools; tool-block-outcomes). */
+.copilot-transcript-error {
+  color: var(--text-error);
+  font-size: var(--font-ui-smaller);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.copilot-transcript-error.is-hidden {
+  display: none;
+}
+
+.copilot-transcript-error.is-denied {
+  color: var(--color-orange);
+}
+
+.copilot-transcript-error.is-stopped {
+  color: var(--text-faint);
+}
+
+/* A sub-agent's full error, first in its expanded body (tool-block-outcomes). */
+.copilot-transcript-subagent-detail {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.copilot-transcript-tag {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-accent);
+  background: var(--background-modifier-hover);
+  border-radius: var(--radius-s);
+  padding: 0 var(--size-2-2);
+  white-space: nowrap;
+}
+
+.copilot-transcript-duration {
+  margin-left: auto;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+/* Block start times only in verbose. */
+.copilot-transcript-time,
+.copilot-message-meta:empty {
+  display: none;
+}
+
+.is-verbose .copilot-transcript-time {
+  display: inline;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.copilot-transcript-progress:empty {
+  display: none;
+}
+
+.copilot-transcript-progress {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+}
+
+.copilot-transcript-body {
+  margin: var(--size-2-2) 0 var(--size-4-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-2-3);
+}
+
+.copilot-transcript-section-label {
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+  color: var(--text-faint);
+  letter-spacing: 0.05em;
+}
+
+.copilot-transcript-code {
+  margin: var(--size-2-1) 0 0;
+  padding: var(--size-2-3);
+  max-height: 24em;
+  overflow: auto;
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--background-primary-alt);
+  border-radius: var(--radius-s);
+}
+
+.copilot-transcript-reason {
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+
+.copilot-transcript-reason:empty,
+.copilot-transcript-reason.is-hidden,
+.copilot-transcript-tag.is-hidden,
+.copilot-transcript-nested.is-hidden,
+.copilot-transcript-hidden {
+  display: none;
+}
+
+.copilot-transcript-truncated {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  font-style: italic;
+}
+
+.copilot-transcript-show-all {
+  align-self: flex-start;
+  margin-top: var(--size-2-2);
+  font-size: var(--font-ui-smaller);
+}
+
+.copilot-transcript-nested {
+  margin: var(--size-2-2) 0;
+}
+
+.copilot-transcript-reasoning-text {
+  white-space: pre-wrap;
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+
+.copilot-transcript-notice {
+  font-size: var(--font-ui-small);
+  line-height: var(--copilot-first-line);
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+.copilot-transcript-notice.is-error {
+  color: var(--text-error);
+}
+
+.copilot-transcript-render-error {
+  font-size: var(--font-ui-small);
+  line-height: var(--copilot-first-line);
+  color: var(--text-error);
+}
+
+/*
+ * The approval card (tool-permissions, design.md Decision 8): a row on the
+ * reply's line, below its tool call's block. Its header sits on the first line
+ * like any row, so the marker lines up; the rest stacks below it.
+ */
+.copilot-transcript-dot.is-attention {
+  color: var(--text-accent);
+}
+
+.copilot-permission-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-2-3);
+  padding-bottom: var(--size-2-3);
+  font-size: var(--font-ui-small);
+  border-radius: var(--radius-s);
+}
+
+.copilot-permission-card:focus-visible {
+  outline: 2px solid var(--background-modifier-border-focus);
+  outline-offset: 2px;
+}
+
+.copilot-permission-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-2-3);
+  min-height: var(--copilot-first-line);
+}
+
+.copilot-permission-title {
+  font-weight: var(--font-semibold);
+  color: var(--text-normal);
+}
+
+.copilot-permission-name {
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.copilot-permission-readonly {
+  color: var(--text-muted);
+}
+
+.copilot-permission-main,
+.copilot-permission-args-text {
+  margin: 0;
+  padding: var(--size-2-3);
+  max-height: 16em;
+  overflow: auto;
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--background-primary-alt);
+  border-radius: var(--radius-s);
+}
+
+.copilot-permission-reason {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.copilot-permission-args {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-2-2);
+}
+
+.copilot-permission-args-toggle {
+  align-self: flex-start;
+  width: auto;
+  height: auto;
+  padding: 0 var(--size-2-2);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.copilot-permission-args-toggle::before {
+  content: '▸ ';
+}
+
+.copilot-permission-args.is-expanded .copilot-permission-args-toggle::before {
+  content: '▾ ';
+}
+
+/* Kept empty in this change; the vault write change shows its diff here. */
+.copilot-permission-detail:empty {
+  display: none;
+}
+
+/* A vault write's diff (vault-write-tools design.md, Decision 7): plain text,
+   a bounded box, the merge view's colours mapped to Obsidian's, so light and
+   dark themes work. */
+.copilot-permission-subagent {
+  margin-left: var(--size-4-1);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.copilot-permission-diff-header,
+.copilot-permission-diff-toolarge,
+.copilot-permission-diff-error {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  margin-bottom: var(--size-2-2);
+}
+
+.copilot-permission-diff-error {
+  color: var(--text-error);
+}
+
+.copilot-permission-diff {
+  max-height: 320px;
+  overflow: auto;
+  border: var(--border-width) solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: var(--background-primary);
+}
+
+.copilot-permission-diff .cm-editor {
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-normal);
+  background: transparent;
+}
+
+.copilot-permission-diff .cm-editor.cm-focused {
+  outline: none;
+}
+
+.copilot-permission-diff .cm-gutters {
+  background: var(--background-secondary);
+  color: var(--text-faint);
+  border-right: var(--border-width) solid var(--background-modifier-border);
+}
+
+.copilot-permission-diff .cm-changedLine,
+.copilot-permission-diff .cm-insertedLine {
+  background: var(--background-modifier-success);
+}
+
+.copilot-permission-diff .cm-deletedChunk,
+.copilot-permission-diff .cm-deletedLine {
+  background: var(--background-modifier-error);
+}
+
+.copilot-permission-diff .cm-changedText,
+.copilot-permission-diff ins.cm-insertedLine {
+  background: var(--background-modifier-success);
+  text-decoration: none;
+}
+
+.copilot-permission-diff del,
+.copilot-permission-diff .cm-deletedText {
+  background: var(--background-modifier-error);
+  text-decoration: none;
+}
+
+.copilot-permission-diff .cm-collapsedLines {
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.copilot-permission-comment {
+  width: 100%;
+  font-size: var(--font-ui-small);
+}
+
+.copilot-permission-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-2-3);
+}
+
+/* The answered card: one line with its marker, like a notice. */
+.copilot-permission-outcome {
+  font-size: var(--font-ui-small);
+  line-height: var(--copilot-first-line);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* Undo on an applied write's line (vault-undo): a quiet icon button that sits in the text line. */
+.copilot-permission-undo {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-left: var(--size-4-1);
+  padding: 0 var(--size-2-1);
+  height: auto;
+}
+
+.copilot-permission-undo svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.copilot-md-plain {
+  white-space: pre-wrap;
+}
+
+.copilot-message-starting:empty {
+  display: none;
+}
+
+/* "Copilot is starting…": a muted text row with the neutral marker. */
+.copilot-message-starting {
+  position: relative;
+  padding-left: var(--copilot-gutter);
+  line-height: var(--copilot-first-line);
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+.copilot-message-starting::before {
+  position: absolute;
+  left: calc(var(--copilot-gutter) / 2 - 3px);
+  top: calc(var(--copilot-first-line) / 2 - 3px);
+}
+
+/* Verbose: the reply's duration and tokens next to its time. */
+.copilot-message-meta {
+  display: none;
+}
+
+.is-verbose .copilot-message-meta:not(:empty) {
+  display: inline;
+}
+
+/* The agent's todo list and the status line, between the messages and the input. */
+.copilot-todo-list,
+.copilot-status-line {
+  /* Same gutter as the messages, so these line up with the replies' markers. */
+  --copilot-gutter: var(--size-4-5);
+}
+
+/* Rows start where a reply's rows start. */
+.copilot-todo-list {
+  padding: var(--size-2-3) var(--size-4-4) 0 calc(var(--size-4-4) + var(--copilot-gutter));
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-2-1);
+  font-size: var(--font-ui-small);
+}
+
+.copilot-todo-list.is-hidden,
+.copilot-status-line .is-hidden {
+  display: none;
+}
+
+.copilot-todo {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2-3);
+  color: var(--text-muted);
+}
+
+.copilot-todo.is-done .copilot-todo-title {
+  text-decoration: line-through;
+  color: var(--text-faint);
+}
+
+.copilot-todo.is-in-progress {
+  color: var(--text-normal);
+}
+
+.copilot-todo-icon svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.copilot-status-line {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2-3);
+  /* The spinner sits under the replies' line, in the gutter. */
+  padding: var(--size-2-2) var(--size-4-4) var(--size-2-2) calc(var(--size-4-4) + (var(--copilot-gutter) - var(--icon-xs)) / 2);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.copilot-status-spinner {
+  display: inline-flex;
+  color: var(--text-accent);
+}
+
+.copilot-status-spinner svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.copilot-status-activity {
+  color: var(--text-normal);
+}
+
+.copilot-status-hint,
+.copilot-status-context {
+  margin-left: auto;
+  color: var(--text-faint);
 }

@@ -1,0 +1,154 @@
+// vault_search_notes (src/core/vault-tools/search.ts; design.md of
+// vault-read-tools, Decisions 5 and 9) against the fake vault.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+const { fakeVault } = require('./helpers/fake-vault.cjs');
+const { vaultToolContext } = require('./helpers/vault-tool-context.cjs');
+
+const { searchNotesTool, excerptAround, EXCERPT_MAX_CHARS, SEARCH_TIME_LIMIT_MS, YIELD_EVERY } = loadSource('core/vault-tools/search.ts');
+
+const call = { toolCallId: 'c' };
+
+function setup(options = {}) {
+  const vault = options.vault ?? fakeVault({
+    notes: {
+      'Reviews/Quarterly Review.md': 'Agenda',
+      'Notes/Meeting.md': 'We held the quarterly review on Monday.\nMore text.',
+      'Notes/Other.md': 'Nothing here.',
+      'Projects/Plan.md': 'plan with #project/alpha',
+      'Projects/Base.md': 'base',
+      'Projects/Many.md': 'manyprojects',
+      '.obsidian/x.md': 'quarterly review',
+    },
+    tags: {
+      'Projects/Plan.md': ['#project/alpha'],
+      'Projects/Base.md': ['#Project'],
+      'Projects/Many.md': ['#projects'],
+    },
+  });
+  const t = vaultToolContext({ vault, ...options });
+  return { ...t, search: searchNotesTool(t.ctx) };
+}
+
+test('search: path matches rank before content matches; content matches get an excerpt', async () => {
+  const { search } = setup();
+  const result = await search.handler({ query: 'quarterly review' }, call);
+  assert.equal(result.ok, true);
+  const out = result.text.split('\n');
+  assert.equal(out[0], 'Reviews/Quarterly Review.md');
+  assert.equal(out[1], 'Notes/Meeting.md — "We held the quarterly review on Monday. More text."');
+  assert.equal(out.length, 2, 'the config folder is never searched');
+});
+
+test('search: the excerpt is one line of at most 160 characters around the first match', () => {
+  const text = `${'a'.repeat(300)}\nfind me\n${'b'.repeat(300)}`;
+  const at = text.indexOf('find');
+  const excerpt = excerptAround(text, at, at + 4);
+  assert.equal(EXCERPT_MAX_CHARS, 160);
+  assert.ok(excerpt.length <= 160);
+  assert.ok(excerpt.includes('find me'));
+  assert.ok(!/\n/.test(excerpt));
+  assert.equal(excerptAround('short\r\ntext', 0, 5), 'short text');
+});
+
+test('search: tag #project matches #project and #project/alpha (any case) but not #projects', async () => {
+  const { search } = setup();
+  for (const tag of ['#project', 'project', 'PROJECT']) {
+    const result = await search.handler({ tag }, call);
+    assert.equal(result.text, 'Projects/Base.md\nProjects/Plan.md', tag);
+  }
+  const both = await search.handler({ tag: '#project', query: 'plan' }, call);
+  assert.equal(both.text, 'Projects/Plan.md');
+});
+
+test('search: folder limits the candidates; limit caps the results', async () => {
+  const { search } = setup();
+  const inNotes = await search.handler({ query: 'quarterly', folder: 'Notes' }, call);
+  assert.equal(inNotes.text.split('\n').length, 1);
+  assert.match(inNotes.text, /^Notes\/Meeting\.md — /);
+  const limited = await search.handler({ tag: 'project', limit: 1 }, call);
+  assert.equal(limited.text, 'Projects/Base.md\n… and 1 more (limit 1)');
+  const refused = await search.handler({ query: 'x', folder: '.obsidian' }, call);
+  assert.equal(refused.reason, 'refused: config');
+  assert.equal((await search.handler({ query: 'x', limit: 51 }, call)).reason, 'invalid arguments');
+});
+
+test('search: neither query nor tag is refused, telling the agent to give a text, a tag or both', async () => {
+  const { search } = setup();
+  for (const args of [{}, { query: '' }, { query: '  ', tag: '#' }, undefined]) {
+    const result = await search.handler(args, call);
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'invalid arguments');
+    assert.match(result.forModel, /give a query, a tag or both/);
+  }
+});
+
+test('search: a 201-character query is refused; 200 is fine', async () => {
+  const { search } = setup();
+  const long = await search.handler({ query: 'q'.repeat(201) }, call);
+  assert.equal(long.reason, 'invalid arguments');
+  assert.match(long.forModel, /201 characters; at most 200/);
+  assert.equal((await search.handler({ query: 'q'.repeat(200) }, call)).ok, true);
+});
+
+test('search: the time limit stops the scan and says "searched k of m notes (time limit)"', async () => {
+  const notes = {};
+  for (let i = 0; i < 120; i++) notes[`N/n${String(i).padStart(3, '0')}.md`] = i === 3 ? 'needle' : 'hay';
+  const vault = fakeVault({ notes });
+  const { search, clock, ctx } = setup({ vault });
+  const read = vault.readNote.bind(vault);
+  vault.readNote = async (path) => {
+    clock.now += 100; // each read takes 100 ms
+    return read(path);
+  };
+  const result = await search.handler({ query: 'needle' }, call);
+  assert.equal(SEARCH_TIME_LIMIT_MS, 3000);
+  const out = result.text.split('\n');
+  assert.equal(out[0], 'N/n003.md — "needle"');
+  assert.equal(out.at(-1), 'searched 30 of 120 notes (time limit)');
+  assert.equal(ctx.yields, 0, 'fewer than 50 notes scanned: no yield');
+});
+
+test('search: the scan yields every 50 notes', async () => {
+  const notes = {};
+  for (let i = 0; i < 120; i++) notes[`N/n${i}.md`] = 'hay';
+  const { search, ctx } = setup({ vault: fakeVault({ notes }) });
+  await search.handler({ query: 'needle' }, call);
+  assert.equal(YIELD_EVERY, 50);
+  assert.equal(ctx.yields, 2);
+});
+
+test('search: notes outside the scope are never read', async () => {
+  const vault = fakeVault({ notes: { 'Projects/a.md': 'needle', 'Journal/b.md': 'needle', '.trash/c.md': 'needle', '.obsidian/d.md': 'needle' } });
+  const { search } = setup({ vault, folders: ['Projects'] });
+  const result = await search.handler({ query: 'needle' }, call);
+  assert.equal(result.text, 'Projects/a.md — "needle"');
+  assert.deepEqual([...vault.reads.keys()], ['Projects/a.md']);
+});
+
+test('search: every allowed-folder entry invalid refuses the search; nothing is read', async () => {
+  const { search, vault } = setup({ folders: ['../outside'] });
+  const result = await search.handler({ query: 'quarterly' }, call);
+  assert.equal(result.reason, 'refused: allowed');
+  assert.match(result.forModel, /^Not a user decision: the plugin refused this call because no folder is available/);
+  assert.equal(vault.readCount, 0);
+});
+
+test('search: a read that throws fails the call with an error line', async () => {
+  const { search, vault, entries } = setup();
+  vault.failRead = new Error('io');
+  const result = await search.handler({ query: 'monday' }, call);
+  assert.equal(result.reason, 'failed inside the plugin');
+  assert.equal(entries.filter((e) => e.level === 'error').length, 1);
+});
+
+test('log: the debug line holds the query\'s length, not its text, nor the tag', async () => {
+  const vault = fakeVault({ notes: { 'a.md': 'the salary review is due' }, tags: { 'a.md': ['#hr/secret'] } });
+  const { search, entries, logText } = setup({ vault });
+  await search.handler({ query: 'salary review', tag: 'hr/secret' }, call);
+  const debug = entries.filter((e) => e.level === 'debug').map((e) => e.text);
+  assert.equal(debug.length, 1);
+  assert.match(debug[0], /^vault_search_notes: query of 13 characters, tag yes, folder no: 1 results, 1 of 1 notes scanned, \d+ ms$/);
+  assert.ok(!/salary|review|secret|due/.test(logText()));
+});
