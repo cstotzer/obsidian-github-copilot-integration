@@ -244,6 +244,19 @@ export class RuntimeManager<S> {
 
   /** A new session on the running CLI; waits while Copilot is starting, throws RuntimeNotRunning otherwise. */
   async createSession(options: SessionOptions, signal?: AbortSignal): Promise<S> {
+    return this.onReadyRuntime(signal, (runtime) => runtime.createSession(options));
+  }
+
+  /**
+   * Resumes a recorded session on the running CLI (conversation-resume, design.md
+   * Decision 2): waits and fails like createSession.
+   */
+  async resumeSession(sessionId: string, options: SessionOptions, signal?: AbortSignal): Promise<S> {
+    return this.onReadyRuntime(signal, (runtime) => runtime.resumeSession(sessionId, options));
+  }
+
+  /** Waits while Copilot is starting, then runs `request` on the ready runtime; throws RuntimeNotRunning otherwise. */
+  private async onReadyRuntime(signal: AbortSignal | undefined, request: (runtime: CopilotRuntime<S>) => Promise<S>): Promise<S> {
     this.rejectAfterShutdown();
     const state = await this.whenSettled(signal);
     // A shutdown ends every wait, also one whose start finished in the same turn.
@@ -251,7 +264,7 @@ export class RuntimeManager<S> {
     const runtime = this.runtime;
     if (!isReady(state) || !runtime) throw new RuntimeNotRunning(state);
     try {
-      return await runtime.createSession(options);
+      return await request(runtime);
     } catch (error) {
       throw await this.afterRequestFailed(runtime, error);
     }

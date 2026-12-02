@@ -1001,3 +1001,63 @@ test('log: the crash error carries the stderr lines through redaction', async ()
   assert.match(error.text, /token .* rejected/);
   assert.ok(!error.text.includes('ghp_crashsecret42'), error.text);
 });
+
+// ── conversation-resume: resumeSession (design.md Decision 2) ──
+
+test('resumeSession waits while Copilot is starting and then resumes the session by id with the options', async () => {
+  const { manager, world } = setup();
+  world.holdStart = true;
+  void manager.start();
+  await flush();
+  let resumed = null;
+  const pending = manager.resumeSession('s-1', { model: 'gpt', systemMessage: 'sys' }).then((s) => { resumed = s; });
+  await flush();
+  assert.equal(resumed, null, 'still waiting');
+  world.created[0].startGate.resolve();
+  await pending;
+  assert.deepEqual(resumed, { runtime: 1, sessionId: 's-1', options: { model: 'gpt', systemMessage: 'sys' }, resumed: true });
+});
+
+test('resumeSession: not running throws RuntimeNotRunning; after shutdown began it rejects; an abort rejects with an AbortError', async () => {
+  const missing = setup();
+  missing.world.plans.push({ kind: 'missing', reason: 'not found' });
+  await missing.manager.start();
+  await assert.rejects(missing.manager.resumeSession('s-1', { model: 'auto', systemMessage: '' }), (e) => e.name === 'RuntimeNotRunning' && e.state.status === 'missing');
+
+  const down = setup();
+  await down.manager.start();
+  down.world.created[0].stopGate = deferred();
+  const done = down.manager.shutdown();
+  await flush();
+  await assert.rejects(down.manager.resumeSession('s-1', { model: 'auto', systemMessage: '' }), (e) => e.name === 'RuntimeNotRunning');
+  down.world.created[0].stopGate.resolve();
+  await done;
+  assert.equal(down.world.created[0].sessions.length, 0);
+
+  const waiting = setup();
+  waiting.world.holdStart = true;
+  void waiting.manager.start();
+  await flush();
+  const controller = new AbortController();
+  const pending = waiting.manager.resumeSession('s-1', { model: 'auto', systemMessage: '' }, controller.signal);
+  controller.abort();
+  await assert.rejects(pending, (e) => e.name === 'AbortError');
+  waiting.world.created[0].startGate.resolve();
+  await flush();
+  assert.equal(waiting.world.created[0].sessions.length, 0);
+});
+
+test('resumeSession failing while ready: signed out → RuntimeNotRunning; signed in → the original error, still ready', async () => {
+  const { manager, world } = setup();
+  await manager.start();
+  world.resumeSessionError = new Error('Session not found: s-1');
+  world.auth = { signedIn: false, kind: null };
+  await assert.rejects(manager.resumeSession('s-1', { model: 'auto', systemMessage: '' }), (e) => e.name === 'RuntimeNotRunning');
+  assert.equal(manager.state.status, 'signed-out');
+
+  const other = setup();
+  await other.manager.start();
+  other.world.resumeSessionError = new Error('Session not found: s-1');
+  await assert.rejects(other.manager.resumeSession('s-1', { model: 'auto', systemMessage: '' }), /Session not found/);
+  assert.equal(other.manager.state.status, 'ready');
+});

@@ -816,3 +816,44 @@ test('onSessionCreated is not called when the session cannot be created', async 
   await assert.rejects(manager.sendMessage(thread('a'), 'x', () => {}));
   assert.deepEqual(created, []);
 });
+
+// conversation-resume task 1.1: baselines for chat-session "Each conversation
+// has its own session" and "The user picks the model per conversation", against
+// the code before resume.
+test('baseline: a follow-up runs in the same session; another conversation gets its own', async () => {
+  const { manager, sessions, runtime } = setup();
+  const a = thread('a');
+  const first = manager.sendMessage(a, 'one', () => {});
+  await flush();
+  sessions[0].emitEvent({ type: 'idle', at: 0 });
+  await first;
+  const second = manager.sendMessage(a, 'two', () => {});
+  await flush();
+  sessions[0].emitEvent({ type: 'idle', at: 0 });
+  await second;
+  assert.deepEqual(sessions[0].sent, ['one', 'two']);
+  const other = manager.sendMessage(thread('b'), 'three', () => {});
+  await flush();
+  sessions[1].emitEvent({ type: 'idle', at: 0 });
+  await other;
+  assert.equal(runtime.created.length, 2);
+  assert.deepEqual(sessions[1].sent, ['three']);
+});
+
+test('baseline: a model change closes the session; the next message runs with the new model', async () => {
+  const { manager, sessions, runtime } = setup();
+  const a = thread('a');
+  const first = manager.sendMessage(a, 'one', () => {});
+  await flush();
+  sessions[0].emitEvent({ type: 'idle', at: 0 });
+  await first;
+  a.model = 'gpt';
+  await manager.closeSession('a');
+  assert.equal(sessions[0].disconnected, true);
+  const second = manager.sendMessage(a, 'two', () => {});
+  await flush();
+  sessions.at(-1).emitEvent({ type: 'idle', at: 0 });
+  await second;
+  assert.equal(runtime.created.at(-1).model, 'gpt');
+  assert.deepEqual(sessions.at(-1).sent, ['two']);
+});

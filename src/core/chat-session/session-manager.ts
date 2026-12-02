@@ -90,6 +90,8 @@ export interface ConversationNotes {
 export interface ChatRuntime {
   /** Waits while Copilot is starting; rejects with RuntimeNotRunning, or an AbortError when `signal` aborts. */
   createSession(options: SessionOptions, signal?: AbortSignal): Promise<CopilotSession>;
+  /** Resumes a recorded session (conversation-resume); waits and fails like createSession. */
+  resumeSession(sessionId: string, options: SessionOptions, signal?: AbortSignal): Promise<CopilotSession>;
   /** Counts a running turn, so a settings restart waits for it. */
   beginActivity(): () => void;
 }

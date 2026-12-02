@@ -80,7 +80,10 @@ function fakeRuntimeWorld() {
         return session;
       },
       async resumeSession(sessionId, options) {
-        return { runtime: id, sessionId, options };
+        if (world.resumeSessionError) throw world.resumeSessionError;
+        const session = { runtime: id, sessionId, options, resumed: true };
+        runtime.sessions.push(session);
+        return session;
       },
       async listModels() {
         if (world.listModelsError) throw world.listModelsError;
