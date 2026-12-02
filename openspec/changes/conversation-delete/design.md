@@ -40,7 +40,7 @@ The runtime port gets `deleteSession(id): Promise<'deleted' | 'gone'>`; the SDK 
 
 ### 7. The backup
 
-`SettingsStorage` gets `removeBackup(name): Promise<boolean>` (true when a file was removed). `openStores()` calls it with `data.json.bak-v4` when the move is finished: `data.json` was read and is at version 5 or later, or this load committed the move. It does not call it for unreadable or held/failed moves. A failed removal logs a warn and is tried at the next load.
+`SettingsStorage` gets `removeBackup(name): Promise<boolean>` (true when a file was removed). `openStores()` calls it with `data.json.bak-v4` when the move finished on an earlier load: `data.json` was read and is at version 5 or later. The load that commits the move keeps the backup for that session, as a safety net; an unreadable `data.json` or a held or failed move keeps it too. A failed removal logs a warn and is tried at the next load.
 
 Placement (ADR 0011): store, format, cleanup and open logic in `src/core/conversation-history/`; the port additions in `src/core/ports/`; the SDK call in `src/adapters/sdk/`; the file removal in `src/adapters/obsidian/`; the button, dialog and view flow in `src/ui/chat/` and `src/chatView.ts`; wiring in `src/main.ts`.
 

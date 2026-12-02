@@ -122,6 +122,11 @@ export interface CopilotRuntime<S> {
   forceStop(): Promise<void>;
   createSession(options: SessionOptions): Promise<S>;
   resumeSession(sessionId: string, options: SessionOptions): Promise<S>;
+  /**
+   * Deletes a session from the CLI's store (conversation-delete, ADR 0027):
+   * 'deleted', or 'gone' when the CLI no longer has it. Rejects on other errors.
+   */
+  deleteSession(sessionId: string): Promise<'deleted' | 'gone'>;
   listModels(): Promise<ModelInfo[]>;
   /** The CLI's version and protocol. Only on a started runtime (the SDK would otherwise start one). */
   getStatus(): Promise<CliStatus>;

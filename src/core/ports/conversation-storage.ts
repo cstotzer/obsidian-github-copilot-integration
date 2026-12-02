@@ -14,6 +14,6 @@ export interface ConversationStorage {
   writeConversation(id: string, text: string): Promise<void>;
   /** Replaces index.json the same way. */
   writeIndex(text: string): Promise<void>;
-  /** Only for the move's own cleanup (design.md Decision 7); never offered to the user. */
+  /** Removes one conversation's file; nothing when it has none (the move's cleanup, a deleted or an empty conversation). */
   removeConversation(id: string): Promise<void>;
 }

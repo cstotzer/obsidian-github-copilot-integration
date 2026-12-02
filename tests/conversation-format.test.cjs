@@ -159,3 +159,19 @@ test('title: the index writes each conversation\'s display title, and reads back
   assert.deepEqual(entries.map((e) => e.title), ['Mine', 'Plan the garden', 'New conversation']);
   assert.deepEqual(parseIndex(text), { index: { currentId: '2', ids: ['1', '2', '3'] }, newer: false });
 });
+
+// ── Sessions still to delete (conversation-delete, design.md Decision 2) ─────
+
+test('conversation-delete: the index writes sessionsToDelete only when some wait, and reads it back', () => {
+  const threads = [thread('1')];
+  assert.equal('sessionsToDelete' in JSON.parse(serializeIndex({ threads, currentThreadId: '1' })), false, 'none waiting: no field');
+  const text = serializeIndex({ threads, currentThreadId: '1' }, [{ id: 's-1', attempts: 0 }, { id: 's-2', attempts: 2 }]);
+  assert.deepEqual(JSON.parse(text).sessionsToDelete, [{ id: 's-1', attempts: 0 }, { id: 's-2', attempts: 2 }]);
+  assert.deepEqual(parseIndex(text), { index: { currentId: '1', ids: ['1'], sessionsToDelete: [{ id: 's-1', attempts: 0 }, { id: 's-2', attempts: 2 }] }, newer: false });
+});
+
+test('conversation-delete: malformed or repeated sessionsToDelete entries are dropped; a bad attempt count reads as 0', () => {
+  const text = JSON.stringify({ formatVersion: 1, currentId: null, conversations: [], sessionsToDelete: [{ id: 'a', attempts: 1 }, { id: 'a', attempts: 2 }, { id: '' }, { x: 1 }, 'b', { id: 'c', attempts: -1 }, { id: 'd', attempts: 1.5 }] });
+  assert.deepEqual(parseIndex(text).index.sessionsToDelete, [{ id: 'a', attempts: 1 }, { id: 'c', attempts: 0 }, { id: 'd', attempts: 0 }]);
+  assert.equal('sessionsToDelete' in parseIndex(JSON.stringify({ formatVersion: 1, currentId: null, conversations: [], sessionsToDelete: 'x' })).index, false);
+});

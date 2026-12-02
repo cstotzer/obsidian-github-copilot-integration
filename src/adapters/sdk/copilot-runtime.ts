@@ -183,6 +183,9 @@ export interface SdkCopilotRuntimeOptions {
   pluginToolLog?: Log;
 }
 
+/** The CLI's answer for a session id it does not have (checked by tests-integration/session-delete.test.cjs). */
+const SESSION_NOT_FOUND = /session not found/i;
+
 export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
   private client: CopilotClient | null = null;
   private workingDirectory: string | null = null;
@@ -333,6 +336,17 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
       );
     }
     throw error;
+  }
+
+  /** 'gone' when the CLI no longer has the session (its "Session not found"; conversation-delete, design.md Decision 3). */
+  async deleteSession(sessionId: string): Promise<'deleted' | 'gone'> {
+    try {
+      await this.requireClient().deleteSession(sessionId);
+      return 'deleted';
+    } catch (error) {
+      if (SESSION_NOT_FOUND.test(error instanceof Error ? error.message : String(error))) return 'gone';
+      throw error;
+    }
   }
 
   async listModels(): Promise<ModelInfo[]> {

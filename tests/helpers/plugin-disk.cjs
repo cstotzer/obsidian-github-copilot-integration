@@ -37,6 +37,10 @@ function pluginDisk(initial = null, { conversations } = {}) {
         await tick();
         if (!disk.backups.has(name)) disk.backups.set(name, JSON.stringify(disk.data));
       },
+      async removeBackup(name) {
+        await tick();
+        return disk.backups.delete(name);
+      },
     },
     get ports() {
       return { settingsStorage: disk.settingsStorage, conversationStorage: disk.conversations };

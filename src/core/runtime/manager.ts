@@ -255,8 +255,13 @@ export class RuntimeManager<S> {
     return this.onReadyRuntime(signal, (runtime) => runtime.resumeSession(sessionId, options));
   }
 
+  /** Deletes a session from the CLI's store (conversation-delete, ADR 0027); waits and fails like createSession(). */
+  async deleteSession(sessionId: string, signal?: AbortSignal): Promise<'deleted' | 'gone'> {
+    return this.onReadyRuntime(signal, (runtime) => runtime.deleteSession(sessionId));
+  }
+
   /** Waits while Copilot is starting, then runs `request` on the ready runtime; throws RuntimeNotRunning otherwise. */
-  private async onReadyRuntime(signal: AbortSignal | undefined, request: (runtime: CopilotRuntime<S>) => Promise<S>): Promise<S> {
+  private async onReadyRuntime<T>(signal: AbortSignal | undefined, request: (runtime: CopilotRuntime<S>) => Promise<T>): Promise<T> {
     this.rejectAfterShutdown();
     const state = await this.whenSettled(signal);
     // A shutdown ends every wait, also one whose start finished in the same turn.
