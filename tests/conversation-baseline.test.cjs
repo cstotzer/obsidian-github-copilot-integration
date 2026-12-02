@@ -215,3 +215,36 @@ test('conversation-history: "New conversation" keeps the previous one, and a res
   assert.deepEqual(old.messages.map((m) => m.content), ['old'], 'the previous conversation is still saved');
   assert.equal(after.settings.threads.length, 2);
 });
+
+// ── conversation-history: "A missing current conversation is replaced" (conversation-store, S3) ──
+
+const fileOf = (thread) => JSON.stringify({ formatVersion: 1, ...thread }, null, 2);
+
+test('conversation-history: the current conversation is gone: the chat shows the other one, and a message sent next goes to it and is saved', async () => {
+  const disk = createDisk({ settingsVersion: 5, chatSettings: { autoIncludeContext: false } });
+  disk.conversations.files.set('t1', fileOf(conversation('t1', [message('1', 'user', 'kept')], 5)));
+  disk.conversations.index = JSON.stringify({ formatVersion: 1, currentId: 'gone', conversations: [{ id: 'gone' }, { id: 't1' }] });
+  const chat = await restart(disk);
+  assert.equal(chat.currentThreadId, 't1');
+  assert.deepEqual(shown(chat), [['user', 'kept']]);
+  await send(chat, 'next', (on) => on(ev('message-delta', { messageId: 'a', delta: 'ok' })), { status: 'completed', text: 'ok' });
+  const saved = JSON.parse(disk.conversations.files.get('t1'));
+  assert.deepEqual(saved.messages.map((m) => m.content), ['kept', 'next', 'ok']);
+  assert.equal(JSON.parse(disk.conversations.index).currentId, 't1');
+});
+
+test('conversation-history: no conversation can be read: the chat starts a new, empty one, and a message sent next goes to it and is saved', async () => {
+  const disk = createDisk({ settingsVersion: 5, chatSettings: { autoIncludeContext: false } });
+  disk.conversations.files.set('t1', '{oops');
+  disk.conversations.index = JSON.stringify({ formatVersion: 1, currentId: 't1', conversations: [{ id: 't1' }] });
+  const chat = await restart(disk);
+  await settle();
+  const created = chat.currentThreadId;
+  assert.ok(created && created !== 't1');
+  assert.deepEqual(shown(chat), []);
+  await send(chat, 'hello', (on) => on(ev('message-delta', { messageId: 'a', delta: 'hi' })), { status: 'completed', text: 'hi' });
+  const saved = JSON.parse(disk.conversations.files.get(created));
+  assert.deepEqual(saved.messages.map((m) => m.content), ['hello', 'hi']);
+  assert.equal(JSON.parse(disk.conversations.index).currentId, created);
+  assert.equal(disk.conversations.files.get('t1'), '{oops', 'the broken file is kept');
+});

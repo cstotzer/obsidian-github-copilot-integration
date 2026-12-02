@@ -231,3 +231,13 @@ Record each check in this file: what was run, and the result.
 
 - Run `openspec-verify-change`, and again after every fix. Archive only when it reports no critical issues and every warning is fixed or accepted by the human (recorded here).
 - Before archiving, check the capability table in `docs/product-spec.md` and `docs/known-gaps.md`.
+
+**Verify 1 (2026-12-02): 0 critical, 4 warnings, 3 suggestions. Christoph's answers, all fixed:**
+- W1: intended. A malformed conversation in `data.json` is left out of the move, not shown, and kept in the backup. Now specified by the scenario "A malformed conversation is left out of the move" (`plugin-settings` delta) and in design.md Decision 7; the test at `tests/settings-plugin.test.cjs` carries the scenario's name; the known-gaps backup row says such conversations are lost once F14 removes the backup.
+- W2: the missing log lines are in design.md Decision 10.
+- W3: design.md Decision 6 says when a missing list warns.
+- W4: design.md Decision 7 covers `file-unreadable`, and that the store opens before the backup.
+- S1: Decision 1's signature now matches the code.
+- S2: the "chat data that is not an object" test has a conversation in the folder and asserts that it is unchanged.
+- S3: chat-view tests for "The current conversation is gone" and "No conversation can be read" in `tests/conversation-baseline.test.cjs`.
+

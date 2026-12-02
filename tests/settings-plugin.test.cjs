@@ -242,15 +242,21 @@ test('a data.json that is not valid JSON in the plugin folder: defaults, a notic
 
 // ── Chat data validation ──────────────────────────────────────────────────────
 
-test('a malformed conversation is dropped: the chat shows the current one and the save keeps the valid ones', async () => {
+// plugin-settings, "Migration step 4 → 5 moves the conversations out of the plugin data" (conversation-store, W1).
+test('A malformed conversation is left out of the move', async () => {
   const broken = { id: 'b', model: 'auto', created: 1, updated: 1 }; // no messages list
-  const saved = { chatSettings: chatData({ threads: [conversation('a', [message('1', 'user', 'hi')]), broken, conversation('c')], currentThreadId: 'a' }) };
+  const saved = { settingsVersion: 4, chatSettings: chatData({ threads: [conversation('a', [message('1', 'user', 'hi')]), broken, conversation('c')], currentThreadId: 'a' }) };
   const { plugin, file } = await loadPlugin(saved);
   const chat = await openChat(plugin);
   chat.renderMessages();
   assert.deepEqual(chat.rendered.map((el) => el.message.content), ['hi']);
   await sendAndComplete(chat, 'more', 'ok');
-  assert.deepEqual(file.saved.threads.map((t) => t.id), ['a', 'c']);
+  assert.deepEqual(file.saved.threads.map((t) => t.id), ['a', 'c'], 'the two valid conversations are saved apart from the data file');
+  assert.equal(file.conversations.files.has('b'), false, 'the malformed one is not moved');
+  assert.deepEqual(plugin.chatData.threads.map((t) => t.id), ['a', 'c'], 'and not shown');
+  assert.equal('threads' in file.data.chatSettings, false);
+  const backup = JSON.parse(file.backups.get('data.json.bak-v4'));
+  assert.deepEqual(backup.chatSettings.threads.find((t) => t.id === 'b'), broken, 'the backup still holds it');
 });
 
 test('a malformed message is dropped and the others are shown in order', async () => {
@@ -269,13 +275,21 @@ test('a chat option with the wrong type falls back and the conversations stay', 
   assert.deepEqual(file.saved.threads.map((t) => t.id), ['a', 'b'], 'both conversations are loaded');
 });
 
-test('chat data that is not an object: the chat starts a conversation with auto and the options stay', async () => {
-  const { plugin, file } = await loadPlugin({ cliPath: '/x', chatSettings: 'broken' });
+test('chat data that is not an object: automatic note context is on, the saved conversation is unaffected, and the options stay', async () => {
+  const disk = pluginDisk({ settingsVersion: 5, cliPath: '/x', chatSettings: 'broken' });
+  const kept = conversation('k', [message('1', 'user', 'still here')]);
+  const keptText = JSON.stringify({ formatVersion: 1, ...kept }, null, 2);
+  disk.conversations.files.set('k', keptText);
+  disk.conversations.index = JSON.stringify({ formatVersion: 1, currentId: 'k', conversations: [{ id: 'k' }] });
+  const { plugin, file } = await loadPlugin(undefined, { disk });
   const chat = await openChat(plugin);
-  assert.deepEqual(chat.settings.threads, []);
+  assert.equal(chat.settings.autoIncludeContext, true);
+  chat.renderMessages();
+  assert.deepEqual(chat.rendered.map((el) => el.message.content), ['still here'], 'the chat shows the saved conversation');
   chat.createNewThread();
   await settle();
-  assert.equal(file.saved.threads[0].model, 'auto');
+  assert.equal(file.saved.threads.find((t) => t.id !== 'k').model, 'auto');
+  assert.equal(file.conversations.files.get('k'), keptText, 'the saved conversation is unchanged');
   assert.equal(file.data.cliPath, '/x');
 });
 

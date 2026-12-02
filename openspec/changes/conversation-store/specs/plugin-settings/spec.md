@@ -145,6 +145,12 @@ On the first load of saved data of version 4 or lower that holds conversations, 
 - **WHEN** the plugin loads again and the move finishes
 - **THEN** the conversation shows the newer reply
 
+#### Scenario: A malformed conversation is left out of the move
+- **GIVEN** the saved data has `settingsVersion` 4 and three conversations, one of which has no messages list, and the current conversation is one of the valid ones
+- **WHEN** the plugin loads after the update, the user opens the chat and a reply completes
+- **THEN** the chat shows the current conversation with its messages, and the two valid conversations are saved apart from the data file
+- **AND** the malformed conversation is not moved and not shown, and the copy of the data file kept beside it still holds it
+
 ### Requirement: A failed move keeps the conversations in the plugin data
 When any step of the move fails, the plugin SHALL leave the data file as it was, show the conversations from it for this session, and try the move again on the next load. Options changed in this session SHALL be saved without removing the conversations from the data file.
 

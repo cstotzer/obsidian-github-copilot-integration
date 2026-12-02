@@ -95,7 +95,7 @@ New folder `src/core/conversation-history/`, covered by the existing `src/core/`
 The live value is `ConversationData = { threads: ChatThread[]; currentThreadId: string | null }`. `ChatThread` and `ChatMessage` are unchanged except for the optional `sessionIds?: string[]`. The `chat` settings section becomes `ChatOptions = { autoIncludeContext }` plus unknown keys, and `ChatData = ConversationData & ChatOptions` stays as the chat view's type.
 
 API (core, no Obsidian import):
-- `ConversationStore.open(storage, log, legacy?)` → `{ store, report }`. `report` lists the skipped and newer conversations, for `main.ts`'s notices.
+- `ConversationStore.open(storage, log, { legacy, preferCurrent })` → `{ store, report, details }`. Both options are optional: `legacy` holds the move's conversations from `data.json`, `preferCurrent` the current id to use if it names a loaded conversation. `report` lists the skipped and newer conversations, for `main.ts`'s notices. `details.skippedIds` names the skipped files, for the move (Decision 7).
 - `data: ConversationData`: the live value. Writers change it in place, as today.
 - `save(id)`: writes conversation `id` and the index. `saveIndex()` writes only the index, for a change of the current id without a conversation change.
 - `recordSession(id, sessionId)`: Decision 8.
@@ -223,7 +223,7 @@ A missing or non-integer `formatVersion` counts as 1. No version 0 exists.
    - The settings store is not involved, so its issue state never changes.
 3. Messages are filtered with `isChatMessage` and read with `readMessage`, as `chatSection.read` does today. Interrupted replies are shown as interrupted, and malformed messages are dropped.
 4. `readIndex()`:
-   - A missing file, a rejection, non-JSON or an invalid shape means the index is **rebuilt** from the loaded conversations. This logs a warn line with the reason, and a debug line with the counts and the chosen current id. The new index is written at once: it is derived data, so this write is safe, unlike ADR 0013's no-write-on-load for settings.
+   - A missing file, a rejection, non-JSON or an invalid shape means the index is **rebuilt** from the loaded conversations. This logs a warn line with the reason, and a debug line with the counts and the chosen current id. A missing list logs the warn line only when the folder already had conversation files or a list: an empty new folder (first save, or the first move) has no list yet, and a warning there would mislead. The new index is written at once: it is derived data, so this write is safe, unlike ADR 0013's no-write-on-load for settings.
    - Index entries without a loaded conversation are dropped. Loaded conversations without an entry are added. Both are listed in the debug line.
 5. **Current (G1).** The current id is `index.currentId` if it names a loaded conversation.
    - Otherwise it is the loaded conversation with the highest `updated`, then the highest `created`, then the last in list order. This logs a warn line ("Current conversation not found; using the most recently updated") with the missing id and the new one, and writes the index.
@@ -237,11 +237,13 @@ A missing or non-integer `formatVersion` counts as 1. No version 0 exists.
 1. **Read once.** `raw = settingsStorage.load()`.
    - If it rejects, the file is unreadable: the settings store opens read-only as today, and conversations come from the folder only.
    - If `readVersion(raw) > 4`, nothing is moved.
-2. **Legacy conversations.** If `raw` is version 4 or lower, its threads are migrated in memory to the version 4 shape and read through `format.ts` (validated, interrupted replies ended). This uses `migrate(raw, from, 4)`, a new optional `to` argument. If there are none, there is nothing to move: the store opens at version 5, and the next save drops the empty keys.
+2. **Legacy conversations.** If `raw` is version 4 or lower, its threads are migrated in memory to the version 4 shape and read through `format.ts` (validated, interrupted replies ended). This uses `migrate(raw, from, 4)`, a new optional `to` argument. If `data.json` holds no conversation at all, there is nothing to move: the store opens at version 5, and the next save drops the empty keys. Otherwise the move runs, also when no stored conversation is valid, so that the backup keeps them.
+   - **Left out of the move** (decided, Christoph, 2026-12-02): a stored conversation that fails validation (`isChatThread`), or whose id cannot be a file name (Decision 3), is not moved and not shown. It survives only in `data.json.bak-v4`. A conversation that fails validation has never been shown: the load before this change dropped it too. Each one logs the warn line "Conversation left out of the move" with the reason `invalid` or `id-not-a-file-name`, and counts as handled for the commit (step 6), so it never holds the commit.
 3. **Backup.** `settingsStorage.backup('data.json.bak-v4')` copies the exact text of `data.json` beside it. This is a new port method; the adapter reads and writes through `vault.adapter`.
    - If a backup already exists, it is kept: the first one is the true pre-move state, and a retry does not overwrite it.
    - If the backup fails, the move fails.
-4. **Write.** The conversation store opens on the folder (Decision 6). For each legacy conversation `L`:
+4. **Write.** The conversation store opens on the folder with the legacy conversations (Decision 6) **before the backup** (step 3), so a failed backup still shows the folder's and `data.json`'s conversations together. Opening writes no conversation and no list. For each legacy conversation `L`:
+   - If the folder has a file of the same id that cannot be read (skipped, Decision 6), `L` is left out of the move (reason `file-unreadable`): the broken file is never overwritten, and `L` stays in `data.json.bak-v4`. It counts as handled for the commit.
    - If a loaded conversation `F` has the same id and `F.updated >= L.updated`, `F` is kept (`kept`). This happens when an earlier run moved it and it was saved again, or when Sync brought back an older `data.json`.
    - Otherwise `L` is written (`writeConversation`).
    - Then the index is written. The current id is the legacy `currentThreadId` if it names a conversation, else Decision 6.
@@ -306,7 +308,10 @@ Source `conversation-history` (ADR 0015), through `logger.forSource('conversatio
 | warn | store, load | "Conversation list missing or unreadable; rebuilt" | `{ reason: 'missing' \| 'unreadable' \| 'not-json' \| 'invalid' }` |
 | warn | store, load | "Current conversation not found; using the most recently updated" | `{ missing, current }` |
 | warn | adapter, recovery | "Interrupted conversation write resolved" | `{ file, kept: 'new' \| 'old' }` |
-| warn | move | "Conversation left out of the move" | `{ id, reason: 'id-not-a-file-name' }` |
+| warn | move | "Conversation left out of the move" | `{ id, reason: 'invalid' \| 'id-not-a-file-name' \| 'file-unreadable' }` |
+| warn | move, verify cleanup | "Could not remove an unverified conversation file" | `{ id }, error` |
+| error | store, load | "Could not list the saved conversations" | `error` |
+| error | store, load (the list written after a rebuild) | "Could not save the conversation list" | `error` |
 | error | chat view and store caller, a write that rejects | "Could not save the conversation" | `{ id }, error` |
 | error | `openStores`, move | "Conversation move failed; using the conversations in the data file" | `{ step }, error` |
 
