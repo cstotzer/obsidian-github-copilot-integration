@@ -164,3 +164,17 @@ test('a malformed ending, reason or detail is dropped on its own; the item is ke
   const [sub] = S.readSavedItems([{ kind: 'subagent', id: 's', agentId: 'c', name: 'g', status: 'failed', items: [], startedAt: 0, ending: 7 }]);
   assert.equal('ending' in sub, false);
 });
+
+test('a resumed notice (resume-dividers) is saved and read back as it is', () => {
+  const notice = { kind: 'notice', id: 'notice-1', notice: 'resumed', text: 'Resumed', at: 5 };
+  const saved = S.toSavedItems([notice, text('t')]);
+  assert.deepEqual(S.readSavedItems(JSON.parse(JSON.stringify(saved))), saved);
+  assert.equal(saved[0].notice, 'resumed');
+});
+
+test('a not-resumed notice (conversation-resume) is saved and read back as it is', () => {
+  const notice = { kind: 'notice', id: 'notice-1', notice: 'not-resumed', text: 'Copilot no longer has the earlier turns of this conversation', at: 5 };
+  const saved = S.toSavedItems([notice, text('t')]);
+  assert.deepEqual(S.readSavedItems(JSON.parse(JSON.stringify(saved))), saved);
+  assert.equal(saved[0].notice, 'not-resumed');
+});

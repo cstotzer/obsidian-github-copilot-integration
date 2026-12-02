@@ -450,6 +450,33 @@ test('markers: every kind renders exactly one dot in its row, with the modifier 
   assert.equal(container.find('copilot-transcript-nested').findAll('copilot-transcript-dot').length, 1);
 });
 
+test('dividers (resume-dividers): resumed and not-resumed render as a divider with two waves and the label, and no dot', () => {
+  const { ctx } = context();
+  const container = new FakeElement();
+  const view = new TranscriptView(container, ctx);
+  view.render([
+    { kind: 'notice', id: 'r', notice: 'resumed', text: 'Resumed', at: 0 },
+    { kind: 'notice', id: 'n', notice: 'not-resumed', text: 'Copilot no longer has the earlier turns of this conversation', at: 0 },
+    { kind: 'notice', id: 'c', notice: 'cancelled', text: 'Cancelled', at: 0 },
+  ]);
+  const [resumed, notResumed, cancelled] = container.children;
+  for (const [entry, modifier, label] of [[resumed, 'is-resumed', 'Resumed'], [notResumed, 'is-not-resumed', 'Copilot no longer has the earlier turns of this conversation']]) {
+    assert.ok(entry.classes.has('copilot-transcript-divider'), `${modifier}: a divider`);
+    assert.ok(entry.classes.has(modifier), modifier);
+    assert.equal(ownDots(entry).length, 0, `${modifier}: no dot`);
+    assert.equal(entry.findAll('copilot-transcript-divider-wave').length, 2, `${modifier}: two waves`);
+    assert.equal(entry.find('copilot-transcript-divider-label').textContent, label);
+  }
+  // Other notices keep their marker row.
+  assert.ok(!cancelled.classes.has('copilot-transcript-divider'));
+  assert.equal(ownDots(cancelled).length, 1);
+  // A notice that turns into a divider (or back) drops the old row.
+  view.render([{ kind: 'notice', id: 'r', notice: 'cancelled', text: 'Cancelled', at: 0 }]);
+  assert.ok(!container.children[0].classes.has('copilot-transcript-divider'));
+  assert.ok(!container.children[0].classes.has('is-resumed'));
+  assert.equal(ownDots(container.children[0]).length, 1);
+});
+
 test('markers: a notice changing kind keeps one dot and takes the new modifier', () => {
   const { ctx } = context();
   const container = new FakeElement();

@@ -428,6 +428,14 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
       if (info && call && (call.kind === 'tool' || call.kind === 'subagent')) draft.put(withEnding(call, info));
       break;
     }
+    case 'session-not-resumed':
+      // conversation-resume (design.md Decision 5): sent before the turn's own events; shown as a red divider (resume-dividers).
+      draft.add({ kind: 'notice', id: draft.nextId('notice'), notice: 'not-resumed', text: NOT_RESUMED_TEXT, at: event.at }, ROOT);
+      break;
+    case 'session-resumed':
+      // resume-dividers (design.md Decision 1): sent before the turn's own events; shown as a green divider.
+      draft.add({ kind: 'notice', id: draft.nextId('notice'), notice: 'resumed', text: RESUMED_TEXT, at: event.at }, ROOT);
+      break;
     case 'activity':
     case 'todos-changed':
     case 'error':
@@ -445,6 +453,12 @@ export interface ReplyOutcome {
   status: ReplyStatus;
   error?: string;
 }
+
+/** The line a reply starts with when the conversation's session could not be resumed (conversation-resume). */
+export const NOT_RESUMED_TEXT = 'Copilot no longer has the earlier turns of this conversation';
+
+/** The label of the divider a reply starts with when it resumed the conversation's session (resume-dividers). */
+export const RESUMED_TEXT = 'Resumed';
 
 /** The note a reply ends with, by how it ended; none for a completed reply. */
 export function outcomeNotice(outcome: ReplyOutcome): { notice: NoticeItem['notice']; text: string } | null {

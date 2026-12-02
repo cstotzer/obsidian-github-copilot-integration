@@ -94,7 +94,15 @@ export class NoticeView implements EntryView<NoticeItem> {
 
   update(item: NoticeItem): void {
     this.el.empty();
-    for (const cls of ['is-error', 'is-cancelled', 'is-info']) this.el.removeClass(cls);
+    for (const cls of ['is-error', 'is-cancelled', 'is-info', 'copilot-transcript-divider', 'is-resumed', 'is-not-resumed']) this.el.removeClass(cls);
+    // A resume's outcome is a divider across the column, with no marker (resume-dividers, design.md Decision 2).
+    if (item.notice === 'resumed' || item.notice === 'not-resumed') {
+      this.el.addClass('copilot-transcript-divider', item.notice === 'resumed' ? 'is-resumed' : 'is-not-resumed');
+      this.el.createSpan({ cls: 'copilot-transcript-divider-wave' });
+      this.el.createSpan({ cls: 'copilot-transcript-divider-label', text: item.text });
+      this.el.createSpan({ cls: 'copilot-transcript-divider-wave' });
+      return;
+    }
     this.el.addClass(item.notice === 'error' || item.notice === 'inactive' || item.notice === 'stopped-unexpectedly'
       ? 'is-error'
       : item.notice === 'cancelled' || item.notice === 'interrupted' ? 'is-cancelled' : 'is-info');

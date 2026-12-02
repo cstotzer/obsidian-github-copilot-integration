@@ -199,14 +199,6 @@ When the saved current conversation cannot be found among the readable conversat
 - **WHEN** Obsidian restarts and the user opens the chat
 - **THEN** the chat shows a new, empty conversation and a message can be sent
 
-### Requirement: A conversation records its Copilot sessions
-When the plugin starts a Copilot session for a conversation, it SHALL save the session's id with the conversation and keep the ids of the conversation's earlier sessions. It SHALL NOT resume or delete those sessions.
-
-#### Scenario: A model change starts a second session
-- **GIVEN** the user sent a message in a conversation, changed its model and sent another message
-- **WHEN** Obsidian restarts
-- **THEN** the saved conversation holds the ids of both sessions, in the order they started
-
 ### Requirement: A conversation has a title
 Every conversation SHALL have a title: the name the user gave it, or else the first line of its first message, cut to about 60 characters with an ellipsis when longer. A conversation without messages SHALL be titled "New conversation". Conversations saved before titles existed SHALL get a derived title without being changed. The given name SHALL be saved with the conversation and SHALL survive a restart.
 
@@ -290,3 +282,16 @@ The chat toolbar SHALL show the current conversation's title. Clicking it, or ru
 - **GIVEN** the rename dialog is open
 - **WHEN** the user presses Escape
 - **THEN** the title is unchanged and nothing is saved
+
+### Requirement: A conversation records the Copilot sessions it started
+When the plugin starts a new Copilot session for a conversation, it SHALL save the session's id with the conversation and keep the ids of the conversation's earlier sessions, in the order they started. A resumed session SHALL NOT be recorded a second time. The plugin SHALL NOT delete those sessions.
+
+#### Scenario: A session that could not be resumed is followed by a second one
+- **GIVEN** a conversation with one recorded session that the CLI no longer has
+- **WHEN** the user sends a message in it and Obsidian restarts
+- **THEN** the saved conversation holds the ids of both sessions, the old one first
+
+#### Scenario: A resumed session is recorded once
+- **GIVEN** a conversation with one recorded session
+- **WHEN** the user changes its model, sends a message, restarts Obsidian and sends another message
+- **THEN** the saved conversation still holds that one session id
