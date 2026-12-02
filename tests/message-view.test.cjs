@@ -68,15 +68,28 @@ test('message view: a reply with only a notice has no Copy or Insert', () => {
   assert.equal(el.find('copilot-message-actions'), null);
 });
 
-test('message view: a user message has the prompt, a footer with only the time, and no dot', () => {
-  const { el } = view({ id: 'u', role: 'user', content: 'line 1\nline 2', timestamp: 0 });
-  assert.equal(el.find('copilot-message-prompt').textContent, 'line 1\nline 2');
-  assert.equal(el.find('copilot-message-content'), null);
-  const children = footerChildren(el);
-  assert.equal(children.length, 1);
-  assert.ok(children[0].classes.has('copilot-message-time'));
+test('message view: a user message has the rendered prompt, a footer with Copy and the time, and no dot', async () => {
+  const calls = [];
+  const ctx = context({ renderMarkdown: async (md, el) => { calls.push(md); el.setText(md); } });
+  const { el } = view({ id: 'u', role: 'user', content: 'line 1\nline 2', timestamp: 0 }, ctx);
+  await flush();
+  const prompt = el.find('copilot-message-prompt');
+  assert.ok(prompt.classes.has('copilot-message-content'));
+  assert.ok(prompt.classes.has('markdown-rendered'));
+  assert.deepEqual(calls, ['line 1\nline 2']);
+  const kinds = footerChildren(el).map((c) => ['copilot-message-actions', 'copilot-message-time'].find((k) => c.classes.has(k)));
+  assert.deepEqual(kinds, ['copilot-message-actions', 'copilot-message-time']);
   assert.equal(el.findAll('copilot-transcript-dot').length, 0);
-  assert.equal(el.findAll('copilot-message-action-btn').length, 0);
+});
+
+test('message view: Copy on a user message copies the typed text; there is no Insert', () => {
+  const { el, calls } = view({ id: 'u', role: 'user', content: 'Use **bold** here', timestamp: 0 });
+  const buttons = el.findAll('copilot-message-action-btn');
+  assert.deepEqual(buttons.map((b) => b.attributes['aria-label']), ['Copy']);
+  assert.equal(buttons[0].icon, 'copy');
+  assert.ok(buttons[0].classes.has('clickable-icon'));
+  buttons[0].click();
+  assert.deepEqual(calls, { copy: ['Use **bold** here'], insert: [] });
 });
 
 test('message view: a reply\'s footer holds the actions, the time and the meta, in that order', () => {
@@ -97,90 +110,95 @@ test('message view: the meta is empty without a turn, and finish() fills it', ()
   assert.equal(el.findAll('copilot-message-actions').length, 1);
 });
 
-// ── Wikilinks in the user's message (note-links, design.md Decision 4) ────────
+// ── The user's message as Markdown (user-message-markdown) ──────────────────
 
 const { fakeNotes } = require('./helpers/fake-notes.cjs');
 
+const flush = () => new Promise((resolve) => setImmediate(resolve));
 const VAULT = ['Plan.md', 'Projects/Plan.md', 'Note.md'];
-function userView(content, { notes = fakeNotes(VAULT), View } = {}) {
+/** A fake MarkdownRenderer: draws each [[link]] (not an embed) as Obsidian's a.internal-link. */
+async function fakeRender(md, el) {
+  el.setText(md.replace(/!?\[\[[^\]]+\]\]/g, ''));
+  for (const m of md.matchAll(/(?<!!)\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g)) {
+    el.createEl('a', { cls: 'internal-link', text: m[1], attr: { 'data-href': m[1], href: m[1] } });
+  }
+}
+async function userView(content, { notes = fakeNotes(VAULT), View, fail = false } = {}) {
   const rec = recordingLogger();
-  const ctx = context({ notes, log: rec.logger.forSource('chat-session') });
+  const ctx = context({
+    notes,
+    log: rec.logger.forSource('chat-session'),
+    renderMarkdown: fail ? async () => { throw new Error('render boom'); } : fakeRender,
+  });
   if (!notes) delete ctx.notes;
   const { el } = view({ id: 'u1', role: 'user', content, timestamp: 0 }, ctx, View);
+  await flush();
   return { prompt: el.find('copilot-message-prompt'), entries: rec.entries };
 }
 const links = (el) => el.querySelectorAll('a.internal-link');
 const linkInfo = (a) => [a.getAttribute('data-href'), a.textContent, a.hasClass('is-unresolved')];
 
-test('user message: a wikilink is Obsidian\'s link element; *this* stays literal', () => {
-  const { prompt } = userView('See [[Plan]] and *this*');
-  const found = links(prompt);
-  assert.equal(found.length, 1);
-  const a = found[0];
-  assert.equal(a.tagName, 'A');
-  assert.equal(a.getAttribute('data-href'), 'Plan');
-  assert.equal(a.getAttribute('href'), 'Plan');
-  assert.equal(a.getAttribute('target'), '_blank');
-  assert.equal(a.getAttribute('rel'), 'noopener nofollow');
-  assert.equal(a.textContent, 'Plan');
-  assert.equal(a.hasClass('is-unresolved'), false);
+test('user message: rendered links to missing notes get is-unresolved', async () => {
+  const { prompt, entries } = await userView('See [[Plan]] and [[Ideas]]');
+  assert.deepEqual(links(prompt).map(linkInfo), [['Plan', 'Plan', false], ['Ideas', 'Ideas', true]]);
+  assert.equal(entries.length, 0);
+});
+
+test('user message: a failed render shows the typed text with wikilinks as links; *this* stays literal', async () => {
+  const { prompt, entries } = await userView('See [[Plan]] and *this*', { fail: true });
+  assert.deepEqual(links(prompt).map(linkInfo), [['Plan', 'Plan', false]]);
   assert.equal(prompt.textContent, 'See Plan and *this*');
+  assert.ok(prompt.classes.has('copilot-md-plain'));
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].level, 'warn');
 });
 
-test('user message: an alias shows its alias; a heading shows "Note > Heading"', () => {
-  assert.deepEqual(links(userView('Read [[Projects/Plan|the plan]]').prompt).map(linkInfo), [['Projects/Plan', 'the plan', false]]);
-  assert.deepEqual(links(userView('[[Note#Heading]]').prompt).map(linkInfo), [['Note#Heading', 'Note > Heading', false]]);
+test('user message fallback: an alias shows its alias; a heading shows "Note > Heading"', async () => {
+  assert.deepEqual(links((await userView('Read [[Projects/Plan|the plan]]', { fail: true })).prompt).map(linkInfo), [['Projects/Plan', 'the plan', false]]);
+  assert.deepEqual(links((await userView('[[Note#Heading]]', { fail: true })).prompt).map(linkInfo), [['Note#Heading', 'Note > Heading', false]]);
 });
 
-test('user message: a link to a missing note gets is-unresolved', () => {
-  assert.deepEqual(links(userView('Maybe [[Ideas]]').prompt).map(linkInfo), [['Ideas', 'Ideas', true]]);
-});
-
-test('user message: a wikilink in backticks and Markdown link syntax stay text', () => {
-  const code = userView('Type `[[Plan]]` to link').prompt;
+test('user message fallback: a wikilink in backticks and Markdown link syntax stay text; an embed is a link', async () => {
+  const code = (await userView('Type `[[Plan]]` to link', { fail: true })).prompt;
   assert.equal(links(code).length, 0);
   assert.equal(code.textContent, 'Type `[[Plan]]` to link');
-  const md = userView('[x](Plan.md)').prompt;
-  assert.equal(links(md).length, 0);
+  const md = (await userView('[x](Plan.md)', { fail: true })).prompt;
   assert.equal(md.textContent, '[x](Plan.md)');
+  const embed = (await userView('![[Plan]]', { fail: true })).prompt;
+  assert.deepEqual(links(embed).map(linkInfo), [['Plan', 'Plan', false]]);
 });
 
-test('user message: an embed is a link to its note, not an embed', () => {
-  const { prompt } = userView('![[Plan]]');
-  assert.deepEqual(links(prompt).map(linkInfo), [['Plan', 'Plan', false]]);
-  assert.equal(prompt.querySelectorAll('.internal-embed').length, 0);
-  assert.equal(prompt.textContent, 'Plan');
-});
-
-test('user message: without a resolver the prompt is plain textContent', () => {
-  const { prompt } = userView('See [[Plan]]', { notes: null });
+test('user message fallback: without a resolver the text is plain', async () => {
+  const { prompt } = await userView('See [[Plan]]', { notes: null, fail: true });
   assert.equal(links(prompt).length, 0);
   assert.equal(prompt.textContent, 'See [[Plan]]');
 });
 
-test('user message: a finder that throws falls back to plain text and logs at error without the message text', () => {
+test('user message fallback: a finder that throws too shows plain text and logs without the message text', async () => {
   const throwing = { findWikilinks: () => { throw new Error('boom'); } };
   const { MessageView: Throwing } = loadSource('ui/chat/message-view.ts', { '../../core/chat/note-links': throwing });
-  const { prompt, entries } = userView('secret [[Plan]]', { View: Throwing });
+  const { prompt, entries } = await userView('secret [[Plan]]', { View: Throwing, fail: true });
   assert.equal(links(prompt).length, 0);
   assert.equal(prompt.textContent, 'secret [[Plan]]');
-  assert.equal(entries.length, 1);
-  assert.equal(entries[0].level, 'error');
-  assert.equal(entries[0].source, 'chat-session');
+  assert.deepEqual(entries.map((e) => [e.level, e.source]), [['error', 'chat-session'], ['warn', 'chat-session']]);
   assert.match(entries[0].text, /^Note links could not be found in a message/);
-  assert.match(entries[0].text, /"message":"u1"/);
-  assert.match(entries[0].text, /boom/);
-  assert.doesNotMatch(entries[0].text, /secret/);
+  for (const e of entries) {
+    assert.match(e.text, /"message":"u1"/);
+    assert.doesNotMatch(e.text, /secret/);
+  }
 });
 
-test('user prompt in a transcript (UserView): wikilinks are links, the rest plain; update() rebuilds', () => {
+test('user prompt in a transcript (UserView): rendered as Markdown; update() renders again', async () => {
   const { UserView } = loadSource('ui/chat/renderers/simple.ts');
   const el = createDiv();
-  const ctx = context({ notes: fakeNotes(VAULT) });
+  const calls = [];
+  const ctx = context({ notes: fakeNotes(VAULT), renderMarkdown: async (md, target) => { calls.push(md); await fakeRender(md, target); } });
   const v = new UserView(el, { kind: 'user', id: 'p1', text: 'Do [[Plan]] *now*', at: 0 }, ctx);
+  await flush();
   assert.deepEqual(links(el).map(linkInfo), [['Plan', 'Plan', false]]);
-  assert.equal(el.textContent, 'Do Plan *now*');
+  assert.ok(el.classes.has('markdown-rendered'));
   v.update({ kind: 'user', id: 'p1', text: 'Then [[Ideas]]', at: 0 });
+  await flush();
+  assert.deepEqual(calls, ['Do [[Plan]] *now*', 'Then [[Ideas]]']);
   assert.deepEqual(links(el).map(linkInfo), [['Ideas', 'Ideas', true]]);
-  assert.equal(el.textContent, 'Then Ideas');
 });

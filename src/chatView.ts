@@ -37,6 +37,17 @@ export const STARTING_TEXT = 'Copilot is starting…';
 /** How close to the bottom the messages must be for the chat to follow new content. */
 export const FOLLOW_BOTTOM_PX = 40;
 
+/**
+ * Whether the messages stay pinned to their end after a scroll event
+ * (user-message-markdown, Decision 7): at the end they are; a move up away
+ * from it unpins; anything else (content growing, scroll anchoring) keeps the state.
+ */
+export function nextPinned(pinned: boolean, lastTop: number, el: { scrollTop: number; scrollHeight: number; clientHeight: number }): boolean {
+  if (isNearBottom(el)) return true;
+  if (el.scrollTop < lastTop) return false;
+  return pinned;
+}
+
 /** Whether a scrolled element shows its end, give or take FOLLOW_BOTTOM_PX. */
 export function isNearBottom(el: { scrollTop: number; scrollHeight: number; clientHeight: number }): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_BOTTOM_PX;
@@ -63,6 +74,10 @@ export class CopilotChatView extends ItemView {
   private sendButton: HTMLButtonElement | null = null;
   /** Each shown message, by message id. */
   private messageViews: Map<string, MessageView> = new Map();
+  /** Whether the messages show their end: set by each scroll, so growth below does not unset it (user-message-markdown, Decision 7). */
+  private pinned = true;
+  /** Watches user messages, whose embeds load after they are shown, and keeps a pinned view at the bottom. */
+  private userMessageResize: ResizeObserver | null = null;
   private abortController: AbortController | null = null;
   private pendingSelectionContext: SelectionContext | null = null;
   private selectionContextChip: HTMLElement | null = null;
@@ -218,6 +233,8 @@ export class CopilotChatView extends ItemView {
   }
 
   async onClose(): Promise<void> {
+    this.userMessageResize?.disconnect();
+    this.userMessageResize = null;
     // Save this view's conversation and, while a turn runs, the turn's (conversation-store, Decision 1).
     const toSave = new Set([this.currentThreadId, this.turnThreadId].filter((id): id is string => id !== null));
     await Promise.all([...toSave].map((id) => this.saveConversation(id)));
@@ -258,6 +275,19 @@ export class CopilotChatView extends ItemView {
       if (event.button === 1) this.openNoteLink(event);
     });
     this.registerDomEvent(this.messagesContainer, 'mouseover', (event) => this.previewNoteLink(event));
+    // A user who scrolls away is not pulled back when a user message grows (user-message-markdown, Decision 7).
+    const messagesEl = this.messagesContainer;
+    // Only a move up, away from the end, unpins: growth and scroll anchoring never move up.
+    let lastTop = messagesEl.scrollTop;
+    this.registerDomEvent(messagesEl, 'scroll', () => {
+      this.pinned = nextPinned(this.pinned, lastTop, messagesEl);
+      lastTop = messagesEl.scrollTop;
+    });
+    if (typeof ResizeObserver !== 'undefined') {
+      this.userMessageResize = new ResizeObserver(() => {
+        if (this.pinned) messagesEl.scrollTop = messagesEl.scrollHeight;
+      });
+    }
     // The queued messages, always the last child of the messages (chat-queue).
     this.queueView = new QueuedMessagesView(this.messagesContainer.createDiv(), this.renderContext(), {
       edit: (id) => this.editQueued(id),
@@ -604,6 +634,7 @@ export class CopilotChatView extends ItemView {
     if (!this.messagesContainer) return;
 
     this.messagesContainer.empty();
+    this.userMessageResize?.disconnect();
     for (const view of this.messageViews.values()) view.destroy();
     this.messageViews.clear();
     if (this.queueView) this.messagesContainer.appendChild(this.queueView.el);
@@ -638,6 +669,7 @@ export class CopilotChatView extends ItemView {
     const queueEl = this.queueView?.el;
     if (queueEl) this.messagesContainer.insertBefore(view.el, queueEl);
     else this.messagesContainer.appendChild(view.el);
+    if (message.role === 'user') this.userMessageResize?.observe(view.el);
   }
 
   /**
@@ -1063,7 +1095,10 @@ export class CopilotChatView extends ItemView {
   private scrollToBottom(force = false): void {
     const el = this.messagesContainer;
     if (!el) return;
-    if (force || isNearBottom(el)) el.scrollTop = el.scrollHeight;
+    if (force || isNearBottom(el)) {
+      el.scrollTop = el.scrollHeight;
+      this.pinned = true;
+    }
   }
 
   private resizeInput(): void {

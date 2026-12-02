@@ -428,12 +428,26 @@
   margin-top: var(--size-4-2);
 }
 
-.copilot-message-prompt {
+/* The user's message is rendered as Markdown (user-message-markdown): no outer margin,
+   so a one-line message keeps its height on its background. */
+.copilot-message-prompt > :first-child,
+.copilot-transcript-user > :first-child {
+  margin-top: 0;
+}
+
+.copilot-message-prompt > :last-child,
+.copilot-transcript-user > :last-child {
+  margin-bottom: 0;
+}
+
+/* The plain fallback keeps the typed line breaks. */
+.copilot-message-prompt.copilot-md-plain,
+.copilot-transcript-user.copilot-md-plain {
   white-space: pre-wrap;
 }
 
-/* A link to a missing note in plain user text (note-links): Obsidian's unresolved look,
-   which it applies only inside .markdown-rendered. */
+/* A link to a missing note in the user's message (note-links): Obsidian's unresolved look,
+   which it applies only inside .markdown-rendered; the plain fallback needs it too. */
 .copilot-message-prompt .internal-link.is-unresolved,
 .copilot-transcript-user .internal-link.is-unresolved {
   opacity: var(--link-unresolved-opacity);

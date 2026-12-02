@@ -54,7 +54,7 @@ export interface RenderContext {
   verbose: boolean;
   /** Answers approval cards; absent where no turn can run (cards then only show). */
   permissions?: PermissionHost;
-  /** Resolves note links and tool paths; absent where messages render as before (e.g. previews): no unresolved look, user text plain. */
+  /** Resolves note links and tool paths; absent where messages render as before (e.g. previews): no unresolved look. */
   notes?: NoteResolver;
   /** Undo of applied vault writes; absent where cards only show (e.g. previews): no Undo button. */
   undo?: UndoHost;

@@ -2602,3 +2602,28 @@ test('resume: after the view\'s sessions are closed (a restart of the view), the
   assert.deepEqual(runtime.resumed.map(([id]) => id), ['s-old', 's-old']);
   assert.deepEqual(earlier.sessionIds, ['s-old']);
 });
+
+// ── The typed text stays the source (user-message-markdown, design.md Decision 6) ──
+
+test('chat view: a Markdown prompt is saved, sent and recalled exactly as typed', async () => {
+  const { chat, thread: t } = createChat();
+  const pending = chat.send('Use **bold** here');
+  await flush();
+  assert.equal(t.messages[0].role, 'user');
+  assert.equal(t.messages[0].content, 'Use **bold** here');
+  assert.match(chat.turns[0].prompt, /Use \*\*bold\*\* here/);
+  assert.equal(chat.promptHistory.entries[0], 'Use **bold** here');
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+});
+
+test('chat view: nextPinned keeps the end pinned while content grows and unpins only on a move up (user-message-markdown, Decision 7)', () => {
+  const { nextPinned } = loadSource('chatView.ts', mocks);
+  // At the end: pinned.
+  assert.equal(nextPinned(false, 0, { scrollTop: 600, scrollHeight: 1000, clientHeight: 400 }), true);
+  // An embed grew below, scroll anchoring moved down: still pinned, then the observer scrolls to the end.
+  assert.equal(nextPinned(true, 600, { scrollTop: 650, scrollHeight: 1300, clientHeight: 400 }), true);
+  // The user scrolled up away from the end: unpinned, and growth later does not re-pin.
+  assert.equal(nextPinned(true, 600, { scrollTop: 300, scrollHeight: 1000, clientHeight: 400 }), false);
+  assert.equal(nextPinned(false, 300, { scrollTop: 300, scrollHeight: 1400, clientHeight: 400 }), false);
+});

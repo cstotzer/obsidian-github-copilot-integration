@@ -101,3 +101,9 @@ test('queued blocks: the buttons call edit(id) and play(id)', () => {
   first.find('copilot-queued-play').click();
   assert.deepEqual(calls, { edit: ['q2'], play: ['q1'] });
 });
+
+test('queued blocks: Markdown in a queued message shows as typed (user-message-markdown)', () => {
+  const { v, el } = view();
+  v.render([{ id: 'q1', text: 'Then **this**', selection: null }], { held: false, turnRunning: true });
+  assert.equal(el.find('copilot-queued-text').textContent, 'Then **this**');
+});
