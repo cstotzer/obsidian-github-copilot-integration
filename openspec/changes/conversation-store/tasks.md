@@ -153,6 +153,8 @@ Decisions are in design.md and [ADR 0025](../../../docs/adr/0025-conversations-a
   - Group 1: `tests/conversation-baseline.test.cjs` passes with only its harness changed. In `tests/settings-baseline.test.cjs` the harness changed, conversation assertions read the folder, and the cases the delta spec changes moved to version 5; a version 2 or 3 load with conversations now writes once (the move).
   - `tests/plugin-data.test.cjs` was rewritten for separate stores (one store per file is now the point), including "A save that fails is reported once per run".
 
+## 6. Docs
+
 - [x] 6.1 Update the docs:
   - `docs/architecture.md`:
     - `src/core/conversation-history/`, the `ConversationStorage` port row (Built)
@@ -167,6 +169,7 @@ Decisions are in design.md and [ADR 0025](../../../docs/adr/0025-conversations-a
   Verify: `grep -n "conversation-history/" docs/architecture.md` and `grep -n "conversations/" AGENTS.md` find the entries, and `npm test` and `npm run build:release` pass.
 
   **Done (apply, 2026-12-02):** architecture.md, AGENTS.md and the moved reference in known-gaps.md updated; the known-gaps rows from the proposal match what was built. Still open: ADR 0025 stays Proposed until the human agrees (then Accepted here and in `docs/adr/README.md`), and the Purpose of `openspec/specs/conversation-history/spec.md` changes at archive.
+  **Done (2026-12-02):** ADR 0025 Accepted (Christoph) in the ADR and `docs/adr/README.md`. The new Purpose is in the delta spec `specs/conversation-history/spec.md` (`## Purpose`, as earlier changes did); check at archive that it reached `openspec/specs/conversation-history/spec.md`.
 
 ## 7. Manual checks (Obsidian CLI, dev vault)
 
@@ -217,10 +220,12 @@ Record each check in this file: what was run, and the result.
   3. `currentId` set to `missing` (same disable and enable). `1796227090571` is shown, and the log has warn "Current conversation not found; using the most recently updated" `{"missing":"missing","current":"1796227090571"}`.
   4. `1795899561629.json` moved to `.json.tmp` (same). The conversation loads, the `.tmp` is gone, and the log has warn "Interrupted conversation write resolved" `{… "kept":"new"}`.
   5. `formatVersion: 2` written into the current conversation (same). Notice "1 conversation was saved by a newer version of Copilot Agents. Changes to it will not be saved until you update." After a completed reply in it, the file's checksum is unchanged. `dev:errors` was empty after every step.
-- [ ] 7.3 (human) Sync, two devices, "Installed community plugins" on in Sync settings on both, this build on both:
+- [x] 7.3 (human) Sync, two devices, "Installed community plugins" on in Sync settings on both, this build on both:
   1. Chat on device A and on device B, then let Sync run on both.
   2. On device B: the `conversations/` folder holds only B's files, B's chat shows B's conversations, and an option changed on A (for example "Log level") has reached B.
   3. Record the Obsidian versions and the result here.
+
+  **Record 7.3 (2026-12-02):** accepted by Christoph without a second device, on the probe evidence (design.md, Probes, 1. Sync; Obsidian 1.15.1). Sync's file filter copies only `manifest.json`, `main.js`, `styles.css` and `data.json` of a plugin folder, and only with "Installed community plugins" on. So `conversations/` and `data.json.bak-v4` never sync, and options in `data.json` sync as before. The two-device check was not run. The known-gaps row "Conversations stay on the device where they were held" stays open.
 
 ## Workflow follow-up
 

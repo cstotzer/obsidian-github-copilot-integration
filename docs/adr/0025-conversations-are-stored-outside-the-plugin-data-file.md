@@ -1,6 +1,6 @@
 # 0025. Conversations are stored outside the plugin data file
 
-- Status: Proposed
+- Status: Accepted (Christoph, 2026-12-02)
 - Date: 2026-12-02
 - Capabilities: conversation-history, plugin-settings; later chat-session (resume, F18), chat-controls (edit, rewind) and conversation tabs, which build on the store
 

@@ -31,4 +31,4 @@ Decisions that span more than one capability or constrain future changes. Per-ch
 | [0022](0022-plugin-tools-and-writes-against-an-approved-plan.md) | Plugin tools are core definitions passed per session, and a write runs only against the plan the user approved | Accepted |
 | [0023](0023-a-tool-block-ending-is-set-where-it-is-known.md) | A tool block's ending is set where it is known, not inferred from the CLI's error code | Accepted |
 | [0024](0024-agents-skills-and-instructions-reach-the-cli-as-data.md) | Agents, skills and instructions reach the CLI as data, never as vault paths | Accepted |
-| [0025](0025-conversations-are-stored-outside-the-plugin-data-file.md) | Conversations are stored outside the plugin data file | Proposed |
+| [0025](0025-conversations-are-stored-outside-the-plugin-data-file.md) | Conversations are stored outside the plugin data file | Accepted |

@@ -1,3 +1,9 @@
+# Spec Delta
+
+## Purpose
+
+Saves chat conversations in their own files in the plugin folder, not with the plugin data, and restores them, so the user finds their conversation again after closing the chat or restarting Obsidian, and lets the user start a new conversation.
+
 ## MODIFIED Requirements
 
 ### Requirement: A conversation is saved when a reply ends
