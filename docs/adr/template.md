@@ -2,7 +2,7 @@
 
 - Status: Proposed | Accepted | Deprecated | Superseded by NNNN
 - Date: YYYY-MM-DD
-- Capabilities: affected capabilities from docs/product-spec.md
+- Capabilities: affected capabilities, named as in openspec/config.yaml
 
 ## Context
 

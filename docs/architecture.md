@@ -1,6 +1,6 @@
 # Architecture
 
-How the plugin is built today. Where it is going is in `product-spec.md`; why it is built this way is in `adr/`. Update this file in the same change that alters the structure.
+How the plugin is built today. Where it is going is in the product spec, kept outside this repo; why it is built this way is in `adr/`. Update this file in the same change that alters the structure.
 
 ## Runtime model
 

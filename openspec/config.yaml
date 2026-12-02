@@ -7,13 +7,14 @@ githubCopilot:
 context: |
   Product: an Obsidian desktop plugin that runs GitHub Copilot agents inside the vault
   (custom agents, MCP servers, chat controls, semantic context from Smart Connections).
-  Goals, requirements, capability list and build order: docs/product-spec.md.
+  Goals, requirements and build order live in the product spec, kept outside this repo;
+  the prompt that starts a change carries what the change needs from it.
 
   Capabilities: specs live in openspec/specs/<capability>/ and use exactly these names:
   plugin-settings, diagnostics-logging, runtime-connection, chat-session, chat-controls,
   conversation-history, vault-context, custom-agents, mcp-servers, tool-permissions,
   semantic-context, vault-tools, editor-actions.
-  Do not invent new capability names; a new capability needs a product-spec update first.
+  Do not invent new capability names; a new capability needs the maintainer to add it to this list first.
 
   Constraints:
   - Copilot is reached only through @microsoft/copilot-sdk (v2) and the Copilot CLI.
@@ -30,10 +31,10 @@ context: |
 
 rules:
   proposal:
-    - Name the affected capabilities, using the names from docs/product-spec.md
+    - Name the affected capabilities, using the capability names listed above
     - State what is out of scope
     - Say whether the change adds or changes settings (plugin-settings) or log output (diagnostics-logging)
-    - Name the known gaps from docs/known-gaps.md the change fixes, partly fixes or adds; the change updates that file (status, notes, new rows). Archived changes are never edited
+    - Name the known gaps the change fixes, partly fixes or finds, with their new status (the prompt names the gaps already known). The known-gaps register is kept outside this repo and updated after the merge. Archived changes are never edited
   specs:
     - Describe user-visible behaviour, not implementation details
     - Every requirement uses SHALL or MUST and has at least one WHEN/THEN scenario
@@ -66,5 +67,4 @@ operations:
       - Archive only when verify reports no critical issues and every warning is either fixed or accepted by the human
       - The agent may fix critical issues and warnings on its own (code and tests, or the artifacts via openspec-update-change when the spec or design was wrong); it must not accept a warning without fixing it. Ask the human instead, and record each accepted warning with its reason in tasks.md
       - Checks verify reports as Not verified are listed in the summary; they do not count as passed
-      - Before archiving, check that the capability table in docs/product-spec.md is still accurate
-      - Before archiving, check that docs/known-gaps.md reflects the gaps this change fixed, partly fixed or found. Never edit an archived change; record later notes in docs/known-gaps.md
+      - Before archiving, check that tasks.md lists the known gaps this change fixed, partly fixed or found, with their status, so the register can be updated after the merge. Never edit an archived change

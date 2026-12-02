@@ -11,7 +11,7 @@ FR-14 and `openspec/config.yaml` require that tokens and MCP credentials never a
 ## Decision
 
 - **One logger, one API.** Code logs only through a `Log` from the core logger (`src/core/diagnostics/`): `log.error/warn/info/debug(message, ...details)`. The signature mirrors `console`. Code in `src/` does not call `console.*`; ESLint `no-console` enforces this. The exceptions are the console sink and the settings store's fallback default.
-- **Named sources.** Each `Log` comes from `logger.forSource(name)`. The name is the capability name from `docs/product-spec.md` (for example `runtime-connection`), or the module name for code without one. Every line shows it.
+- **Named sources.** Each `Log` comes from `logger.forSource(name)`. The name is the capability name from `openspec/config.yaml` (for example `runtime-connection`), or the module name for code without one. Every line shows it.
 - **Redaction in core, before any sink.** The logger redacts the message and the details before it builds the record, both structurally for secret-named keys and header values and by text pattern. Sinks (`LogSink` port) receive only redacted, formatted lines. A new sink can't leak what the file sink doesn't. A capability that knows a secret value, such as a configured MCP credential, registers it with `logger.addSecret()`.
 - **Sinks are adapters; libraries stay inside them.** Writing and rotating files is done by a library (`rotating-file-stream`) inside `src/adapters/node/`, behind `LogSink`. Core never imports a logging or file library, so a sink library can be replaced without touching any log point.
 - **Pass details, don't pre-format.** Log points pass errors and objects as details instead of building strings from them, so structural redaction sees the keys.
