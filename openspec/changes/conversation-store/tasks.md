@@ -23,7 +23,7 @@ Decisions are in design.md and [ADR 0025](../../../docs/adr/0025-conversations-a
 
 ## 2. Core: formats, port and store
 
-- [ ] 2.1 Add `src/core/ports/conversation-storage.ts` (design.md Decision 4) and `tests/helpers/memory-conversation-storage.cjs`, an in-memory port with failure injection per call and per id that records calls.
+- [x] 2.1 Add `src/core/ports/conversation-storage.ts` (design.md Decision 4) and `tests/helpers/memory-conversation-storage.cjs`, an in-memory port with failure injection per call and per id that records calls.
   - Add `src/core/conversation-history/format.ts` (Decision 3):
     - `CONVERSATION_FORMAT`, `INDEX_FORMAT`
     - `parseConversation` → `{ thread } | { skip: reason }` | `{ thread, newer: true }`
@@ -38,7 +38,7 @@ Decisions are in design.md and [ADR 0025](../../../docs/adr/0025-conversations-a
     - an id mismatch
 
   Verify: the new tests and `tests/chat-data.test.cjs` pass, and `npm test` and `npm run build:release` pass.
-- [ ] 2.2 Implement `ConversationStore.open` (Decisions 5 and 6). Tests first in `tests/conversation-store.test.cjs` on the in-memory port, one case per `conversation-history` scenario that needs no view:
+- [x] 2.2 Implement `ConversationStore.open` (Decisions 5 and 6). Tests first in `tests/conversation-store.test.cjs` on the in-memory port, one case per `conversation-history` scenario that needs no view:
   - a broken file is skipped, kept, never written, and counted in the report
   - a newer conversation is shown and never written
   - a malformed message is dropped
@@ -47,7 +47,7 @@ Decisions are in design.md and [ADR 0025](../../../docs/adr/0025-conversations-a
   - the settings store's `issue` stays null
 
   Add the log-point cases with the recording `Log` fake for "Conversations loaded", "Conversation skipped" (no file text, no parser message), the list-rebuilt warn and debug lines, and "Current conversation not found…". Verify: the cases pass, and `npm test` and `npm run build:release` pass.
-- [ ] 2.3 Implement `save(id)`, `saveIndex()`, `whenIdle()` and `recordSession()` (Decisions 4 and 8). Tests first:
+- [x] 2.3 Implement `save(id)`, `saveIndex()`, `whenIdle()` and `recordSession()` (Decisions 4 and 8). Tests first:
   - a save writes exactly that conversation and the index, and no other id
   - the text is taken at request time
   - coalescing of a waiting write

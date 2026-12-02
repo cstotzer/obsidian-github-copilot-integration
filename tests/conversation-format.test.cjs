@@ -1,0 +1,130 @@
+// The conversation and index file formats (conversation-store, design.md
+// Decision 3): validation, serialisation, newer versions and skip reasons.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+
+const {
+  CONVERSATION_FORMAT, INDEX_FORMAT, parseConversation, serializeConversation, parseIndex, serializeIndex, isFileId, readThread,
+} = loadSource('core/conversation-history/format.ts');
+
+const message = (id, role, content, extra = {}) => ({ id, role, content, timestamp: 1, ...extra });
+const thread = (id, extra = {}) => ({ id, model: 'auto', created: 1, updated: 2, messages: [message('m1', 'user', 'hi')], ...extra });
+
+test('formats are version 1', () => {
+  assert.equal(CONVERSATION_FORMAT, 1);
+  assert.equal(INDEX_FORMAT, 1);
+});
+
+test('a conversation round-trips with unknown keys at every level', () => {
+  const t = thread('1700', {
+    contextFile: 'Note', sessionIds: ['s1', 's2'], title: 'Mine',
+    messages: [
+      message('m1', 'user', 'hi', { extra: { x: 1 } }),
+      message('m2', 'assistant', 'yo', { items: [{ kind: 'text', id: 'a', markdown: 'yo', streaming: false, at: 0, future: true }], turn: { status: 'completed', tokens: 3 } }),
+    ],
+  });
+  const text = serializeConversation(t);
+  const parsed = JSON.parse(text);
+  assert.equal(parsed.formatVersion, 1);
+  assert.equal(Object.keys(parsed)[0], 'formatVersion');
+  assert.ok(text.includes('\n  "id"'), 'pretty-printed with 2 spaces');
+  const result = parseConversation('1700', text);
+  assert.deepEqual(result, { thread: t });
+  assert.equal('formatVersion' in result.thread, false);
+});
+
+test('a file that is not JSON is skipped as not-json, with its size', () => {
+  assert.deepEqual(parseConversation('1', '{oops'), { skip: 'not-json', bytes: 5 });
+});
+
+test('a file that is not an object, or lacks a required field, is skipped as invalid', () => {
+  assert.deepEqual(parseConversation('1', '[1,2]'), { skip: 'invalid' });
+  assert.deepEqual(parseConversation('1', '"text"'), { skip: 'invalid' });
+  for (const missing of ['messages', 'model', 'created', 'updated']) {
+    const t = thread('1');
+    delete t[missing];
+    assert.deepEqual(parseConversation('1', JSON.stringify(t)), { skip: 'invalid' }, missing);
+  }
+  assert.deepEqual(parseConversation('1', JSON.stringify(thread('1', { contextFile: 3 }))), { skip: 'invalid' });
+});
+
+test('an id that differs from the file name is skipped as id-mismatch; a missing id is invalid', () => {
+  assert.deepEqual(parseConversation('1', JSON.stringify(thread('2'))), { skip: 'id-mismatch' });
+  const t = thread('1');
+  delete t.id;
+  assert.deepEqual(parseConversation('1', JSON.stringify(t)), { skip: 'invalid' });
+});
+
+test('sessionIds: invalid entries are dropped; a value that is not a list is dropped', () => {
+  const kept = parseConversation('1', JSON.stringify(thread('1', { sessionIds: ['a', 3, null, 'b', ''] })));
+  assert.deepEqual(kept.thread.sessionIds, ['a', 'b']);
+  const dropped = parseConversation('1', JSON.stringify(thread('1', { sessionIds: 'a' })));
+  assert.equal('sessionIds' in dropped.thread, false);
+});
+
+test('malformed messages are dropped and the others kept in order; a streaming reply loads as interrupted', () => {
+  const messages = [message('1', 'user', 'a'), message('2', 'robot', 'x'), message('3', 'assistant', 'b', { streaming: true }), { id: 4 }];
+  const { thread: t } = parseConversation('1', JSON.stringify(thread('1', { messages })));
+  assert.deepEqual(t.messages.map((m) => m.id), ['1', '3']);
+  assert.equal(t.messages[1].turn.status, 'interrupted');
+});
+
+test('a newer format version is read with the current rules and marked newer', () => {
+  const t = thread('1');
+  const parsed = parseConversation('1', JSON.stringify({ formatVersion: 2, ...t, future: 1 }));
+  assert.equal(parsed.newer, true);
+  assert.deepEqual(parsed.thread, { ...t, future: 1 });
+});
+
+test('a newer format version that does not validate is skipped as newer-format', () => {
+  assert.deepEqual(parseConversation('1', JSON.stringify({ formatVersion: 3, id: '1' })), { skip: 'newer-format' });
+});
+
+test('a missing, non-integer or non-positive formatVersion counts as 1', () => {
+  for (const formatVersion of [undefined, '2', 1.5, 0, -1]) {
+    const parsed = parseConversation('1', JSON.stringify({ formatVersion, ...thread('1') }));
+    assert.equal(parsed.newer, undefined, String(formatVersion));
+    assert.ok(parsed.thread);
+  }
+});
+
+test('readThread validates a legacy conversation from data.json, as parseConversation does', () => {
+  assert.equal(readThread({ id: '1' }), null);
+  assert.deepEqual(readThread(thread('1')), thread('1'));
+});
+
+test('file ids: digits, letters, _ and - up to 100 characters; not "index", the list\'s file name', () => {
+  assert.equal(isFileId('1764670000000'), true);
+  assert.equal(isFileId('a-B_9'), true);
+  for (const bad of ['', '../x', 'a/b', 'a.b', 'a b', 'x'.repeat(101), 'index', 'ü']) {
+    assert.equal(isFileId(bad), false, bad);
+  }
+});
+
+test('the index lists each conversation with its metadata and the current id', () => {
+  const threads = [thread('1', { messages: [message('a', 'user', 'x'), message('b', 'assistant', 'y')] }), thread('2', { messages: [] })];
+  const text = serializeIndex({ threads, currentThreadId: '2' });
+  assert.deepEqual(JSON.parse(text), {
+    formatVersion: 1,
+    currentId: '2',
+    conversations: [
+      { id: '1', model: 'auto', created: 1, updated: 2, messageCount: 2 },
+      { id: '2', model: 'auto', created: 1, updated: 2, messageCount: 0 },
+    ],
+  });
+  assert.ok(!text.includes('"x"'), 'no message text in the index');
+  assert.deepEqual(parseIndex(text), { index: { currentId: '2', ids: ['1', '2'] }, newer: false });
+});
+
+test('a bad index is reported by kind; malformed entries are dropped', () => {
+  assert.deepEqual(parseIndex('{nope'), { invalid: 'not-json' });
+  assert.deepEqual(parseIndex('[]'), { invalid: 'invalid' });
+  assert.deepEqual(parseIndex('{"formatVersion":1,"currentId":"1"}'), { invalid: 'invalid' });
+  assert.deepEqual(parseIndex('{"formatVersion":1,"currentId":5,"conversations":[{"id":"1"},{"x":1},"y"]}'), { index: { currentId: null, ids: ['1'] }, newer: false });
+});
+
+test('a newer index gives only its current id, and is marked newer', () => {
+  assert.deepEqual(parseIndex('{"formatVersion":2,"currentId":"7","list":{}}'), { index: { currentId: '7', ids: [] }, newer: true });
+  assert.deepEqual(parseIndex('{"formatVersion":2,"currentId":7}'), { index: { currentId: null, ids: [] }, newer: true });
+});

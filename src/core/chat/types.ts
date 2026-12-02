@@ -1,6 +1,6 @@
-// The stored chat data: conversations (conversation-history) and automatic note
-// context (vault-context). The chat default model moved to chat-session's own
-// section in settings version 2.
+// The chat data: conversations (conversation-history, in the conversation
+// store) and automatic note context (vault-context, in the plugin data). The
+// chat default model moved to chat-session's own section in settings version 2.
 
 import type { ReplyStatus, SavedItem } from './transcript/items';
 
@@ -33,15 +33,25 @@ export interface ChatThread {
   contextFile?: string;
   created: number;
   updated: number;
+  /** The ids of the Copilot sessions this conversation used, in the order they started (conversation-store, Decision 8). */
+  sessionIds?: string[];
 }
 
-export interface ChatData {
+/** The conversations (conversation-history): the live value of the conversation store. */
+export interface ConversationData {
   threads: ChatThread[];
   /** The conversation most recently started; each chat view also keeps its own. */
   currentThreadId: string | null;
+}
+
+/** The chat options stored in the plugin data (vault-context). */
+export interface ChatOptions {
   /** Send the active note with each message; default on. */
   autoIncludeContext: boolean;
 }
+
+/** What a chat view reads: the conversations and the chat options. */
+export type ChatData = ConversationData & ChatOptions;
 
 export function defaultChatData(): ChatData {
   return { threads: [], currentThreadId: null, autoIncludeContext: true };

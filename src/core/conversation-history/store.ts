@@ -1,0 +1,260 @@
+// The conversation store (conversation-store, design.md Decisions 1, 4, 5, 6
+// and 8; ADR 0025): the one in-memory copy of the conversations, loaded from
+// one file per conversation, and a serialised write queue that writes only the
+// conversation that changed and the list.
+
+import type { ChatThread, ConversationData } from '../chat/types';
+import type { Log } from '../diagnostics/logger';
+import type { ConversationStorage } from '../ports/conversation-storage';
+import { isFileId, parseConversation, parseIndex, serializeConversation, serializeIndex, type IndexContent, type SkipReason } from './format';
+
+/** What loading found that the user should be told about (main.ts shows one notice each). */
+export interface ConversationLoadReport {
+  /** Conversation files that could not be read; they are kept as they are. */
+  skipped: number;
+  /** Conversations saved by a newer version; shown, never written. */
+  newer: number;
+}
+
+export interface ConversationOpenOptions {
+  /**
+   * The conversations of data.json when the move did not finish (Decision 7):
+   * shown together with the folder's; for the same id the newer `updated`
+   * wins, the folder's copy on a tie.
+   */
+  legacy?: ConversationData;
+  /** The current id to use when it names a loaded conversation (the legacy current id after a move). */
+  preferCurrent?: string | null;
+}
+
+type IndexReadState = 'ok' | 'missing' | 'unreadable' | 'not-json' | 'invalid';
+
+/** One write waiting in the queue: a conversation file (`text` taken when asked for) or the list. */
+interface Job {
+  key: string;
+  id: string | null;
+  text: string;
+  promise: Promise<void>;
+  resolve: () => void;
+  reject: (error: unknown) => void;
+}
+
+const encoder = new TextEncoder();
+const byteLength = (text: string) => encoder.encode(text).length;
+
+export class ConversationStore {
+  /** The live value: writers change it in place, then call save(). */
+  readonly data: ConversationData;
+  /** Conversations that are never written: saved by a newer version, or with an id that cannot be a file name. */
+  private readonly readOnly: Set<string>;
+  private indexWritable: boolean;
+  private readonly pending: Job[] = [];
+  private draining: Promise<void> | null = null;
+
+  private constructor(
+    private readonly storage: ConversationStorage,
+    private readonly log: Log,
+    data: ConversationData,
+    readOnly: Set<string>,
+    indexWritable: boolean,
+  ) {
+    this.data = data;
+    this.readOnly = readOnly;
+    this.indexWritable = indexWritable;
+  }
+
+  /**
+   * Loads every conversation file and the list (Decision 6). A file that cannot
+   * be read is skipped and kept; a missing or bad list is rebuilt and written;
+   * a current id that names no loaded conversation is replaced by the most
+   * recently updated one. Never rejects.
+   */
+  static async open(storage: ConversationStorage, log: Log, options: ConversationOpenOptions = {}): Promise<{ store: ConversationStore; report: ConversationLoadReport }> {
+    const started = Date.now();
+    let fileIds: string[];
+    try {
+      fileIds = await storage.listConversations();
+    } catch (error) {
+      log.error('Could not list the saved conversations', error);
+      fileIds = [];
+    }
+
+    const loaded = new Map<string, ChatThread>();
+    const readOnly = new Set<string>();
+    let skipped = 0;
+    let newer = 0;
+    const results = await Promise.all(fileIds.map(async (id) => {
+      try {
+        const text = await storage.readConversation(id);
+        return { id, text };
+      } catch {
+        return { id, text: undefined };
+      }
+    }));
+    for (const { id, text } of results) {
+      if (text === null) continue; // gone since it was listed
+      const skip = (reason: SkipReason, bytes?: number) => {
+        skipped++;
+        log.warn('Conversation skipped', { id, reason, ...(bytes !== undefined ? { bytes } : {}) });
+      };
+      if (text === undefined) {
+        skip('unreadable');
+        continue;
+      }
+      const parsed = parseConversation(id, text);
+      if ('skip' in parsed) {
+        skip(parsed.skip, parsed.bytes);
+        continue;
+      }
+      loaded.set(id, parsed.thread);
+      if (parsed.newer) {
+        newer++;
+        readOnly.add(id);
+      }
+    }
+
+    for (const thread of options.legacy?.threads ?? []) {
+      const folder = loaded.get(thread.id);
+      if (folder && folder.updated >= thread.updated) continue;
+      loaded.set(thread.id, thread);
+      readOnly.delete(thread.id);
+      if (!isFileId(thread.id)) readOnly.add(thread.id);
+    }
+
+    // The list: the order and the current id; the files are the truth for which conversations exist.
+    let indexText: string | null = null;
+    let state: IndexReadState = 'missing';
+    let index: IndexContent = { currentId: null, ids: [] };
+    let indexWritable = true;
+    try {
+      indexText = await storage.readIndex();
+      if (indexText !== null) {
+        const parsed = parseIndex(indexText);
+        if ('invalid' in parsed) {
+          state = parsed.invalid;
+        } else {
+          state = 'ok';
+          index = parsed.index;
+          indexWritable = !parsed.newer;
+        }
+      }
+    } catch {
+      state = 'unreadable';
+    }
+
+    const byCreation = (a: ChatThread, b: ChatThread) => a.created - b.created || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    const listed = state === 'ok' ? index.ids.filter((id) => loaded.has(id)) : [];
+    const listedSet = new Set(listed);
+    const rest = [...loaded.values()].filter((thread) => !listedSet.has(thread.id)).sort(byCreation);
+    const threads = [...listed.map((id) => loaded.get(id) as ChatThread), ...rest];
+    const dropped = state === 'ok' && indexWritable ? index.ids.filter((id) => !loaded.has(id)) : [];
+    const added = state === 'ok' && indexWritable ? rest.map((thread) => thread.id) : [];
+
+    const wanted = [options.preferCurrent, index.currentId, options.legacy?.currentThreadId].filter((id): id is string => typeof id === 'string');
+    let currentThreadId = wanted.find((id) => loaded.has(id)) ?? null;
+    if (currentThreadId === null && threads.length > 0) {
+      currentThreadId = mostRecent(threads).id;
+      if (wanted.length > 0) {
+        log.warn('Current conversation not found; using the most recently updated', { missing: wanted[0], current: currentThreadId });
+      }
+    }
+
+    const store = new ConversationStore(storage, log, { threads, currentThreadId }, readOnly, indexWritable);
+    const rebuilt = state !== 'ok' && (threads.length > 0 || indexText !== null);
+    if (rebuilt) log.warn('Conversation list missing or unreadable; rebuilt', { reason: state });
+    if (rebuilt || dropped.length > 0 || added.length > 0) {
+      log.debug('Conversation list rebuilt', { conversations: threads.length, dropped, added, current: currentThreadId });
+    }
+    if (rebuilt || dropped.length > 0 || added.length > 0 || (state === 'ok' && currentThreadId !== index.currentId)) {
+      // Derived data: writing it on load is safe (Decision 6).
+      store.saveIndex().catch((error: unknown) => log.error('Could not save the conversation list', error));
+    }
+
+    log.info('Conversations loaded', { conversations: threads.length, skipped, newer, durationMs: Date.now() - started });
+    return { store, report: { skipped, newer } };
+  }
+
+  /**
+   * Writes conversation `id` (its text as it is now) and the list, after the
+   * writes before them. Rejects only for this caller when a write fails. A
+   * conversation saved by a newer version is never written; the list still is.
+   */
+  save(id: string): Promise<void> {
+    const thread = this.data.threads.find((t) => t.id === id);
+    const writes: Promise<void>[] = [];
+    if (thread && !this.readOnly.has(id)) {
+      writes.push(this.enqueue(`conversation:${id}`, id, serializeConversation(thread)));
+    }
+    writes.push(this.saveIndex());
+    return Promise.all(writes).then(() => undefined);
+  }
+
+  /** Writes only the list, e.g. for a new current id. Its text is taken when the write starts. */
+  saveIndex(): Promise<void> {
+    if (!this.indexWritable) return Promise.resolve();
+    return this.enqueue('index', null, '');
+  }
+
+  /** Records a Copilot session of conversation `threadId` (Decision 8) and saves the conversation. */
+  recordSession(threadId: string, sessionId: string): Promise<void> {
+    const thread = this.data.threads.find((t) => t.id === threadId);
+    if (!thread) return Promise.resolve();
+    const sessionIds = (thread.sessionIds ??= []);
+    if (sessionIds.includes(sessionId)) return Promise.resolve();
+    sessionIds.push(sessionId);
+    this.log.debug('Session recorded', { conversation: threadId, session: sessionId, sessions: sessionIds.length });
+    return this.save(threadId);
+  }
+
+  /** Resolves when every queued write has run (tests, unload). */
+  whenIdle(): Promise<void> {
+    return this.draining ?? Promise.resolve();
+  }
+
+  /** Queues a write; a waiting write of the same file takes the newer text instead (coalescing). */
+  private enqueue(key: string, id: string | null, text: string): Promise<void> {
+    const waiting = this.pending.find((job) => job.key === key);
+    if (waiting) {
+      waiting.text = text;
+      return waiting.promise;
+    }
+    let resolve!: () => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<void>((res, rej) => { resolve = res; reject = rej; });
+    this.pending.push({ key, id, text, promise, resolve, reject });
+    this.draining ??= this.drain();
+    return promise;
+  }
+
+  private async drain(): Promise<void> {
+    // Let the caller's other saves of this tick join the queue first.
+    await Promise.resolve();
+    for (let job = this.pending.shift(); job; job = this.pending.shift()) {
+      try {
+        await this.run(job);
+        job.resolve();
+      } catch (error) {
+        job.reject(error);
+      }
+    }
+    this.draining = null;
+  }
+
+  private async run(job: Job): Promise<void> {
+    const started = Date.now();
+    if (job.id === null) {
+      const text = serializeIndex(this.data);
+      await this.storage.writeIndex(text);
+      this.log.debug('Conversation list written', { conversations: this.data.threads.length, bytes: byteLength(text), durationMs: Date.now() - started });
+    } else {
+      await this.storage.writeConversation(job.id, job.text);
+      this.log.debug('Conversation written', { id: job.id, bytes: byteLength(job.text), durationMs: Date.now() - started });
+    }
+  }
+}
+
+/** The most recently updated conversation, then the most recently created, then the last in list order. */
+function mostRecent(threads: readonly ChatThread[]): ChatThread {
+  return threads.reduce((best, thread) =>
+    thread.updated > best.updated || (thread.updated === best.updated && thread.created >= best.created) ? thread : best);
+}
