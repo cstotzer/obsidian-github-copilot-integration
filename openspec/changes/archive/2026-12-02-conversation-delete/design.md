@@ -57,7 +57,7 @@ All under `conversation-history`; no titles, names or message text.
 | info | Removed the backup of the plugin data | `file` | `openStores` |
 | warn | Could not remove the backup of the plugin data | `file`, error | `openStores` |
 | debug | Empty conversations removed | `count` | `ConversationStore.open` |
-| error | Could not delete the conversation | `id`, error | chatView, when the file removal fails |
+| error | Could not delete the conversation | `id`, error | `plugin.deleteConversation` (main.ts), when the file or list write fails |
 
 ## Risks / Trade-offs
 
