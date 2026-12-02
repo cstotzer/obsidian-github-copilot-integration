@@ -46,12 +46,23 @@ function play(session, name) {
   }
 }
 
+/** Plays a fixture, sending `before(toolCallId)` events just before each CLI tool end (as a live session sends the broker's). */
+function playWith(session, name, before) {
+  for (const e of require(`./fixtures/turn-events/${name}.json`).events) {
+    if (e.type === 'tool.execution_complete') for (const extra of before(e.data.toolCallId)) session.emitEvent(extra);
+    session.emitEvent(mapSessionEvent(e) ?? { type: 'activity', at: 0 });
+  }
+}
+
+const policyDenial = (toolCallId) => ({ type: 'tool-ending', toolCallId, kind: 'read', ending: 'denied-policy', reason: 'not allowed: excluded tool', reasonCode: 'excluded', detail: 'Not allowed.', at: 0 });
+
 test('log: a turn with a denied call logs its start and end at info with duration, tool calls and denied calls, and no text', async () => {
   const { manager, sessions, entries, advance } = setup();
   const turn = manager.sendMessage(thread(), 'SECRET PROMPT TEXT', () => {});
   await flush();
   advance(4200);
-  play(sessions[0], 'denied-tool');
+  // A live session sends the broker's ending (denied by policy) before the CLI's end (turn-end-fixes, task 3.1).
+  playWith(sessions[0], 'denied-tool', (id) => [policyDenial(id)]);
   await turn;
   const info = entries.filter((e) => e.level === 'info' && e.source === 'chat-session');
   assert.equal(info.length, 2);
@@ -62,6 +73,81 @@ test('log: a turn with a denied call logs its start and end at info with duratio
     assert.ok(!line.text.includes('SECRET PROMPT TEXT'));
     assert.ok(!/xxxxx/.test(line.text), 'no placeholder text of the reply');
   }
+});
+
+// turn-end-fixes task 1.1: baseline for "Chat turns are logged without their
+// content", scenario "A turn at level info", as a live session sends it.
+test('log: a policy denial (broker tool-ending before the CLI\'s denied end) logs "1 tool call, 1 denied"', async () => {
+  const { manager, sessions, entries } = setup();
+  const turn = manager.sendMessage(thread(), 'p', () => {});
+  await flush();
+  playWith(sessions[0], 'denied-tool', (id) => [policyDenial(id)]);
+  await turn;
+  const end = entries.find((e) => e.level === 'info' && e.source === 'chat-session' && e.text.startsWith('Turn ended'));
+  assert.match(end.text, /, 1 tool call, 1 denied(,|$)/);
+});
+
+// turn-end-fixes task 3.1: requirement "The turn log counts a call as its
+// block shows it" (Decisions 2 and 3).
+async function turnEndLine(events) {
+  const { manager, sessions, entries, advance } = setup();
+  const turn = manager.sendMessage(thread(), 'p', () => {});
+  await flush();
+  advance(4200);
+  for (const e of events) sessions[0].emitEvent(e);
+  sessions[0].emit('session.idle');
+  await turn;
+  const lines = entries.filter((e) => e.text.startsWith('Turn ended'));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].level, 'info');
+  assert.equal(lines[0].source, 'chat-session');
+  return lines[0].text;
+}
+const start = (id, toolName = 'web_fetch') => ({ type: 'tool-start', toolCallId: id, toolName, at: 0 });
+const cliDenied = (id) => ({ type: 'tool-complete', toolCallId: id, success: false, errorCode: 'denied', errorMessage: 'Denied: SECRET CLI TEXT', at: 0 });
+
+test('log: a user denial, a refusal and a success log "3 tool calls, 1 denied, 1 refused", with no reason or detail text', async () => {
+  const text = await turnEndLine([
+    start('c1'),
+    { type: 'permission-request', requestId: 'r1', toolCallId: 'c1', card: { kind: 'url', title: 'Fetch' }, at: 0 },
+    { type: 'permission-resolved', requestId: 'r1', toolCallId: 'c1', outcome: 'denied-user', comment: 'SECRET COMMENT', at: 0 },
+    cliDenied('c1'),
+    start('c2', 'vault_create_note'),
+    { type: 'tool-ending', toolCallId: 'c2', kind: 'custom-tool', ending: 'refused', reason: 'refused: config', reasonCode: 'refused', detail: 'SECRET DETAIL', at: 0 },
+    { type: 'tool-complete', toolCallId: 'c2', success: false, errorMessage: 'refused: config', at: 0 },
+    start('c3', 'view'),
+    { type: 'tool-complete', toolCallId: 'c3', success: true, output: 'SECRET OUTPUT', at: 0 },
+  ]);
+  assert.equal(text, 'Turn ended: completed, 4200 ms, 3 tool calls, 1 denied, 1 refused');
+  assert.ok(!/SECRET|denied by you|config/.test(text));
+});
+
+test('log: a cancelled card (denied-stopped, then the CLI\'s denied) logs "0 denied" and no refused field', async () => {
+  const text = await turnEndLine([
+    start('c1'),
+    { type: 'permission-request', requestId: 'r1', toolCallId: 'c1', card: { kind: 'url', title: 'Fetch' }, at: 0 },
+    { type: 'permission-resolved', requestId: 'r1', toolCallId: 'c1', outcome: 'denied-stopped', at: 0 },
+    cliDenied('c1'),
+  ]);
+  assert.equal(text, 'Turn ended: completed, 4200 ms, 1 tool call, 0 denied');
+});
+
+test('log: a bare CLI denied with no strong ending counts as neither denied nor refused', async () => {
+  const text = await turnEndLine([start('c1'), cliDenied('c1')]);
+  assert.equal(text, 'Turn ended: completed, 4200 ms, 1 tool call, 0 denied');
+});
+
+test('log: failed calls (a card that could not be shown, a plugin failure) count as neither denied nor refused', async () => {
+  const text = await turnEndLine([
+    start('c1'),
+    { type: 'permission-request', requestId: 'r1', toolCallId: 'c1', card: { kind: 'url', title: 'Fetch' }, at: 0 },
+    { type: 'permission-resolved', requestId: 'r1', toolCallId: 'c1', outcome: 'denied-error', at: 0 },
+    cliDenied('c1'),
+    start('c2', 'vault_create_note'),
+    { type: 'tool-ending', toolCallId: 'c2', kind: 'custom-tool', ending: 'failed', reason: 'failed: plugin error', reasonCode: 'plugin-error', detail: 'SECRET DETAIL', at: 0 },
+    cliDenied('c2'),
+  ]);
+  assert.equal(text, 'Turn ended: completed, 4200 ms, 2 tool calls, 0 denied');
 });
 
 test('log: event counts at turn end and tool start and end at debug', async () => {

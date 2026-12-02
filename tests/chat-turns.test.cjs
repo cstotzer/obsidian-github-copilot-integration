@@ -140,12 +140,26 @@ test('chat: a confirmed cancel keeps the session for the next message', async ()
 
 // ── CopilotChatView ───────────────────────────────────────────────────────────
 
+/** A status line that records its calls (turn-end-fixes): `[method, ...args]` in order. */
+function recordingStatusLine() {
+  const calls = [];
+  return {
+    calls,
+    start(...args) { calls.push(['start', ...args]); },
+    setIntent(...args) { calls.push(['setIntent', ...args]); },
+    stop(...args) { calls.push(['stop', ...args]); },
+    showIdle(...args) { calls.push(['showIdle', ...args]); },
+    destroy() {},
+    get stops() { return calls.filter((c) => c[0] === 'stop'); },
+  };
+}
+
 /**
  * A chat view with the DOM replaced by plain objects and a controllable session
  * manager. `threads` are saved conversations before the current one
  * (prompt-recall); openChat() runs onOpen() to build the history from them.
  */
-function createChat({ threads = [] } = {}) {
+function createChat({ threads = [], statusLine = false } = {}) {
   const chat = Object.create(CopilotChatView.prototype);
   const t = thread();
   chat.plugin = { runtime: readyRuntime(fakeClient()), logger: testLogger };
@@ -170,7 +184,7 @@ function createChat({ threads = [] } = {}) {
   // The shown messages (chat-transcript-layout); renderMessage is stubbed, so no message views are made.
   chat.messageViews = new Map();
   chat.contextUse = new Map();
-  chat.statusLine = null;
+  chat.statusLine = statusLine ? recordingStatusLine() : null;
   chat.todoList = null;
   chat.verbose = false;
   chat.renderCtx = null;
@@ -1480,6 +1494,40 @@ test('starting another conversation while a reply streams without a card cancels
   assert.deepEqual(chat.getCurrentThread().messages, []);
   assert.equal(chat.sendButton.text, 'Send');
   assert.equal(chat.sendButton.disabled, false);
+});
+
+// turn-end-fixes task 1.1: baseline for "The chat shows a status line",
+// scenario "Idle after a turn".
+test('status line: a turn ending in the current conversation stops with its model and the context use from its context event', async () => {
+  const { chat, thread: t } = createChat({ statusLine: true });
+  const pending = chat.send('one');
+  await flush();
+  chat.turns[0].onEvent({ type: 'context', currentTokens: 5120, tokenLimit: 128000, at: 0 });
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+  const stop = chat.statusLine.stops.at(-1);
+  assert.deepEqual(stop, ['stop', t.model, { currentTokens: 5120, tokenLimit: 128000 }]);
+});
+
+// turn-end-fixes task 2.1: requirement "The idle status line describes the
+// conversation on screen", scenario "A new conversation while a turn runs".
+test('status line: a turn that ends after a new conversation was started stops with the new conversation\'s model and no context use', async () => {
+  const { chat, thread: t } = createChat({ statusLine: true });
+  chat.modelSelect = null;
+  chat.messagesContainer = { empty() {}, appendChild() {} };
+  chat.defaultChatModel = () => 'new-model';
+  chat.sessionManager.denyOpenPermissions = () => {};
+  chat.sessionManager.closeSession = async () => {};
+  chat.sessionManager.todos = () => [];
+  const pending = chat.send('one');
+  await flush();
+  chat.turns[0].onEvent({ type: 'context', currentTokens: 5120, tokenLimit: 128000, at: 0 });
+  chat.createNewThread();
+  assert.notEqual(chat.currentThreadId, t.id);
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+  assert.deepEqual(chat.statusLine.stops.at(-1), ['stop', 'new-model', undefined]);
+  assert.deepEqual(chat.contextUse.get(t.id), { currentTokens: 5120, tokenLimit: 128000 }, 'the earlier conversation keeps its context use');
 });
 
 test('starting another conversation while idle closes the old session', async () => {

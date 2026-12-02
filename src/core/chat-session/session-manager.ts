@@ -8,6 +8,7 @@
 // (design.md Decision 7): a write's card binds its tool call to the
 // conversation, and the conversation's undo notes go before its next prompt.
 
+import { endingFromCard, type ToolEnding } from '../chat/transcript/ending';
 import type { ChatThread } from '../chat/types';
 import type { Log } from '../diagnostics/logger';
 import { SUBAGENT_OUTPUT_TOOLS, SUBAGENT_PROMPT_TOOLS, subagentArguments, subagentOutputLength } from '../diagnostics/subagent-log';
@@ -239,6 +240,8 @@ export class ChatSessionManager {
       plural(stats.tools, 'tool call', 'tool calls'),
       `${stats.denied} denied`,
     ];
+    // Refused calls only when there are any (turn-end-fixes, Decision 3, Proposed).
+    if (stats.refused) parts.push(`${stats.refused} refused`);
     if (stats.inputTokens || stats.outputTokens) parts.push(`tokens ${stats.inputTokens} in / ${stats.outputTokens} out`);
     this.log.info(`Turn ended: ${parts.join(', ')}`);
     this.log.debug('Turn events', { counts: stats.counts, dropped: stats.counts.activity ?? 0 });
@@ -345,14 +348,31 @@ function denyOpen(session: CopilotSession, reason: DenyOpenReason, log: Log): vo
 class TurnStats {
   readonly counts: Record<string, number> = {};
   tools = 0;
-  denied = 0;
   inputTokens = 0;
   outputTokens = 0;
   todosChanged = false;
   private readonly toolNames = new Map<string, string>();
+  /** Each call's ending, as its block shows it (turn-end-fixes, Decision 2): a card's answer first, a `tool-ending` replaces it. */
+  private readonly endings = new Map<string, ToolEnding>();
 
   /** @param quiet plugin tool names whose arguments and output are not logged. */
   constructor(private readonly quiet: ReadonlySet<string>) {}
+
+  /** Calls denied by the user or by policy; a cancelled or failed call, or a bare CLI `denied`, is not counted. */
+  get denied(): number {
+    return this.countEndings((e) => e === 'denied-user' || e === 'denied-policy');
+  }
+
+  /** Calls the plugin refused. */
+  get refused(): number {
+    return this.countEndings((e) => e === 'refused');
+  }
+
+  private countEndings(matches: (ending: ToolEnding) => boolean): number {
+    let n = 0;
+    for (const ending of this.endings.values()) if (matches(ending)) n++;
+    return n;
+  }
 
   count(event: TurnEvent, log: Log): void {
     this.counts[event.type] = (this.counts[event.type] ?? 0) + 1;
@@ -370,7 +390,6 @@ class TurnStats {
         break;
       case 'tool-complete': {
         if (!this.toolNames.has(event.toolCallId)) this.tools++;
-        if (!event.success && event.errorCode === 'denied') this.denied++;
         const tool = this.toolNames.get(event.toolCallId) ?? 'tool';
         const full = event.detail ?? event.output ?? '';
         const output = this.quiet.has(tool)
@@ -386,7 +405,14 @@ class TurnStats {
         });
         break;
       }
+      case 'permission-resolved': {
+        // An allow sets no ending; the tool's own ending follows.
+        const ending = event.toolCallId !== undefined ? endingFromCard(event.outcome)?.ending : undefined;
+        if (ending && event.toolCallId !== undefined && !this.endings.has(event.toolCallId)) this.endings.set(event.toolCallId, ending);
+        break;
+      }
       case 'tool-ending':
+        this.endings.set(event.toolCallId, event.ending);
         // Never arguments, the reason text or the detail (tool-block-outcomes, Decision 8).
         log.debug('Tool ending', { toolCallId: event.toolCallId, kind: event.kind, ending: event.ending, reasonCode: event.reasonCode });
         break;
