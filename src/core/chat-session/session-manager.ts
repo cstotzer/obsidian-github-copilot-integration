@@ -105,6 +105,8 @@ export interface ChatSessionManagerOptions extends Pick<RunTurnOptions, 'inactiv
   systemMessage?: () => string;
   /** Undo notes (vault-undo); none by default. */
   undoNotes?: ConversationNotes;
+  /** A new Copilot session started for a conversation (conversation-store, Decision 8): the store records its id. */
+  onSessionCreated?: (threadId: string, sessionId: string) => void;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -149,6 +151,7 @@ export class ChatSessionManager {
       const systemMessage = this.options.systemMessage?.() ?? CHAT_SYSTEM_MESSAGE;
       const session = await runtime.createSession({ kind: 'chat', model: thread.model, systemMessage, tools, agents, hiddenBuiltinAgents }, signal);
       this.activeSessions.set(thread.id, session);
+      this.options.onSessionCreated?.(thread.id, session.id);
       this.pluginToolNames.set(thread.id, new Set(tools.map((tool) => tool.name)));
       this.log.debug('Session created', { conversation: thread.id, model: thread.model, systemMessage: systemMessageKind(systemMessage), systemMessageLength: systemMessage.length, tools: tools.length, agents: agents.map((agent) => agent.name), hiddenBuiltinAgents: [...hiddenBuiltinAgents] });
       this.todoTrackers.set(thread.id, new TodoTracker(session, this.log, (items) => this.options.onTodos?.(thread.id, items), this.now));

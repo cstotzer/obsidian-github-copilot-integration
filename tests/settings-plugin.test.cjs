@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { useRecordingLogger } = require('./helpers/recording-log.cjs');
 const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
+const { pluginDisk } = require('./helpers/plugin-disk.cjs');
 
 const notices = [];
 class Notice {
@@ -39,21 +40,20 @@ const Plugin = loadSource('main.ts', mocks).default;
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
 
-/** The plugin on an in-memory data.json; `loadError` makes loadData reject. */
-async function loadPlugin(initial, { loadError } = {}) {
+/**
+ * The plugin on an in-memory data.json and conversation folder (tests/helpers/plugin-disk.cjs);
+ * `loadError` makes loading data.json reject. `disk` restarts on what an earlier plugin saved.
+ */
+async function loadPlugin(initial, { loadError, disk } = {}) {
   const plugin = Object.create(Plugin.prototype);
   plugin.logged = useRecordingLogger(plugin);
-  const file = { data: initial === undefined ? null : structuredClone(initial), writes: 0, loadError };
-  plugin.loadData = async () => {
-    await tick();
-    if (file.loadError) throw file.loadError;
-    return file.data === null ? null : structuredClone(file.data);
-  };
-  plugin.saveData = async (data) => { await tick(); file.data = structuredClone(data); file.writes++; };
+  const file = disk ?? pluginDisk(initial);
+  if (loadError) file.loadError = loadError;
   plugin.availableModels = [];
   plugin.runtime = null;
   notices.length = 0;
-  await plugin.loadSettings();
+  await plugin.loadSettings(file.ports);
+  await plugin.conversations.whenIdle();
   return { plugin, file };
 }
 
@@ -77,8 +77,10 @@ async function openChat(plugin) {
     },
     denyOpenPermissions() {},
     closeSession: async () => {},
+    closeAll: async () => {},
     todos: () => [],
   };
+  chat.statusLine = null;
   await chat.loadSettings();
   return chat;
 }
@@ -110,8 +112,12 @@ test('data without a version loads as it was and is not written on load', async 
   const { plugin, file } = await loadPlugin(saved);
   assert.equal(plugin.settingsStore.get('runtime').cliPathOverride, true);
   assert.equal(plugin.settingsStore.get('actions').actions[0].name, 'Mine');
-  assert.deepEqual(plugin.settingsStore.get('chat').threads.map((t) => t.id), ['a', 'b']);
-  assert.equal(file.writes, 0);
+  assert.deepEqual(plugin.chatData.threads.map((t) => t.id), ['a', 'b']);
+  // The move is the one write on load (conversation-store): the options stay, the conversations leave.
+  assert.equal(file.writes, 1);
+  assert.equal(file.data.cliPathOverride, true);
+  assert.deepEqual(file.data.actions, [custom]);
+  assert.equal('threads' in file.data.chatSettings, false);
 });
 
 test('the next save adds the current settings version and keeps everything else', async () => {
@@ -119,24 +125,26 @@ test('the next save adds the current settings version and keeps everything else'
   const { plugin, file } = await loadPlugin(saved);
   await changeOption(plugin, 'runtime', 'cliPathOverride', true);
   // The runtime section saves all its keys, including the new ones with their defaults (no migration, ADR 0013).
-  assert.deepEqual(file.data, { ...saved, cliPathOverride: true, useLoginShellEnvironment: true, extraPathEntries: '', settingsVersion: 4 });
+  // The conversation was moved out on load (conversation-store).
+  assert.deepEqual(file.data, { ...saved, chatSettings: { autoIncludeContext: false }, cliPathOverride: true, useLoginShellEnvironment: true, extraPathEntries: '', settingsVersion: 5 });
+  assert.deepEqual(file.saved.threads.map((t) => t.id), ['a']);
 });
 
 test('version 1: the chat default model is carried over into the plugin options', async () => {
   const saved = { settingsVersion: 1, cliPath: '/x', chatSettings: { ...chatData({ threads: [conversation('a')], currentThreadId: 'a' }), defaultChatModel: 'gpt-x' } };
   const { plugin, file } = await loadPlugin(saved);
   assert.equal(plugin.settingsStore.get('chatSession').defaultChatModel, 'gpt-x');
-  assert.equal(file.writes, 0, 'loading writes nothing');
+  assert.equal(file.writes, 1, 'the move is the one write on load');
   const chat = await openChat(plugin);
   chat.createNewThread();
   await settle();
   const data = file.data;
-  assert.equal(data.chatSettings.threads[1].model, 'gpt-x', 'the new conversation uses it');
+  assert.equal(file.saved.threads[1].model, 'gpt-x', 'the new conversation uses it');
   assert.equal(data.defaultChatModel, 'gpt-x');
   assert.equal('defaultChatModel' in data.chatSettings, false);
-  assert.equal(data.settingsVersion, 4);
+  assert.equal(data.settingsVersion, 5);
   assert.equal(data.cliPath, '/x');
-  assert.equal(data.chatSettings.threads[0].id, 'a');
+  assert.equal(file.saved.threads[0].id, 'a');
 });
 
 test('version 1 without a chat default model: auto, and everything else as saved', async () => {
@@ -145,7 +153,8 @@ test('version 1 without a chat default model: auto, and everything else as saved
   assert.equal(plugin.settingsStore.get('chatSession').defaultChatModel, 'auto');
   assert.equal(plugin.settingsStore.get('runtime').cliPathOverride, true);
   await changeOption(plugin, 'runtime', 'cliPath', '/y');
-  assert.deepEqual(file.data, { ...saved, cliPath: '/y', useLoginShellEnvironment: true, extraPathEntries: '', settingsVersion: 4 });
+  assert.deepEqual(file.data, { ...saved, chatSettings: { autoIncludeContext: false }, cliPath: '/y', useLoginShellEnvironment: true, extraPathEntries: '', settingsVersion: 5 });
+  assert.deepEqual(file.saved.threads.map((t) => t.id), ['a']);
 });
 
 // ── Unknown data ──────────────────────────────────────────────────────────────
@@ -157,15 +166,18 @@ test('an unknown top-level key and an unknown key in a conversation survive save
   const chat = await openChat(plugin);
   await sendAndComplete(chat, 'hi', 'Hello back.');
   assert.deepEqual(file.data.futureOption, { x: 1 });
-  assert.equal(file.data.chatSettings.threads[0].title, 'Hello');
-  assert.equal(file.data.chatSettings.threads[0].messages.length, 2);
+  assert.equal(file.saved.threads[0].title, 'Hello');
+  assert.equal(file.saved.threads[0].messages.length, 2);
 });
 
 // ── Data the plugin cannot handle ─────────────────────────────────────────────
 
-test('data from a newer version loads, is reported once, and no save writes it', async () => {
-  const saved = { settingsVersion: 5, cliPathOverride: true, chatSettings: chatData({ threads: [conversation('a', [message('1', 'user', 'old')])], currentThreadId: 'a' }) };
-  const { plugin, file } = await loadPlugin(saved);
+test('data from a newer version loads, is reported once, and no save writes it; conversations load and save as usual', async () => {
+  const saved = { settingsVersion: 6, cliPathOverride: true, chatSettings: { autoIncludeContext: false } };
+  const disk = pluginDisk(saved);
+  disk.conversations.files.set('a', JSON.stringify({ formatVersion: 1, ...conversation('a', [message('1', 'user', 'old')]) }));
+  disk.conversations.index = JSON.stringify({ formatVersion: 1, currentId: 'a', conversations: [{ id: 'a' }] });
+  const { plugin, file } = await loadPlugin(undefined, { disk });
   assert.equal(plugin.settingsStore.get('runtime').cliPathOverride, true);
   assert.equal(notices.length, 1);
   assert.match(notices[0], /newer version of the plugin/);
@@ -180,6 +192,8 @@ test('data from a newer version loads, is reported once, and no save writes it',
   await settle();
   assert.equal(file.writes, 0);
   assert.deepEqual(file.data, saved);
+  const { plugin: restarted } = await loadPlugin(undefined, { disk: file });
+  assert.deepEqual(restarted.chatData.threads[0].messages.map((m) => m.content), ['old', 'hi', 'reply'], 'after a restart the reply is still there');
 });
 
 test('a newer version written meanwhile is found by the next save and reported', async () => {
@@ -194,7 +208,7 @@ test('a newer version written meanwhile is found by the next save and reported',
 test('data that cannot be read: defaults, a notice, and no write', async () => {
   const { plugin, file } = await loadPlugin({ cliPathOverride: true }, { loadError: new SyntaxError('Unexpected token b in JSON') });
   assert.equal(plugin.settingsStore.get('runtime').cliPathOverride, false);
-  assert.deepEqual(plugin.settingsStore.get('chat').threads, []);
+  assert.deepEqual(plugin.chatData.threads, [], 'the conversations were never moved out of it: none are shown');
   assert.equal(notices.length, 1);
   assert.match(notices[0], /could not be read/);
   file.loadError = null;
@@ -228,15 +242,21 @@ test('a data.json that is not valid JSON in the plugin folder: defaults, a notic
 
 // ── Chat data validation ──────────────────────────────────────────────────────
 
-test('a malformed conversation is dropped: the chat shows the current one and the save keeps the valid ones', async () => {
+// plugin-settings, "Migration step 4 → 5 moves the conversations out of the plugin data" (conversation-store, W1).
+test('A malformed conversation is left out of the move', async () => {
   const broken = { id: 'b', model: 'auto', created: 1, updated: 1 }; // no messages list
-  const saved = { chatSettings: chatData({ threads: [conversation('a', [message('1', 'user', 'hi')]), broken, conversation('c')], currentThreadId: 'a' }) };
+  const saved = { settingsVersion: 4, chatSettings: chatData({ threads: [conversation('a', [message('1', 'user', 'hi')]), broken, conversation('c')], currentThreadId: 'a' }) };
   const { plugin, file } = await loadPlugin(saved);
   const chat = await openChat(plugin);
   chat.renderMessages();
   assert.deepEqual(chat.rendered.map((el) => el.message.content), ['hi']);
   await sendAndComplete(chat, 'more', 'ok');
-  assert.deepEqual(file.data.chatSettings.threads.map((t) => t.id), ['a', 'c']);
+  assert.deepEqual(file.saved.threads.map((t) => t.id), ['a', 'c'], 'the two valid conversations are saved apart from the data file');
+  assert.equal(file.conversations.files.has('b'), false, 'the malformed one is not moved');
+  assert.deepEqual(plugin.chatData.threads.map((t) => t.id), ['a', 'c'], 'and not shown');
+  assert.equal('threads' in file.data.chatSettings, false);
+  const backup = JSON.parse(file.backups.get('data.json.bak-v4'));
+  assert.deepEqual(backup.chatSettings.threads.find((t) => t.id === 'b'), broken, 'the backup still holds it');
 });
 
 test('a malformed message is dropped and the others are shown in order', async () => {
@@ -248,19 +268,28 @@ test('a malformed message is dropped and the others are shown in order', async (
 });
 
 test('a chat option with the wrong type falls back and the conversations stay', async () => {
-  const { plugin } = await loadPlugin({ chatSettings: chatData({ autoIncludeContext: 'yes', threads: [conversation('a'), conversation('b')] }) });
+  const { plugin, file } = await loadPlugin({ chatSettings: chatData({ autoIncludeContext: 'yes', threads: [conversation('a'), conversation('b')] }) });
   const chat = await openChat(plugin);
   assert.equal(chat.settings.autoIncludeContext, true);
   assert.equal(chat.settings.threads.length, 2);
+  assert.deepEqual(file.saved.threads.map((t) => t.id), ['a', 'b'], 'both conversations are loaded');
 });
 
-test('chat data that is not an object: the chat starts a conversation with auto and the options stay', async () => {
-  const { plugin, file } = await loadPlugin({ cliPath: '/x', chatSettings: 'broken' });
+test('chat data that is not an object: automatic note context is on, the saved conversation is unaffected, and the options stay', async () => {
+  const disk = pluginDisk({ settingsVersion: 5, cliPath: '/x', chatSettings: 'broken' });
+  const kept = conversation('k', [message('1', 'user', 'still here')]);
+  const keptText = JSON.stringify({ formatVersion: 1, ...kept }, null, 2);
+  disk.conversations.files.set('k', keptText);
+  disk.conversations.index = JSON.stringify({ formatVersion: 1, currentId: 'k', conversations: [{ id: 'k' }] });
+  const { plugin, file } = await loadPlugin(undefined, { disk });
   const chat = await openChat(plugin);
-  assert.deepEqual(chat.settings.threads, []);
+  assert.equal(chat.settings.autoIncludeContext, true);
+  chat.renderMessages();
+  assert.deepEqual(chat.rendered.map((el) => el.message.content), ['still here'], 'the chat shows the saved conversation');
   chat.createNewThread();
   await settle();
-  assert.equal(file.data.chatSettings.threads[0].model, 'auto');
+  assert.equal(file.saved.threads.find((t) => t.id !== 'k').model, 'auto');
+  assert.equal(file.conversations.files.get('k'), keptText, 'the saved conversation is unchanged');
   assert.equal(file.data.cliPath, '/x');
 });
 
@@ -276,7 +305,7 @@ test('two chat views: a new conversation in one and a reply in the other are bot
   const turn = await sendAndComplete(second, 'hello', 'reply in the second view');
   assert.equal(turn.thread.id, 'a', 'the second view sends to its own conversation');
 
-  const saved = file.data.chatSettings;
+  const saved = file.saved;
   assert.equal(saved.threads.length, 2);
   const newId = saved.threads[1].id;
   assert.notEqual(newId, 'a');
@@ -293,15 +322,51 @@ test('after a restart the chat shows the conversation started last', async () =>
   const second = await openChat(plugin);
   first.createNewThread();
   await settle();
-  await second.saveSettings(); // e.g. the second view closes
-  const newId = file.data.chatSettings.currentThreadId;
+  await second.onClose(); // e.g. the second view closes
+  const newId = file.saved.currentThreadId;
 
-  const { plugin: restarted } = await loadPlugin(file.data);
+  const { plugin: restarted } = await loadPlugin(undefined, { disk: file });
   const chat = await openChat(restarted);
   chat.renderMessages();
   assert.deepEqual(chat.rendered, [], 'the new, empty conversation is shown');
-  assert.equal(restarted.settingsStore.get('chat').threads.length, 2);
-  assert.equal(restarted.settingsStore.get('chat').currentThreadId, newId);
+  assert.equal(restarted.chatData.threads.length, 2);
+  assert.equal(restarted.chatData.currentThreadId, newId);
+});
+
+// ── conversation-store wiring (tasks.md 5.2) ─────────────────────────────────
+
+test('closing a chat view saves its conversation and the running turn\'s, each once', async () => {
+  const { plugin, file } = await loadPlugin({ chatSettings: chatData({ threads: [conversation('a'), conversation('b')], currentThreadId: 'a' }) });
+  const chat = await openChat(plugin);
+  file.conversations.calls.length = 0;
+  chat.turnThreadId = 'b';
+  await chat.onClose();
+  assert.deepEqual(file.conversations.written.sort(), ['a', 'b']);
+  file.conversations.calls.length = 0;
+  chat.turnThreadId = 'a';
+  await chat.onClose();
+  assert.deepEqual(file.conversations.written, ['a']);
+});
+
+test('a new Copilot session of a conversation is recorded with it (onSessionCreated) and survives a restart', async () => {
+  const { plugin, file } = await loadPlugin({ chatSettings: chatData({ threads: [conversation('a')], currentThreadId: 'a' }) });
+  const chat = new CopilotChatView({}, plugin);
+  chat.sessionManager.options.onSessionCreated('a', 'sess-1');
+  chat.sessionManager.options.onSessionCreated('a', 'sess-2');
+  await plugin.conversations.whenIdle();
+  const { plugin: restarted } = await loadPlugin(undefined, { disk: file });
+  assert.deepEqual(restarted.chatData.threads[0].sessionIds, ['sess-1', 'sess-2']);
+});
+
+test('a session that cannot be recorded is reported like a failed save', async () => {
+  const { plugin, file } = await loadPlugin({ chatSettings: chatData({ threads: [conversation('a')], currentThreadId: 'a' }) });
+  file.conversations.fail('writeConversation', { error: new Error('EROFS') });
+  const chat = new CopilotChatView({}, plugin);
+  chat.sessionManager.options.onSessionCreated('a', 'sess-1');
+  await plugin.conversations.whenIdle();
+  await settle();
+  assert.equal(notices.filter((n) => /could not save a conversation/.test(n)).length, 1);
+  assert.ok(plugin.logged.some((e) => e.level === 'error' && e.text.startsWith('Could not save the conversation')));
 });
 
 // ── diagnostics-logging wiring (task 5.1) ────────────────────────────────────

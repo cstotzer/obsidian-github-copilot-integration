@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Saves chat conversations with the plugin data and restores them, so the user finds their conversation again after closing the chat or restarting Obsidian, and lets the user start a new conversation.
+Saves chat conversations in their own files in the plugin folder, not with the plugin data, and restores them, so the user finds their conversation again after closing the chat or restarting Obsidian, and lets the user start a new conversation.
 
 ## Requirements
 
 ### Requirement: A conversation is saved when a reply ends
-When a reply ends, whether it completed, failed or was cancelled, the plugin SHALL save the conversation with the plugin data: each message with its role, text and time, the conversation's model, and which conversation is current. A reply SHALL be saved with its timeline. The chat SHALL also save the conversations when the chat view closes.
+When a reply ends, whether it completed, failed or was cancelled, the plugin SHALL save the conversation apart from the plugin options: each message with its role, text and time, the conversation's model, the Copilot sessions it used, and which conversation is current. A reply SHALL be saved with its timeline. The chat SHALL also save its conversations when the chat view closes.
 
 #### Scenario: Completed reply survives a restart
 - **GIVEN** the user sent a message and the reply completed
@@ -23,6 +23,17 @@ When a reply ends, whether it completed, failed or was cancelled, the plugin SHA
 - **GIVEN** a reply called a tool that was denied, then completed
 - **WHEN** the user restarts Obsidian and opens the chat
 - **THEN** the reply shows its text and the tool's block as denied, with its name and title
+
+#### Scenario: The plugin data file holds no conversation
+- **GIVEN** the user sent a message and the reply completed
+- **WHEN** the conversation is saved
+- **THEN** the plugin data file holds no message, prompt or reply text
+
+#### Scenario: A save that fails is reported once per run
+- **GIVEN** conversations cannot be saved, for example because the disk is full
+- **WHEN** a reply completes, and later another reply completes in the same run
+- **THEN** one notice says that a conversation could not be saved and points to the log
+- **AND** the second failure shows no further notice, and both failures are logged
 
 ### Requirement: The chat reopens the current conversation
 When the chat view opens and conversations are saved, it SHALL show the current conversation's messages in their order: the user's messages as plain text, and replies with their saved timeline, their text rendered as Markdown. Saved tool and sub-agent blocks SHALL expand like those of a live reply.
@@ -111,3 +122,87 @@ Conversations saved by an earlier version of the plugin SHALL show after the upd
 - **WHEN** the user updates the plugin and opens the chat
 - **THEN** the reply shows its text, and "Cancelled" as its note
 - **AND** Copy puts only the text on the clipboard
+
+### Requirement: Saving a conversation leaves the others and the plugin options untouched
+Saving a conversation SHALL write only that conversation and the list of conversations. It SHALL NOT rewrite other conversations or the plugin data file, so the time a save takes does not grow with the number of saved conversations.
+
+#### Scenario: Reply in one of many conversations
+- **GIVEN** 200 conversations are saved
+- **WHEN** a reply in the current conversation completes
+- **THEN** the other 199 conversations and the plugin data file are not written
+
+#### Scenario: Option change with conversations saved
+- **GIVEN** conversations are saved
+- **WHEN** the user changes an option in the settings tab
+- **THEN** no conversation is written
+
+### Requirement: Conversations stay on this device
+Conversations SHALL be saved on the device where they were held, in a folder the plugin owns, and SHALL NOT be copied to other devices with the plugin options.
+
+#### Scenario: Two devices with Obsidian Sync (human)
+- **GIVEN** Obsidian Sync syncs installed community plugins on two devices, and each device has its own conversations
+- **WHEN** a reply completes on the first device and Sync has run on both
+- **THEN** the second device still shows its own conversations, and the plugin options changed on either device reach the other as before
+
+### Requirement: An interrupted save does not lose a conversation
+When Obsidian stops while a conversation is being saved, the next start SHALL show that conversation either as it was saved before or as it was being saved, never empty or missing.
+
+#### Scenario: Obsidian quits during a save
+- **GIVEN** a conversation with two exchanges is saved, and a third reply completes
+- **WHEN** Obsidian stops before the save of the third reply has finished, and starts again
+- **THEN** the chat shows the conversation with two or with three exchanges
+
+### Requirement: A conversation that cannot be read is skipped and kept
+When a saved conversation cannot be read, or lacks its id, messages, model, creation time or update time, the plugin SHALL load the other conversations and the plugin options as usual. It SHALL show one notice per load naming how many conversations could not be read, and SHALL NOT overwrite or remove that conversation.
+
+#### Scenario: One broken conversation
+- **GIVEN** three conversations are saved and one of them was damaged by hand so it is not valid JSON
+- **WHEN** Obsidian restarts and the user opens the chat
+- **THEN** the chat works with the two others, and one notice says that one saved conversation could not be read
+- **AND** after a reply completes and the user changes an option, the damaged conversation is unchanged on disk and the option change is saved
+
+### Requirement: A conversation saved by a newer version is not overwritten
+When a saved conversation was written by a newer version of the plugin, the plugin SHALL show what it can read of it, SHALL NOT write it for the rest of the session, and SHALL show one notice per load that changes to such conversations will not be saved. Other conversations SHALL be saved as usual.
+
+#### Scenario: Conversation from a newer version
+- **GIVEN** the current conversation was saved by a newer version of the plugin in a format this version can still read
+- **WHEN** the user opens the chat and a reply completes
+- **THEN** the conversation and the reply are shown, and a notice says that changes to conversations from a newer version will not be saved
+- **AND** after a restart the conversation is as the newer version saved it
+
+### Requirement: A malformed saved message is dropped on its own
+When the plugin loads a saved conversation, it SHALL drop each message that lacks a required field (id, role of user, assistant or system, text, time) or has one of the wrong type, and keep the other messages in their order.
+
+#### Scenario: One malformed message
+- **GIVEN** the current conversation holds four messages, one of which has a role that is not user, assistant or system
+- **WHEN** the user opens the chat
+- **THEN** the chat shows the three valid messages in their order
+
+### Requirement: The list of conversations is rebuilt when it is lost
+When the saved list of conversations is missing or cannot be read, the plugin SHALL still load every readable conversation, rebuild the list from them, and make the most recently updated conversation current.
+
+#### Scenario: The list is deleted
+- **GIVEN** three conversations are saved and the list of conversations was deleted by hand
+- **WHEN** Obsidian restarts and the user opens the chat
+- **THEN** the chat shows the most recently updated of the three conversations, and after the next restart all three are still saved
+
+### Requirement: A missing current conversation is replaced
+When the saved current conversation cannot be found among the readable conversations, the plugin SHALL make the most recently updated conversation current. When no conversation can be read, the chat SHALL start a new, empty conversation as on first open.
+
+#### Scenario: The current conversation is gone
+- **GIVEN** two conversations are saved, and the current one was removed or damaged by hand
+- **WHEN** Obsidian restarts and the user opens the chat
+- **THEN** the chat shows the other conversation, and a message sent next goes to it
+
+#### Scenario: No conversation can be read
+- **GIVEN** the only saved conversation was damaged by hand
+- **WHEN** Obsidian restarts and the user opens the chat
+- **THEN** the chat shows a new, empty conversation and a message can be sent
+
+### Requirement: A conversation records its Copilot sessions
+When the plugin starts a Copilot session for a conversation, it SHALL save the session's id with the conversation and keep the ids of the conversation's earlier sessions. It SHALL NOT resume or delete those sessions.
+
+#### Scenario: A model change starts a second session
+- **GIVEN** the user sent a message in a conversation, changed its model and sent another message
+- **WHEN** Obsidian restarts
+- **THEN** the saved conversation holds the ids of both sessions, in the order they started

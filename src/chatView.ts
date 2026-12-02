@@ -49,7 +49,7 @@ export function replyOutcome(result: TurnResult): ReplyOutcome {
 export class CopilotChatView extends ItemView {
   plugin: CopilotPlugin;
   sessionManager: ChatSessionManager;
-  /** The shared chat data (one copy for every chat view, from the settings store). */
+  /** The shared chat data (one copy for every chat view): the conversation store's conversations and the chat options. */
   settings: CopilotChatSettings;
   /** This view's own current conversation. The saved one is the one most recently started in any view. */
   private currentThreadId: string | null = null;
@@ -94,6 +94,10 @@ export class CopilotChatView extends ItemView {
       undoNotes: {
         bind: (toolCallId, conversationId) => plugin.vaultTools?.undoNotes.bind(toolCallId, conversationId),
         take: (conversationId) => plugin.vaultTools?.undoNotes.take(conversationId) ?? null,
+      },
+      // A conversation records its Copilot sessions (conversation-store, Decision 8).
+      onSessionCreated: (threadId, sessionId) => {
+        plugin.conversations.recordSession(threadId, sessionId).catch((error: unknown) => this.saveFailed(threadId, error));
       },
     });
     this.settings = { ...DEFAULT_CHAT_SETTINGS };
@@ -209,8 +213,9 @@ export class CopilotChatView extends ItemView {
   }
 
   async onClose(): Promise<void> {
-    // Save settings
-    await this.saveSettings();
+    // Save this view's conversation and, while a turn runs, the turn's (conversation-store, Decision 1).
+    const toSave = new Set([this.currentThreadId, this.turnThreadId].filter((id): id is string => id !== null));
+    await Promise.all([...toSave].map((id) => this.saveConversation(id)));
 
     // Deny open approval cards and close the sessions, then cancel the turn.
     await this.sessionManager.closeAll();
@@ -311,7 +316,7 @@ export class CopilotChatView extends ItemView {
       if (currentThread && this.modelSelect) {
         currentThread.model = this.modelSelect.value;
         void this.sessionManager.closeSession(currentThread.id);
-        void this.saveSettings();
+        void this.saveConversation(currentThread.id);
         this.updateIdleStatus();
       }
     });
@@ -421,7 +426,7 @@ export class CopilotChatView extends ItemView {
       if (currentThread && currentThread.model !== this.modelSelect.value) {
         currentThread.model = this.modelSelect.value;
         void this.sessionManager.closeSession(currentThread.id);
-        void this.saveSettings();
+        void this.saveConversation(currentThread.id);
       }
     }
   }
@@ -481,7 +486,7 @@ export class CopilotChatView extends ItemView {
       new Notice(`Attached: ${activeFile.basename}`);
     }
 
-    void this.saveSettings();
+    void this.saveConversation(currentThread.id);
     const toolbar = this.containerEl.querySelector('.copilot-chat-toolbar');
     const contextIndicator = toolbar?.querySelector('.copilot-chat-context');
     if (contextIndicator instanceof HTMLElement) {
@@ -528,7 +533,7 @@ export class CopilotChatView extends ItemView {
     this.updateModelSelectValue();
     this.todoList?.render(this.sessionManager.todos(thread.id));
     this.updateIdleStatus();
-    void this.saveSettings();
+    void this.saveConversation(thread.id);
 
     new Notice('New conversation started');
   }
@@ -895,7 +900,7 @@ export class CopilotChatView extends ItemView {
     this.updateMessageContent(assistantMessage.id, assistantMessage.content, false);
     this.statusLine?.stop(this.modelName(currentThread.model), this.contextUse.get(currentThread.id));
     currentThread.updated = Date.now();
-    await this.saveSettings();
+    await this.saveConversation(currentThread.id);
     return turnEnding(result, notConnected);
   }
 
@@ -1037,18 +1042,25 @@ export class CopilotChatView extends ItemView {
     }
   }
 
-  /** Takes the shared chat data from the settings store; this view starts on the saved current conversation. */
+  /** Takes the plugin's shared chat data; this view starts on the saved current conversation. */
   async loadSettings(): Promise<void> {
-    this.settings = this.plugin.settingsStore.get('chat');
+    this.settings = this.plugin.chatData;
     this.currentThreadId = this.settings.currentThreadId;
   }
 
-  async saveSettings(): Promise<void> {
+  /** Saves one conversation and the list (conversation-store); never rejects. */
+  async saveConversation(threadId: string): Promise<void> {
     try {
-      await this.plugin.settingsStore.save('chat');
+      await this.plugin.conversations.save(threadId);
     } catch (error) {
-      this.log.error('Could not save the conversation', error);
+      this.saveFailed(threadId, error);
     }
+  }
+
+  /** A conversation save failed: logged each time; the plugin shows one notice per run (design.md Decision 11). */
+  private saveFailed(threadId: string, error: unknown): void {
+    this.plugin.logger.forSource('conversation-history').error('Could not save the conversation', { id: threadId }, error);
+    this.plugin.reportConversationSaveFailure();
   }
 
   /** Switches this view between compact and verbose (chat-transcript); not saved. */

@@ -6,7 +6,7 @@ const { loadSource } = require('./helpers/load-source.cjs');
 const { SETTINGS_VERSION, MIGRATIONS, readVersion, migrate } = loadSource('core/settings/migrations.ts');
 
 test('there is one migration step per version', () => {
-  assert.equal(SETTINGS_VERSION, 4);
+  assert.equal(SETTINGS_VERSION, 5);
   assert.equal(MIGRATIONS.length, SETTINGS_VERSION);
 });
 
@@ -45,12 +45,12 @@ test('1 → 2: a top-level defaultChatModel that is already there wins', () => {
 
 test('version 0 data goes through every step', () => {
   const data = { cliPath: '/x', chatSettings: { threads: [], defaultChatModel: 'gpt-x' } };
-  assert.deepEqual(migrate(structuredClone(data), 0), { cliPath: '/x', settingsVersion: 4, defaultChatModel: 'gpt-x', chatSettings: { threads: [] } });
+  assert.deepEqual(migrate(structuredClone(data), 0), { cliPath: '/x', settingsVersion: 5, defaultChatModel: 'gpt-x', chatSettings: {} });
 });
 
 test('data already at the current version is unchanged', () => {
-  const data = { settingsVersion: 4, cliPath: '/x', defaultChatModel: 'gpt-x', vaultToolsEnabled: true, chatSettings: { threads: [{ id: 't', messages: [{ id: 'm', role: 'assistant', content: 'x\n\n_Cancelled_' }] }] } };
-  assert.deepEqual(migrate(data, 4), data);
+  const data = { settingsVersion: 5, cliPath: '/x', defaultChatModel: 'gpt-x', vaultToolsEnabled: true, chatSettings: { autoIncludeContext: false, threads: 'kept at 5' } };
+  assert.deepEqual(migrate(data, 5), data);
 });
 
 // ── 2 → 3 (chat-transcript) ──────────────────────────────────────────────────
@@ -163,16 +163,41 @@ test('3 → 4: an existing vaultWriteToolsEnabled wins; the old key still goes',
   assert.equal('vaultToolsEnabled' in out, false);
 });
 
-test('3 → 4: migrate from version 3 runs the step', () => {
+test('3 → 4: migrate from version 3 to 4 runs the step', () => {
   const data = v3({ vaultToolsEnabled: false });
-  const out = migrate(structuredClone(data), 3);
+  const out = migrate(structuredClone(data), 3, 4);
   assert.equal(out.settingsVersion, 4);
   assert.equal(out.vaultWriteToolsEnabled, false);
   assert.equal('vaultToolsEnabled' in out, false);
   assert.deepEqual(others(out), others(data));
 });
 
-test('readVersion and the newer-version rule: version 5 data is newer than this plugin', () => {
-  assert.equal(readVersion({ settingsVersion: 5 }), 5);
-  assert.ok(readVersion({ settingsVersion: 5 }) > SETTINGS_VERSION);
+test('readVersion and the newer-version rule: version 6 data is newer than this plugin', () => {
+  assert.equal(readVersion({ settingsVersion: 6 }), 6);
+  assert.ok(readVersion({ settingsVersion: 6 }) > SETTINGS_VERSION);
+});
+
+// ── 4 → 5 (conversation-store) ───────────────────────────────────────────────
+
+const v4 = { settingsVersion: 4, cliPath: '/x', futureOption: { y: 1 }, chatSettings: { threads: [{ id: 't' }], currentThreadId: 't', autoIncludeContext: false, extra: 2 } };
+
+test('4 → 5 removes the conversations and the current id from the chat data and keeps every other key', () => {
+  const input = structuredClone(v4);
+  const out = MIGRATIONS[4](input);
+  assert.deepEqual(out, { settingsVersion: 5, cliPath: '/x', futureOption: { y: 1 }, chatSettings: { autoIncludeContext: false, extra: 2 } });
+  assert.deepEqual(input, v4, 'the step is pure: its input is unchanged');
+});
+
+test('4 → 5 with chat data that is not an object, or no chat data, only changes the version', () => {
+  assert.deepEqual(MIGRATIONS[4]({ settingsVersion: 4, chatSettings: 'broken' }), { settingsVersion: 5, chatSettings: 'broken' });
+  assert.deepEqual(MIGRATIONS[4]({ settingsVersion: 4, cliPath: '/x' }), { settingsVersion: 5, cliPath: '/x' });
+});
+
+test('migrate stops at `to`: version 3 data migrated to 4 keeps its conversations', () => {
+  const data = { settingsVersion: 3, vaultToolsEnabled: true, chatSettings: { threads: [{ id: 't', messages: [] }], currentThreadId: 't' } };
+  const out = migrate(structuredClone(data), 3, 4);
+  assert.equal(out.settingsVersion, 4);
+  assert.deepEqual(out.chatSettings, data.chatSettings);
+  assert.equal(migrate(structuredClone(out), 4).settingsVersion, 5);
+  assert.deepEqual(migrate(structuredClone(v4), 4, 4), v4, 'from = to changes nothing');
 });

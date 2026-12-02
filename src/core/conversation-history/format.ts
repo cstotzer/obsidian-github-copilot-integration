@@ -1,0 +1,176 @@
+// File formats of the conversation store (conversation-store, design.md
+// Decision 3): one file per conversation and a derived list (index.json).
+// Validation lives here: malformed messages are dropped on their own, unknown
+// keys are kept at every level, and a reply saved while it ran is shown as
+// interrupted (chat-transcript design.md Decision 7).
+
+import type { ChatMessage, ChatThread, ConversationData } from '../chat/types';
+import { isRecord } from '../settings/section';
+import type { SavedItem } from '../chat/transcript/items';
+import { outcomeNotice } from '../chat/transcript/reducer';
+import { readSavedItems } from '../chat/transcript/saved';
+
+/** The conversation file format this plugin writes. Independent of SETTINGS_VERSION. */
+export const CONVERSATION_FORMAT = 1;
+/** The index.json format this plugin writes. */
+export const INDEX_FORMAT = 1;
+
+/** Why a conversation file is skipped on load (design.md Decision 6); `unreadable` comes from the storage. */
+export type SkipReason = 'unreadable' | 'not-json' | 'invalid' | 'id-mismatch' | 'newer-format';
+
+export type ParsedConversation =
+  | { thread: ChatThread; newer?: true }
+  | { skip: Exclude<SkipReason, 'unreadable'>; bytes?: number };
+
+/** What the store needs from index.json: the current id and the listed ids, in order. */
+export interface IndexContent {
+  currentId: string | null;
+  ids: string[];
+}
+
+export type ParsedIndex =
+  | { index: IndexContent; newer: boolean }
+  | { invalid: 'not-json' | 'invalid' };
+
+const ROLES = new Set(['user', 'assistant', 'system']);
+const FILE_ID = /^[A-Za-z0-9_-]{1,100}$/;
+/** The file name of the list; a conversation cannot have it as its id. */
+const INDEX_NAME = 'index';
+
+export function isChatMessage(value: unknown): value is ChatMessage {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'string' &&
+    typeof value.role === 'string' && ROLES.has(value.role) &&
+    typeof value.content === 'string' &&
+    typeof value.timestamp === 'number' &&
+    (value.streaming === undefined || typeof value.streaming === 'boolean')
+  );
+}
+
+export function isChatThread(value: unknown): value is ChatThread {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'string' &&
+    Array.isArray(value.messages) &&
+    typeof value.model === 'string' &&
+    typeof value.created === 'number' &&
+    typeof value.updated === 'number' &&
+    (value.contextFile === undefined || typeof value.contextFile === 'string')
+  );
+}
+
+/** Whether `id` can be a conversation's file name. Every id the plugin creates (`Date.now()`) can. */
+export function isFileId(id: string): boolean {
+  return FILE_ID.test(id) && id !== INDEX_NAME;
+}
+
+/** Running blocks of a reply saved while it ran become stopped; streaming text ends. */
+export function stopRunning(items: SavedItem[]): SavedItem[] {
+  return items.map((item) => {
+    if (item.kind === 'tool' && item.status === 'running') return { ...item, status: 'stopped' };
+    if (item.kind === 'subagent') return { ...item, ...(item.status === 'running' ? { status: 'stopped' as const } : {}), items: stopRunning(item.items as SavedItem[]) };
+    if (item.kind === 'text' && item.streaming) return { ...item, streaming: false };
+    return item;
+  });
+}
+
+/**
+ * One stored message: its saved timeline read item by item (malformed items
+ * dropped, unknown kinds kept), and a reply saved while it still ran shown as
+ * interrupted (chat-transcript design.md Decision 7).
+ */
+export function readMessage(stored: ChatMessage): ChatMessage {
+  const message: ChatMessage = { ...stored };
+  if ('items' in message) {
+    if (Array.isArray(message.items)) message.items = readSavedItems(message.items);
+    else delete message.items;
+  }
+  if ('turn' in message && !(isRecord(message.turn) && typeof message.turn.status === 'string')) delete message.turn;
+  if (message.streaming === true && message.role === 'assistant') {
+    const note = outcomeNotice({ status: 'interrupted' });
+    const items = message.items ?? (message.content ? [{ kind: 'text' as const, id: `${message.id}-0`, markdown: message.content, streaming: false, at: message.timestamp }] : []);
+    message.items = [
+      ...stopRunning(items),
+      ...(note ? [{ kind: 'notice' as const, id: `${message.id}-interrupted`, notice: note.notice, text: note.text, at: message.timestamp }] : []),
+    ];
+    message.turn = { ...(message.turn ?? {}), status: 'interrupted' };
+    message.streaming = false;
+  }
+  return message;
+}
+
+/** A stored conversation (a file, or a legacy one from data.json) as a valid ChatThread, or null. */
+export function readThread(value: unknown): ChatThread | null {
+  if (!isChatThread(value)) return null;
+  const thread: ChatThread = { ...value, messages: value.messages.filter(isChatMessage).map(readMessage) };
+  if ('sessionIds' in thread) {
+    if (Array.isArray(thread.sessionIds)) {
+      thread.sessionIds = thread.sessionIds.filter((id): id is string => typeof id === 'string' && id !== '');
+    } else {
+      delete thread.sessionIds;
+    }
+  }
+  return thread;
+}
+
+/** A whole number of 1 or more; anything else counts as 1 (no version 0 exists). */
+function readFormat(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : 1;
+}
+
+/** Parses one conversation file named `id`. Never throws, and never puts the file's text into the result. */
+export function parseConversation(id: string, text: string): ParsedConversation {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    // The parser's message quotes the text around the error: only the size is kept.
+    return { skip: 'not-json', bytes: text.length };
+  }
+  if (!isRecord(value)) return { skip: 'invalid' };
+  const { formatVersion, ...rest } = value;
+  const newer = readFormat(formatVersion) > CONVERSATION_FORMAT;
+  const thread = readThread(rest);
+  if (!thread) return { skip: newer ? 'newer-format' : 'invalid' };
+  if (thread.id !== id) return { skip: 'id-mismatch' };
+  return newer ? { thread, newer: true } : { thread };
+}
+
+/** One conversation's file text, pretty-printed with 2 spaces like data.json. */
+export function serializeConversation(thread: ChatThread): string {
+  return JSON.stringify({ formatVersion: CONVERSATION_FORMAT, ...thread }, null, 2);
+}
+
+/** index.json's text for the conversations in memory: metadata only, never message text. */
+export function serializeIndex(data: ConversationData): string {
+  return JSON.stringify({
+    formatVersion: INDEX_FORMAT,
+    currentId: data.currentThreadId,
+    conversations: data.threads.map((thread) => ({
+      id: thread.id,
+      model: thread.model,
+      created: thread.created,
+      updated: thread.updated,
+      messageCount: thread.messages.length,
+    })),
+  }, null, 2);
+}
+
+/** Parses index.json. A newer index gives only its current id. */
+export function parseIndex(text: string): ParsedIndex {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return { invalid: 'not-json' };
+  }
+  if (!isRecord(value)) return { invalid: 'invalid' };
+  const currentId = typeof value.currentId === 'string' ? value.currentId : null;
+  if (readFormat(value.formatVersion) > INDEX_FORMAT) return { index: { currentId, ids: [] }, newer: true };
+  if (!Array.isArray(value.conversations)) return { invalid: 'invalid' };
+  const ids = value.conversations
+    .filter((entry): entry is { id: string } => isRecord(entry) && typeof entry.id === 'string')
+    .map((entry) => entry.id);
+  return { index: { currentId, ids }, newer: false };
+}

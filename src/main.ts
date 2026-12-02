@@ -24,7 +24,12 @@ import { effectiveFolders } from './core/vault-tools/scope';
 import { VaultTools } from './core/vault-tools/service';
 import { ObsidianVault } from './adapters/obsidian/vault';
 import { vaultToolsSettingsSection } from './ui/settings/vault-tools-section';
-import type { ChatData } from './core/chat/types';
+import type { ChatData, ChatOptions } from './core/chat/types';
+import type { ConversationStorage } from './core/ports/conversation-storage';
+import type { SettingsStorage } from './core/ports/settings-storage';
+import { ConversationStore, type ConversationLoadReport } from './core/conversation-history/store';
+import { openStores } from './core/conversation-history/open';
+import { InMemoryConversationStorage, ObsidianConversationStorage } from './adapters/obsidian/conversation-storage';
 import { CLI_ENVIRONMENT_SECRET_ID, runtimeSection, type RuntimeSettings } from './core/runtime/settings';
 import { SettingsStore, type SettingsIssue } from './core/settings/store';
 import { ObsidianSettingsStorage } from './adapters/obsidian/settings-storage';
@@ -91,9 +96,27 @@ export type PluginSettings = {
   chatSession: ChatSessionSettings;
   vaultTools: VaultToolsSettings;
   actions: ActionSettings;
-  chat: ChatData;
+  chat: ChatOptions;
   diagnostics: DiagnosticsSettings;
 };
+
+/**
+ * The chat views' shared ChatData (conversation-store, design.md Decision 1):
+ * the conversations live in the conversation store, the chat options in the
+ * settings store. Read on every access, so it follows both stores.
+ */
+function chatDataOn(plugin: CopilotPlugin): ChatData {
+  return {
+    get threads() { return plugin.conversations.data.threads; },
+    set threads(threads) { plugin.conversations.data.threads = threads; },
+    get currentThreadId() { return plugin.conversations.data.currentThreadId; },
+    set currentThreadId(id) { plugin.conversations.data.currentThreadId = id; },
+    get autoIncludeContext() { return plugin.settingsStore.get('chat').autoIncludeContext; },
+    set autoIncludeContext(on) { plugin.settingsStore.get('chat').autoIncludeContext = on; },
+  };
+}
+
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
 // ── Action Palette Modal ───────────────────────────────────────────────────────
 
@@ -124,8 +147,14 @@ class CopilotActionModal extends FuzzySuggestModal<CopilotAction> {
 // ── Main Plugin ────────────────────────────────────────────────────────────────
 
 export default class CopilotPlugin extends Plugin {
-  /** The one copy of the plugin's settings and chat data (plugin-settings). */
+  /** The one copy of the plugin's settings (plugin-settings). */
   settingsStore!: SettingsStore<PluginSettings>;
+  /** The one copy of the conversations (conversation-history, ADR 0025). */
+  conversations!: ConversationStore;
+  /** What every chat view reads: the conversations and the chat options. */
+  chatData!: ChatData;
+  /** A failed conversation save has shown its notice in this run (design.md Decision 11). */
+  private conversationSaveFailed = false;
   /** Secret storage for "Environment variables" (runtime-connection); null before onload(). */
   private secrets: SecretStore | null = null;
   private stopWatchingSecrets: (() => void) | null = null;
@@ -471,6 +500,8 @@ export default class CopilotPlugin extends Plugin {
     this.runtime = null;
     const diagnostics = this.diagnostics;
     this.diagnostics = null;
+    // Saves the chat views queued on close run on; Obsidian does not wait for them.
+    void this.conversations?.whenIdle();
     void (runtime ? runtime.shutdown() : Promise.resolve('none'))
       .catch((error: unknown) => {
         this.logger.forSource('runtime-connection').error('Error stopping Copilot SDK client:', error);
@@ -776,14 +807,61 @@ export default class CopilotPlugin extends Plugin {
     return ['\n', cleanText.replace(selectedText, '').trim(), '\n'].join('');
   }
 
-  /** Opens the settings store on the plugin data file; reports when this session cannot save. */
-  async loadSettings() {
+  /**
+   * Opens the settings store on the plugin data file and the conversation store
+   * on the plugin folder, moving the conversations out of data.json once
+   * (conversation-store, design.md Decision 7); reports when this session
+   * cannot save settings, and conversations that could not be read.
+   * `ports` replaces the plugin data file and the folder; only tests pass it.
+   */
+  async loadSettings(ports: { settingsStorage?: SettingsStorage; conversationStorage?: ConversationStorage } = {}) {
     const settingsLog = this.logger.forSource('plugin-settings');
-    this.settingsStore = await SettingsStore.open(new ObsidianSettingsStorage(this), SETTINGS_SECTIONS, {
-      onListenerError: (error) => settingsLog.error('Settings listener failed:', error),
+    const conversationLog = this.logger.forSource('conversation-history');
+    const opened = await openStores({
+      settingsStorage: ports.settingsStorage ?? new ObsidianSettingsStorage(this),
+      sections: SETTINGS_SECTIONS,
+      settingsOptions: { onListenerError: (error) => settingsLog.error('Settings listener failed:', error) },
+      conversationStorage: ports.conversationStorage ?? this.conversationStorage(conversationLog),
+      log: conversationLog,
     });
+    this.settingsStore = opened.settings;
+    this.conversations = opened.conversations;
+    this.chatData = chatDataOn(this);
+    this.conversationSaveFailed = false;
     if (this.settingsStore.issue) this.reportSettingsIssue(this.settingsStore.issue);
     this.settingsStore.onIssue((issue) => this.reportSettingsIssue(issue));
+    this.reportConversationLoad(opened.report);
+  }
+
+  /** The plugin folder's conversations; in memory for this session when there is no plugin folder (never on desktop). */
+  private conversationStorage(log: Log): ConversationStorage {
+    const dir = this.manifest?.dir;
+    const adapter = this.app?.vault?.adapter;
+    if (!dir || !adapter) {
+      log.error('No plugin folder: conversations are kept in memory for this session');
+      return new InMemoryConversationStorage();
+    }
+    return new ObsidianConversationStorage(adapter, dir, log);
+  }
+
+  /** One notice each for conversations that could not be read and ones saved by a newer version (design.md Decision 11). */
+  private reportConversationLoad(report: ConversationLoadReport): void {
+    if (report.skipped > 0) {
+      new Notice(`Copilot Agents could not read ${report.skipped} saved ${plural(report.skipped, 'conversation', 'conversations')}. ${plural(report.skipped, 'It was', 'They were')} left as ${plural(report.skipped, 'it is', 'they are')}; see the log.`, 10000);
+    }
+    if (report.newer > 0) {
+      new Notice(`${report.newer} ${plural(report.newer, 'conversation was', 'conversations were')} saved by a newer version of Copilot Agents. Changes to ${plural(report.newer, 'it', 'them')} will not be saved until you update.`, 10000);
+    }
+  }
+
+  /**
+   * A conversation save failed (the chat view logged it): the first failure in
+   * this run shows one notice, later ones only log (design.md Decision 11).
+   */
+  reportConversationSaveFailure(): void {
+    if (this.conversationSaveFailed) return;
+    this.conversationSaveFailed = true;
+    new Notice('Copilot Agents could not save a conversation. See the log.', 10000);
   }
 
   /** Undoes the newest applied agent write not undone yet, and says how it went (vault-undo). */
@@ -798,7 +876,7 @@ export default class CopilotPlugin extends Plugin {
       port: this.vaultPort,
       log: this.logger.forSource('vault-tools'),
       settings: () => this.settingsStore.get('vaultTools'),
-      conversationExists: (id) => this.settingsStore.get('chat').threads.some((thread) => thread.id === id),
+      conversationExists: (id) => this.conversations.data.threads.some((thread) => thread.id === id),
     });
     this.vaultTools.registerRules(this.toolRules);
   }

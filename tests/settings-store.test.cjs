@@ -228,3 +228,122 @@ test('events are sent in a read-only session too', async () => {
   await store.save('a');
   assert.deepEqual(events, [['flag']]);
 });
+
+// ── Holding at version 4 and committing the move (conversation-store, tasks.md 3.1) ──
+
+/** A chat section like the real one: it keeps unknown keys, so threads stay while the store holds at version 4. */
+const withChat = {
+  ...sections,
+  chat: {
+    keys: ['chatSettings'],
+    read: (data) => ({ ...(typeof data.chatSettings === 'object' && data.chatSettings ? data.chatSettings : {}), autoIncludeContext: readBoolean(data.chatSettings?.autoIncludeContext, true) }),
+    write: (value) => ({ chatSettings: value }),
+  },
+};
+
+const v4 = () => ({
+  settingsVersion: 4, flag: true, futureOption: 1,
+  chatSettings: { threads: [{ id: 'a', updated: 5 }, { id: 'b', updated: 7 }], currentThreadId: 'b', autoIncludeContext: false },
+});
+
+async function openAt4(data = v4()) {
+  const storage = memoryStorage(data);
+  const store = await SettingsStore.open(storage, withChat, { writeVersion: 4 });
+  return { storage, store };
+}
+
+const handled = (entries) => new Map(entries);
+
+test('writeVersion 4: option saves write version 4 and keep the conversations', async () => {
+  const { storage, store } = await openAt4();
+  await store.update('a', (a) => { a.name = 'changed'; });
+  assert.equal(storage.data.settingsVersion, 4);
+  assert.equal(storage.data.name, 'changed');
+  assert.deepEqual(storage.data.chatSettings.threads.map((t) => t.id), ['a', 'b']);
+  await store.update('chat', (c) => { c.autoIncludeContext = true; });
+  assert.equal(storage.data.settingsVersion, 4);
+  assert.deepEqual(storage.data.chatSettings.threads.map((t) => t.id), ['a', 'b'], 'a chat options save keeps them too');
+  assert.equal(storage.data.chatSettings.currentThreadId, 'b');
+});
+
+test('writeVersion 4 on version 3 data migrates to 4 only', async () => {
+  const { storage, store } = await openAt4({ settingsVersion: 3, chatSettings: { threads: [{ id: 'a' }] } });
+  await store.save('a');
+  assert.equal(storage.data.settingsVersion, 4);
+  assert.deepEqual(storage.data.chatSettings.threads, [{ id: 'a' }]);
+});
+
+test('commitMove: every conversation moved or kept: writes version 5 without them, once; later saves write 5', async () => {
+  const { storage, store } = await openAt4();
+  const result = await store.commitMove(handled([['a', 5], ['b', 7]]));
+  assert.equal(result, 'committed');
+  assert.equal(storage.writes.length, 1);
+  assert.deepEqual(storage.data, { settingsVersion: 5, flag: true, futureOption: 1, chatSettings: { autoIncludeContext: false } });
+  await store.update('chat', (c) => { c.autoIncludeContext = true; });
+  assert.deepEqual(storage.data.chatSettings, { autoIncludeContext: true }, 'the conversations in memory are not written back');
+  assert.equal(storage.data.settingsVersion, 5);
+  assert.equal(store.issue, null);
+});
+
+test('commitMove re-reads the file: an option saved meanwhile is kept', async () => {
+  const { storage, store } = await openAt4();
+  storage.data.cliPath = '/changed-on-disk';
+  await store.commitMove(handled([['a', 5], ['b', 7]]));
+  assert.equal(storage.data.cliPath, '/changed-on-disk');
+});
+
+test('commitMove holds when the file has a conversation the move did not see: nothing written, version 4 kept', async () => {
+  const { storage, store } = await openAt4();
+  storage.data.chatSettings.threads.push({ id: 'c', updated: 1 });
+  const result = await store.commitMove(handled([['a', 5], ['b', 7]]));
+  assert.equal(result, 'held');
+  assert.equal(storage.writes.length, 0);
+  await store.save('a');
+  assert.equal(storage.data.settingsVersion, 4);
+  assert.ok(storage.data.chatSettings.threads.length >= 2);
+});
+
+test('commitMove holds when the file has a newer copy of a moved conversation', async () => {
+  const { storage, store } = await openAt4();
+  storage.data.chatSettings.threads[0].updated = 6;
+  assert.equal(await store.commitMove(handled([['a', 5], ['b', 7]])), 'held');
+  assert.equal(storage.writes.length, 0);
+});
+
+test('commitMove on a file that became unreadable: read-only (ADR 0013), nothing written', async () => {
+  const { storage, store } = await openAt4();
+  const issues = [];
+  store.onIssue((issue) => issues.push(issue));
+  storage.failLoad = new Error('EIO');
+  assert.equal(await store.commitMove(handled([['a', 5], ['b', 7]])), 'read-only');
+  assert.equal(storage.writes.length, 0);
+  assert.equal(store.issue.kind, 'unreadable');
+  assert.equal(issues.length, 1);
+});
+
+test('commitMove on a file a newer version wrote meanwhile: read-only, nothing written', async () => {
+  const { storage, store } = await openAt4();
+  storage.data = { settingsVersion: 6 };
+  assert.equal(await store.commitMove(handled([['a', 5], ['b', 7]])), 'read-only');
+  assert.equal(storage.writes.length, 0);
+  assert.equal(store.issue.kind, 'newer-version');
+});
+
+test('commitMove in a session that is already read-only writes nothing', async () => {
+  const storage = memoryStorage(v4());
+  storage.failLoad = new Error('EIO');
+  const store = await SettingsStore.open(storage, withChat, { writeVersion: 4 });
+  storage.failLoad = null;
+  assert.equal(await store.commitMove(handled([])), 'read-only');
+  assert.equal(storage.writes.length, 0);
+});
+
+test('commitMove runs after the writes queued before it', async () => {
+  const { storage, store } = await openAt4();
+  const save = store.update('a', (a) => { a.name = 'first'; });
+  const commit = store.commitMove(handled([['a', 5], ['b', 7]]));
+  await Promise.all([save, commit]);
+  assert.equal(storage.writes[0].settingsVersion, 4);
+  assert.equal(storage.writes[1].settingsVersion, 5);
+  assert.equal(storage.data.name, 'first');
+});

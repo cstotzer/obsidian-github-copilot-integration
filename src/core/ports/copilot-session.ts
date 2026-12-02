@@ -14,6 +14,8 @@ export interface TodoItem {
 }
 
 export interface CopilotSession {
+  /** The session's id on the CLI; saved with its conversation (conversation-store, Decision 8). */
+  readonly id: string;
   /** Sends a prompt; the reply arrives as events. */
   send(options: { prompt: string }): Promise<unknown>;
   /** Adds a listener for every event of this session; the returned function removes it. */

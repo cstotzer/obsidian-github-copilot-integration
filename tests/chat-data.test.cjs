@@ -5,11 +5,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 
-const { chatSection } = loadSource('core/chat/settings.ts');
+// Conversations are read by the conversation store's format since conversation-store (tasks.md 5.2).
+const { readThread } = loadSource('core/conversation-history/format.ts');
 
-const read = (messages) => chatSection.read({
-  chatSettings: { threads: [{ id: 't', model: 'auto', messages, created: 0, updated: 0 }], currentThreadId: 't', autoIncludeContext: true },
-}).threads[0].messages;
+const read = (messages) => readThread({ id: 't', model: 'auto', messages, created: 0, updated: 0 }).messages;
 
 const tool = (id, status, extra = {}) => ({ kind: 'tool', id, name: 'bash', status, summary: 'ls', startedAt: 0, ...extra });
 

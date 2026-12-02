@@ -5,7 +5,7 @@
 import { isRecord } from './section';
 
 /** The version this plugin writes. */
-export const SETTINGS_VERSION = 4;
+export const SETTINGS_VERSION = 5;
 
 type Migration = (data: Record<string, unknown>) => Record<string, unknown>;
 
@@ -54,6 +54,20 @@ export const MIGRATIONS: readonly Migration[] = [
     if (typeof vaultToolsEnabled === 'boolean' && !('vaultWriteToolsEnabled' in data)) result.vaultWriteToolsEnabled = vaultToolsEnabled;
     return result;
   },
+  // 4 → 5 (conversation-store): the conversations move to their own storage (ADR 0025). The step
+  // only removes them from the chat data; moving them is openStores()'s business, which writes this
+  // step only once every conversation is in the new storage and verified (design.md Decision 7).
+  (data) => {
+    const result: Record<string, unknown> = { ...data, settingsVersion: 5 };
+    const chat = data.chatSettings;
+    if (isRecord(chat)) {
+      const rest = { ...chat };
+      delete rest.threads;
+      delete rest.currentThreadId;
+      result.chatSettings = rest;
+    }
+    return result;
+  },
 ];
 
 /** The inactivity text of the turn runner when settings version 3 was introduced. */
@@ -94,10 +108,10 @@ export function readVersion(data: unknown): number {
   return typeof version === 'number' && Number.isInteger(version) && version >= 0 ? version : 0;
 }
 
-/** Migrates data of version `from` (not newer than SETTINGS_VERSION) to SETTINGS_VERSION. */
-export function migrate(data: Record<string, unknown>, from: number): Record<string, unknown> {
+/** Migrates data of version `from` (not newer than SETTINGS_VERSION) to `to`, by default SETTINGS_VERSION. */
+export function migrate(data: Record<string, unknown>, from: number, to: number = SETTINGS_VERSION): Record<string, unknown> {
   let migrated = data;
-  for (let version = from; version < SETTINGS_VERSION; version++) {
+  for (let version = from; version < to; version++) {
     migrated = MIGRATIONS[version](migrated);
   }
   return migrated;

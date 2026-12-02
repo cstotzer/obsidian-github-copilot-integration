@@ -8,9 +8,12 @@ const { loadSource } = require('./load-source.cjs');
 
 const { mapSessionEvent } = loadSource('adapters/sdk/session.ts');
 
-function fakeSession({ sendError, todos } = {}) {
+let nextId = 0;
+
+function fakeSession({ sendError, todos, id } = {}) {
   const handlers = new Set();
   const session = {
+    id: id ?? `fake-session-${++nextId}`,
     sent: [],
     aborts: 0,
     disconnected: false,

@@ -102,7 +102,7 @@ function createPlugin() {
     closeAll: async () => { chat.destroyedSessions.push('*'); },
   };
   chat.saveCount = 0;
-  chat.saveSettings = async () => { chat.saveCount++; };
+  chat.saveConversation = async () => { chat.saveCount++; };
   plugin.app = { workspace: { getLeavesOfType: () => [{ view: chat }] } };
   return { plugin, chat };
 }
