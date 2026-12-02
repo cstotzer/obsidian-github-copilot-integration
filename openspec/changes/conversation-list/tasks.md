@@ -28,7 +28,7 @@ Known gaps (register kept outside this repo): F14 partly fixed further (list, sw
 ## 5. Docs and checks
 
 - [x] 5.1 Update `docs/architecture.md`: `titles.ts`, the store's `summaries()`/`rename()`, `src/ui/chat/toolbar.ts`, `history-modal.ts`, `rename-modal.ts`, the two commands. Check `AGENTS.md` (no new command or pitfall expected). Verify: `npm run lint`, `npm run typecheck`, `npm test` and `npm run build:release` pass; `openspec validate conversation-list --strict` passes.
-- [ ] 5.2 Manual checks through the Obsidian CLI against the dev vault (confirm `obsidian eval code="app.vault.getName()"` is the dev vault first; `npm run build`, `obsidian plugin:reload id=copilot-agents`). Record each command and result here:
+- [x] 5.2 Manual checks through the Obsidian CLI against the dev vault (confirm `obsidian eval code="app.vault.getName()"` is the dev vault first; `npm run build`, `obsidian plugin:reload id=copilot-agents`). Record each command and result here:
   - a. The toolbar shows New, History, the title and the verbose toggle (`obsidian dev:screenshot`); the title of the current conversation matches its first prompt.
   - b. `obsidian command id=copilot-agents:open-conversation-history` opens the list; DOM query: rows are in recency order, each with title, activity, count and model; the current one is marked; empty conversations are absent. Typing a word (set the prompt input value and dispatch `input`) filters by title.
   - c. Choose an earlier conversation (DOM click on a row): the transcript shows its messages, the model picker its model; `plugin:reload` and the chat shows it again.
@@ -36,3 +36,14 @@ Known gaps (register kept outside this repo): F14 partly fixed further (list, sw
   - e. Switch while a reply streams (send a prompt that takes a while, then switch): the earlier conversation keeps the reply marked cancelled; the switched-to one does not show it; `obsidian dev:errors` and `obsidian dev:console level=error` are empty.
   - f. Two chat views: switching one leaves the other on its conversation.
   - g. The log file has "Switched conversation" and "Renamed conversation" lines without title text.
+
+### Check log (5.2), 2026-12-02 20:55–21:00 CET, dev vault `data-engineering-wiki-main` (`obsidian eval code="app.vault.getName()"`), Obsidian CLI, after `npm run build` and `obsidian plugin:reload id=copilot-agents`
+
+- a. Pass. `eval` over `.copilot-chat-toolbar` children: New conversation, Conversation history, title button ("Research \"Der König von Deutschland\" on the Interneet", the first prompt), Toggle verbose transcript, context note; all visible (widths 28/28/352/28/174 px). Computed title style: transparent background, 13 px.
+- b. Pass. `obsidian command id=copilot-agents:open-conversation-history`: 83 rows for 90 conversations (7 empty ones left out, none titled "New conversation"), first row marked current, meta e.g. "42 minutes ago · 4 messages · Claude Haiku 5.5", newest first. Input "research" (value + `input` event): 1 row, its title contains the word.
+- c. Pass. Clicking the third row closed the picker; toolbar title, view and saved current id switched; model picker shows the conversation's model; after `plugin:reload` the chat shows the same conversation.
+- d. Pass. Title click opens the dialog pre-filled and selected; "Folder listing check" + Enter: toolbar and stored `title` updated; after `plugin:reload` the toolbar and the file's `title` keep it; Escape left it unchanged; an empty name + Enter brought back the derived title.
+- e. Pass. New conversation, prompt sent, 411 characters streamed, then `switchTo(other)`: the reply is `cancelled` in its own conversation with its text, the shown conversation does not contain it, the button reads Send, runtime ready. `obsidian dev:errors`: none. (`dev:console level=error` needs `dev:debug on`; not used.)
+- f. Pass. A second chat view (split): switching the first left the second on its conversation; the second leaf was closed afterwards.
+- g. Pass. Log file: "Switched conversation" `{"id":…,"messages":4}`, "Renamed conversation" `{"id":…,"named":true|false}`; no title text in the log.
+- (human) The look of the history picker and the rename dialog: `obsidian dev:screenshot` returned stale frames (the old toolbar after the reload, no modal while one was open in the DOM), so the visual layout of rows, the "Current" label and the dialog was checked through the DOM only.

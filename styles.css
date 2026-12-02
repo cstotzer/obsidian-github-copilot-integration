@@ -338,7 +338,7 @@
 }
 
 /* The current conversation's title; click to rename (conversation-list). */
-.copilot-chat-title {
+.copilot-chat-toolbar .copilot-chat-title {
   flex: 1;
   min-width: 0;
   justify-content: flex-start;
@@ -354,7 +354,7 @@
   cursor: pointer;
 }
 
-.copilot-chat-title:hover {
+.copilot-chat-toolbar .copilot-chat-title:hover {
   background: var(--background-modifier-hover);
 }
 
