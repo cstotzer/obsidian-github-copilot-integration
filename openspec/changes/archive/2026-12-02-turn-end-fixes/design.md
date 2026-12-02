@@ -45,7 +45,7 @@ The helper that says which endings count (for example `countsAsDenied(ending)`, 
 
 *Policy denials count as denied:* the brief left this open "if design shows it fits". It fits: the block of a policy denial shows the denied icon ("not allowed: …"), so the log matches what the user sees. The user's own denials are not split from policy denials in the line (Decision 3).
 
-### Decision 3: The line keeps "N denied" and adds "M refused" when M > 0 — Proposed (recommended; Christoph decides at review)
+### Decision 3: The line keeps "N denied" and adds "M refused" when M > 0 — Accepted (Christoph, 2026-12-02, at PR review: "Log wording is fine")
 
 ```
 Turn ended: completed, 4200 ms, 3 tool calls, 1 denied, 1 refused, tokens 1200 in / 80 out
