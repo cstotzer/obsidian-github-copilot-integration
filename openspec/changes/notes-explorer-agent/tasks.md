@@ -9,10 +9,10 @@
 
 ## 2. Code
 
-- [ ] 2.1 `src/core/ports/copilot-runtime.ts`: `AgentDefinition`, `SessionOptions.agents` and `SessionOptions.hiddenBuiltinAgents` (design.md Decision 1). `src/adapters/sdk/copilot-runtime.ts`: `sessionConfig()` maps them for chat sessions only (Decision 2). Verify: the 1.2 tests pass, and `npm run typecheck` passes.
-- [ ] 2.2 `src/core/vault-tools/notes-explorer.ts` (`NOTES_EXPLORER`, Decision 3) and `VaultTools.agents()`. Verify: the 1.3 tests pass.
-- [ ] 2.3 `src/core/chat-session/session-manager.ts`: `CHAT_HIDDEN_BUILTIN_AGENTS`, the `agents` option and the two log fields (Decision 4, Logging). `src/chatView.ts`: wire `agents: () => plugin.vaultTools?.agents() ?? []`. Add the new import to the `mocks` of the tests that load `chatView.ts` or `main.ts`, if one needs a stub. Verify: the 1.4 tests pass.
-- [ ] 2.4 Verify the group: `npm test`, `npm run lint`, `npm run typecheck` and `npm run build:release` all pass.
+- [x] 2.1 `src/core/ports/copilot-runtime.ts`: `AgentDefinition`, `SessionOptions.agents` and `SessionOptions.hiddenBuiltinAgents` (design.md Decision 1). `src/adapters/sdk/copilot-runtime.ts`: `sessionConfig()` maps them for chat sessions only (Decision 2). Verify: the 1.2 tests pass, and `npm run typecheck` passes.
+- [x] 2.2 `src/core/vault-tools/notes-explorer.ts` (`NOTES_EXPLORER`, Decision 3) and `VaultTools.agents()`. Verify: the 1.3 tests pass.
+- [x] 2.3 `src/core/chat-session/session-manager.ts`: `CHAT_HIDDEN_BUILTIN_AGENTS`, the `agents` option and the two log fields (Decision 4, Logging). `src/chatView.ts`: wire `agents: () => plugin.vaultTools?.agents() ?? []`. Add the new import to the `mocks` of the tests that load `chatView.ts` or `main.ts`, if one needs a stub. Verify: the 1.4 tests pass.
+- [x] 2.4 Verify the group: `npm test`, `npm run lint`, `npm run typecheck` and `npm run build:release` all pass.
 
 ## 3. Integration tests (opt-in, signed-in CLI)
 

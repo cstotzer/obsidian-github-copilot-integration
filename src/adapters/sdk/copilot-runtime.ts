@@ -452,6 +452,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
           : {}),
       },
       ...(options.kind === 'chat' ? { hooks: { handlers: { onPreToolUse: createPreToolUseHook(broker, this.permissionLog) } } } : {}),
+      ...agentsConfig(options),
       permissions: {
         onRequest: createPermissionHandler(broker, this.permissionLog, this.toolRules),
       },
@@ -466,6 +467,31 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
     if (!this.client) throw new Error('Copilot client is not connected');
     return this.client;
   }
+}
+
+/**
+ * The session's sub-agents and hidden built-ins (ADR 0024): chat sessions only,
+ * each list left out when empty. No `model` (the agent inherits the chat's model)
+ * and always an explicit tool list (the SDK reads a missing one as all tools).
+ */
+function agentsConfig(options: SessionOptions): Pick<CreateSessionOptions, 'agents'> {
+  if (options.kind !== 'chat') return {};
+  const definitions = (options.agents ?? []).map((agent) => ({
+    name: agent.name,
+    displayName: agent.displayName,
+    description: agent.description,
+    prompt: agent.prompt,
+    tools: [...agent.tools],
+    infer: true,
+  }));
+  const hidden = [...(options.hiddenBuiltinAgents ?? [])];
+  if (definitions.length === 0 && hidden.length === 0) return {};
+  return {
+    agents: {
+      ...(definitions.length > 0 ? { definitions } : {}),
+      ...(hidden.length > 0 ? { excludedBuiltinAgents: hidden } : {}),
+    },
+  };
 }
 
 export class SdkCopilotRuntimeFactory implements CopilotRuntimeFactory<CopilotSession> {
