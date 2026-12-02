@@ -86,10 +86,22 @@ function attachFile(plugin, initial) {
   return file;
 }
 
-/** The plugin with its settings loaded from `initial` (the saved data). */
-async function loadPlugin(initial) {
+/** Attaches what an earlier plugin saved (a restart). */
+function attachExisting(plugin, file) {
+  plugin.loadData = async () => { await tick(); return file.data === null ? null : structuredClone(file.data); };
+  plugin.saveData = async (data) => { await tick(); file.data = structuredClone(data); file.writes++; };
+  return file;
+}
+
+/** Restarts Obsidian: a fresh plugin on what the last one saved. */
+async function restartPlugin(file) {
+  return (await loadPlugin(undefined, file)).plugin;
+}
+
+/** The plugin with its settings loaded from `initial` (the saved data), or from `disk` of an earlier start. */
+async function loadPlugin(initial, disk) {
   const plugin = Object.create(Plugin.prototype);
-  const file = attachFile(plugin, initial);
+  const file = disk ? attachExisting(plugin, disk) : attachFile(plugin, initial);
   plugin.app = { workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
   plugin.availableModels = [];
   plugin.runtime = null;
@@ -374,4 +386,68 @@ test('plugin-settings: a new setting with a default keeps the version (version 4
   assert.equal(file.data.vaultWriteToolsEnabled, true);
   assert.equal(file.data.cliPath, '/opt/copilot');
   assert.deepEqual(file.data.chatSettings.threads.map((t) => t.id), ['t1']);
+});
+
+// ── plugin-settings requirements that conversation-store modifies (tasks.md 1.2) ──
+// Named after the requirement. Other modified requirements are covered by:
+// - "Saved data that cannot be read is not overwritten": settings-plugin.test.cjs, "data that cannot be read: …" and "a data.json that is not valid JSON …"
+// - "Data from a newer plugin version is not overwritten": settings-plugin.test.cjs, "data from a newer version loads, …" (with a reply in that session)
+// - "An invalid saved chat option falls back on its own": settings-plugin.test.cjs, "a chat option with the wrong type …" and "chat data that is not an object …"
+// - "Migration step 3 → 4 …": the version 3 cases above.
+
+/** The messages the chat of `plugin` shows for its current conversation. */
+async function shownMessages(plugin) {
+  const chat = await openChat(plugin);
+  chat.renderMessages();
+  return chat.rendered.map((el) => el.message);
+}
+
+test('plugin-settings: Saving plugin options keeps saved conversations: they are unchanged and still there after a restart', async () => {
+  const messages = [message('1', 'user', 'hi'), message('2', 'assistant', 'hello')];
+  const { plugin, file } = await loadPlugin({ settingsVersion: 4, chatSettings: { threads: [conversation('t1', messages), conversation('t2')], currentThreadId: 't1', autoIncludeContext: true } });
+  const control = await settingsTab(plugin);
+  await control('toggle', 'Use custom CLI path').handler(true);
+  await settle();
+  const restarted = await restartPlugin(file);
+  assert.equal(options(restarted).cliPathOverride, true);
+  assert.deepEqual((await shownMessages(restarted)).map((m) => m.content), ['hi', 'hello']);
+  const chat = await openChat(restarted);
+  assert.deepEqual(chat.settings.threads.map((t) => t.id), ['t1', 't2']);
+});
+
+test('plugin-settings: Saving plugin options keeps saved conversations: an option change while no chat view is open', async () => {
+  const { plugin, file } = await loadPlugin({ settingsVersion: 4, chatSettings: { threads: [conversation('t1', [message('1', 'user', 'kept')])], currentThreadId: 't1', autoIncludeContext: true } });
+  await plugin.settingsStore.update('actions', (a) => { a.defaultModel = 'gpt-y'; });
+  const restarted = await restartPlugin(file);
+  assert.equal(options(restarted).defaultModel, 'gpt-y');
+  assert.deepEqual((await shownMessages(restarted)).map((m) => m.content), ['kept']);
+});
+
+test('plugin-settings: Saved data carries a settings version: the next save adds it to data without a version and without conversations', async () => {
+  const saved = { cliPath: '/opt/copilot', defaultModel: 'gpt-x' };
+  const { plugin, file } = await loadPlugin(saved);
+  const control = await settingsTab(plugin);
+  await control('toggle', 'Use custom CLI path').handler(true);
+  assert.equal(file.data.settingsVersion, 4);
+  assert.equal(file.data.cliPathOverride, true);
+  assert.equal(file.data.cliPath, '/opt/copilot');
+  assert.equal(file.data.defaultModel, 'gpt-x');
+});
+
+test('plugin-settings: Older saved data is migrated when it loads: data before settings versions without conversations is not written', async () => {
+  const { plugin, file } = await loadPlugin({ cliPathOverride: true });
+  await settle();
+  assert.equal(options(plugin).cliPathOverride, true);
+  assert.equal(file.writes, 0);
+});
+
+test('plugin-settings: Older saved data is migrated when it loads: a cancelled reply from version 2 shows its text and a cancelled notice', async () => {
+  const reply = { id: 'r', role: 'assistant', content: 'Half an answer\n\n_Cancelled_', timestamp: 1 };
+  const { plugin, file } = await loadPlugin({ settingsVersion: 2, chatSettings: { threads: [conversation('t1', [message('1', 'user', 'q'), reply])], currentThreadId: 't1', autoIncludeContext: true } });
+  await settle();
+  assert.equal(file.writes, 0, 'loading writes nothing');
+  const [, shown] = await shownMessages(plugin);
+  assert.equal(shown.content, 'Half an answer');
+  assert.equal(shown.turn.status, 'cancelled');
+  assert.deepEqual(shown.items.map((i) => [i.kind, i.notice]), [['text', undefined], ['notice', 'cancelled']]);
 });

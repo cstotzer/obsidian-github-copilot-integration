@@ -4,14 +4,14 @@ Decisions are in design.md and [ADR 0025](../../../docs/adr/0025-conversations-a
 
 ## 1. Baseline tests on the current code
 
-- [ ] 1.1 Add `tests/conversation-baseline.test.cjs` (green on the current code) for the `conversation-history` requirements this change touches. Use the plugin with a fake `SettingsStorage`, as `tests/settings-baseline.test.cjs` does, and a fresh plugin for each "restart":
+- [x] 1.1 Add `tests/conversation-baseline.test.cjs` (green on the current code) for the `conversation-history` requirements this change touches. Use the plugin with a fake `SettingsStorage`, as `tests/settings-baseline.test.cjs` does, and a fresh plugin for each "restart":
   - a completed, a failed and a tool-call reply each survive a restart
   - the chat reopens the current conversation with its messages in order
   - the first open with nothing saved creates, makes current and saves a conversation
   - "New conversation" keeps the previous one saved, and after a restart shows the new one
 
   Cases that already exist in `settings-baseline.test.cjs` are referenced by name in a comment, not repeated. Verify: the file passes on `release/1.5`'s code, and `npm test` and `npm run build:release` pass.
-- [ ] 1.2 Check `tests/settings-baseline.test.cjs`, `tests/settings-store.test.cjs` and `tests/plugin-data.test.cjs` against the `plugin-settings` requirements this change modifies:
+- [x] 1.2 Check `tests/settings-baseline.test.cjs`, `tests/settings-store.test.cjs` and `tests/plugin-data.test.cjs` against the `plugin-settings` requirements this change modifies:
   - the version written
   - each migration step, including that no step writes
   - the unreadable file
