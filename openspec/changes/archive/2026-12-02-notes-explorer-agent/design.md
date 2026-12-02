@@ -96,7 +96,7 @@ P3 shows that the session's `availableTools` limits an inline agent's tools too.
 
 ### 6. ADR 0024: agents, skills and instructions reach the CLI as data
 
-The rule for this and later changes is [ADR 0024](../../../docs/adr/0024-agents-skills-and-instructions-reach-the-cli-as-data.md): agents, skills and instructions reach the CLI as data, never as vault paths; an agent's tool list never offers more than the chat filter (the CLI enforces it, an integration test re-checks it); no agent gets "all tools"; built-ins with no usable tool in chat are hidden; starting a sub-agent still goes through the `task` card.
+The rule for this and later changes is [ADR 0024](../../../../docs/adr/0024-agents-skills-and-instructions-reach-the-cli-as-data.md): agents, skills and instructions reach the CLI as data, never as vault paths; an agent's tool list never offers more than the chat filter (the CLI enforces it, an integration test re-checks it); no agent gets "all tools"; built-ins with no usable tool in chat are hidden; starting a sub-agent still goes through the `task` card.
 
 ## Platform and architecture
 
