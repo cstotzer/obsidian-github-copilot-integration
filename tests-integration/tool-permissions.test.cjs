@@ -351,10 +351,12 @@ test('chat: a GitHub read raises an mcp request, and deny blocks it', { skip: sk
   }
 });
 
-test('chat: a GitHub tool allowed for the session asks once', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+test('chat: a GitHub tool allowed for the session asks once, and another GitHub tool still asks', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
   const world = await startRuntime(t);
   if (!world) return;
-  const { session, raw, cards, covered } = await openSession(world.runtime, 'chat', () => ({ type: 'allow-session' }));
+  // get_file_contents is allowed for the session; search_code (the other tool) is denied, so it never adds a covered call.
+  const { session, raw, cards, covered } = await openSession(world.runtime, 'chat', (card) => (
+    /search_code$/.test(card.card.toolName) ? { type: 'deny', comment: 'not allowed in this test' } : { type: 'allow-session' }));
   try {
     await turn(session, `Use the GitHub MCP server's get_file_contents tool to read ${GITHUB_README} and quote its content. Do not use any other tool.`);
     const firstRequests = githubRequests(raw).length;
@@ -372,6 +374,16 @@ test('chat: a GitHub tool allowed for the session asks once', { skip: skipReason
     const githubResults = completed(raw).filter((c) => github.some((r) => r.requestId === c.requestId)).map((c) => c.result.kind);
     assert.ok(githubResults.every((k) => k === 'approved'), `a GitHub read was not approved: ${JSON.stringify(githubResults)}`);
     assert.ok(!results.some((k) => /for-session|for-location|permanent/.test(k)), `a session or lasting approval reached the CLI: ${JSON.stringify(results)}`);
+
+    // Another tool of the same server: the approval covers get_file_contents only, so search_code asks.
+    const cardsBeforeSearch = cards.length;
+    await turn(session, 'Use the GitHub MCP server\'s search_code tool once with the query "Hello World repo:octocat/Hello-World". Do not use any other tool.');
+    const searches = githubRequests(raw).filter((r) => /search_code$/.test(r.toolName ?? ''));
+    const searchCards = cards.slice(cardsBeforeSearch).filter((c) => /search_code$/.test(c.card.toolName));
+    t.diagnostic(`search_code: requests ${searches.length}, new cards ${JSON.stringify(cards.slice(cardsBeforeSearch).map((c) => c.card.toolName))}; covered ${covered.length}`);
+    assert.ok(searches.length >= 1, 'search_code raised no mcp request');
+    assert.equal(searchCards.length, searches.length, 'not every search_code request opened a card');
+    assert.equal(covered.length, 1, 'the get_file_contents approval covered another tool');
   } finally {
     await session.disconnect().catch(() => {});
   }
