@@ -344,3 +344,17 @@ test('a rejected send ends open cards', async () => {
   assert.equal(result.status, 'failed');
   assert.deepEqual(session.deniedOpen, ['turn-ended']);
 });
+
+test('a user-turn event counts as activity and reaches onEvent (message-edit)', async () => {
+  const timers = fakeTimers();
+  const session = fakeSession();
+  const seen = [];
+  const turn = runTurn(session, 'hi', { timers, onEvent: (e) => seen.push(e.type) });
+  await flush();
+  timers.advance(INACTIVITY_LIMIT_MS - 1);
+  session.emit('user.message', { content: 'hi' }, { id: 'evt-1' });
+  timers.advance(INACTIVITY_LIMIT_MS - 1);
+  session.emit('session.idle');
+  assert.equal((await turn).status, 'completed');
+  assert.deepEqual(seen, ['user-turn', 'idle']);
+});

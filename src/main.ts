@@ -536,6 +536,18 @@ export default class CopilotPlugin extends Plugin {
     return deleted;
   }
 
+  /** Whether a chat view other than `source` runs a turn in conversation `id` (message-edit, Decision 7). */
+  conversationBusyElsewhere(id: string, source: CopilotChatView): boolean {
+    return this.getChatViews().some((view) => view !== source && view.runningTurnThreadId === id);
+  }
+
+  /** The conversation was edited in `source` (message-edit, Decision 7): every other chat view shows it cut and closes its session of it. */
+  conversationEdited(id: string, source: CopilotChatView): void {
+    for (const view of this.getChatViews()) {
+      if (view !== source) view.conversationEdited(id);
+    }
+  }
+
   /** Every chat view shows its conversation's current title (after a rename). */
   refreshChatTitles(): void {
     for (const view of this.getChatViews()) view.refreshTitle();

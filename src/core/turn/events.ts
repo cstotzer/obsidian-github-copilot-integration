@@ -110,6 +110,8 @@ export type TurnEventBody =
     }
   | { type: 'compaction'; phase: 'start' | 'end'; success?: boolean }
   | { type: 'todos-changed' }
+  /** The CLI took the main agent's user message into a session: the id of that event is the message's place in the session (message-edit, design.md Decision 1). */
+  | { type: 'user-turn'; sessionId: string; eventId: string }
   /** The conversation's last session could not be resumed, so the turn runs in a new one (conversation-resume, design.md Decision 5). Sent by the session manager, never by the CLI. */
   | { type: 'session-not-resumed' }
   /** The conversation's last session was resumed for this turn (resume-dividers, design.md Decision 1). Sent by the session manager, never by the CLI. */

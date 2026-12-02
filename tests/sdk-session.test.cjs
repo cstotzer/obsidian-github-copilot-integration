@@ -26,7 +26,7 @@ const mapped = (events) => events.map((e) => mapSessionEvent(e)).filter(Boolean)
 test('denied tool: text, the denied call with code "denied", then text, in order', () => {
   const f = fixture('denied-tool');
   assert.equal(shape(f.events),
-    'step-start context reasoning-delta message-start message-delta usage message reasoning tool-start tool-complete '
+    'user-turn step-start context reasoning-delta message-start message-delta usage message reasoning tool-start tool-complete '
     + 'step-start context message-start message-delta usage message idle');
   const events = mapped(f.events);
   const start = events.find((e) => e.type === 'tool-start');
@@ -53,7 +53,7 @@ test('every mapped event has a time from the CLI\'s timestamp', () => {
 test('sub-agent: the task call, the sub-agent\'s own events with agentId, its end, then the task result', () => {
   const f = fixture('subagent');
   assert.equal(shape(f.events),
-    'step-start context usage message tool-start subagent-start step-start@sub context@sub usage@sub message@sub '
+    'user-turn step-start context usage message tool-start subagent-start step-start@sub context@sub usage@sub message@sub '
     + 'subagent-end tool-complete step-start context message-start message-delta usage message idle');
   const events = mapped(f.events);
   const task = events.find((e) => e.type === 'tool-start');
@@ -190,4 +190,44 @@ test('SdkSession: its id is the SDK session id (conversation-store, Decision 8)'
   const { logger } = recordingLogger();
   const sdk = { sessionId: 'sess-4f0c', on: () => () => {}, send: async () => 'id', abort: async () => {}, disconnect: async () => {}, rpc: { plan: { readSqlTodosWithDependencies: async () => ({ rows: [] }) } } };
   assert.equal(new SdkSession(sdk, logger.forSource('chat-session')).id, 'sess-4f0c');
+});
+
+// ── message-edit: user-turn and rewindTo ──────────────────────────────────────
+
+test('user-turn: the main agent\'s user.message maps with the event envelope id; a sub-agent\'s stays unmapped', () => {
+  const events = fixture('subagent').events.filter((e) => e.type === 'user.message');
+  const main = events.find((e) => !e.agentId);
+  const sub = events.find((e) => e.agentId);
+  assert.deepEqual(mapSessionEvent(main), { at: Date.parse(main.timestamp), type: 'user-turn', sessionId: '', eventId: main.id });
+  assert.equal(mapSessionEvent(sub), null);
+  assert.equal(mapSessionEvent({ type: 'user.message', data: {} }), null, 'no envelope id, no place');
+});
+
+test('user-turn: SdkSession fills the session id, and the id comes from the event, not from send()', async () => {
+  const { logger } = recordingLogger();
+  const handlers = [];
+  const sdk = { sessionId: 'sess-1', on: (h) => { handlers.push(h); return () => {}; }, send: async () => 'send-id', abort: async () => {}, disconnect: async () => {},
+    rpc: { plan: {}, history: {} } };
+  const session = new SdkSession(sdk, logger.forSource('chat-session'), () => 1);
+  const got = [];
+  session.on((e) => got.push(e));
+  assert.equal(await session.send({ prompt: 'x' }), 'send-id');
+  handlers[0]({ type: 'user.message', id: 'evt-9', data: { content: 'x' } });
+  assert.deepEqual(got, [{ at: 1, type: 'user-turn', sessionId: 'sess-1', eventId: 'evt-9' }]);
+});
+
+test('rewindTo: calls history.rewind in conversation mode and returns the answer\'s fields; an RPC error rejects', async () => {
+  const { logger } = recordingLogger();
+  const calls = [];
+  const make = (rewind) => new SdkSession({ sessionId: 's', on: () => () => {}, send: async () => 0, abort: async () => {}, disconnect: async () => {},
+    rpc: { plan: {}, history: { rewind } } }, logger.forSource('chat-session'));
+  const ok = make(async (params) => { calls.push(params); return { outcome: 'success', eventsRemoved: 21, restoredFiles: [] }; });
+  assert.deepEqual(await ok.rewindTo('evt-2'), { outcome: 'success', eventsRemoved: 21 });
+  assert.deepEqual(calls, [{ eventId: 'evt-2', mode: 'conversation' }]);
+  const busy = make(async () => ({ outcome: 'session-busy', error: 'busy' }));
+  assert.deepEqual(await busy.rewindTo('e'), { outcome: 'session-busy', error: 'busy' });
+  const unknown = make(async () => ({}));
+  assert.deepEqual(await unknown.rewindTo('e'), { outcome: 'unknown' });
+  const gone = make(async () => { throw new Error('Unhandled method session.history.rewind'); });
+  await assert.rejects(gone.rewindTo('e'), /Unhandled method/);
 });

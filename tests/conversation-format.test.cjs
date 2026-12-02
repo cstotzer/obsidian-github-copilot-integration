@@ -175,3 +175,32 @@ test('conversation-delete: malformed or repeated sessionsToDelete entries are dr
   assert.deepEqual(parseIndex(text).index.sessionsToDelete, [{ id: 'a', attempts: 1 }, { id: 'c', attempts: 0 }, { id: 'd', attempts: 0 }]);
   assert.equal('sessionsToDelete' in parseIndex(JSON.stringify({ formatVersion: 1, currentId: null, conversations: [], sessionsToDelete: 'x' })).index, false);
 });
+
+// ── message-edit: cli and newSessionNext ──────────────────────────────────────
+
+test('cli and newSessionNext round-trip; format stays 1; unknown keys inside cli are kept', () => {
+  const t = thread('1700', {
+    newSessionNext: true,
+    messages: [message('m1', 'user', 'hi', { cli: { sessionId: 's1', eventId: 'e1', future: 1 } })],
+  });
+  const parsed = parseConversation('1700', serializeConversation(t));
+  assert.equal(JSON.parse(serializeConversation(t)).formatVersion, 1);
+  assert.deepEqual(parsed.thread.messages[0].cli, { sessionId: 's1', eventId: 'e1', future: 1 });
+  assert.equal(parsed.thread.newSessionNext, true);
+});
+
+test('a malformed or missing cli reads as absent and keeps the message; a malformed newSessionNext is dropped', () => {
+  const t = thread('1700', {
+    newSessionNext: 'yes',
+    messages: [
+      message('m1', 'user', 'a', { cli: 'x' }),
+      message('m2', 'user', 'b', { cli: { sessionId: 's', eventId: '' } }),
+      message('m3', 'user', 'c', { cli: { sessionId: 4, eventId: 'e' } }),
+      message('m4', 'user', 'd'),
+    ],
+  });
+  const { thread: read } = parseConversation('1700', serializeConversation(t));
+  assert.deepEqual(read.messages.map((m) => m.content), ['a', 'b', 'c', 'd']);
+  assert.ok(read.messages.every((m) => !('cli' in m)));
+  assert.equal('newSessionNext' in read, false);
+});

@@ -519,3 +519,24 @@ test('empty conversations: kept while the legacy move runs', async () => {
   assert.deepEqual(ids(store).sort(), ['1', '2']);
   assert.ok(storage.files.has('2'));
 });
+
+test('recordSession clears newSessionNext and saves; sessionIds are kept (message-edit)', async () => {
+  const { store, storage } = await loaded();
+  await store.recordSession('2', 'sess-a');
+  store.data.threads[1].newSessionNext = true;
+  await store.recordSession('2', 'sess-b');
+  assert.equal('newSessionNext' in store.data.threads[1], false);
+  assert.deepEqual(store.data.threads[1].sessionIds, ['sess-a', 'sess-b']);
+  assert.equal('newSessionNext' in JSON.parse(storage.files.get('2')), false);
+  assert.deepEqual(JSON.parse(storage.files.get('2')).sessionIds, ['sess-a', 'sess-b']);
+});
+
+test('a saved edit keeps the sessions, and a delete afterwards still lists them (message-edit)', async () => {
+  const { store } = await loaded();
+  await store.recordSession('2', 'sess-a');
+  store.data.threads[1].messages.splice(0);
+  store.data.threads[1].newSessionNext = true;
+  await store.save('2');
+  await store.delete('2');
+  assert.ok(store.pendingSessions().some((p) => p.id === 'sess-a'));
+});

@@ -10,7 +10,7 @@ const { mapSessionEvent } = loadSource('adapters/sdk/session.ts');
 
 let nextId = 0;
 
-function fakeSession({ sendError, todos, id } = {}) {
+function fakeSession({ sendError, todos, id, rewind } = {}) {
   const handlers = new Set();
   const session = {
     id: id ?? `fake-session-${++nextId}`,
@@ -18,6 +18,8 @@ function fakeSession({ sendError, todos, id } = {}) {
     aborts: 0,
     disconnected: false,
     todoReads: 0,
+    /** rewindTo calls: the event ids, in order. */
+    rewinds: [],
     /** answerPermission calls as [requestId, answer]; denyOpenPermissions reasons, in order. */
     permissionAnswers: [],
     deniedOpen: [],
@@ -48,13 +50,23 @@ function fakeSession({ sendError, todos, id } = {}) {
       session.deniedOpen.push(reason);
       session.calls.push(`deny:${reason}`);
     },
+    /** The scripted answer (`rewind`: an answer, a function of the event id, or an Error to reject with); default success. */
+    async rewindTo(eventId) {
+      session.rewinds.push(eventId);
+      session.calls.push(`rewind:${eventId}`);
+      const answer = typeof rewind === 'function' ? rewind(eventId) : rewind;
+      if (answer instanceof Error) throw answer;
+      return answer ?? { outcome: 'success', eventsRemoved: 1 };
+    },
     async readTodos() {
       session.todoReads++;
       if (typeof todos === 'function') return todos();
       return todos ?? [];
     },
     emit(type, data = {}, extra = {}) {
-      const event = mapSessionEvent({ type, data, ...extra }, () => 0) ?? { type: 'activity', at: 0 };
+      const mapped = mapSessionEvent({ type, data, ...extra }, () => 0) ?? { type: 'activity', at: 0 };
+      // The adapter's session fills the id of a user-turn, as SdkSession does.
+      const event = mapped.type === 'user-turn' ? { ...mapped, sessionId: session.id } : mapped;
       for (const handler of [...handlers]) handler(event);
     },
     emitEvent(event) {

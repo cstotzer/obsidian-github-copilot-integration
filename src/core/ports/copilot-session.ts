@@ -13,6 +13,13 @@ export interface TodoItem {
   status: 'pending' | 'in_progress' | 'done';
 }
 
+/** The CLI's answer to a rewind (message-edit, design.md Decision 2): an outcome token and, when it gives them, the removed events and an error text. */
+export interface RewindAnswer {
+  outcome: string;
+  eventsRemoved?: number;
+  error?: string;
+}
+
 export interface CopilotSession {
   /** The session's id on the CLI; saved with its conversation (conversation-store, Decision 8). */
   readonly id: string;
@@ -30,6 +37,12 @@ export interface CopilotSession {
    * plugin does not know.
    */
   readTodos(): Promise<TodoItem[]>;
+  /**
+   * Cuts the session's history back to just before the user message with event
+   * id `eventId`, in conversation mode (message-edit). Rejects when the
+   * experimental call fails; an outcome other than success is in the answer.
+   */
+  rewindTo(eventId: string): Promise<RewindAnswer>;
   /**
    * The approval card's answer for an open permission request (tool-permissions).
    * An answer for a request that is no longer open is ignored.

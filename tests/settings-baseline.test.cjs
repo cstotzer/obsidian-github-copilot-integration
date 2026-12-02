@@ -125,7 +125,7 @@ async function openChat(plugin) {
   chat.pendingSelectionContext = null;
   chat.selectionContextChip = null;
   chat.abortController = null;
-  chat.renderMessage = (message) => ({ el: { message }, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {} });
+  chat.renderMessage = (message) => ({ el: { message }, render() {}, setStarting() {}, finish() {}, setVerbose() {}, setEditable() {}, destroy() {} });
   chat.scrollToBottom = () => {};
   chat.updateMessageContent = () => {};
   chat.turns = [];

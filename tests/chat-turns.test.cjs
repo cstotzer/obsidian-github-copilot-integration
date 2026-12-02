@@ -49,6 +49,8 @@ const mocks = {
   fs: { existsSync: () => false, mkdirSync: () => {} },
   // conversation-delete: the delete dialog answers what `confirmAnswer` holds and records what it asked.
   './ui/settings/confirm-modal': { confirmDialog: async (app, options) => { confirmAsked.push(options); return confirmAnswer.value; } },
+  // message-edit: the edit dialog (src/ui/chat/edit-dialog.ts) imports it by its own relative path.
+  '../settings/confirm-modal': { confirmDialog: async (app, options) => { confirmAsked.push(options); return confirmAnswer.value; } },
 };
 const confirmAsked = [];
 const confirmAnswer = { value: true };
@@ -204,8 +206,11 @@ function createChat({ threads = [], statusLine = false } = {}) {
     edit: (id) => chat.editQueued(id),
     play: (id) => chat.playQueued(id),
   };
-  chat.renderMessage = () => ({ el: {}, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {} });
+  chat.renderMessage = () => ({ el: {}, render() {}, setStarting() {}, finish() {}, setVerbose() {}, setEditable() {}, destroy() {} });
   chat.scrollToBottom = () => {};
+  // message-edit: the real edit flow on this view's parts; the plugin hooks are recorded by the tests that use them.
+  chat.turnIsRunning = false;
+  chat.editFlow = chat.buildEditFlow();
   chat.saveCount = 0;
   chat.saveConversation = async () => { chat.saveCount++; };
   chat.updates = [];
@@ -1651,7 +1656,7 @@ test('chat view: an undo note reaches the agent with the next message, but not t
   const shown = [];
   chat.renderMessage = (message) => {
     shown.push(message);
-    return { el: {}, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {} };
+    return { el: {}, render() {}, setStarting() {}, finish() {}, setVerbose() {}, setEditable() {}, destroy() {} };
   };
 
   undoNotes.bind('c1', t.id);
@@ -2748,4 +2753,247 @@ test('the cleanup runs when Copilot becomes ready', () => {
   plugin.loadCatalogAfterStart = async () => {};
   plugin.onRuntimeStateChanged({ previous: { status: 'starting' }, current: { status: 'ready' } });
   assert.equal(runs, 1);
+});
+
+// ── message-edit: record the CLI place, Edit hidden while a turn runs, the edit flow (tasks 2.3, 4.2, 4.3) ──
+
+const cliOf = (t) => t.messages.map((m) => m.cli);
+
+test('message-edit: the first user-turn of a turn is saved on that turn\'s user message; a later one, a sub-agent\'s and a turn Copilot never took leave it alone', async () => {
+  const { chat, thread: t } = createChat();
+  const pending = chat.send('one');
+  await flush();
+  chat.turns[0].onEvent({ type: 'user-turn', at: 0, sessionId: 's1', eventId: 'e1' });
+  chat.turns[0].onEvent({ type: 'user-turn', at: 0, sessionId: 's1', eventId: 'e2' });
+  chat.turns[0].finish({ status: 'completed', text: '' });
+  await pending;
+  assert.deepEqual(cliOf(t), [{ sessionId: 's1', eventId: 'e1' }, undefined]);
+
+  const second = chat.send('two');
+  await flush();
+  chat.turns[1].onEvent({ type: 'user-turn', at: 0, sessionId: 's1', eventId: 'sub', agentId: 'child' });
+  chat.turns[1].finish({ status: 'failed', text: '', error: 'x' });
+  await second;
+  assert.equal(t.messages[2].cli, undefined, 'a sub-agent\'s user message is not the place');
+  assert.equal(t.messages[2].content, 'two');
+});
+
+test('message-edit: user messages offer no Edit while a turn runs, and again when it ends', async () => {
+  const { chat } = createChat();
+  const views = [];
+  chat.renderMessage = () => { const v = { el: {}, edits: [], render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setEditable(e) { this.edits.push(e); } }; views.push(v); return v; };
+  chat.messageViews.set('old', views[0] = { edits: [], setEditable(e) { this.edits.push(e); } });
+  const pending = chat.send('one');
+  await flush();
+  assert.deepEqual(views[0].edits, [false], 'an earlier message loses Edit');
+  assert.deepEqual(views[1].edits, [false], 'the new user message starts without Edit');
+  chat.turns[0].finish({ status: 'completed', text: '' });
+  await pending;
+  assert.deepEqual(views[0].edits, [false, true]);
+});
+
+/** A chat on a real session manager whose runtime resumes recorded sessions, with a three-turn conversation. */
+function editWorld({ rewind, sessionIds = ['s-last'], messages } = {}) {
+  const { chat, thread: t } = createChat();
+  const sessions = [];
+  const runtime = {
+    ...readyRuntime({ createSession: async () => { const s = fakeSession(); sessions.push(s); return s; } }),
+    created: 0,
+    resumed: [],
+    resumeSession: async (id) => { const s = fakeSession({ id, rewind }); runtime.resumed.push(id); sessions.push(s); return s; },
+  };
+  const create = runtime.createSession;
+  runtime.createSession = async (...args) => { runtime.created++; return create(...args); };
+  chat.plugin = { runtime, logger: testLogger, conversationBusyElsewhere: () => world.busy, conversationEdited: (id) => world.edited.push(id) };
+  // What ConversationStore.recordSession does for a new session (its own test covers the store).
+  chat.sessionManager = new ChatSessionManager(() => runtime, chatLog, { onSessionCreated: (id, sid) => { delete t.newSessionNext; t.sessionIds.push(sid); } });
+  const u = (id, text, eventId) => ({ id, role: 'user', content: text, timestamp: 1, ...(eventId ? { cli: { sessionId: 's-last', eventId } } : {}) });
+  const a = (id) => ({ id, role: 'assistant', content: `reply ${id}`, timestamp: 1 });
+  t.sessionIds = sessionIds;
+  t.messages = messages ?? [u('u1', 'Turn one', 'e1'), a('a1'), u('u2', 'Remember the word Heron', 'e2'), a('a2'), u('u3', 'Turn three', 'e3'), a('a3')];
+  const world = { chat, t, sessions, runtime, busy: false, edited: [], renders: 0 };
+  chat.renderMessages = () => { world.renders++; };
+  chat.saveConversation = async (id) => { chat.saveCount++; world.savedMessages = chat.settings.threads.find((x) => x.id === id).messages.map((m) => m.id); };
+  chat.saveCount = 0;
+  chat.promptWalk.end = (() => { const end = chat.promptWalk.end.bind(chat.promptWalk); return () => { world.walkEnded = (world.walkEnded ?? 0) + 1; end(); }; })();
+  return world;
+}
+
+test('message-edit: Edit on the second of three turns asks naming 3 later messages, rewinds, drops, saves, fills the input and tells the other views', async () => {
+  const world = editWorld();
+  const { chat, t } = world;
+  confirmAsked.length = 0;
+  confirmAnswer.value = true;
+  chat.inputElement.value = 'half-typed idea';
+  logged.length = 0;
+  assert.equal(await chat.editFlow.run('u2'), 'edited');
+  assert.equal(confirmAsked.length, 1);
+  assert.equal(confirmAsked[0].title, 'Edit message');
+  assert.equal(confirmAsked[0].confirmText, 'Remove and edit');
+  assert.match(confirmAsked[0].message, /It and the 3 messages after it are removed from this conversation, and Copilot forgets them\. This cannot be undone\./);
+  assert.match(confirmAsked[0].message, /note edits from these turns stay in your notes/);
+  assert.match(confirmAsked[0].message, /text in the input is replaced/);
+  assert.deepEqual(world.runtime.resumed, ['s-last']);
+  assert.deepEqual(world.sessions[0].rewinds, ['e2']);
+  assert.deepEqual(t.messages.map((m) => m.id), ['u1', 'a1']);
+  assert.deepEqual(world.savedMessages, ['u1', 'a1'], 'saved at once, after the drop');
+  assert.equal(chat.inputElement.value, 'Remember the word Heron');
+  assert.equal(chat.inputElement.selectionStart, chat.inputElement.value.length);
+  assert.equal(chat.inputElement.focused, 1);
+  assert.ok(world.walkEnded >= 1, 'the prompt-recall walk ended');
+  assert.deepEqual(world.edited, [t.id]);
+  assert.ok(world.renders >= 1);
+  assert.deepEqual(t.sessionIds, ['s-last']);
+  assert.ok(logged.some((e) => e.source === 'chat-session' && e.level === 'info' && e.text.startsWith('Conversation rewound')));
+});
+
+test('message-edit: the dialog has no draft sentence for an empty input, names 1 message for the last turn, and Cancel changes nothing', async () => {
+  const world = editWorld();
+  const { chat, t } = world;
+  confirmAsked.length = 0;
+  confirmAnswer.value = false;
+  chat.inputElement.value = 'keep me';
+  assert.equal(await chat.editFlow.run('u3'), 'cancelled');
+  assert.match(confirmAsked[0].message, /It and the 1 message after it/);
+  assert.equal(t.messages.length, 6);
+  assert.equal(chat.inputElement.value, 'keep me');
+  assert.deepEqual(world.sessions, [], 'no session touched');
+  assert.equal(chat.saveCount, 0);
+  assert.deepEqual(world.edited, []);
+
+  confirmAnswer.value = true;
+  chat.inputElement.value = '  ';
+  await chat.editFlow.run('u3');
+  assert.doesNotMatch(confirmAsked[1].message, /input is replaced/);
+  confirmAnswer.value = true;
+});
+
+test('message-edit: a refused rewind shows the notice and changes nothing; the input keeps its text', async () => {
+  const world = editWorld({ rewind: { outcome: 'session-busy' } });
+  const { chat, t } = world;
+  notices.length = 0;
+  confirmAnswer.value = true;
+  chat.inputElement.value = 'draft';
+  assert.equal(await chat.editFlow.run('u2'), 'failed');
+  assert.deepEqual(notices, ['Could not edit this message: Copilot did not rewind the conversation']);
+  assert.equal(t.messages.length, 6);
+  assert.equal(chat.inputElement.value, 'draft');
+  assert.equal(chat.saveCount, 0);
+  assert.deepEqual(world.edited, []);
+});
+
+test('message-edit: a turn running in another view fails like session-busy, also for a reset, and logs the outcome', async () => {
+  for (const messages of [undefined, [{ id: 'u1', role: 'user', content: 'old', timestamp: 1 }, { id: 'a1', role: 'assistant', content: 'r', timestamp: 1 }]]) {
+    const world = editWorld({ messages });
+    world.busy = true;
+    notices.length = 0;
+    logged.length = 0;
+    confirmAnswer.value = true;
+    assert.equal(await world.chat.editFlow.run(messages ? 'u1' : 'u2'), 'failed');
+    assert.deepEqual(notices, ['Could not edit this message: Copilot did not rewind the conversation']);
+    assert.deepEqual(world.sessions, []);
+    assert.equal(world.t.messages.length, messages ? 2 : 6);
+    const warn = logged.find((e) => e.text.startsWith('Rewind failed'));
+    assert.equal(warn.level, 'warn');
+    assert.match(warn.text, /busy-in-another-view/);
+  }
+});
+
+test('message-edit: Copilot not running shows the usual text and changes nothing', async () => {
+  const world = editWorld();
+  const { RuntimeNotRunning } = loadSource('core/runtime/state.ts');
+  world.runtime.resumeSession = async () => { throw new RuntimeNotRunning({ status: 'stopped' }); };
+  notices.length = 0;
+  confirmAnswer.value = true;
+  assert.equal(await world.chat.editFlow.run('u2'), 'failed');
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /Copilot isn't running/);
+  assert.equal(world.t.messages.length, 6);
+});
+
+test('message-edit: an old message resets Copilot\'s memory; the dialog says so, and the next send runs in a new session with the divider, with the current model', async () => {
+  const world = editWorld({ messages: [
+    { id: 'u1', role: 'user', content: 'Old question', timestamp: 1 }, { id: 'a1', role: 'assistant', content: 'r', timestamp: 1 },
+    { id: 'u2', role: 'user', content: 'Second', timestamp: 1 }, { id: 'a2', role: 'assistant', content: 'r', timestamp: 1 },
+  ] });
+  const { chat, t } = world;
+  confirmAsked.length = 0;
+  confirmAnswer.value = true;
+  assert.equal(await chat.editFlow.run('u2'), 'edited');
+  assert.match(confirmAsked[0].message, /Copilot's memory of this conversation is reset/);
+  assert.doesNotMatch(confirmAsked[0].message, /forgets them/);
+  assert.equal(t.newSessionNext, true);
+  assert.deepEqual(t.messages.map((m) => m.id), ['u1', 'a1']);
+  assert.deepEqual(world.sessions, [], 'no rewind call');
+  assert.equal(chat.inputElement.value, 'Second');
+
+  t.model = 'gpt-5';
+  const pending = chat.handleSendMessage();
+  await settle();
+  assert.equal(world.runtime.created, 1, 'a new session, not a resume');
+  assert.deepEqual(world.runtime.resumed, []);
+  assert.equal(world.sessions.length, 1);
+  assert.deepEqual(world.sessions[0].sent, ['Second']);
+  world.sessions[0].emit('session.idle');
+  await pending;
+  const reply = t.messages.at(-1);
+  assert.ok(reply.items.some((i) => i.kind === 'notice' && i.notice === 'not-resumed'), 'the red divider starts the reply');
+  assert.equal(t.newSessionNext, undefined, 'a new session ends the reset');
+});
+
+test('message-edit: an edited text is sent as a new turn at the end of the shortened conversation', async () => {
+  const { chat, thread: t } = createChat();
+  chat.currentThreadId = t.id;
+  t.messages = [{ id: 'u1', role: 'user', content: 'one', timestamp: 1 }, { id: 'a1', role: 'assistant', content: 'r', timestamp: 1 }];
+  chat.inputElement.value = 'edited text';
+  const pending = chat.handleSendMessage();
+  await flush();
+  assert.equal(chat.turns.length, 1);
+  assert.deepEqual(t.messages.map((m) => m.content).slice(0, 3), ['one', 'r', 'edited text']);
+  chat.turns[0].finish({ status: 'completed', text: '' });
+  await pending;
+});
+
+test('message-edit: queued messages stay queued through an edit', async () => {
+  const world = editWorld();
+  const { chat } = world;
+  chat.queue.turnStarted();
+  chat.queue.add('queued one', null);
+  chat.queue.add('queued two', null);
+  chat.queue.turnEnded({ status: 'cancelled' });
+  confirmAnswer.value = true;
+  assert.equal(await chat.editFlow.run('u2'), 'edited');
+  assert.deepEqual(chat.queue.items.map((m) => m.text), ['queued one', 'queued two']);
+  assert.equal(chat.queue.held, true);
+});
+
+test('message-edit: Edit is ignored while a turn runs in this view', async () => {
+  const world = editWorld();
+  world.chat.turnIsRunning = true;
+  confirmAsked.length = 0;
+  assert.equal(await world.chat.editFlow.run('u2'), 'ignored');
+  assert.equal(confirmAsked.length, 0);
+});
+
+test('message-edit: another view\'s edit shows the shortened conversation and closes this view\'s session; the plugin tells every view but the source', async () => {
+  const world = editWorld();
+  const { chat, t } = world;
+  let closed = null;
+  chat.sessionManager = { closeSession: async (id, reason) => { closed = [id, reason]; } };
+  t.messages.splice(2);
+  chat.conversationEdited(t.id);
+  assert.equal(world.renders, 1);
+  assert.deepEqual(closed, [t.id, 'closed']);
+  chat.conversationEdited('another');
+  assert.equal(world.renders, 1, 'another conversation is not re-rendered');
+
+  const view = (running) => ({ runningTurnThreadId: running, calls: [], conversationEdited(id) { this.calls.push(id); } });
+  const [a, b] = [view(null), view('t1')];
+  const fake = { getChatViews: () => [a, b] };
+  const { conversationEdited, conversationBusyElsewhere } = Plugin.prototype;
+  conversationEdited.call(fake, 't1', a);
+  assert.deepEqual([a.calls, b.calls], [[], ['t1']]);
+  assert.equal(conversationBusyElsewhere.call(fake, 't1', a), true);
+  assert.equal(conversationBusyElsewhere.call(fake, 't1', b), false);
+  assert.equal(conversationBusyElsewhere.call(fake, 't2', a), false);
 });

@@ -24,6 +24,14 @@ export interface ChatMessage {
   /** A reply's timeline in compact form (chat-transcript; settings version 3). */
   items?: SavedItem[];
   turn?: ReplyTurn;
+  /** A user message's place in the Copilot session that took it (message-edit, design.md Decision 1); absent when Copilot never took it or it was saved before this existed. */
+  cli?: CliPlace;
+}
+
+/** The Copilot session and the id the CLI gave a user message's turn, so a rewind can cut just before it. */
+export interface CliPlace {
+  sessionId: string;
+  eventId: string;
 }
 
 export interface ChatThread {
@@ -37,6 +45,8 @@ export interface ChatThread {
   sessionIds?: string[];
   /** The name the user gave it (conversation-list); without one the title is derived (conversation-history/titles.ts). */
   title?: string;
+  /** Set when an edit reset Copilot's memory: the next send starts a new session instead of resuming the last one (message-edit, design.md Decision 5). */
+  newSessionNext?: true;
 }
 
 /** The conversations (conversation-history): the live value of the conversation store. */

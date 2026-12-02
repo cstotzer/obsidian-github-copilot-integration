@@ -202,3 +202,30 @@ test('user prompt in a transcript (UserView): rendered as Markdown; update() ren
   assert.deepEqual(calls, ['Do [[Plan]] *now*', 'Then [[Ideas]]']);
   assert.deepEqual(links(el).map(linkInfo), [['Ideas', 'Ideas', true]]);
 });
+
+// ── message-edit: the Edit icon on a user message ─────────────────────────────
+
+test('message view: a user message shows Copy then a pencil "Edit message" that calls edit with the message; a reply has none', () => {
+  const edited = [];
+  const message = { id: 'u', role: 'user', content: 'Hello', timestamp: 0 };
+  const v = new MessageView(message, context(), { copy() {}, insert() {}, edit: (m) => edited.push(m) });
+  const buttons = v.el.findAll('copilot-message-action-btn');
+  assert.deepEqual(buttons.map((b) => b.icon), ['copy', 'pencil']);
+  assert.deepEqual(buttons.map((b) => b.attributes['aria-label']), ['Copy', 'Edit message']);
+  assert.ok(buttons[1].classes.has('clickable-icon'));
+  buttons[1].click();
+  assert.deepEqual(edited, [message]);
+
+  const r = new MessageView(reply(), context(), { copy() {}, insert() {}, edit: () => {} });
+  assert.deepEqual(r.el.findAll('copilot-message-action-btn').map((b) => b.icon), ['copy', 'file-input']);
+});
+
+test('message view: Edit is hidden by setEditable(false) and comes back; Copy stays; without an edit action there is no Edit', () => {
+  const v = new MessageView({ id: 'u', role: 'user', content: 'Hello', timestamp: 0 }, context(), { copy() {}, insert() {}, edit() {} });
+  v.setEditable(false);
+  assert.deepEqual(v.el.findAll('copilot-message-action-btn').map((b) => b.icon), ['copy']);
+  v.setEditable(true);
+  assert.deepEqual(v.el.findAll('copilot-message-action-btn').map((b) => b.icon), ['copy', 'pencil']);
+  assert.equal(v.el.findAll('copilot-message-actions').length, 1, 'one actions group');
+  assert.deepEqual(view({ id: 'u', role: 'user', content: 'x', timestamp: 0 }).el.findAll('copilot-message-action-btn').map((b) => b.icon), ['copy']);
+});

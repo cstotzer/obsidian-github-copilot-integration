@@ -18,6 +18,7 @@ import type { AgentDefinition, PluginTool, SessionOptions } from '../ports/copil
 import { RuntimeNotRunning, isRuntimeNotRunning } from '../runtime/state';
 import type { TurnEvent } from '../turn/events';
 import { runTurn, type RunTurnOptions, type TurnResult } from '../turn/run-turn';
+import { mapRewindOutcome } from './message-edit';
 import { TodoTracker } from './todos';
 
 /** Tells the agent that notes are Obsidian Flavored Markdown (obsidian-markdown-guidance); goes before the link sentence in both chat system messages. */
@@ -151,7 +152,7 @@ export class ChatSessionManager {
    * The open session, else the resumed last one, else a new one. `resumed` when this call resumed the session,
    * `notResumed` when a resume fell back to a new session (resume-dividers, design.md Decision 1).
    */
-  private async openSession(thread: ChatThread, signal?: AbortSignal): Promise<OpenedSession | null> {
+  private async openSession(thread: ChatThread, signal?: AbortSignal, resumeOnly = false): Promise<OpenedSession | null> {
     const existing = this.activeSessions.get(thread.id);
     if (existing) return { session: existing, resumed: false, notResumed: false };
 
@@ -175,9 +176,11 @@ export class ChatSessionManager {
     const options: SessionOptions = { kind: 'chat', model: thread.model, systemMessage, tools, agents, hiddenBuiltinAgents };
 
     // A session dropped after an unconfirmed cancel may still be busy: not resumed in this view (Decision 4).
+    // After an edit reset Copilot's memory, the last session is not resumed either (message-edit, Decision 5).
     const ids = thread.sessionIds ?? [];
-    const lastId = this.fresh.has(thread.id) ? undefined : ids[ids.length - 1];
-    let notResumed = false;
+    const reset = thread.newSessionNext === true;
+    const lastId = this.fresh.has(thread.id) || reset ? undefined : ids[ids.length - 1];
+    let notResumed = reset && earlierMessages(thread) > 0;
     if (lastId) {
       try {
         const session = await runtime.resumeSession(lastId, options, signal);
@@ -189,9 +192,12 @@ export class ChatSessionManager {
       } catch (error) {
         if (isRuntimeNotRunning(error) || isAbortError(error)) throw error;
         this.log.warn('Session could not be resumed; starting a new one', { conversation: thread.id, session: lastId }, error);
+        if (resumeOnly) return null;
         notResumed = true;
       }
     }
+    // An edit's rewind never starts a new session: it could not be cut (Decision 4).
+    if (resumeOnly) return null;
 
     try {
       const session = await runtime.createSession(options, signal);
@@ -282,6 +288,71 @@ export class ChatSessionManager {
     } finally {
       endActivity();
     }
+  }
+
+  /**
+   * Cuts the conversation's Copilot session back to just before the user
+   * message with event id `eventId` (message-edit, design.md Decision 4): uses
+   * the open session or resumes the last one, never a new one. Resolves true
+   * when Copilot confirmed the cut (a cleanup warning counts as done), false
+   * when it did not. `removed` is the number of chat messages the edit drops,
+   * for the log. Rejects with RuntimeNotRunning when Copilot is not running.
+   */
+  async rewindForEdit(thread: ChatThread, eventId: string, removed = 0): Promise<boolean> {
+    const endActivity = this.runtime()?.beginActivity() ?? (() => {});
+    const ids = thread.sessionIds ?? [];
+    const last = ids[ids.length - 1];
+    try {
+      const opened = await this.openSession(thread, undefined, true);
+      if (!opened) {
+        this.log.warn('Rewind failed', { conversation: thread.id, session: last, outcome: 'no-session' });
+        return false;
+      }
+      let outcome;
+      try {
+        outcome = mapRewindOutcome(await opened.session.rewindTo(eventId));
+      } catch (error) {
+        this.log.warn('Rewind failed', { conversation: thread.id, session: opened.session.id, outcome: 'error' }, error);
+        return false;
+      }
+      if (!outcome.ok) {
+        this.log.warn('Rewind failed', { conversation: thread.id, session: opened.session.id, outcome: outcome.outcome, ...(outcome.error !== undefined ? { error: outcome.error } : {}) });
+        return false;
+      }
+      if (outcome.cleanupWarning) {
+        this.log.warn('Rewind done, but Copilot could not clean up', {
+          conversation: thread.id, session: opened.session.id, outcome: outcome.cleanupWarning.outcome,
+          ...(outcome.cleanupWarning.error !== undefined ? { error: outcome.cleanupWarning.error } : {}),
+        });
+      }
+      this.log.info('Conversation rewound', {
+        conversation: thread.id, session: opened.session.id, messagesRemoved: removed, eventsRemoved: outcome.eventsRemoved ?? 0,
+      });
+      return true;
+    } finally {
+      endActivity();
+    }
+  }
+
+  /** Whether this view may use the conversation's last recorded session: not one it dropped after an unconfirmed cancel (message-edit, Decision 3). */
+  canResume(threadId: string): boolean {
+    return !this.fresh.has(threadId);
+  }
+
+  /** Logs a rewind that was refused before it reached Copilot, e.g. a turn running in another chat view (message-edit, Decision 7). */
+  rewindRefused(threadId: string, outcome: string): void {
+    this.log.warn('Rewind failed', { conversation: threadId, outcome });
+  }
+
+  /**
+   * Resets Copilot's memory for an edit that cannot rewind (message-edit,
+   * Decision 5): closes this view's session of the conversation and marks the
+   * conversation so the next send starts a new session. The caller saves it.
+   */
+  async resetForEdit(thread: ChatThread, removed = 0): Promise<void> {
+    await this.closeSession(thread.id, 'closed');
+    thread.newSessionNext = true;
+    this.log.info('Rewind not possible; session reset', { conversation: thread.id, messagesRemoved: removed });
   }
 
   /** The thread's todo list as last read; empty when there is none or it is unavailable. */
@@ -417,6 +488,15 @@ interface OpenedSession {
   notResumed: boolean;
 }
 
+/** The messages before the current prompt: without a trailing streaming reply and the user message before it. */
+function earlierMessages(thread: ChatThread): number {
+  let n = thread.messages.length;
+  const last = thread.messages[n - 1];
+  if (last && last.role === 'assistant' && last.streaming) n--;
+  if (thread.messages[n - 1]?.role === 'user') n--;
+  return n;
+}
+
 function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError';
 }
@@ -508,6 +588,10 @@ class TurnStats {
         break;
       case 'todos-changed':
         this.todosChanged = true;
+        break;
+      case 'user-turn':
+        // The event id only, never the prompt (message-edit, log points).
+        log.debug('User turn recorded', { eventId: event.eventId });
         break;
     }
   }

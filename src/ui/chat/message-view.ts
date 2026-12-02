@@ -14,6 +14,8 @@ import { renderUserMessage } from './user-markdown';
 export interface MessageActions {
   copy(text: string): void;
   insert(text: string): void;
+  /** Edit on a user message (message-edit); without it the message offers no Edit. */
+  edit?(message: ChatMessage): void;
 }
 
 /** A reply's items to show: its saved timeline, or its text for a reply without one. */
@@ -29,6 +31,8 @@ export class MessageView {
   private readonly meta: HTMLElement | null = null;
   private starting: HTMLElement | null = null;
   private actionsEl: HTMLElement | null = null;
+  /** Whether a user message offers Edit now: not while a turn runs (message-edit, chat-controls). */
+  private editable = true;
 
   constructor(
     private message: ChatMessage,
@@ -81,6 +85,15 @@ export class MessageView {
     if (message.content) this.addActions();
   }
 
+  /** Shows or hides Edit on a user message (hidden while a turn runs). */
+  setEditable(editable: boolean): void {
+    if (this.editable === editable) return;
+    this.editable = editable;
+    if (this.message.role !== 'user') return;
+    this.actionsEl?.remove();
+    this.addActions(false);
+  }
+
   /** Shows the reply's current items in its transcript. */
   render(items: readonly TranscriptItem[]): void {
     this.transcript?.render(items);
@@ -101,6 +114,8 @@ export class MessageView {
     this.actionsEl = actionsEl;
     this.iconButton(actionsEl, 'copy', 'Copy', () => this.actions.copy(this.message.content));
     if (insert) this.iconButton(actionsEl, 'file-input', 'Insert into note', () => this.actions.insert(this.message.content));
+    const edit = this.actions.edit;
+    if (this.message.role === 'user' && edit && this.editable) this.iconButton(actionsEl, 'pencil', 'Edit message', () => edit(this.message));
   }
 
   private iconButton(parent: HTMLElement, icon: string, label: string, onClick: () => void): void {

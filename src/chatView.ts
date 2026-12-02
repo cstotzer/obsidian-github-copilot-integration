@@ -31,6 +31,9 @@ import { ChatToolbar } from './ui/chat/toolbar';
 import { HistoryModal } from './ui/chat/history-modal';
 import { RenameModal } from './ui/chat/rename-modal';
 import { confirmDialog } from './ui/settings/confirm-modal';
+import { EditFlow } from './ui/chat/edit-flow';
+import { askEdit } from './ui/chat/edit-dialog';
+import { recordUserTurn } from './core/chat-session/message-edit';
 
 /** Shown in the reply while a message waits for Copilot to start. */
 export const STARTING_TEXT = 'Copilot is starting…';
@@ -100,6 +103,10 @@ export class CopilotChatView extends ItemView {
   /** The prompts Up and Down recall (prompt-recall); rebuilt from the saved conversations in onOpen(). */
   private promptHistory: PromptHistory;
   private promptWalk: PromptWalk;
+  /** Edit on a user message (message-edit). */
+  private editFlow: EditFlow;
+  /** A turn runs in this view: user messages offer no Edit (set by setTurnRunning). */
+  private turnIsRunning = false;
 
   constructor(leaf: WorkspaceLeaf, plugin: CopilotPlugin) {
     super(leaf);
@@ -125,6 +132,54 @@ export class CopilotChatView extends ItemView {
     this.queue = new ChatQueue(plugin.logger.forSource('chat-session'));
     this.promptHistory = PromptHistory.fromThreads([]);
     this.promptWalk = new PromptWalk(this.promptHistory);
+    this.editFlow = this.buildEditFlow();
+  }
+
+  /** The edit flow on this view's parts (message-edit, Decision 9). */
+  private buildEditFlow(): EditFlow {
+    return new EditFlow({
+      thread: () => this.getCurrentThread(),
+      turnRunning: () => this.turnIsRunning,
+      lastSessionUsable: (id) => this.sessionManager.canResume(id),
+      busyElsewhere: (id) => this.plugin.conversationBusyElsewhere(id, this),
+      inputText: () => this.inputElement?.value ?? '',
+      confirm: (input) => askEdit(this.app, input),
+      sessions: {
+        rewindForEdit: (thread, eventId, removed) => this.sessionManager.rewindForEdit(thread, eventId, removed),
+        resetForEdit: (thread, removed) => this.sessionManager.resetForEdit(thread, removed),
+        rewindRefused: (id, outcome) => this.sessionManager.rewindRefused(id, outcome),
+      },
+      save: (id) => this.saveConversation(id),
+      render: () => { this.renderMessages(); this.refreshTitle(); },
+      setInput: (text) => this.setInputText(text),
+      edited: (id) => this.plugin.conversationEdited(id, this),
+      notice: (text) => { new Notice(text); },
+    });
+  }
+
+  /** Puts `text` into the input, replacing its text: focused, caret at the end, prompt walk ended (message-edit). */
+  private setInputText(text: string): void {
+    const input = this.inputElement;
+    if (!input) return;
+    this.promptWalk.end();
+    input.value = text;
+    this.resizeInput();
+    input.selectionStart = input.selectionEnd = input.value.length;
+    input.focus();
+  }
+
+  /** Another chat view edited conversation `id` (message-edit, Decision 7): show it cut, and close this view's session of it. */
+  conversationEdited(id: string): void {
+    if (this.currentThreadId === id) {
+      this.renderMessages();
+      this.refreshTitle();
+    }
+    void this.sessionManager.closeSession(id, 'closed');
+  }
+
+  /** The conversation whose turn runs in this view, or null. */
+  get runningTurnThreadId(): string | null {
+    return this.turnThreadId;
   }
 
   private get log(): Log {
@@ -711,6 +766,7 @@ export class CopilotChatView extends ItemView {
         });
       },
       insert: (text) => this.insertIntoDocument(text),
+      edit: (message) => { void this.editFlow.run(message.id); },
     });
   }
 
@@ -724,7 +780,10 @@ export class CopilotChatView extends ItemView {
     const queueEl = this.queueView?.el;
     if (queueEl) this.messagesContainer.insertBefore(view.el, queueEl);
     else this.messagesContainer.appendChild(view.el);
-    if (message.role === 'user') this.userMessageResize?.observe(view.el);
+    if (message.role === 'user') {
+      this.userMessageResize?.observe(view.el);
+      if (this.turnIsRunning) view.setEditable(false);
+    }
   }
 
   /**
@@ -991,6 +1050,8 @@ export class CopilotChatView extends ItemView {
             sawOutput = true;
             this.updateMessageContent(assistantMessage.id, '');
           }
+          // The first user-turn of the turn is the user message's place in the session (message-edit).
+          if (event.type === 'user-turn' && !event.agentId) recordUserTurn(userMessage, event);
           transcript.apply(event);
           if (event.type === 'context' && !event.agentId) {
             this.contextUse.set(currentThread.id, { currentTokens: event.currentTokens, tokenLimit: event.tokenLimit });
@@ -1067,6 +1128,8 @@ export class CopilotChatView extends ItemView {
 
   /** While a turn runs the button is a Stop button and the model select is disabled. */
   private setTurnRunning(running: boolean): void {
+    this.turnIsRunning = running;
+    for (const view of this.messageViews.values()) view.setEditable(!running);
     if (this.sendButton) {
       this.sendButton.setText(running ? 'Stop' : 'Send');
       this.sendButton.setAttribute('aria-label', running ? 'Stop the reply' : 'Send message');

@@ -237,8 +237,12 @@ export class ConversationStore {
   recordSession(threadId: string, sessionId: string): Promise<void> {
     const thread = this.data.threads.find((t) => t.id === threadId);
     if (!thread) return Promise.resolve();
+    // A new session ends a reset an edit asked for (message-edit, Decision 5).
+    const resetCleared = thread.newSessionNext === true;
+    delete thread.newSessionNext;
     const sessionIds = (thread.sessionIds ??= []);
-    if (sessionIds.includes(sessionId)) return Promise.resolve();
+    if (sessionIds.includes(sessionId) && !resetCleared) return Promise.resolve();
+    if (sessionIds.includes(sessionId)) return this.save(threadId);
     sessionIds.push(sessionId);
     this.log.debug('Session recorded', { conversation: threadId, session: sessionId, sessions: sessionIds.length });
     return this.save(threadId);

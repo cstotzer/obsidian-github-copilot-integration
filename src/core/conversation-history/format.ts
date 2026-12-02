@@ -95,6 +95,8 @@ export function readMessage(stored: ChatMessage): ChatMessage {
     if (Array.isArray(message.items)) message.items = readSavedItems(message.items);
     else delete message.items;
   }
+  // A malformed place in the session counts as absent; the message stays (message-edit, Decision 1).
+  if ('cli' in message && !isCliPlace(message.cli)) delete message.cli;
   if ('turn' in message && !(isRecord(message.turn) && typeof message.turn.status === 'string')) delete message.turn;
   if (message.streaming === true && message.role === 'assistant') {
     const note = outcomeNotice({ status: 'interrupted' });
@@ -109,6 +111,10 @@ export function readMessage(stored: ChatMessage): ChatMessage {
   return message;
 }
 
+function isCliPlace(value: unknown): boolean {
+  return isRecord(value) && typeof value.sessionId === 'string' && value.sessionId !== '' && typeof value.eventId === 'string' && value.eventId !== '';
+}
+
 /** A stored conversation (a file, or a legacy one from data.json) as a valid ChatThread, or null. */
 export function readThread(value: unknown): ChatThread | null {
   if (!isChatThread(value)) return null;
@@ -120,6 +126,8 @@ export function readThread(value: unknown): ChatThread | null {
       delete thread.sessionIds;
     }
   }
+  // Only `true` means a reset is pending (message-edit, Decision 5).
+  if ('newSessionNext' in thread && thread.newSessionNext !== true) delete thread.newSessionNext;
   // The name the user gave it (conversation-list): kept only as a string.
   if ('title' in thread && typeof thread.title !== 'string') delete thread.title;
   return thread;

@@ -286,3 +286,10 @@ test('session-not-resumed (conversation-resume): a neutral root notice that stay
   assert.equal(R.NOT_RESUMED_TEXT, items[0].text);
   assert.equal(items[1].kind, 'text');
 });
+
+test('user-turn adds no item and no anomaly (message-edit)', () => {
+  const before = R.emptyTranscript();
+  const result = R.reduce(before, { type: 'user-turn', at: 0, sessionId: 's', eventId: 'e' });
+  assert.deepEqual(result.state.items, before.items);
+  assert.deepEqual(result.anomalies, []);
+});

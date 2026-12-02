@@ -1083,3 +1083,135 @@ test('log: "Session resumed" at info with ids and model; the failed resume at wa
   assert.doesNotMatch(createdLine.text, /resumed/);
   for (const e of entries) assert.ok(!e.text.includes('SECRET PROMPT'));
 });
+
+// ── message-edit: user-turn log, rewindForEdit, resetForEdit ──────────────────
+
+const sessionThread = (id, sessionIds, messages = []) => ({ ...recorded(id, sessionIds, 'auto'), messages });
+const m = (id, role, extra = {}) => ({ id, role, content: `secret prompt ${id}`, timestamp: 1, ...extra });
+
+test('log: a user-turn is one debug line from chat-session with the event id and no prompt text', async () => {
+  const { manager, sessions, entries } = setup();
+  const events = [];
+  const turn = manager.sendMessage(thread(), 'a secret prompt', (e) => events.push(e));
+  await flush();
+  sessions[0].emit('user.message', { content: 'a secret prompt' }, { id: 'evt-7' });
+  sessions[0].emitEvent({ type: 'idle', at: 0 });
+  await turn;
+  assert.deepEqual(events.filter((e) => e.type === 'user-turn').map((e) => [e.sessionId, e.eventId]), [[sessions[0].id, 'evt-7']]);
+  const line = entries.find((e) => e.text.startsWith('User turn recorded'));
+  assert.equal(line.level, 'debug');
+  assert.equal(line.source, 'chat-session');
+  assert.match(line.text, /evt-7/);
+  assert.doesNotMatch(line.text, /secret/);
+});
+
+test('rewindForEdit: resumes the last recorded session, cuts it and logs "Conversation rewound" without content', async () => {
+  const { manager, sessions, runtime, entries } = setup();
+  const t = sessionThread('a', ['s-1', 's-2'], [m('u1', 'user'), m('a1', 'assistant')]);
+  assert.equal(await manager.rewindForEdit(t, 'evt-1', 2), true);
+  assert.deepEqual(runtime.resumed.map(([id]) => id), ['s-2']);
+  assert.equal(runtime.created.length, 0);
+  assert.deepEqual(sessions[0].rewinds, ['evt-1']);
+  assert.ok(manager.hasSession('a'), 'the resumed session stays open');
+  const line = entries.find((e) => e.text.startsWith('Conversation rewound'));
+  assert.equal(line.level, 'info');
+  assert.equal(line.source, 'chat-session');
+  assert.match(line.text, /a/);
+  assert.match(line.text, /messagesRemoved.*2/s);
+  assert.doesNotMatch(line.text, /secret/);
+});
+
+test('rewindForEdit: an open session is used and not resumed again', async () => {
+  const { manager, sessions, runtime } = setup();
+  const t = sessionThread('a', ['s-1']);
+  await sendAndIdle(manager, sessions, t, 'hi');
+  assert.equal(await manager.rewindForEdit(t, 'evt-1', 2), true);
+  assert.equal(runtime.resumed.length, 1);
+  assert.deepEqual(sessions[0].rewinds, ['evt-1']);
+});
+
+test('rewindForEdit: a cleanup outcome is done with a warn "Rewind done, but Copilot could not clean up"', async () => {
+  const { manager, entries } = setup({ session: { rewind: { outcome: 'snapshot-prune-failed', error: 'disk full' } } });
+  assert.equal(await manager.rewindForEdit(sessionThread('a', ['s-1']), 'evt-1', 2), true);
+  const warn = entries.find((e) => e.text.startsWith('Rewind done, but Copilot could not clean up'));
+  assert.equal(warn.level, 'warn');
+  assert.match(warn.text, /snapshot-prune-failed/);
+  assert.ok(entries.some((e) => e.text.startsWith('Conversation rewound')));
+});
+
+test('rewindForEdit: session-busy, an unknown outcome and a rejection fail with a warn "Rewind failed" naming the outcome or error', async () => {
+  for (const [rewind, pattern] of [
+    [{ outcome: 'session-busy' }, /session-busy/],
+    [{ outcome: 'brand-new-outcome' }, /brand-new-outcome/],
+    [new Error('Unhandled method session.history.rewind'), /error/],
+  ]) {
+    const { manager, entries } = setup({ session: { rewind } });
+    assert.equal(await manager.rewindForEdit(sessionThread('a', ['s-1']), 'evt-1', 2), false);
+    const warn = entries.find((e) => e.text.startsWith('Rewind failed'));
+    assert.equal(warn.level, 'warn');
+    assert.equal(warn.source, 'chat-session');
+    assert.match(warn.text, pattern);
+    assert.ok(!entries.some((e) => e.text.startsWith('Conversation rewound')));
+  }
+});
+
+test('rewindForEdit: a rejected resume is a failed edit, never a new session; RuntimeNotRunning is rethrown', async () => {
+  const { manager, runtime, entries } = setup();
+  runtime.resumeError = new Error('session not found');
+  assert.equal(await manager.rewindForEdit(sessionThread('a', ['s-1']), 'evt-1', 2), false);
+  assert.equal(runtime.created.length, 0);
+  assert.ok(entries.some((e) => e.text.startsWith('Rewind failed')));
+
+  const { RuntimeNotRunning } = loadSource('core/runtime/state.ts');
+  runtime.resumeError = new RuntimeNotRunning({ status: 'stopped' });
+  await assert.rejects(manager.rewindForEdit(sessionThread('b', ['s-1']), 'evt-1', 2), { name: 'RuntimeNotRunning' });
+  assert.equal(await manager.rewindForEdit(sessionThread('c', []), 'evt-1', 1), false, 'no recorded session: nothing to rewind');
+});
+
+test('rewindForEdit: runs inside beginActivity so a restart waits for it', async () => {
+  const { manager, runtime } = setup();
+  let active = 0;
+  let during = -1;
+  runtime.beginActivity = () => { active++; return () => { active--; }; };
+  runtime.resumeSession = async (id) => { during = active; return fakeSession({ id }); };
+  await manager.rewindForEdit(sessionThread('a', ['s-1']), 'evt-1', 2);
+  assert.equal(during, 1);
+  assert.equal(active, 0);
+});
+
+test('rewindRefused logs a warn "Rewind failed" with the outcome', () => {
+  const { manager, entries } = setup();
+  manager.rewindRefused('a', 'busy-in-another-view');
+  const warn = entries.find((e) => e.text.startsWith('Rewind failed'));
+  assert.equal(warn.level, 'warn');
+  assert.match(warn.text, /busy-in-another-view/);
+});
+
+test('resetForEdit: closes the view\'s session, sets newSessionNext and logs the reset with the conversation id; the next send creates a new session with the divider', async () => {
+  const { manager, sessions, runtime, entries } = setup();
+  const t = sessionThread('a', ['s-1'], [m('u1', 'user'), m('a1', 'assistant')]);
+  await sendAndIdle(manager, sessions, t, 'hi');
+  await manager.resetForEdit(t, 2);
+  assert.equal(sessions[0].disconnected, true);
+  assert.equal(t.newSessionNext, true);
+  const line = entries.find((e) => e.text.startsWith('Rewind not possible; session reset'));
+  assert.equal(line.level, 'info');
+  assert.match(line.text, /a/);
+
+  const events = [];
+  await sendAndIdle(manager, sessions, { ...t, messages: [m('u1', 'user'), m('a1', 'assistant'), m('u2', 'user'), m('a2', 'assistant', { streaming: true })] }, 'again', events);
+  assert.equal(runtime.created.length, 1, 'a new session, not a resume');
+  assert.equal(runtime.resumed.length, 1, 'only the first send resumed');
+  assert.deepEqual(events.filter((e) => e.type === 'session-not-resumed').length, 1);
+});
+
+test('resetForEdit: after a restart (a new manager) the old session is not resumed; a reset conversation with no messages left shows no divider', async () => {
+  const { manager, sessions, runtime } = setup();
+  const t = sessionThread('a', ['s-1'], [m('u2', 'user'), m('a2', 'assistant', { streaming: true })]);
+  t.newSessionNext = true;
+  const events = [];
+  await sendAndIdle(manager, sessions, t, 'first', events);
+  assert.equal(runtime.resumed.length, 0);
+  assert.equal(runtime.created.length, 1);
+  assert.equal(events.some((e) => e.type === 'session-not-resumed'), false, 'nothing earlier to forget');
+});
