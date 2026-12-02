@@ -74,7 +74,7 @@ The probe did not kill Obsidian mid-write: the code is unambiguous (`writeFile` 
 
 - **Saves:** the new save does not grow with history, apart from the index (about 150 B per conversation). A save in a conversation that holds a 1.4 MB reply still writes that conversation, which is inherent.
 - **Load:** it is 4 to 5 times slower, because it reads one file per conversation. It runs once per plugin load, off the save path. Lazy loading belongs to F14 (Risks).
-- A second measurement after implementation (tasks.md 7.1, step 5) repeats the save probe against the real store.
+- A second measurement after implementation (tasks.md 7.1, step 5) repeats the save probe against the real store. **Measured 2026-12-02** (dev vault, 90 real conversations, about 0.7 MB of history; median of 5, `save(id)` and `whenIdle()`): a 871 B conversation took 1.3 ms wall time; the largest, 129,461 B, took 3.4 ms wall time and 0.3 ms synchronous; the list was 14,721 B. The move of 89 conversations (722,675 B) took 112 ms, and a later load 38 ms.
 
 ## Goals / Non-Goals
 

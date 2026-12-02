@@ -177,7 +177,7 @@ Before the checks:
 
 Record each check in this file: what was run, and the result.
 
-- [ ] 7.1 Migration and the normal path:
+- [x] 7.1 Migration and the normal path:
   1. Install the current release's build: check out `release/1.5` in a worktree (`git worktree add`), run `npm run build:release` there, and copy its `dist/main.js` into the dev vault's plugin folder. Chat until the history holds at least one reply with tool blocks (a vault read) and one cancelled reply, then note the thread count and current id from `data.json`.
   2. Build this branch (`npm run build`) and reload. Expected:
      - `conversations/` holds one file per thread plus `index.json`
@@ -190,6 +190,16 @@ Record each check in this file: what was run, and the result.
   5. Repeat the save probe (design.md, probe 3) against the real store through the plugin: time `plugin.conversations.save(id)` and `whenIdle()`, and record the numbers next to the design's table.
   6. Prompt recall after the reload: Up in the empty input recalls the newest prompt.
   7. Two chat views: open a second view (`app.workspace.getRightLeaf(false).setViewState({type:'copilot-chat'})`), start a new conversation in one, complete a reply in the other, reload. Both conversations are saved, and the first view's new one is current.
+  **Record 7.1 (2026-12-02, Obsidian 1.15.1, macOS, dev vault `data-engineering-wiki-main`, confirmed with `app.vault.getName()`; `data.json` and `main.js` copied to the scratchpad first):**
+  1. `release/1.5` built in a worktree and copied in. A new conversation with a `vault_read_note` reply (tool block `succeeded`) and a cancelled reply (`handleAbort()` after 4 s). `data.json`: version 4, 89 conversations, current `1796226987461`. Copied as the pre-move state.
+  2. This branch (`npm run build`), reload. "Conversation move started" `{conversations: 89, bytes: 722675}`, "Conversation move finished" `{written: 89, kept: 0, durationMs: 112}`. `conversations/` holds 89 files plus `index.json` (current `1796226987461`). `data.json` is version 5, `chatSettings: {autoIncludeContext: true}`, 925 KB → 3.3 KB. `cmp data.json.bak-v4` with the copy: equal. The chat shows the current conversation's 4 messages with the tool block (`.copilot-transcript-tool`). The task's selector `.copilot-chat-message` is outdated: messages are `.copilot-message`. `dev:errors` empty.
+  3. Reload: same conversation, the cancelled notice is shown, no move lines, `data.json` mtime unchanged. "Conversations loaded" `{conversations: 89, durationMs: 38}`. The closing view's `onClose` writes its conversation and the list before the next load (expected).
+  4. New conversation, one reply, reload: the new one (`1796227054823`) is current; the old file's mtime (`adapter.stat`) is unchanged (1796227042539 before and after).
+  5. Save probe on the real store (5 runs, median, `save(id)` + `whenIdle()`): current conversation 871 B: wall 1.3 ms, synchronous part 0.0 ms; largest conversation 129,461 B: wall 3.4 ms, synchronous 0.3 ms; list 14,721 B for 90 conversations. Recorded in design.md, probe 3.
+  6. Up in the empty input recalls "Reply with the single word: ok" (the newest prompt).
+  7. Second view through `getRightLeaf(false)`: a new conversation in the first (`1796227090571`), a completed reply in the second (`1796227054823`), reload. Both saved; `index.json` current is the first view's new one. The second conversation's file holds two `sessionIds` (a session before and one after a reload).
+  After the checks: plugin disabled, `main.js` and `data.json` restored from the copies (checksums equal), `conversations/` and `data.json.bak-v4` removed, plugin enabled. Obsidian was found restarted afterwards; the folder was checked again and is as it started.
+
 - [ ] 7.2 Broken files (dev vault, with `eval` writing only inside `conversations/`):
   1. Overwrite one non-current conversation file with `{oops`, then reload. Expected:
      - one notice says one conversation could not be read
@@ -199,6 +209,13 @@ Record each check in this file: what was run, and the result.
   3. Set `currentId` in `index.json` to `missing`, then reload. Expected: the most recently updated conversation is shown, and the warn line "Current conversation not found…" is logged.
   4. Leave a `<id>.json.tmp` beside a removed `<id>.json`, then reload. Expected: the conversation loads, and the warn line "Interrupted conversation write resolved" says `kept: 'new'`.
   5. Write `formatVersion: 2` into one file, then reload. Expected: the newer-version notice, and the file is unchanged after a reply in it.
+
+  **Record 7.2 (same session):**
+  1. `1795896667601.json` overwritten with `{oops`, reload. One notice, "Copilot Agents could not read 1 saved conversation. It was left as it is; see the log." The warn line is "Conversation skipped" `{"id":"1795896667601","reason":"not-json","bytes":5}`, with no text. After a completed reply the file still reads `{oops`. **Not run:** the option change. Changing a setting through `eval` was refused (AGENTS.md: `eval` never changes settings). It is covered by `tests/settings-plugin.test.cjs` and `tests/plugin-data.test.cjs`; left for the human to check in the settings tab.
+  2. `index.json` deleted. A plain reload does not test this: the closing view's save rewrites the list first. So the plugin was disabled (`app.plugins.disablePlugin`, not saved), the file removed, and the plugin enabled. The most recently updated conversation (`1796227090571`) is current, `index.json` exists again, and the log has warn "Conversation list missing or unreadable; rebuilt" `{"reason":"missing"}`.
+  3. `currentId` set to `missing` (same disable and enable). `1796227090571` is shown, and the log has warn "Current conversation not found; using the most recently updated" `{"missing":"missing","current":"1796227090571"}`.
+  4. `1795899561629.json` moved to `.json.tmp` (same). The conversation loads, the `.tmp` is gone, and the log has warn "Interrupted conversation write resolved" `{… "kept":"new"}`.
+  5. `formatVersion: 2` written into the current conversation (same). Notice "1 conversation was saved by a newer version of Copilot Agents. Changes to it will not be saved until you update." After a completed reply in it, the file's checksum is unchanged. `dev:errors` was empty after every step.
 - [ ] 7.3 (human) Sync, two devices, "Installed community plugins" on in Sync settings on both, this build on both:
   1. Chat on device A and on device B, then let Sync run on both.
   2. On device B: the `conversations/` folder holds only B's files, B's chat shows B's conversations, and an option changed on A (for example "Log level") has reached B.
