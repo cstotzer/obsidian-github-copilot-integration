@@ -6,6 +6,7 @@
 import type { ChatThread, ConversationData } from '../chat/types';
 import type { Log } from '../diagnostics/logger';
 import type { ConversationStorage } from '../ports/conversation-storage';
+import { byRecency, summarize, type ConversationSummary } from './titles';
 import { isFileId, parseConversation, parseIndex, serializeConversation, serializeIndex, type IndexContent, type SkipReason } from './format';
 
 /** What loading found that the user should be told about (main.ts shows one notice each). */
@@ -44,6 +45,9 @@ interface Job {
   resolve: () => void;
   reject: (error: unknown) => void;
 }
+
+/** The longest name a conversation keeps (Decision 7). */
+export const TITLE_NAME_MAX = 200;
 
 const encoder = new TextEncoder();
 const byteLength = (text: string) => encoder.encode(text).length;
@@ -218,6 +222,34 @@ export class ConversationStore {
     sessionIds.push(sessionId);
     this.log.debug('Session recorded', { conversation: threadId, session: sessionId, sessions: sessionIds.length });
     return this.save(threadId);
+  }
+
+  /**
+   * The conversations the history lists (conversation-list, Decisions 4 and 5):
+   * those with messages, most recent activity first. Shaped like the index's
+   * entries, so a later on-demand load can serve it from index.json alone.
+   */
+  summaries(): ConversationSummary[] {
+    return this.data.threads.filter((thread) => thread.messages.length > 0).map(summarize).sort(byRecency);
+  }
+
+  /**
+   * Gives conversation `id` the name `name` (trimmed, at most 200 characters);
+   * an empty name removes it, so the derived title shows again (Decision 7).
+   * Renaming is not activity: `updated` stays. Resolves false, writing
+   * nothing, for an unknown conversation or one saved by a newer version.
+   * Rejects when the save fails.
+   */
+  async rename(id: string, name: string): Promise<boolean> {
+    const thread = this.data.threads.find((t) => t.id === id);
+    if (!thread || this.readOnly.has(id)) return false;
+    const title = name.trim().slice(0, TITLE_NAME_MAX);
+    if (title) thread.title = title;
+    else delete thread.title;
+    // The name is user text: only whether one was set is logged.
+    this.log.info('Renamed conversation', { id, named: title !== '' });
+    await this.save(id);
+    return true;
   }
 
   /** Resolves when every queued write has run (tests, unload). */

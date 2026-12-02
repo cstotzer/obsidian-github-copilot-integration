@@ -103,17 +103,18 @@ test('file ids: digits, letters, _ and - up to 100 characters; not "index", the 
 });
 
 test('the index lists each conversation with its metadata and the current id', () => {
-  const threads = [thread('1', { messages: [message('a', 'user', 'x'), message('b', 'assistant', 'y')] }), thread('2', { messages: [] })];
+  const threads = [thread('1', { messages: [message('a', 'user', 'first line\nsecond line'), message('b', 'assistant', 'the reply')] }), thread('2', { messages: [] })];
   const text = serializeIndex({ threads, currentThreadId: '2' });
   assert.deepEqual(JSON.parse(text), {
     formatVersion: 1,
     currentId: '2',
     conversations: [
-      { id: '1', model: 'auto', created: 1, updated: 2, messageCount: 2 },
-      { id: '2', model: 'auto', created: 1, updated: 2, messageCount: 0 },
+      { id: '1', title: 'first line', model: 'auto', created: 1, updated: 2, messageCount: 2 },
+      { id: '2', title: 'New conversation', model: 'auto', created: 1, updated: 2, messageCount: 0 },
     ],
   });
-  assert.ok(!text.includes('"x"'), 'no message text in the index');
+  // conversation-list: the title may be the start of the first prompt; no other message text.
+  assert.ok(!text.includes('second line') && !text.includes('the reply'), 'no message text beyond the title');
   assert.deepEqual(parseIndex(text), { index: { currentId: '2', ids: ['1', '2'] }, newer: false });
 });
 
@@ -127,4 +128,34 @@ test('a bad index is reported by kind; malformed entries are dropped', () => {
 test('a newer index gives only its current id, and is marked newer', () => {
   assert.deepEqual(parseIndex('{"formatVersion":2,"currentId":"7","list":{}}'), { index: { currentId: '7', ids: [] }, newer: true });
   assert.deepEqual(parseIndex('{"formatVersion":2,"currentId":7}'), { index: { currentId: null, ids: [] }, newer: true });
+});
+
+// conversation-list task 2.3: the optional title (design.md Decision 3).
+test('title: a string title is kept through a save and a load', () => {
+  const t = thread('1800', { title: 'Meeting notes' });
+  assert.deepEqual(parseConversation('1800', serializeConversation(t)), { thread: t });
+});
+
+test('title: a title that is not a string is dropped and the conversation still loads', () => {
+  const text = JSON.stringify({ formatVersion: 1, ...thread('1801'), title: 42 });
+  const result = parseConversation('1801', text);
+  assert.ok(result.thread, 'loaded');
+  assert.equal('title' in result.thread, false);
+});
+
+test('title: a conversation without a title loads unchanged', () => {
+  const t = thread('1802');
+  const result = parseConversation('1802', serializeConversation(t));
+  assert.deepEqual(result, { thread: t });
+  assert.equal('title' in result.thread, false);
+});
+
+test('title: the index writes each conversation\'s display title, and reads back the same ids', () => {
+  const named = thread('1', { title: 'Mine' });
+  const derived = thread('2', { messages: [message('m1', 'user', 'Plan the garden\nnow')] });
+  const empty = thread('3', { messages: [] });
+  const text = serializeIndex({ threads: [named, derived, empty], currentThreadId: '2' });
+  const entries = JSON.parse(text).conversations;
+  assert.deepEqual(entries.map((e) => e.title), ['Mine', 'Plan the garden', 'New conversation']);
+  assert.deepEqual(parseIndex(text), { index: { currentId: '2', ids: ['1', '2', '3'] }, newer: false });
 });
