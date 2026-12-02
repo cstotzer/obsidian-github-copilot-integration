@@ -147,10 +147,13 @@ export class ChatSessionManager {
     return (await this.openSession(thread, signal))?.session ?? null;
   }
 
-  /** The open session, else the resumed last one, else a new one; `notResumed` when a resume fell back to a new session. */
-  private async openSession(thread: ChatThread, signal?: AbortSignal): Promise<{ session: CopilotSession; notResumed: boolean } | null> {
+  /**
+   * The open session, else the resumed last one, else a new one. `resumed` when this call resumed the session,
+   * `notResumed` when a resume fell back to a new session (resume-dividers, design.md Decision 1).
+   */
+  private async openSession(thread: ChatThread, signal?: AbortSignal): Promise<OpenedSession | null> {
     const existing = this.activeSessions.get(thread.id);
-    if (existing) return { session: existing, notResumed: false };
+    if (existing) return { session: existing, resumed: false, notResumed: false };
 
     const runtime = this.runtime();
     if (!runtime) throw new RuntimeNotRunning({ status: 'stopped' });
@@ -160,7 +163,7 @@ export class ChatSessionManager {
     if (closing) {
       await closing;
       const opened = this.activeSessions.get(thread.id);
-      if (opened) return { session: opened, notResumed: false };
+      if (opened) return { session: opened, resumed: false, notResumed: false };
     }
 
     // Streaming, the denied tools and the working directory (ADR 0009) are set by the runtime.
@@ -182,7 +185,7 @@ export class ChatSessionManager {
         this.log.info('Session resumed', { conversation: thread.id, session: lastId, model: thread.model });
         // A list the session still has shows again (Decision 7).
         void this.todoTrackers.get(thread.id)?.changed();
-        return { session, notResumed: false };
+        return { session, resumed: true, notResumed: false };
       } catch (error) {
         if (isRuntimeNotRunning(error) || isAbortError(error)) throw error;
         this.log.warn('Session could not be resumed; starting a new one', { conversation: thread.id, session: lastId }, error);
@@ -195,7 +198,7 @@ export class ChatSessionManager {
       this.register(thread, session, options, false);
       this.fresh.delete(thread.id);
       this.options.onSessionCreated?.(thread.id, session.id);
-      return { session, notResumed };
+      return { session, resumed: false, notResumed };
     } catch (error) {
       if (isRuntimeNotRunning(error) || isAbortError(error)) throw error;
       this.log.error('Failed to create Copilot session:', error);
@@ -236,7 +239,8 @@ export class ChatSessionManager {
         throw new Error('Failed to create session');
       }
       const { session } = opened;
-      // The reply starts with the line about the earlier turns (Decision 5).
+      // The reply starts with a divider: resumed, or no earlier turns (resume-dividers, Decision 1).
+      if (opened.resumed) onEvent({ type: 'session-resumed', at: this.now() });
       if (opened.notResumed) onEvent({ type: 'session-not-resumed', at: this.now() });
       const tracker = this.todoTrackers.get(thread.id);
       const stats = new TurnStats(this.pluginToolNames.get(thread.id) ?? new Set());
@@ -400,6 +404,12 @@ export class ChatSessionManager {
   hasSession(threadId: string): boolean {
     return this.activeSessions.has(threadId);
   }
+}
+
+interface OpenedSession {
+  session: CopilotSession;
+  resumed: boolean;
+  notResumed: boolean;
 }
 
 function isAbortError(error: unknown): boolean {

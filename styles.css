@@ -973,6 +973,52 @@
   color: var(--text-error);
 }
 
+/*
+ * A resume's outcome (resume-dividers, design.md Decisions 2 and 3): a divider
+ * across the column, a wavy line on both sides of its label, in a theme colour.
+ * It has no marker and draws no piece of the reply's line.
+ */
+.copilot-transcript-entry.copilot-transcript-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  padding-left: 0;
+  min-height: var(--copilot-first-line);
+  font-size: var(--font-ui-smaller);
+  color: var(--copilot-divider-color);
+}
+
+.copilot-transcript-entry.copilot-transcript-divider::before {
+  display: none;
+}
+
+.copilot-transcript-divider.is-resumed {
+  --copilot-divider-color: var(--color-green, var(--text-success, var(--text-normal)));
+}
+
+.copilot-transcript-divider.is-not-resumed {
+  --copilot-divider-color: var(--color-red, var(--text-error, var(--text-normal)));
+}
+
+.copilot-transcript-divider-wave {
+  flex: 1 0 var(--size-4-8);
+  height: 6px;
+  background-color: var(--copilot-divider-color);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='6' viewBox='0 0 12 6'%3E%3Cpath d='M0 3 Q3 0.5 6 3 T12 3' fill='none' stroke='black' stroke-width='1.4'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='6' viewBox='0 0 12 6'%3E%3Cpath d='M0 3 Q3 0.5 6 3 T12 3' fill='none' stroke='black' stroke-width='1.4'/%3E%3C/svg%3E");
+  -webkit-mask-repeat: repeat-x;
+  mask-repeat: repeat-x;
+  -webkit-mask-size: 12px 6px;
+  mask-size: 12px 6px;
+}
+
+.copilot-transcript-divider-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  text-align: center;
+  font-weight: var(--font-semibold);
+}
+
 .copilot-transcript-render-error {
   font-size: var(--font-ui-small);
   line-height: var(--copilot-first-line);

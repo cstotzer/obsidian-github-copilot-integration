@@ -2549,7 +2549,22 @@ test('resume: switching to an earlier conversation opens nothing; its next messa
   assert.deepEqual(runtime.resumed, [['s-old', 'gpt']]);
   assert.deepEqual(earlier.sessionIds, ['s-old'], 'not recorded again');
   assert.equal(earlier.messages.at(-1).role, 'assistant');
-  assert.equal(noteOf(earlier.messages.at(-1)), undefined, 'no "earlier turns" line');
+  assert.equal((earlier.messages.at(-1).items ?? []).some((i) => i.kind === 'notice' && i.notice === 'not-resumed'), false, 'no "earlier turns" line');
+});
+
+test('resumed divider (resume-dividers): the reply that resumed starts with the "Resumed" notice; the next reply has none', async () => {
+  const { chat, earlier, runtime } = resumeChat();
+  chat.switchTo('w1');
+  await sendIdle(chat, runtime, 'one');
+  const first = earlier.messages.at(-1);
+  assert.equal(first.items[0].kind, 'notice');
+  assert.equal(first.items[0].notice, 'resumed');
+  assert.equal(first.items[0].text, 'Resumed');
+  assert.equal(first.items.filter((i) => i.kind === 'notice' && i.notice === 'resumed').length, 1);
+  await sendIdle(chat, runtime, 'two');
+  const second = earlier.messages.at(-1);
+  assert.notEqual(second, first);
+  assert.equal((second.items ?? []).some((i) => i.kind === 'notice' && (i.notice === 'resumed' || i.notice === 'not-resumed')), false);
 });
 
 test('resume: a model change and the next message resume the session with the new model', async () => {
@@ -2574,6 +2589,7 @@ test('resume: a session that is gone gives a reply starting with the line, and t
   assert.equal(reply.items[0].kind, 'notice');
   assert.equal(reply.items[0].notice, 'not-resumed');
   assert.equal(reply.items[0].text, 'Copilot no longer has the earlier turns of this conversation');
+  assert.equal(reply.items.some((i) => i.kind === 'notice' && i.notice === 'resumed'), false, 'no resumed divider');
   assert.equal(reply.turn.status, 'completed');
 });
 

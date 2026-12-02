@@ -956,6 +956,31 @@ test('fallback: a resume that fails creates a new session, records it, and the t
   assert.deepEqual(session.sent, ['hello']);
 });
 
+test('resumed divider (resume-dividers): only the message that resumes emits session-resumed, first and once', async () => {
+  const { manager, sessions } = setup();
+  const t = recorded();
+  const first = [];
+  await sendAndIdle(manager, sessions, t, 'one', first);
+  assert.equal(first[0].type, 'session-resumed', 'the first event of the turn');
+  assert.equal(first.filter((e) => e.type === 'session-resumed').length, 1);
+  assert.equal(first.some((e) => e.type === 'session-not-resumed'), false);
+  const second = [];
+  await sendAndIdle(manager, sessions, t, 'two', second);
+  assert.equal(second.some((e) => e.type === 'session-resumed'), false, 'the open session is reused, not resumed');
+});
+
+test('resumed divider (resume-dividers): a new conversation and a fallback emit no session-resumed', async () => {
+  const { manager, sessions, runtime } = setup();
+  const fresh = [];
+  await sendAndIdle(manager, sessions, recorded('a', []), 'hello', fresh);
+  assert.equal(fresh.some((e) => e.type === 'session-resumed' || e.type === 'session-not-resumed'), false);
+  runtime.resumeError = new Error('Session not found: s-old');
+  const fallback = [];
+  await sendAndIdle(manager, sessions, recorded('b'), 'hello', fallback);
+  assert.equal(fallback.some((e) => e.type === 'session-resumed'), false);
+  assert.equal(fallback[0].type, 'session-not-resumed');
+});
+
 test('fallback: RuntimeNotRunning and AbortError from a resume pass on, with no create', async () => {
   const { RuntimeNotRunning } = loadSource('core/runtime/state.ts');
   for (const error of [new RuntimeNotRunning({ status: 'signed-out' }), Object.assign(new Error('aborted'), { name: 'AbortError' })]) {
