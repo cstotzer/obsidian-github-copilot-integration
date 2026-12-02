@@ -206,27 +206,6 @@ The plugin SHALL create one Copilot session per conversation when the conversati
 - **WHEN** the user starts a new conversation and sends a message
 - **THEN** that message runs in a new session
 
-### Requirement: Chat sessions are told how they may change notes
-Every chat session SHALL get a system message saying that it is an assistant inside Obsidian. With "Vault tools in chat" on when the session is created, it SHALL say that the agent reads notes with the vault tools, changes notes only with the vault write tools, each change approved by the user, and changes no files any other way. With the setting off, it SHALL say that the agent changes no files itself and gives modified content for the user to apply, and SHALL name no vault tools. With the setting on or off, it SHALL also tell the model that when it mentions a note in the vault, it links it as a wikilink with the note's vault path. With the setting on or off, it SHALL also tell the model that notes are Obsidian Flavored Markdown.
-
-#### Scenario: Vault tools on
-- **GIVEN** "Vault tools in chat" is on
-- **WHEN** a chat session is created
-- **THEN** its system message tells the model that it can read, list and search notes with the vault tools, and to change notes only with the vault write tools, each change approved by the user
-
-#### Scenario: Ask for an edit
-- **GIVEN** "Vault tools in chat" is off
-- **WHEN** a chat session is created
-- **THEN** its system message tells the model to provide the changed content for the user to apply instead of changing files, and names no vault tools
-
-#### Scenario: Notes are named by links
-- **WHEN** a chat session is created, with "Vault tools in chat" on or off
-- **THEN** its system message tells the model to link notes only with Obsidian wikilinks and always with the note's name, since the chat has no current note: `[[Note]]`, `[[Folder/Note]]` when the name is ambiguous; to link a heading as `[[Note#Heading]]` with the heading text exactly as written in the note; to link a block as `[[Note#^block-id]]`; to give other link text as `[[Note|shown text]]`; never to write a Markdown link such as `[text](#anchor)` or `[text](Note.md)` for a note; and to link a heading or block only when it has seen that heading or block in the note's text
-
-#### Scenario: Note content is Obsidian Flavored Markdown
-- **WHEN** a chat session is created, with "Vault tools in chat" on or off
-- **THEN** its system message tells the model that notes are Obsidian Flavored Markdown, for everything written into a note and for note content given in a reply; to put properties in YAML frontmatter at the very top between `---` lines, with `tags` and `aliases` as lists; to write tags as `#tag` or `#parent/child`; to embed with `![[Note]]`, `![[Note#Heading]]` or `![[image.png]]`; to write callouts as `> [!note] Title`; never to wrap a note's text in a code fence; and, when editing, to keep the note's existing conventions
-
 ### Requirement: The user picks the model per conversation
 The chat SHALL show a model picker below the input that lists the connection's model catalog and shows the current conversation's model. Choosing a model SHALL store it with the conversation and close its session, so the next message runs in a new session with that model. The picker SHALL be disabled while a turn runs.
 
@@ -628,7 +607,29 @@ When a tool call's main argument is a path that names an existing file in the va
 - **THEN** the chat says the file was not found
 - **AND** no file is created
 
-### Requirement: A tool block shows how the call ended and why, whatever the route
+### Requirement: Chat sessions are told whether they may change notes
+Every chat session SHALL get a system message saying that it is an assistant inside Obsidian that reads, lists and searches notes with the vault tools, that notes are Obsidian Flavored Markdown, and that it links notes as wikilinks. With "Agents can change notes" on when the session is created, it SHALL say that the agent changes notes only with the vault write tools, each approved by the user. With it off, it SHALL say that the agent never creates, changes or saves files.
+
+#### Scenario: Note changes on
+- **GIVEN** "Agents can change notes" is on
+- **WHEN** a chat session is created
+- **THEN** its system message tells the model that it can read, list and search notes with the vault tools, and to change notes only with the vault write tools, each change approved by the user
+
+#### Scenario: Ask for an edit
+- **GIVEN** "Agents can change notes" is off
+- **WHEN** a chat session is created
+- **THEN** its system message tells the model that it can read, list and search notes with the vault tools, that it never creates, changes or saves files, and to give the changed content in its reply for the user to apply
+- **AND** it names no vault write tool
+
+#### Scenario: Notes are named by links
+- **WHEN** a chat session is created, with "Agents can change notes" on or off
+- **THEN** its system message tells the model to link notes only with Obsidian wikilinks and always with the note's name, since the chat has no current note: `[[Note]]`, `[[Folder/Note]]` when the name is ambiguous; to link a heading as `[[Note#Heading]]` with the heading text exactly as written in the note; to link a block as `[[Note#^block-id]]`; to give other link text as `[[Note|shown text]]`; never to write a Markdown link such as `[text](#anchor)` or `[text](Note.md)` for a note; and to link a heading or block only when it has seen that heading or block in the note's text
+
+#### Scenario: Note content is Obsidian Flavored Markdown
+- **WHEN** a chat session is created, with "Agents can change notes" on or off
+- **THEN** its system message tells the model that notes are Obsidian Flavored Markdown, for everything written into a note and for note content given in a reply; to put properties in YAML frontmatter at the very top between `---` lines, with `tags` and `aliases` as lists; to write tags as `#tag` or `#parent/child`; to embed with `![[Note]]`, `![[Note#Heading]]` or `![[image.png]]`; to write callouts as `> [!note] Title`; never to wrap a note's text in a code fence; and, when editing, to keep the note's existing conventions
+
+### Requirement: A tool block shows how a call ended and why, whatever the route
 A finished tool call or sub-agent SHALL show how it ended: succeeded, failed, refused by the plugin, denied by the user, denied by policy, or cancelled. Its look SHALL depend only on that ending, never on how the ending was reported. Every ending other than succeeded SHALL show a short reason on its row, and the full text SHALL show only when the block is expanded.
 
 #### Scenario: Succeeded
@@ -668,10 +669,10 @@ A finished tool call or sub-agent SHALL show how it ended: succeeded, failed, re
 - **WHEN** the user denies the card for starting a sub-agent
 - **THEN** the call's block shows the denied icon and "denied by you"
 
-#### Scenario: Vault tools off
-- **GIVEN** "Vault tools in chat" was turned off while the conversation was open
-- **WHEN** the agent reads a note, and then edits a note
-- **THEN** both blocks show a red cross and "refused: vault tools off"
+#### Scenario: Note changes off
+- **GIVEN** "Agents can change notes" was turned off while the conversation was open
+- **WHEN** the agent edits a note
+- **THEN** its block shows a red cross and "refused: note changes off", not the denied icon
 
 #### Scenario: The full text shows once
 - **WHEN** a call is refused
@@ -682,23 +683,23 @@ A finished tool call or sub-agent SHALL show how it ended: succeeded, failed, re
 - **WHEN** a tool call inside a sub-agent's block is refused
 - **THEN** that block shows a red cross and "refused: <reason>", as it would outside the sub-agent
 
-### Requirement: A new chat session's system message is logged by kind, not text
+### Requirement: A new chat session's system message is logged by its kind, not its text
 When a chat session is created, the plugin SHALL log from `chat-session` at debug one line with the conversation, the model, the kind of system message, its length in characters, the number of plugin tools, the names of the sub-agents the plugin defines for the session and the names of the built-in sub-agents it hides. The line SHALL NOT contain the system message's text or a sub-agent's prompt.
 
 #### Scenario: A session is created at level debug
 - **GIVEN** "Log level" is debug
-- **WHEN** a chat session is created with "Vault tools in chat" on
-- **THEN** the log has one `chat-session` debug line "Session created" with the conversation, the model, `vault-tools`, the message's length, the tool count, the sub-agent `notes-explorer` and the hidden built-in `explore`
+- **WHEN** a chat session is created with "Agents can change notes" on
+- **THEN** the log has one `chat-session` debug line "Session created" with the conversation, the model, `read-write`, the message's length, the tool count 5, the sub-agent `notes-explorer` and the hidden built-in `explore`
 - **AND** the log holds none of the system message's text and none of the sub-agent's prompt
 
-#### Scenario: Vault tools off at level debug
+#### Scenario: Note changes off at level debug
 - **GIVEN** "Log level" is debug
-- **WHEN** a chat session is created with "Vault tools in chat" off
-- **THEN** the "Session created" line names no sub-agent and names the hidden built-in `explore`
+- **WHEN** a chat session is created with "Agents can change notes" off
+- **THEN** the "Session created" line names `read-only`, the tool count 3, the sub-agent `notes-explorer` and the hidden built-in `explore`
 
 #### Scenario: The kind of system message
 - **WHEN** a chat session is created
-- **THEN** the line names `vault-tools` when the session got the message with vault tools on, `no-vault-tools` when it got the message with vault tools off, and `other` otherwise
+- **THEN** the line names `read-write` when the session got the message with note changes on, `read-only` when it got the message with note changes off, and `other` otherwise
 
 #### Scenario: Level info
 - **GIVEN** "Log level" is info

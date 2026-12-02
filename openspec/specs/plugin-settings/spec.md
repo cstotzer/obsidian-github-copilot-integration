@@ -73,17 +73,17 @@ Each change to a plugin option in the settings tab SHALL be saved right away, wi
 - **THEN** the saved data holds the typed path after each change
 
 ### Requirement: Saved data carries a settings version
-The plugin SHALL store `settingsVersion` (a whole number; this plugin writes version 3) with every save. Saved data without `settingsVersion`, or with a value that is not a whole number of 0 or more, SHALL count as version 0.
+The plugin SHALL store `settingsVersion` (a whole number; this plugin writes version 4) with every save. Saved data without `settingsVersion`, or with a value that is not a whole number of 0 or more, SHALL count as version 0.
 
 #### Scenario: The next save adds the version
 - **GIVEN** the saved data has no `settingsVersion`
 - **WHEN** the user changes an option in the settings tab
-- **THEN** the saved data holds `settingsVersion` 3, the changed option, and every other option and conversation as before
+- **THEN** the saved data holds `settingsVersion` 4, the changed option, and every other option and conversation as before
 
 #### Scenario: A new setting with a default keeps the version
-- **GIVEN** the saved data has `settingsVersion` 3 and no vault tools settings
-- **WHEN** the plugin loads and the user changes "Vault tools in chat"
-- **THEN** the saved data holds `settingsVersion` 3 and the new setting, and every other option and conversation as before
+- **GIVEN** the saved data has `settingsVersion` 4 and no "Allowed folders" setting
+- **WHEN** the plugin loads and the user changes "Allowed folders"
+- **THEN** the saved data holds `settingsVersion` 4 and the new setting, and every other option and conversation as before
 
 ### Requirement: Older saved data is migrated when it loads
 When the plugin loads saved data of an older version, it SHALL migrate it step by step to the current version without writing the data file; the next save writes it. Step 0 → 1 SHALL only add the version. Step 1 → 2 SHALL move the chat default model from the chat data to the plugin options, keeping its value. Step 2 → 3 SHALL turn each saved reply into a timeline of its text, with the note an older version appended (cancelled, error, stopped unexpectedly) as a notice.
@@ -203,7 +203,7 @@ The settings tab SHALL group the settings into one section per capability. Each 
 - **THEN** it shows the headings "Copilot CLI", "Chat", "Vault tools", "Editor actions" and "Diagnostics" in this order
 - **AND** the runtime status, "Use custom CLI path", the path field, "Use login shell environment" (macOS and Linux), "Extra PATH entries", "Environment variables", Reconnect and "Model catalog" are under "Copilot CLI"
 - **AND** "Default chat model" is under "Chat"
-- **AND** "Vault tools in chat" and "Allowed folders" are under "Vault tools"
+- **AND** "Agents can change notes" and "Allowed folders" are under "Vault tools"
 - **AND** "Default action model" and the action list are under "Editor actions"
 - **AND** "Log level", "Log-file path" and "Open log folder" are under "Diagnostics"
 
@@ -221,3 +221,22 @@ In the settings tab, at most one button per section SHALL use the call-to-action
 - **GIVEN** "Use custom CLI path" is off
 - **WHEN** the user opens the settings tab
 - **THEN** Reconnect is shown and is the only button in the call-to-action style
+
+### Requirement: Migration step 3 → 4 keeps the vault tools setting as the note-changes setting
+When the plugin migrates saved data of version 3, the step to version 4 SHALL rename the vault tools setting to "Agents can change notes", keeping its value when it is on or off. Any other stored value SHALL be dropped, so the setting's default (off) applies. Like every step, it SHALL NOT write the data file; the next save writes it.
+
+#### Scenario: Vault tools off in version 3
+- **GIVEN** the saved data has `settingsVersion` 3 and the vault tools setting off
+- **WHEN** the plugin loads
+- **THEN** "Agents can change notes" is off, a new chat session can read notes, and the data file has not been written
+- **AND** after the next save the saved data holds `settingsVersion` 4, the note-changes setting off and no vault tools setting, and every other option and conversation as before
+
+#### Scenario: Vault tools on in version 3
+- **GIVEN** the saved data has `settingsVersion` 3 and the vault tools setting on
+- **WHEN** the plugin loads
+- **THEN** "Agents can change notes" is on
+
+#### Scenario: Version 3 data without a vault tools setting
+- **GIVEN** the saved data has `settingsVersion` 3 and no vault tools setting, or one that is not on or off
+- **WHEN** the plugin loads
+- **THEN** "Agents can change notes" is off, and every other option and conversation is as saved
