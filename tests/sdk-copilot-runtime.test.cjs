@@ -34,8 +34,16 @@ class CopilotClient {
     const child = this.cliProcess;
     if (child && !child.holdExit) child.exitWith(null, 'SIGKILL');
   }
-  async createSession(config) { this.calls.push('createSession'); return { config }; }
-  async resumeSession(id, config) { this.calls.push('resumeSession'); return { id, config }; }
+  async createSession(config) {
+    this.calls.push('createSession');
+    if (CopilotClient.sessionError) throw CopilotClient.sessionError;
+    return { config };
+  }
+  async resumeSession(id, config) {
+    this.calls.push('resumeSession');
+    if (CopilotClient.sessionError) throw CopilotClient.sessionError;
+    return { id, config };
+  }
   async listModels() {
     return [
       { id: 'auto', name: 'Auto' },
@@ -47,6 +55,8 @@ class CopilotClient {
 CopilotClient.startError = null;
 CopilotClient.nextChild = null;
 CopilotClient.holdStart = null;
+/** When set, createSession and resumeSession reject with it (github-mcp-asks, task 1.2). */
+CopilotClient.sessionError = null;
 
 const { EventEmitter } = require('node:events');
 /** A spawned child as Node's ChildProcess shows it: pid, spawnfile, exitCode, signalCode and the exit event. */
@@ -305,6 +315,82 @@ test('log: the tool filter at debug per session, and the hook decisions at debug
   assert.ok(after.includes('debug Hook: sql → allow'));
   assert.ok(after.includes('info Decision: hook sql → allowed by hook'));
 });
+
+// ── Managed ask rules (github-mcp-asks, task 1.2; design.md Decisions 2 and 4) ──
+
+const CHAT_POLICY = { managedSettings: { permissions: { ask: ['Mcp(*)'] } } };
+const RULE_ERROR_TEXT = 'Request session.create failed with message: session construction failed: GenericFailure, '
+  + '[fetchManagedSettings] Unexpected response format: permissions.ask.0: Invalid managed MCP permission rule: expected Mcp(server[/tool])';
+
+test('managed ask rules: a chat config carries the policy on create and on resume', async () => {
+  const { runtime } = await permissionRuntime();
+  const created = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys' });
+  const resumed = await runtime.resumeSession('s-5', { kind: 'chat', model: 'auto', systemMessage: 'sys' });
+  assert.deepEqual(created.sdk.config.policy, CHAT_POLICY);
+  assert.deepEqual(resumed.sdk.config.policy, CHAT_POLICY);
+});
+
+test('managed ask rules: an action config has no policy key (create and resume)', async () => {
+  const { runtime } = await permissionRuntime();
+  const created = await runtime.createSession({ kind: 'action', model: 'auto', systemMessage: 'sys' });
+  const resumed = await runtime.resumeSession('s-6', { kind: 'action', model: 'auto', systemMessage: 'sys' });
+  assert.ok(!('policy' in created.sdk.config));
+  assert.ok(!('policy' in resumed.sdk.config));
+});
+
+test('log: each chat config writes the managed ask rules at debug; an action config writes none', async () => {
+  const { runtime, entries } = await permissionRuntime();
+  await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys' });
+  await runtime.resumeSession('s-7', { kind: 'chat', model: 'auto', systemMessage: 'sys' });
+  await runtime.createSession({ kind: 'action', model: 'auto', systemMessage: 'sys' });
+  const lines = entries.filter((e) => e.source === 'tool-permissions' && e.text.startsWith('Managed ask rules'));
+  assert.deepEqual(lines.map((e) => `${e.level} ${e.text}`), [
+    'debug Managed ask rules (chat session): [Mcp(*)]',
+    'debug Managed ask rules (chat session): [Mcp(*)]',
+  ]);
+});
+
+test('log: at info there is no managed ask rules line', async () => {
+  clients.length = 0;
+  const { logger, entries } = recordingLogger('info');
+  const runtime = new SdkCopilotRuntime(logger.forSource('runtime-connection'), 'darwin', { permissionLog: logger.forSource('tool-permissions') });
+  await runtime.start(launch);
+  await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys' });
+  assert.ok(!entries.some((e) => e.text.startsWith('Managed ask rules')));
+});
+
+for (const call of ['createSession', 'resumeSession']) {
+  const open = (runtime) => (call === 'createSession'
+    ? runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys' })
+    : runtime.resumeSession('s-8', { kind: 'chat', model: 'auto', systemMessage: 'sys' }));
+
+  test(`${call}: a rejected managed rule rejects with the same error and logs one tool-permissions error naming the rules`, async () => {
+    const { runtime, entries } = await permissionRuntime();
+    const error = new Error(RULE_ERROR_TEXT);
+    CopilotClient.sessionError = error;
+    try {
+      await assert.rejects(open(runtime), (thrown) => thrown === error);
+    } finally {
+      CopilotClient.sessionError = null;
+    }
+    const errors = entries.filter((e) => e.level === 'error' && e.source === 'tool-permissions');
+    assert.equal(errors.length, 1);
+    assert.ok(errors[0].text.includes('Mcp(*)'), errors[0].text);
+    assert.ok(errors[0].text.includes('Invalid managed MCP permission rule'), errors[0].text);
+  });
+
+  test(`${call}: another error rejects unchanged without a tool-permissions error line`, async () => {
+    const { runtime, entries } = await permissionRuntime();
+    const error = new Error('connection closed');
+    CopilotClient.sessionError = error;
+    try {
+      await assert.rejects(open(runtime), (thrown) => thrown === error);
+    } finally {
+      CopilotClient.sessionError = null;
+    }
+    assert.ok(!entries.some((e) => e.level === 'error' && e.source === 'tool-permissions'));
+  });
+}
 
 test('models: policy-disabled ones are marked, the others are not', async () => {
   const { runtime } = runtimeOn('darwin');

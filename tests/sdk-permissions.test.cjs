@@ -177,6 +177,23 @@ test('chat sessions get the allowlist (without update_todo); action sessions get
   assert.deepEqual([...availableToolsFor('action')], []);
 });
 
+// ── Managed ask rules (github-mcp-asks, design.md Decisions 1 and 2) ───────
+
+test('CHAT_MANAGED_ASK_RULES is the one frozen rule Mcp(*)', () => {
+  const { CHAT_MANAGED_ASK_RULES } = permissions;
+  assert.deepEqual([...CHAT_MANAGED_ASK_RULES], ['Mcp(*)']);
+  assert.ok(Object.isFrozen(CHAT_MANAGED_ASK_RULES));
+});
+
+test('managedPolicyFor: chat gets the ask rules as a copy; action gets no policy', () => {
+  const { CHAT_MANAGED_ASK_RULES, managedPolicyFor } = permissions;
+  const policy = managedPolicyFor('chat');
+  assert.deepEqual(policy, { managedSettings: { permissions: { ask: ['Mcp(*)'] } } });
+  assert.notEqual(policy.managedSettings.permissions.ask, CHAT_MANAGED_ASK_RULES);
+  assert.ok(!Object.isFrozen(policy.managedSettings.permissions.ask));
+  assert.equal(managedPolicyFor('action'), undefined);
+});
+
 // ── Hook ───────────────────────────────────────────────────────────────────
 
 function hookSetup({ noteThrows = false, debugThrows = false } = {}) {

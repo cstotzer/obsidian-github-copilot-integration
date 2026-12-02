@@ -34,7 +34,14 @@ import type { CopilotSession } from '../../core/ports/copilot-session';
 import { SdkSession } from './session';
 import { PermissionBroker } from '../../core/permissions/broker';
 import { ToolRuleRegistry, type ToolRuleLookup } from '../../core/permissions/rules';
-import { availableToolsFor, createPermissionHandler, createPreToolUseHook, type RuleDescriber } from './permissions';
+import {
+  availableToolsFor,
+  CHAT_MANAGED_ASK_RULES,
+  createPermissionHandler,
+  createPreToolUseHook,
+  managedPolicyFor,
+  type RuleDescriber,
+} from './permissions';
 import { EndingsSink, toSdkTool } from './plugin-tools';
 
 /** The SDK's COPILOT_CLI_VERSION, put in by build.js (esbuild define); tests set the global. */
@@ -64,6 +71,9 @@ export function classifyStartError(error: unknown):
   if (MISMATCH_NONE.test(message)) return { kind: 'protocol-mismatch', direction: 'cli-too-old', serverProtocol: null };
   return { kind: 'other' };
 }
+
+/** The CLI's texts for a managed permission rule it rejects at session creation (github-mcp-asks, Decision 4). */
+const MANAGED_RULE_ERROR = /managed (MCP )?permission rule|Invalid rule format/i;
 
 const AUTH_KINDS: Record<string, AuthKind> = {
   env: 'environment-token',
@@ -296,15 +306,33 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
   async createSession(options: SessionOptions): Promise<CopilotSession> {
     const broker = this.newBroker(options);
     const endings = new EndingsSink(this.sessionLog);
-    const session = await this.requireClient().createSession(this.sessionConfig(options, broker, endings));
+    const config = this.sessionConfig(options, broker, endings);
+    const session = await this.requireClient().createSession(config).catch((error: unknown) => this.rejectedRules(error));
     return new SdkSession(session, this.sessionLog, this.now, broker, endings);
   }
 
   async resumeSession(sessionId: string, options: SessionOptions): Promise<CopilotSession> {
     const broker = this.newBroker(options);
     const endings = new EndingsSink(this.sessionLog);
-    const session = await this.requireClient().resumeSession(sessionId, this.sessionConfig(options, broker, endings));
+    const config = this.sessionConfig(options, broker, endings);
+    const session = await this.requireClient().resumeSession(sessionId, config).catch((error: unknown) => this.rejectedRules(error));
     return new SdkSession(session, this.sessionLog, this.now, broker, endings);
+  }
+
+  /**
+   * A session the CLI refused: when it names a managed permission rule, says so
+   * under `tool-permissions` (design.md Decision 4). Always rethrows the original
+   * error; the session is never retried without the rules.
+   */
+  private rejectedRules(error: unknown): never {
+    const message = error instanceof Error ? error.message : String(error);
+    if (MANAGED_RULE_ERROR.test(message)) {
+      this.permissionLog.error(
+        `The Copilot CLI rejected the managed permission rules [${CHAT_MANAGED_ASK_RULES.join(', ')}]; the chat session was not created`,
+        error,
+      );
+    }
+    throw error;
   }
 
   async listModels(): Promise<ModelInfo[]> {
@@ -434,11 +462,15 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
    * per kind, the tool filter, the pre-tool hook (chat only) and the
    * permission handler, which asks the session's broker and fails closed.
    * Chat sessions also get the plugin's tools as definitions (ADR 0022),
-   * which report their endings to the session's sink (tool-block-outcomes).
+   * which report their endings to the session's sink (tool-block-outcomes),
+   * and the managed `ask` rules (github-mcp-asks), sent again on every resume
+   * because the CLI does not keep them.
    */
   private sessionConfig(options: SessionOptions, broker: PermissionBroker, endings: EndingsSink): CreateSessionOptions {
     const availableTools = availableToolsFor(options.kind);
     this.permissionLog.debug(`Tool filter (${options.kind} session): [${availableTools.join(', ')}]`);
+    const policy = managedPolicyFor(options.kind);
+    if (policy) this.permissionLog.debug(`Managed ask rules (${options.kind} session): [${policy.managedSettings.permissions.ask.join(', ')}]`);
     return {
       model: options.model,
       events: {
@@ -453,6 +485,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
       },
       ...(options.kind === 'chat' ? { hooks: { handlers: { onPreToolUse: createPreToolUseHook(broker, this.permissionLog) } } } : {}),
       ...agentsConfig(options),
+      ...(policy ? { policy } : {}),
       permissions: {
         onRequest: createPermissionHandler(broker, this.permissionLog, this.toolRules),
       },

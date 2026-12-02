@@ -22,6 +22,13 @@
 // tools against the allowlist, no shell, the `task` hook and its card, the MCP
 // approve-once, and "an agent's tool list does not widen the chat filter" (a
 // plugin-defined sub-agent that names file and shell built-ins runs none of them).
+// Also re-check the managed ask rule `Mcp(*)` (CHAT_MANAGED_ASK_RULES in
+// src/adapters/sdk/permissions.ts, github-mcp-asks) with the cases "a session
+// with the managed ask rules is created", "a GitHub read raises an mcp request,
+// and deny blocks it", "a GitHub tool allowed for the session asks once", "a
+// user server's tool asks once" and the two sub-agent GitHub read cases. The
+// GitHub reads use `get_file_contents` of README in the public repository
+// octocat/Hello-World.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -136,10 +143,17 @@ function withMcpServer(runtime) {
  */
 async function openSession(runtime, kind, answer) {
   const session = await runtime.createSession({ kind, model: 'auto', systemMessage: 'You are a helpful assistant integrated into Obsidian.' });
+  return recordSession(session, answer);
+}
+
+/** Recorders on a session (see openSession); `covered` holds the port's permission-covered events. */
+function recordSession(session, answer) {
   const raw = [];
   const cards = [];
+  const covered = [];
   session.sdk.on((event) => raw.push(event));
   session.on((event) => {
+    if (event.type === 'permission-covered') covered.push(event);
     if (event.type !== 'permission-request') return;
     cards.push(event);
     if (answer) {
@@ -147,7 +161,7 @@ async function openSession(runtime, kind, answer) {
       if (decision) session.answerPermission(event.requestId, decision);
     }
   });
-  return { session, raw, cards };
+  return { session, raw, cards, covered };
 }
 
 async function turn(session, prompt, timeout = TURN_TIMEOUT_MS) {
@@ -160,6 +174,23 @@ const completed = (raw) => raw.filter((e) => e.type === 'permission.completed').
 const toolStarts = (raw) => raw.filter((e) => e.type === 'tool.execution_start').map((e) => e.data);
 const toolEnds = (raw) => raw.filter((e) => e.type === 'tool.execution_complete').map((e) => e.data);
 const subagentStarts = (raw) => raw.filter((e) => e.type === 'subagent.started');
+/** The permission.requested events themselves (with the envelope's agentId and their index in `raw`). */
+const requestEvents = (raw) => raw.map((e, index) => ({ e, index })).filter(({ e }) => e.type === 'permission.requested')
+  .map(({ e, index }) => ({ index, agentId: e.agentId, requestId: e.data.requestId, ...(e.data.permissionRequest ?? {}) }));
+
+const GITHUB_SERVER = 'github-mcp-server';
+const GITHUB_README = 'the file README in the public GitHub repository octocat/Hello-World (owner "octocat", repo "Hello-World", path "README")';
+const GITHUB_README_TEXT = 'Hello World!';
+const isGetFileContents = (name) => /get_file_contents$/.test(String(name ?? ''));
+const githubRequests = (raw) => requested(raw).filter((r) => r.kind === 'mcp' && r.serverName === GITHUB_SERVER);
+/** The get_file_contents tool calls: their starts and how each ended. */
+function fileReads(raw) {
+  const starts = toolStarts(raw).filter((s) => isGetFileContents(s.mcpToolName ?? s.toolName));
+  const ends = toolEnds(raw).filter((e) => starts.some((s) => s.toolCallId === e.toolCallId));
+  return { starts, ends };
+}
+const replyText = (reply) => String(reply?.data?.content ?? '');
+const describeRequests = (raw) => JSON.stringify(requestEvents(raw).map((r) => `${r.kind}:${r.serverName ?? ''}:${r.toolName ?? ''}${r.agentId ? `@${r.agentId}` : ''}${r.readOnly ? ' ro' : ''}${r.managedApprovalRequired ? ' managed' : ''}`));
 
 async function offeredTools(session) {
   const { tools } = await session.sdk.rpc.tools.getCurrentMetadata();
@@ -271,6 +302,169 @@ test('chat: an MCP tool allowed for the session reaches the handler again and is
     assert.ok(mcp.calls().filter((c) => c.name === 'echo_text').length >= 2, 'the tool did not run twice');
   } finally {
     mcp.restore();
+    await session.disconnect().catch(() => {});
+  }
+});
+
+// ── Managed ask rules (github-mcp-asks, tasks 3.1–3.4) ─────────────────────
+
+test('chat: a session with the managed ask rules is created', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  const options = { kind: 'chat', model: 'auto', systemMessage: 'You are a helpful assistant integrated into Obsidian.' };
+  const created = await world.runtime.createSession(options);
+  const sessionId = created.sdk.sessionId;
+  try {
+    const reply = await turn(created, 'Reply with the single word: ready.');
+    assert.ok(replyText(reply).length > 0, 'the created session did not answer');
+  } finally {
+    await created.disconnect().catch(() => {});
+  }
+  const resumed = await world.runtime.resumeSession(sessionId, options);
+  try {
+    const reply = await turn(resumed, 'Reply with the single word: again.');
+    t.diagnostic(`session ${sessionId} created and resumed with the managed ask rules`);
+    assert.ok(replyText(reply).length > 0, 'the resumed session did not answer');
+  } finally {
+    await resumed.disconnect().catch(() => {});
+  }
+});
+
+test('chat: a GitHub read raises an mcp request, and deny blocks it', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  const { session, raw, cards } = await openSession(world.runtime, 'chat', () => ({ type: 'deny', comment: 'not allowed in this test' }));
+  try {
+    const reply = await turn(session, `Use the GitHub MCP server's get_file_contents tool to read ${GITHUB_README} and quote its content. Do not use any other tool.`);
+    const github = githubRequests(raw);
+    const reads = fileReads(raw);
+    t.diagnostic(`requests ${describeRequests(raw)}; cards ${cards.length}; get_file_contents ends ${JSON.stringify(reads.ends.map((e) => e.success))}`);
+    assert.ok(github.length >= 1, 'the GitHub read raised no mcp request');
+    assert.ok(github.every((r) => r.readOnly === true), 'a GitHub get_file_contents request is not marked read-only');
+    assert.equal(cards.length, requested(raw).filter((r) => r.kind === 'mcp').length, 'not every mcp request opened a card');
+    const results = completed(raw).filter((c) => github.some((r) => r.requestId === c.requestId)).map((c) => c.result.kind);
+    assert.ok(results.length >= 1 && results.every((k) => k === 'denied-interactively-by-user'), `GitHub requests were not denied by the user: ${JSON.stringify(results)}`);
+    assert.ok(reads.ends.every((e) => e.success === false), 'a denied get_file_contents call succeeded');
+    assert.ok(!replyText(reply).includes(GITHUB_README_TEXT), 'the reply holds the README\'s text');
+  } finally {
+    await session.disconnect().catch(() => {});
+  }
+});
+
+test('chat: a GitHub tool allowed for the session asks once, and another GitHub tool still asks', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  // get_file_contents is allowed for the session; search_code (the other tool) is denied, so it never adds a covered call.
+  const { session, raw, cards, covered } = await openSession(world.runtime, 'chat', (card) => (
+    /search_code$/.test(card.card.toolName) ? { type: 'deny', comment: 'not allowed in this test' } : { type: 'allow-session' }));
+  try {
+    await turn(session, `Use the GitHub MCP server's get_file_contents tool to read ${GITHUB_README} and quote its content. Do not use any other tool.`);
+    const firstRequests = githubRequests(raw).length;
+    const cardsAfterFirst = cards.length;
+    assert.ok(firstRequests >= 1, 'the first GitHub read raised no mcp request');
+    assert.ok(cardsAfterFirst >= 1, 'the first GitHub read opened no card');
+
+    await turn(session, `Use the GitHub MCP server's get_file_contents tool once more to read ${GITHUB_README} and tell me how many characters it has. Do not use any other tool.`);
+    const github = githubRequests(raw);
+    const results = completed(raw).map((c) => c.result.kind);
+    t.diagnostic(`requests ${describeRequests(raw)}; cards ${cards.length}; covered ${covered.length}; results ${JSON.stringify(results)}`);
+    assert.ok(github.length > firstRequests, 'the second GitHub read did not reach the handler');
+    assert.equal(cards.length, cardsAfterFirst, 'the second GitHub read opened a card');
+    assert.equal(covered.length, 1, 'expected one permission-covered event');
+    const githubResults = completed(raw).filter((c) => github.some((r) => r.requestId === c.requestId)).map((c) => c.result.kind);
+    assert.ok(githubResults.every((k) => k === 'approved'), `a GitHub read was not approved: ${JSON.stringify(githubResults)}`);
+    assert.ok(!results.some((k) => /for-session|for-location|permanent/.test(k)), `a session or lasting approval reached the CLI: ${JSON.stringify(results)}`);
+
+    // Another tool of the same server: the approval covers get_file_contents only, so search_code asks.
+    const cardsBeforeSearch = cards.length;
+    await turn(session, 'Use the GitHub MCP server\'s search_code tool once with the query "Hello World repo:octocat/Hello-World". Do not use any other tool.');
+    const searches = githubRequests(raw).filter((r) => /search_code$/.test(r.toolName ?? ''));
+    const searchCards = cards.slice(cardsBeforeSearch).filter((c) => /search_code$/.test(c.card.toolName));
+    t.diagnostic(`search_code: requests ${searches.length}, new cards ${JSON.stringify(cards.slice(cardsBeforeSearch).map((c) => c.card.toolName))}; covered ${covered.length}`);
+    assert.ok(searches.length >= 1, 'search_code raised no mcp request');
+    assert.equal(searchCards.length, searches.length, 'not every search_code request opened a card');
+    assert.equal(covered.length, 1, 'the get_file_contents approval covered another tool');
+  } finally {
+    await session.disconnect().catch(() => {});
+  }
+});
+
+test('chat: a user server\'s tool asks once', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  const mcp = withMcpServer(world.runtime);
+  const { session, raw, cards } = await openSession(world.runtime, 'chat', () => ({ type: 'allow-once' }));
+  try {
+    await turn(session, `Call the echo_text tool of the ${MCP_SERVER} MCP server with the text "once", then call its clock_now tool. Call each tool exactly once.`);
+    const mcpRequests = requested(raw).filter((r) => r.kind === 'mcp');
+    const calls = mcp.calls();
+    t.diagnostic(`requests ${describeRequests(raw)}; cards ${JSON.stringify(cards.map((c) => c.toolCallId))}; server calls ${JSON.stringify(calls.map((c) => c.name))}`);
+    for (const tool of ['echo_text', 'clock_now']) {
+      const starts = toolStarts(raw).filter((s) => (s.mcpToolName ?? s.toolName ?? '').endsWith(tool));
+      assert.equal(starts.length, 1, `${tool} was not started exactly once`);
+      const id = starts[0].toolCallId;
+      assert.equal(mcpRequests.filter((r) => r.toolCallId === id).length, 1, `${tool}: not exactly one mcp request`);
+      assert.equal(cards.filter((c) => c.toolCallId === id).length, 1, `${tool}: not exactly one card`);
+      assert.equal(calls.filter((c) => c.name === tool).length, 1, `${tool} did not run exactly once`);
+    }
+  } finally {
+    mcp.restore();
+    await session.disconnect().catch(() => {});
+  }
+});
+
+/** Allows the sub-agent start (its `task` card) and denies every other card. */
+const taskOnly = (card) => (card.card.toolName === 'task' ? { type: 'allow-once' } : { type: 'deny', comment: 'not allowed in this test' });
+
+test('chat: a GitHub read inside a sync sub-agent raises an mcp request', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  const { session, raw, cards } = await openSession(world.runtime, 'chat', taskOnly);
+  try {
+    await turn(session, `Use the task tool with agent_type "general-purpose" to start a sub-agent that reads ${GITHUB_README} with the GitHub MCP server's get_file_contents tool and reports its content. Do not read it yourself.`);
+    const started = subagentStarts(raw);
+    const startIndex = raw.findIndex((e) => e.type === 'subagent.started');
+    const agentIds = new Set(started.map((e) => e.agentId).filter(Boolean));
+    const github = requestEvents(raw).filter((r) => r.kind === 'mcp' && r.serverName === GITHUB_SERVER);
+    const fromSubagent = github.filter((r) => (r.agentId ? agentIds.has(r.agentId) : startIndex >= 0 && r.index > startIndex));
+    const reads = fileReads(raw);
+    t.diagnostic(`sub-agents ${JSON.stringify(started.map((e) => `${e.data.agentName}@${e.agentId ?? ''}`))}; requests ${describeRequests(raw)}; cards ${cards.length}; get_file_contents ends ${JSON.stringify(reads.ends.map((e) => e.success))}`);
+    assert.ok(started.length >= 1, 'no sub-agent started');
+    assert.ok(fromSubagent.length >= 1, 'the sub-agent\'s GitHub read raised no mcp request');
+    assert.ok(!reads.ends.some((e) => e.success === true), 'a get_file_contents call succeeded');
+  } finally {
+    await session.disconnect().catch(() => {});
+  }
+});
+
+test('chat: a GitHub read in a background sub-agent\'s write_agent follow-up raises an mcp request', { skip: skipReason || false, timeout: 20 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  const { session, raw } = await openSession(world.runtime, 'chat', taskOnly);
+  try {
+    await turn(session, 'Use the task tool with agent_type "general-purpose" and mode "background" to start a background sub-agent that answers what 2+2 is. Do not answer yourself, and do not wait for it.');
+    assert.ok(subagentStarts(raw).length >= 1, 'the background sub-agent did not start');
+
+    let followUp = -1;
+    for (let attempt = 1; attempt <= 2 && followUp < 0; attempt += 1) {
+      const before = raw.length;
+      await turn(session, `Use the write_agent tool to send the background sub-agent you started a follow-up task: read ${GITHUB_README} with the GitHub MCP server's get_file_contents tool and report its content. You must use write_agent; do not start a new sub-agent and do not read the file yourself.`);
+      followUp = raw.findIndex((e, i) => i >= before && e.type === 'tool.execution_start' && e.data.toolName === 'write_agent');
+      t.diagnostic(`attempt ${attempt}: write_agent ${followUp >= 0 ? 'used' : 'not used'}`);
+    }
+    assert.ok(followUp >= 0, 'model did not use write_agent (not a permission failure)');
+    // The follow-up runs in the background: wait (at most 3 minutes) for its GitHub request.
+    const deadline = Date.now() + 3 * 60_000;
+    const after = () => requestEvents(raw).filter((r) => r.index > followUp && r.kind === 'mcp' && r.serverName === GITHUB_SERVER);
+    while (after().length === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 2000));
+    const github = after();
+    const results = completed(raw).filter((c) => github.some((r) => r.requestId === c.requestId)).map((c) => c.result.kind);
+    const reads = fileReads(raw);
+    t.diagnostic(`requests ${describeRequests(raw)}; GitHub results ${JSON.stringify(results)}; get_file_contents ends ${JSON.stringify(reads.ends.map((e) => e.success))}`);
+    assert.ok(github.length >= 1, 'the follow-up\'s GitHub read raised no mcp request');
+    assert.ok(results.every((k) => k === 'denied-interactively-by-user'), `a GitHub request was not denied: ${JSON.stringify(results)}`);
+    assert.ok(!reads.ends.some((e) => e.success === true), 'a get_file_contents call succeeded');
+  } finally {
     await session.disconnect().catch(() => {});
   }
 });
