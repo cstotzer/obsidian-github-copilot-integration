@@ -60,7 +60,7 @@ export default defineConfig(
     languageOptions: { sourceType: 'commonjs', globals: globals.node },
   },
   {
-    files: ['eslint.config.mjs', 'eslint-rules/**/*.mjs'],
+    files: ['eslint.config.mjs', 'eslint-rules/**/*.mjs', 'scripts/**/*.mjs'],
     extends: [js.configs.recommended],
     languageOptions: { sourceType: 'module', globals: globals.node },
   },

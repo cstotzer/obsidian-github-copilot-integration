@@ -48,3 +48,6 @@ copy-to-obsidian.sh
 # Obsidian plugins folder (if cloned into a vault)
 .obsidian/plugins/
 .obsidian/
+
+# Agent UI checks: screenshots and Playwright MCP output (docs/ui-checks.md)
+.ui-checks/
