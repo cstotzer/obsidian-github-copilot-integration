@@ -81,3 +81,11 @@ Known gaps (register kept outside this repo):
 ## Workflow follow-up
 
 - Run `openspec-verify-change`, fix what it reports, archive, and open the PR from `feat/conversation-resume` into `release/1.5`.
+
+## Verify record
+
+- 2026-12-02, first run (`openspec-verify-change`), before the manual checks:
+  - Completeness: 11 of 12 tasks done. 5 ADDED or MODIFIED requirements, all with code and tests. 1 removal confirmed: the old "A conversation records its Copilot sessions" said the plugin never resumes; `getOrCreateSession` now resumes.
+  - Correctness: every scenario has a unit test (`tests/chat-session-manager.test.cjs`, `tests/chat-turns.test.cjs`, `tests/transcript-*.test.cjs`, `tests/sdk-copilot-runtime.test.cjs`). "Change the model" and "After a restart" are also covered by `tests-integration/session-resume.test.cjs`.
+  - Coherence: Decisions 1 to 8 are followed, and the log points match the design table.
+  - Issues: 1 critical, task 6.2 (manual checks) still open. It is waiting for the dev vault to be closed in the normal Obsidian, so that the dev instance can start. No warnings.
