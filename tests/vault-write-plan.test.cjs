@@ -131,15 +131,20 @@ test('edit: the config folder is refused by the scope', async () => {
   refused(await P.planEdit(ctx, { path: '.obsidian/app.md', old_text: 'a', new_text: 'b' }), /config folder/);
 });
 
-test('edit and create: vault tools off is refused before anything is read', async () => {
-  const { ctx, vault, logText } = setup(undefined, { enabled: false });
-  const edit = await P.planEdit(ctx, { path: 'VT/Plan.md', old_text: 'Status: draft', new_text: 'x' });
-  refused(edit, /vault tools are turned off/);
-  assert.equal(edit.reason, 'refused: vault tools off');
-  refused(await P.planCreate(ctx, { path: 'VT/New.md', content: 'x' }), /turned off/);
-  assert.equal(vault.freshReads, 0);
-  assert.match(logText(), /Called while vault tools are off: vault_edit_note/);
-  assert.match(logText(), /Called while vault tools are off: vault_create_note/);
+test('edit and create: note changes off is refused before anything is read, with one warn line each', async () => {
+  for (const [tool, plan] of [
+    ['vault_edit_note', (ctx) => P.planEdit(ctx, { path: 'VT/Plan.md', old_text: 'Status: draft', new_text: 'x' })],
+    ['vault_create_note', (ctx) => P.planCreate(ctx, { path: 'VT/New.md', content: 'x' })],
+  ]) {
+    const { ctx, vault, entries } = setup(undefined, { enabled: false });
+    const result = await plan(ctx);
+    refused(result);
+    assert.equal(result.reason, 'refused: note changes off');
+    assert.equal(result.feedback, 'Not a user decision: the plugin refused this call because changing notes is turned off in the plugin settings.');
+    assert.equal(vault.freshReads, 0);
+    assert.equal(vault.textOf('VT/New.md'), undefined);
+    assert.deepEqual(entries.filter((e) => e.level === 'warn').map((e) => [e.source, e.text]), [['vault-tools', `Write called while note changes are off: ${tool}`]]);
+  }
 });
 
 test('edit: warn and debug lines name the tool, path and reason or size, never note text', async () => {

@@ -5,7 +5,7 @@
 // the model as a rejection behind the CLI's "The user rejected this tool call".
 // Logs sizes and paths only, never note text.
 
-import { argsObject, checkScoped, refuseWhenOff, scopeOf, type VaultToolContext } from './context';
+import { argsObject, checkScoped, refuseWriteWhenOff, scopeOf, type VaultToolContext } from './context';
 import type { PluginToolResult } from '../ports/copilot-runtime';
 import { refusal } from './results';
 
@@ -63,7 +63,7 @@ function occurrences(text: string, needle: string): { count: number; first: numb
   return { count, first };
 }
 
-/** A refusal the shared helpers built (`refuseWhenOff`, `checkScoped`; already logged) as a plan's refusal. */
+/** A refusal the shared helpers built (`refuseWriteWhenOff`, `checkScoped`; already logged) as a plan's refusal. */
 function fromToolFailure(result: PluginToolResult): PlanResult {
   return result.ok ? { ok: false, feedback: refusal('the call could not be checked'), reason: 'invalid arguments' } : { ok: false, feedback: result.forModel, reason: result.reason };
 }
@@ -86,7 +86,7 @@ function planned(ctx: VaultToolContext, plan: PlannedWrite, started: number): Pl
 /** vault_edit_note: replace the one occurrence of `old_text` with `new_text`. Rejects only if reading the note throws. */
 export async function planEdit(ctx: VaultToolContext, rawArgs: unknown): Promise<PlanResult> {
   const tool = EDIT_NOTE;
-  const off = refuseWhenOff(ctx, tool);
+  const off = refuseWriteWhenOff(ctx, tool);
   if (off) return fromToolFailure(off);
   const started = ctx.now();
   const args = argsObject(rawArgs);
@@ -143,7 +143,7 @@ export async function planEdit(ctx: VaultToolContext, rawArgs: unknown): Promise
 /** vault_create_note: a new note with `content`, where nothing exists in any case. */
 export async function planCreate(ctx: VaultToolContext, rawArgs: unknown): Promise<PlanResult> {
   const tool = CREATE_NOTE;
-  const off = refuseWhenOff(ctx, tool);
+  const off = refuseWriteWhenOff(ctx, tool);
   if (off) return fromToolFailure(off);
   const started = ctx.now();
   const args = argsObject(rawArgs);

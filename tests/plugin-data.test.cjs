@@ -88,7 +88,7 @@ test('saving plugin options keeps the saved conversations', async () => {
 test('saving plugin options on an empty file writes just the options', async () => {
   const { plugin, file } = await createPlugin();
   await setOption(plugin, 'cliPath', '');
-  assert.deepEqual(file.data, { ...runtimeOptions(plugin), settingsVersion: 3 });
+  assert.deepEqual(file.data, { ...runtimeOptions(plugin), settingsVersion: 4 });
 });
 
 test('saving conversations keeps the plugin options', async () => {

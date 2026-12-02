@@ -4,7 +4,7 @@
 // limit and a time limit; logs the query's length, never its text.
 
 import type { PluginTool, PluginToolResult } from '../ports/copilot-runtime';
-import { argsObject, checkScoped, failed, refuseWhenOff, scopeOf, type VaultToolContext } from './context';
+import { argsObject, checkScoped, failed, scopeOf, type VaultToolContext } from './context';
 import { invalidArguments, readFailed } from './results';
 import { checkPath, isWithin } from './scope';
 
@@ -67,8 +67,6 @@ export function searchNotesTool(ctx: VaultToolContext): PluginTool {
 }
 
 async function searchNotes(ctx: VaultToolContext, rawArgs: unknown): Promise<PluginToolResult> {
-  const off = refuseWhenOff(ctx, SEARCH_NOTES);
-  if (off) return off;
   const started = ctx.now();
   const args = argsObject(rawArgs);
 

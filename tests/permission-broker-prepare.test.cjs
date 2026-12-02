@@ -171,7 +171,7 @@ test('cleanup: a denyOpen while prepare is still running releases the plan when 
 function realSetup() {
   const vault = fakeVault({ notes: { 'VT/Plan.md': 'Status: draft\n' } });
   const { logger } = recordingLogger();
-  const tools = new VaultTools({ port: vault, log: logger.forSource('vault-tools'), settings: () => ({ vaultToolsEnabled: true, vaultToolsFolders: [] }) });
+  const tools = new VaultTools({ port: vault, log: logger.forSource('vault-tools'), settings: () => ({ vaultWriteToolsEnabled: true, vaultToolsFolders: [] }) });
   const rules = new ToolRuleRegistry();
   tools.registerRules(rules);
   const broker = new PermissionBroker({ kind: 'chat', rules, log: logger.forSource('tool-permissions'), now: () => 0 });

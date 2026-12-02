@@ -26,7 +26,7 @@ export const CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION =
   + 'Embed with ![[Note]], ![[Note#Heading]] or ![[image.png]]. Callouts are > [!note] Title (or tip, warning, info; a - after the type folds it). '
   + 'Where they fit, use ==highlight==, %%comment%%, ^block-id at a block\'s end, $math$ or $$math$$, ```mermaid, - [ ] tasks, [^1] footnotes. When editing, keep the note\'s conventions: frontmatter keys, tag style, heading levels.';
 
-/** Asks the agent to link the notes it mentions in Obsidian's forms (note-links, design.md Decision 7; wikilink-guidance); ends every chat system message, with vault tools on or off. */
+/** Asks the agent to link the notes it mentions in Obsidian's forms (note-links, design.md Decision 7; wikilink-guidance); ends every chat system message. */
 export const CHAT_NOTE_LINKS_INSTRUCTION =
   'When you link a note in the vault, use an Obsidian wikilink and always give the note\'s name, since the chat has no current note: [[Note]], or [[Folder/Note]] when the name is ambiguous. '
   + 'To link a heading, write [[Note#Heading]] with the heading text exactly as written in the note: no #-slug, no lower-casing, no hyphens. To link a block, write [[Note#^block-id]]. For other link text, write [[Note|shown text]]. '
@@ -34,8 +34,8 @@ export const CHAT_NOTE_LINKS_INSTRUCTION =
 
 export const CHAT_SYSTEM_MESSAGE = 'You are a helpful AI assistant integrated into Obsidian. When helping users with their documents, provide suggestions, explanations, and content they can use. Never attempt to create, modify, or save files yourself - only provide the content or suggestions. If the user asks you to make changes to their document, provide the modified content that they can review and apply. ' + CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION + ' ' + CHAT_NOTE_LINKS_INSTRUCTION;
 
-/** The system message while vault tools are on (design.md of vault-write-tools, Decision 9; it replaces the read-only text of vault-read-tools). */
-export const CHAT_SYSTEM_MESSAGE_VAULT_TOOLS = 'You are a helpful AI assistant integrated into Obsidian. You can read, list and search the user\'s Markdown notes with the vault tools. '
+/** The system message while "Agents can change notes" is on (design.md of vault-write-tools, Decision 9; vault-write-toggle, Decision 4). */
+export const CHAT_SYSTEM_MESSAGE_READ_WRITE = 'You are a helpful AI assistant integrated into Obsidian. You can read, list and search the user\'s Markdown notes with the vault tools. '
   + 'You may change notes only with vault_create_note and vault_edit_note. The user sees each change as a diff and approves or denies it; '
   + 'never claim a change was made unless the tool reported success. Do not create, modify or save files any other way. '
   + 'Read a note before you edit it and copy old_text exactly from it. If a change is denied or refused, do not repeat it unchanged; '
@@ -43,21 +43,28 @@ export const CHAT_SYSTEM_MESSAGE_VAULT_TOOLS = 'You are a helpful AI assistant i
   + CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION + ' '
   + CHAT_NOTE_LINKS_INSTRUCTION;
 
-/** A new chat session's system message for the "Vault tools in chat" setting (chat-session). */
-export function chatSystemMessage(vaultToolsOn: boolean): string {
-  return vaultToolsOn ? CHAT_SYSTEM_MESSAGE_VAULT_TOOLS : CHAT_SYSTEM_MESSAGE;
+/** The system message while "Agents can change notes" is off: the vault read tools only (vault-write-toggle, Decision 4). */
+export const CHAT_SYSTEM_MESSAGE_READ_ONLY = 'You are a helpful AI assistant integrated into Obsidian. You can read, list and search the user\'s Markdown notes with the vault tools (vault_read_note, vault_list_folder, vault_search_notes); use them to find and read the notes the user refers to. '
+  + 'When helping users with their documents, provide suggestions, explanations, and content they can use. Never attempt to create, modify, or save files yourself - only provide the content or suggestions. '
+  + 'If the user asks you to make changes to their document, provide the modified content that they can review and apply. '
+  + CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION + ' '
+  + CHAT_NOTE_LINKS_INSTRUCTION;
+
+/** A new chat session's system message for the "Agents can change notes" setting (chat-session). */
+export function chatSystemMessage(writesOn: boolean): string {
+  return writesOn ? CHAT_SYSTEM_MESSAGE_READ_WRITE : CHAT_SYSTEM_MESSAGE_READ_ONLY;
 }
 
 /** Which chat system message a session got, for the debug line: never its text (obsidian-markdown-guidance). */
-export function systemMessageKind(message: string): 'vault-tools' | 'no-vault-tools' | 'other' {
-  if (message === CHAT_SYSTEM_MESSAGE_VAULT_TOOLS) return 'vault-tools';
-  if (message === CHAT_SYSTEM_MESSAGE) return 'no-vault-tools';
+export function systemMessageKind(message: string): 'read-write' | 'read-only' | 'other' {
+  if (message === CHAT_SYSTEM_MESSAGE_READ_WRITE) return 'read-write';
+  if (message === CHAT_SYSTEM_MESSAGE_READ_ONLY) return 'read-only';
   return 'other';
 }
 
 /**
  * Built-in sub-agents every chat session hides (notes-explorer-agent, Decision 4; ADR 0024):
- * `explore` has no tool the chat filter offers, with vault tools on or off.
+ * `explore` has no tool the chat filter offers, with note changes on or off.
  */
 export const CHAT_HIDDEN_BUILTIN_AGENTS: readonly string[] = Object.freeze(['explore']);
 

@@ -94,7 +94,7 @@ test('read: not found, a folder, and end_line before start_line are plain failur
   for (const result of [missing, folder, range]) assert.ok(!result.forModel.startsWith('Not a user decision'), result.forModel);
 });
 
-test('refusals start with "Not a user decision: the plugin refused this call because"; each scope rule and vault tools off', async () => {
+test('refusals start with "Not a user decision: the plugin refused this call because"; each scope rule', async () => {
   const cases = [
     [{ path: 42 }, [], 'refused: type'],
     [{ path: '/etc/hosts' }, [], 'refused: absolute'],
@@ -116,15 +116,14 @@ test('refusals start with "Not a user decision: the plugin refused this call bec
   const config = await setup().read.handler({ path: '.obsidian/app.json' }, { toolCallId: 'c' });
   assert.equal(config.forModel, `${REFUSAL} the config folder \`.obsidian\` is not available to vault tools.`);
 
+});
+
+test('read and list succeed with note changes off and log no toggle line (vault-write-toggle)', async () => {
   const { read, list, entries } = setup({ enabled: false });
-  for (const tool of [read, list]) {
-    const off = await tool.handler({ path: 'Top.md' }, { toolCallId: 'c' });
-    assert.deepEqual(off, { ok: false, forModel: `${REFUSAL} vault tools are turned off in the plugin settings.`, reason: 'refused: vault tools off', refused: true });
-  }
-  assert.deepEqual(entries.filter((e) => e.level === 'warn').map((e) => e.text), [
-    'Called while vault tools are off: vault_read_note',
-    'Called while vault tools are off: vault_list_folder',
-  ]);
+  assert.equal((await read.handler({ path: 'Top.md' }, { toolCallId: 'c' })).ok, true);
+  assert.equal((await list.handler({ path: 'Projects' }, { toolCallId: 'c' })).ok, true);
+  assert.deepEqual(entries.filter((e) => e.level === 'warn'), []);
+  assert.ok(!entries.some((e) => /note changes|vault tools are off/.test(e.text)));
 });
 
 test('read: a read that throws fails with "failed inside the plugin", logs an error, and never throws', async () => {
@@ -218,7 +217,7 @@ test('every result built with refusal() carries refused: true and a reason start
   const results = loadSource('core/vault-tools/results.ts');
   const refusals = [
     ...['config', 'trash', 'outside', 'allowed', 'invalid'].map((rule) => results.scopeRefused(rule, 'x')),
-    results.TURNED_OFF,
+    results.NOTE_CHANGES_OFF,
     results.NO_APPROVED_CHANGE,
     results.noteChanged('VT/Plan.md'),
     results.refused('anything', 'y'),
@@ -228,8 +227,10 @@ test('every result built with refusal() carries refused: true and a reason start
     assert.equal(r.refused, true, r.reason);
     assert.match(r.reason, /^refused: /);
   }
-  assert.deepEqual([results.TURNED_OFF.reason, results.NO_APPROVED_CHANGE.reason, results.noteChanged('a').reason],
-    ['refused: vault tools off', 'refused: no approved change', 'refused: note changed']);
+  assert.deepEqual([results.NOTE_CHANGES_OFF.reason, results.NO_APPROVED_CHANGE.reason, results.noteChanged('a').reason],
+    ['refused: note changes off', 'refused: no approved change', 'refused: note changed']);
+  assert.equal(results.NOTE_CHANGES_OFF.forModel, 'Not a user decision: the plugin refused this call because changing notes is turned off in the plugin settings.');
+  assert.equal('TURNED_OFF' in results, false);
   const plain = [results.noteNotFound('a'), results.folderNotFound('a'), results.isAFolder('a'), results.isANote('a'),
     results.invalidArguments('x'), results.readFailed('a'), results.writeFailed('a')];
   for (const r of plain) {

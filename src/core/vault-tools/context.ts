@@ -6,7 +6,7 @@ import type { Log } from '../diagnostics/logger';
 import type { VaultPort } from '../ports/vault';
 import type { PluginToolResult } from '../ports/copilot-runtime';
 import { checkPath, effectiveFolders, type ScopeContext, type ScopeResult } from './scope';
-import { TURNED_OFF, scopeRefused } from './results';
+import { NOTE_CHANGES_OFF, scopeRefused } from './results';
 import type { VaultToolsSettings } from './settings';
 
 export interface VaultToolContext {
@@ -26,11 +26,11 @@ export function scopeOf(ctx: VaultToolContext): ScopeContext {
   return { ...base, allowed: effectiveFolders(ctx.settings().vaultToolsFolders, base) };
 }
 
-/** The "turned off" refusal when vault tools are off, with its warn line; null when on. */
-export function refuseWhenOff(ctx: VaultToolContext, tool: string): PluginToolResult | null {
-  if (ctx.settings().vaultToolsEnabled) return null;
-  ctx.log.warn(`Called while vault tools are off: ${tool}`);
-  return TURNED_OFF;
+/** For a write tool: the "note changes off" refusal while "Agents can change notes" is off, with its warn line; null when on. */
+export function refuseWriteWhenOff(ctx: VaultToolContext, tool: string): PluginToolResult | null {
+  if (ctx.settings().vaultWriteToolsEnabled) return null;
+  ctx.log.warn(`Write called while note changes are off: ${tool}`);
+  return NOTE_CHANGES_OFF;
 }
 
 /** Checks a path; a refusal is logged at warn with the rule, the tool and the path. */

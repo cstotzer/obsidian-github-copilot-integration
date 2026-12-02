@@ -3,7 +3,7 @@
 // throw, and log without note text.
 
 import type { PluginTool, PluginToolResult } from '../ports/copilot-runtime';
-import { argsObject, checkScoped, failed, refuseWhenOff, scopeOf, type VaultToolContext } from './context';
+import { argsObject, checkScoped, failed, scopeOf, type VaultToolContext } from './context';
 import { folderNotFound, invalidArguments, isAFolder, isANote, noteNotFound, readFailed } from './results';
 import { checkPath, type ScopeContext } from './scope';
 
@@ -54,8 +54,6 @@ export function readNoteTool(ctx: VaultToolContext): PluginTool {
 }
 
 async function readNote(ctx: VaultToolContext, rawArgs: unknown): Promise<PluginToolResult> {
-  const off = refuseWhenOff(ctx, READ_NOTE);
-  if (off) return off;
   const started = ctx.now();
   const args = argsObject(rawArgs);
   const checked = checkScoped(ctx, scopeOf(ctx), READ_NOTE, args.path, 'note');
@@ -143,8 +141,6 @@ const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 const byName = (a: string, b: string) => nameOf(a).localeCompare(nameOf(b)) || (a < b ? -1 : a > b ? 1 : 0);
 
 async function listFolder(ctx: VaultToolContext, rawArgs: unknown): Promise<PluginToolResult> {
-  const off = refuseWhenOff(ctx, LIST_FOLDER);
-  if (off) return off;
   const started = ctx.now();
   const args = argsObject(rawArgs);
   const scope = scopeOf(ctx);

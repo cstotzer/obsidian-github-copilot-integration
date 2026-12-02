@@ -6,7 +6,7 @@ const { loadSource } = require('./helpers/load-source.cjs');
 const { SETTINGS_VERSION, MIGRATIONS, readVersion, migrate } = loadSource('core/settings/migrations.ts');
 
 test('there is one migration step per version', () => {
-  assert.equal(SETTINGS_VERSION, 3);
+  assert.equal(SETTINGS_VERSION, 4);
   assert.equal(MIGRATIONS.length, SETTINGS_VERSION);
 });
 
@@ -45,12 +45,12 @@ test('1 → 2: a top-level defaultChatModel that is already there wins', () => {
 
 test('version 0 data goes through every step', () => {
   const data = { cliPath: '/x', chatSettings: { threads: [], defaultChatModel: 'gpt-x' } };
-  assert.deepEqual(migrate(structuredClone(data), 0), { cliPath: '/x', settingsVersion: 3, defaultChatModel: 'gpt-x', chatSettings: { threads: [] } });
+  assert.deepEqual(migrate(structuredClone(data), 0), { cliPath: '/x', settingsVersion: 4, defaultChatModel: 'gpt-x', chatSettings: { threads: [] } });
 });
 
 test('data already at the current version is unchanged', () => {
-  const data = { settingsVersion: 3, cliPath: '/x', defaultChatModel: 'gpt-x', chatSettings: { threads: [{ id: 't', messages: [{ id: 'm', role: 'assistant', content: 'x\n\n_Cancelled_' }] }] } };
-  assert.deepEqual(migrate(data, 3), data);
+  const data = { settingsVersion: 4, cliPath: '/x', defaultChatModel: 'gpt-x', vaultToolsEnabled: true, chatSettings: { threads: [{ id: 't', messages: [{ id: 'm', role: 'assistant', content: 'x\n\n_Cancelled_' }] }] } };
+  assert.deepEqual(migrate(data, 4), data);
 });
 
 // ── 2 → 3 (chat-transcript) ──────────────────────────────────────────────────
@@ -113,7 +113,66 @@ test('2 → 3: italic text that is not a note at the end stays text', () => {
   assert.deepEqual(m.turn, { status: 'completed' });
 });
 
-test('readVersion and the newer-version rule: version 4 data is newer than this plugin', () => {
-  assert.equal(readVersion({ settingsVersion: 4 }), 4);
-  assert.ok(readVersion({ settingsVersion: 4 }) > SETTINGS_VERSION);
+// ── 3 → 4 (vault-write-toggle) ───────────────────────────────────────────────
+
+const threads = [{ id: 't', model: 'auto', messages: [{ id: 'm', role: 'user', content: 'hi', timestamp: 1 }], created: 0, updated: 0 }];
+const v3 = (extra = {}) => ({
+  settingsVersion: 3, cliPath: '/x', defaultChatModel: 'gpt-x', vaultToolsFolders: ['Projects'], futureOption: { x: 1 },
+  chatSettings: { threads: structuredClone(threads), currentThreadId: 't', autoIncludeContext: true },
+  ...extra,
+});
+const others = (data) => {
+  const rest = { ...data };
+  for (const key of ['settingsVersion', 'vaultToolsEnabled', 'vaultWriteToolsEnabled']) delete rest[key];
+  return rest;
+};
+
+test('3 → 4: a boolean vaultToolsEnabled moves to vaultWriteToolsEnabled', () => {
+  for (const value of [true, false]) {
+    const data = v3({ vaultToolsEnabled: value });
+    const out = MIGRATIONS[3](structuredClone(data));
+    assert.equal(out.settingsVersion, 4);
+    assert.equal(out.vaultWriteToolsEnabled, value);
+    assert.equal('vaultToolsEnabled' in out, false, 'the old key is gone');
+    assert.deepEqual(others(out), others(data), 'every other key is unchanged');
+    assert.deepEqual(out.chatSettings.threads, threads);
+  }
+});
+
+test('3 → 4: without vaultToolsEnabled no new key is added', () => {
+  const data = v3();
+  const out = MIGRATIONS[3](structuredClone(data));
+  assert.deepEqual(out, { ...data, settingsVersion: 4 });
+  assert.equal('vaultWriteToolsEnabled' in out, false);
+});
+
+test('3 → 4: a non-boolean vaultToolsEnabled is dropped and adds no new key', () => {
+  for (const value of ['no', 1, null]) {
+    const data = v3({ vaultToolsEnabled: value });
+    const out = MIGRATIONS[3](structuredClone(data));
+    assert.equal('vaultToolsEnabled' in out, false, JSON.stringify(value));
+    assert.equal('vaultWriteToolsEnabled' in out, false, JSON.stringify(value));
+    assert.equal(out.settingsVersion, 4);
+    assert.deepEqual(others(out), others(data));
+  }
+});
+
+test('3 → 4: an existing vaultWriteToolsEnabled wins; the old key still goes', () => {
+  const out = MIGRATIONS[3](structuredClone(v3({ vaultToolsEnabled: true, vaultWriteToolsEnabled: false })));
+  assert.equal(out.vaultWriteToolsEnabled, false);
+  assert.equal('vaultToolsEnabled' in out, false);
+});
+
+test('3 → 4: migrate from version 3 runs the step', () => {
+  const data = v3({ vaultToolsEnabled: false });
+  const out = migrate(structuredClone(data), 3);
+  assert.equal(out.settingsVersion, 4);
+  assert.equal(out.vaultWriteToolsEnabled, false);
+  assert.equal('vaultToolsEnabled' in out, false);
+  assert.deepEqual(others(out), others(data));
+});
+
+test('readVersion and the newer-version rule: version 5 data is newer than this plugin', () => {
+  assert.equal(readVersion({ settingsVersion: 5 }), 5);
+  assert.ok(readVersion({ settingsVersion: 5 }) > SETTINGS_VERSION);
 });

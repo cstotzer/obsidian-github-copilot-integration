@@ -26,7 +26,8 @@ export function scopeRefused(rule: ScopeRule, message: string): ToolFailure {
   return refused(rule, message);
 }
 
-export const TURNED_OFF: ToolFailure = refused('vault tools off', 'vault tools are turned off in the plugin settings');
+/** A write while "Agents can change notes" is off (vault-write-toggle, Decision 3); reads are never refused for the setting. */
+export const NOTE_CHANGES_OFF: ToolFailure = refused('note changes off', 'changing notes is turned off in the plugin settings');
 
 export function noteNotFound(path: string): ToolFailure {
   return { ok: false, forModel: `Note not found: ${path}. Use vault_list_folder or vault_search_notes to find it.`, reason: 'not found' };

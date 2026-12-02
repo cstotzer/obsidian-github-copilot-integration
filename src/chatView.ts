@@ -1,6 +1,6 @@
 import { ItemView, WorkspaceLeaf, MarkdownRenderer, Notice, MarkdownView, setIcon, Keymap, Platform, getLinkpath } from 'obsidian';
 import type CopilotPlugin from './main';
-import { ChatSessionManager, chatSystemMessage } from './core/chat-session/session-manager';
+import { CHAT_SYSTEM_MESSAGE, ChatSessionManager, chatSystemMessage } from './core/chat-session/session-manager';
 import {
   VIEW_TYPE_COPILOT_CHAT,
   ChatMessage,
@@ -75,7 +75,8 @@ export class CopilotChatView extends ItemView {
       // Read per new session: a settings change applies to the next conversation (vault-tools).
       tools: () => plugin.vaultTools?.tools() ?? [],
       agents: () => plugin.vaultTools?.agents() ?? [],
-      systemMessage: () => chatSystemMessage(plugin.vaultTools?.enabled ?? false),
+      // Without VaultTools the session gets no tools, so its message names none (vault-write-toggle, Decision 4).
+      systemMessage: () => (plugin.vaultTools ? chatSystemMessage(plugin.vaultTools.writesEnabled) : CHAT_SYSTEM_MESSAGE),
       // Undo notes for the agent (vault-undo), read when used like the tools above.
       undoNotes: {
         bind: (toolCallId, conversationId) => plugin.vaultTools?.undoNotes.bind(toolCallId, conversationId),

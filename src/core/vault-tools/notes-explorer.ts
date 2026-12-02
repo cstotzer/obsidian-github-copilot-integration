@@ -1,7 +1,7 @@
 // The Notes Explorer (vault-tools; design.md of notes-explorer-agent, Decision 3;
 // ADR 0024): a sub-agent for note research in chat, with the read-only vault
-// tools only. Chat sessions get it while "Vault tools in chat" is on
-// (VaultTools.agents()); it inherits the chat's model.
+// tools only. Every chat session gets it, whatever "Agents can change notes"
+// says (VaultTools.agents()); it inherits the chat's model.
 
 import { CHAT_NOTE_LINKS_INSTRUCTION } from '../chat-session/session-manager';
 import type { AgentDefinition } from '../ports/copilot-runtime';

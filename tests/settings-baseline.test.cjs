@@ -337,37 +337,41 @@ test('conversation-history: a new conversation keeps the previous one in the sav
 
 // ── plugin-settings: settings version (vault-read-tools, task 1.1) ────────────
 
-test('plugin-settings: a save writes settingsVersion 3', async () => {
+test('plugin-settings: a save writes settingsVersion 4', async () => {
   const { plugin, file } = await loadPlugin(null);
   const control = await settingsTab(plugin);
   await control('toggle', 'Use custom CLI path').handler(true);
-  assert.equal(file.data.settingsVersion, 3);
+  assert.equal(file.data.settingsVersion, 4);
 });
 
-test('plugin-settings: version 3 data without vault-tools keys loads, and the next save keeps every key and conversation', async () => {
+test('plugin-settings: version 3 data with vault tools off loads with note changes off, and the next save writes version 4 with the new key', async () => {
   const saved = {
     settingsVersion: 3, cliPathOverride: true, cliPath: '/opt/copilot', defaultChatModel: 'gpt-x', logLevel: 'debug', futureOption: { x: 1 },
+    vaultToolsEnabled: false, vaultToolsFolders: [],
     chatSettings: { threads: [conversation('t1', [message('1', 'user', 'a')])], currentThreadId: 't1', autoIncludeContext: true },
   };
   const { plugin, file } = await loadPlugin(saved);
   assert.equal(file.writes, 0, 'loading writes nothing');
+  assert.deepEqual(plugin.settingsStore.get('vaultTools'), { vaultWriteToolsEnabled: false, vaultToolsFolders: [] });
   const control = await settingsTab(plugin);
   await control('text', 'Path to Copilot executable').handler('/opt/copilot2');
-  assert.equal(file.data.settingsVersion, 3);
-  for (const key of ['cliPathOverride', 'defaultChatModel', 'logLevel', 'futureOption']) assert.deepEqual(file.data[key], saved[key], key);
+  assert.equal(file.data.settingsVersion, 4);
+  assert.equal(file.data.vaultWriteToolsEnabled, false);
+  assert.equal('vaultToolsEnabled' in file.data, false);
+  for (const key of ['cliPathOverride', 'defaultChatModel', 'logLevel', 'futureOption', 'vaultToolsFolders']) assert.deepEqual(file.data[key], saved[key], key);
   assert.equal(file.data.cliPath, '/opt/copilot2');
   assert.deepEqual(file.data.chatSettings.threads.map((t) => t.id), ['t1']);
   assert.equal(file.data.chatSettings.threads[0].messages[0].content, 'a');
 });
 
-test('plugin-settings: version 3 data without vault-tools keys loads their defaults, and the next save writes version 3 with both keys', async () => {
-  const saved = { settingsVersion: 3, cliPath: '/opt/copilot', chatSettings: { threads: [conversation('t1')], currentThreadId: 't1', autoIncludeContext: true } };
+test('plugin-settings: a new setting with a default keeps the version (version 4, "Allowed folders")', async () => {
+  const saved = { settingsVersion: 4, cliPath: '/opt/copilot', vaultWriteToolsEnabled: true, chatSettings: { threads: [conversation('t1')], currentThreadId: 't1', autoIncludeContext: true } };
   const { plugin, file } = await loadPlugin(saved);
-  assert.deepEqual(plugin.settingsStore.get('vaultTools'), { vaultToolsEnabled: true, vaultToolsFolders: [] });
-  await plugin.settingsStore.update('vaultTools', (v) => { v.vaultToolsEnabled = false; });
-  assert.equal(file.data.settingsVersion, 3);
-  assert.equal(file.data.vaultToolsEnabled, false);
-  assert.deepEqual(file.data.vaultToolsFolders, []);
+  assert.deepEqual(plugin.settingsStore.get('vaultTools'), { vaultWriteToolsEnabled: true, vaultToolsFolders: [] });
+  await plugin.settingsStore.update('vaultTools', (v) => { v.vaultToolsFolders = ['Projects']; });
+  assert.equal(file.data.settingsVersion, 4);
+  assert.deepEqual(file.data.vaultToolsFolders, ['Projects']);
+  assert.equal(file.data.vaultWriteToolsEnabled, true);
   assert.equal(file.data.cliPath, '/opt/copilot');
   assert.deepEqual(file.data.chatSettings.threads.map((t) => t.id), ['t1']);
 });

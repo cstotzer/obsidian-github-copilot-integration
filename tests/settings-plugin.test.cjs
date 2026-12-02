@@ -119,7 +119,7 @@ test('the next save adds the current settings version and keeps everything else'
   const { plugin, file } = await loadPlugin(saved);
   await changeOption(plugin, 'runtime', 'cliPathOverride', true);
   // The runtime section saves all its keys, including the new ones with their defaults (no migration, ADR 0013).
-  assert.deepEqual(file.data, { ...saved, cliPathOverride: true, useLoginShellEnvironment: true, extraPathEntries: '', settingsVersion: 3 });
+  assert.deepEqual(file.data, { ...saved, cliPathOverride: true, useLoginShellEnvironment: true, extraPathEntries: '', settingsVersion: 4 });
 });
 
 test('version 1: the chat default model is carried over into the plugin options', async () => {
@@ -134,7 +134,7 @@ test('version 1: the chat default model is carried over into the plugin options'
   assert.equal(data.chatSettings.threads[1].model, 'gpt-x', 'the new conversation uses it');
   assert.equal(data.defaultChatModel, 'gpt-x');
   assert.equal('defaultChatModel' in data.chatSettings, false);
-  assert.equal(data.settingsVersion, 3);
+  assert.equal(data.settingsVersion, 4);
   assert.equal(data.cliPath, '/x');
   assert.equal(data.chatSettings.threads[0].id, 'a');
 });
@@ -145,7 +145,7 @@ test('version 1 without a chat default model: auto, and everything else as saved
   assert.equal(plugin.settingsStore.get('chatSession').defaultChatModel, 'auto');
   assert.equal(plugin.settingsStore.get('runtime').cliPathOverride, true);
   await changeOption(plugin, 'runtime', 'cliPath', '/y');
-  assert.deepEqual(file.data, { ...saved, cliPath: '/y', useLoginShellEnvironment: true, extraPathEntries: '', settingsVersion: 3 });
+  assert.deepEqual(file.data, { ...saved, cliPath: '/y', useLoginShellEnvironment: true, extraPathEntries: '', settingsVersion: 4 });
 });
 
 // ── Unknown data ──────────────────────────────────────────────────────────────
@@ -164,7 +164,7 @@ test('an unknown top-level key and an unknown key in a conversation survive save
 // ── Data the plugin cannot handle ─────────────────────────────────────────────
 
 test('data from a newer version loads, is reported once, and no save writes it', async () => {
-  const saved = { settingsVersion: 4, cliPathOverride: true, chatSettings: chatData({ threads: [conversation('a', [message('1', 'user', 'old')])], currentThreadId: 'a' }) };
+  const saved = { settingsVersion: 5, cliPathOverride: true, chatSettings: chatData({ threads: [conversation('a', [message('1', 'user', 'old')])], currentThreadId: 'a' }) };
   const { plugin, file } = await loadPlugin(saved);
   assert.equal(plugin.settingsStore.get('runtime').cliPathOverride, true);
   assert.equal(notices.length, 1);
@@ -184,7 +184,7 @@ test('data from a newer version loads, is reported once, and no save writes it',
 
 test('a newer version written meanwhile is found by the next save and reported', async () => {
   const { plugin, file } = await loadPlugin({ cliPath: '/x' });
-  file.data = { settingsVersion: 5, cliPath: '/from-newer' };
+  file.data = { settingsVersion: 6, cliPath: '/from-newer' };
   await changeOption(plugin, 'runtime', 'cliPath', '/y');
   assert.equal(file.writes, 0);
   assert.equal(notices.length, 1);
