@@ -16,10 +16,19 @@ export function caretOf(text: string, selectionStart: number, selectionEnd: numb
   };
 }
 
-export type UpAction = 'take-back-queue' | 'default';
+export type UpAction = 'take-back-queue' | 'recall-older' | 'default';
+export type DownAction = 'recall-newer' | 'default';
 
-/** Up takes back the queue only on the first line, with nothing selected and something queued. */
+/**
+ * Up acts only on the first line with nothing selected: the queue comes back
+ * first, then earlier prompts are recalled (prompt-recall, design.md Decision 3).
+ */
 export function upAction(caret: InputCaret, queueLength: number): UpAction {
-  if (caret.onFirstLine && !caret.hasSelection && queueLength > 0) return 'take-back-queue';
-  return 'default';
+  if (!caret.onFirstLine || caret.hasSelection) return 'default';
+  return queueLength > 0 ? 'take-back-queue' : 'recall-older';
+}
+
+/** Down recalls newer prompts only on the last line with nothing selected. */
+export function downAction(caret: InputCaret): DownAction {
+  return caret.onLastLine && !caret.hasSelection ? 'recall-newer' : 'default';
 }

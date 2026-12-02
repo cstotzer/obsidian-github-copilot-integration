@@ -6,7 +6,7 @@ const { loadSource } = require('./helpers/load-source.cjs');
 const { recordingLogger } = require('./helpers/recording-log.cjs');
 
 const { ChatQueue, turnEnding, takeBackText } = loadSource('core/chat/queue.ts');
-const { caretOf, upAction } = loadSource('core/chat/input-keys.ts');
+const { caretOf, upAction, downAction } = loadSource('core/chat/input-keys.ts');
 
 function queueWithLog() {
   const { logger, entries } = recordingLogger();
@@ -166,9 +166,33 @@ test('caretOf: first and last line of a multi-line text, a single line, and a se
 test('upAction: take-back-queue only on the first line, with no selection and a non-empty queue', () => {
   const first = { onFirstLine: true, onLastLine: false, hasSelection: false };
   assert.equal(upAction(first, 1), 'take-back-queue');
-  assert.equal(upAction(first, 0), 'default');
   assert.equal(upAction({ ...first, onFirstLine: false }, 2), 'default');
   assert.equal(upAction({ ...first, hasSelection: true }, 2), 'default');
+});
+
+// prompt-recall, design.md Decision 3: the queue first, then recall.
+test('upAction: take-back-queue with a non-empty queue, recall-older with an empty one, default off the first line or with a selection', () => {
+  const first = { onFirstLine: true, onLastLine: false, hasSelection: false };
+  assert.equal(upAction(first, 2), 'take-back-queue');
+  assert.equal(upAction(first, 0), 'recall-older');
+  assert.equal(upAction({ ...first, onFirstLine: false }, 0), 'default');
+  assert.equal(upAction({ ...first, hasSelection: true }, 0), 'default');
+});
+
+test('downAction: recall-newer only on the last line with no selection', () => {
+  const last = { onFirstLine: false, onLastLine: true, hasSelection: false };
+  assert.equal(downAction(last), 'recall-newer');
+  assert.equal(downAction({ ...last, onLastLine: false }), 'default');
+  assert.equal(downAction({ ...last, hasSelection: true }), 'default');
+});
+
+test('a one-line input is on both lines: Up recalls older, Down recalls newer', () => {
+  const caret = caretOf('one line', 4, 4);
+  assert.equal(upAction(caret, 0), 'recall-older');
+  assert.equal(downAction(caret), 'recall-newer');
+  const empty = caretOf('', 0, 0);
+  assert.equal(upAction(empty, 0), 'recall-older');
+  assert.equal(downAction(empty), 'recall-newer');
 });
 
 // ── Logging (design.md Decision 8) ────────────────────────────────────────────
