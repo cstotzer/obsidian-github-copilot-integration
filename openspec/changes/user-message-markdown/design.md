@@ -36,7 +36,7 @@ A new `src/ui/chat/user-markdown.ts` exports `renderUserMessage(el, text, ctx, m
 1. `await ctx.renderMarkdown(text, el)`, then `markUnresolved(el, ctx, messageId)`.
 2. On rejection: `el.empty()`, `appendPlainWithLinks(el, text, ctx, messageId)` (today's plain text with wikilinks as links), `el.addClass('copilot-md-plain')`, one warn (Decision 5). The promise resolves in both cases; nothing throws to the caller.
 
-`MarkdownStream` is not used: a user message is complete when shown, so the closed/open block machinery and its timer add nothing. `MarkdownRenderer.render` builds the DOM synchronously before its promise settles, so the message has its height when `showMessage` scrolls (as for a reopened reply); the UI check confirms this with a long message.
+`MarkdownStream` is not used: a user message is complete when shown, so the closed/open block machinery and its timer add nothing. `MarkdownRenderer.render` builds the DOM synchronously before its promise settles, so the message has its height when `showMessage` scrolls (as for a reopened reply); the UI check found that embeds still grow the message later (Decision 7).
 
 `MessageView` creates the prompt as `div.copilot-message-prompt.copilot-message-content.markdown-rendered` (the class `-prompt` stays for themes and tests; `markdown-rendered` gives note styles) and calls `void renderUserMessage(...)`. `UserView` uses the same helper for its element. Without `ctx.notes` (previews) the message is still rendered; only the unresolved look is skipped, as for replies. The `notes` comment in `context.ts` changes accordingly.
 
@@ -59,6 +59,12 @@ The existing error "Note links could not be found in a message" (in the fallback
 ### Decision 6: What stays as typed
 
 The stored `ChatMessage.content`, `PromptHistory`, `buildPromptWithContext`, the conversation title and the queued block's `item.text` keep reading the raw text; none of them change. Queued blocks (`QueuedMessagesView`) and the selection chip stay plain text.
+
+### Decision 7: A view at the end stays there while a user message grows
+
+Found in the UI check (task 3.2): embeds (images, notes) load after the message is shown, so the forced scroll of a sent message ended short of the bottom, and the reply's follow rule (`isNearBottom`) then no longer applied. The chat view (`src/chatView.ts`) now keeps a `pinned` flag: a scroll event sets it from `nextPinned()` (at the end: pinned; a move up away from the end: unpinned; anything else, such as growth or the browser's scroll anchoring, keeps it), and a forced or following `scrollToBottom` pins. One `ResizeObserver` watches the shown user messages; while pinned, a resize scrolls to the end. It is disconnected when the messages are redrawn and when the view closes. Without `ResizeObserver` (tests) nothing is watched.
+
+Alternatives: rescroll after `renderUserMessage` resolves (too early: images and note embeds load later), or listen to `load` events of images (misses note embeds). Replies with embeds keep today's follow rule; extending the observer to them is possible later.
 
 ## Risks / Trade-offs
 

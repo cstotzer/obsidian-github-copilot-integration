@@ -93,6 +93,11 @@ The user's message SHALL be rendered as Obsidian Markdown with the same look as 
 - **WHEN** the user sends "![[Plan]]"
 - **THEN** the message shows the note "Plan" embedded, as a reply would
 
+#### Scenario: A long message with embeds
+- **GIVEN** the chat shows the end of the conversation
+- **WHEN** the user sends a message of 45 lines with an image embed and a note embed
+- **THEN** once the embeds have loaded and the reply is shown, the chat still shows the end of the conversation
+
 #### Scenario: The message cannot be rendered
 - **WHEN** rendering the user's message as Markdown fails
 - **THEN** the message shows its text as typed, with its wikilinks as note links
