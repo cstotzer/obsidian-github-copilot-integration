@@ -22,7 +22,17 @@ function setup(options = {}) {
     created: [],
     createSession: async (sessionOptions) => {
       runtime.created.push(sessionOptions);
+      if (runtime.createError) throw runtime.createError;
       const s = fakeSession(options.session);
+      sessions.push(s);
+      return s;
+    },
+    /** Resumed sessions as [id, options] (conversation-resume). */
+    resumed: [],
+    resumeSession: async (id, sessionOptions) => {
+      runtime.resumed.push([id, sessionOptions]);
+      if (runtime.resumeError) throw runtime.resumeError;
+      const s = fakeSession({ ...options.session, id });
       sessions.push(s);
       return s;
     },
@@ -32,6 +42,9 @@ function setup(options = {}) {
     timers: fakeTimers(),
     now: () => now,
     onTodos: options.onTodos,
+    ...(options.systemMessage ? { systemMessage: options.systemMessage } : {}),
+    ...(options.tools ? { tools: options.tools } : {}),
+    ...(options.agents ? { agents: options.agents } : {}),
     ...(options.onSessionCreated ? { onSessionCreated: options.onSessionCreated } : {}),
     ...(options.undoNotes ? { undoNotes: options.undoNotes } : {}),
   });
@@ -856,4 +869,192 @@ test('baseline: a model change closes the session; the next message runs with th
   await second;
   assert.equal(runtime.created.at(-1).model, 'gpt');
   assert.deepEqual(sessions.at(-1).sent, ['two']);
+});
+
+// ── conversation-resume (tasks 3.1–3.5) ──────────────────────────────────────
+
+const recorded = (id = 'a', sessionIds = ['s-old'], model = 'auto') => ({ id, model, messages: [], created: 0, updated: 0, sessionIds });
+
+/** Sends one message and ends its turn on whatever session the manager used. */
+async function sendAndIdle(manager, sessions, t, text, events) {
+  const before = sessions.length;
+  const turn = manager.sendMessage(t, text, (e) => events?.push(e));
+  await flush();
+  const session = sessions.length > before ? sessions.at(-1) : sessions.find((s) => s.sent.includes(text));
+  session.emitEvent({ type: 'idle', at: 0 });
+  return { result: await turn, session };
+}
+
+test('resume: a conversation with recorded sessions resumes the last one with today\'s options, and is not recorded again', async () => {
+  const created = [];
+  const state = { on: true };
+  const tool = { name: 'vault_read_note', access: 'read' };
+  const agent = { name: 'notes-explorer' };
+  const { manager, sessions, runtime } = setup({
+    onSessionCreated: (...args) => created.push(args),
+    systemMessage: () => chatSystemMessage(state.on),
+    tools: () => [tool],
+    agents: () => [agent],
+  });
+  const { session } = await sendAndIdle(manager, sessions, recorded('a', ['s-1', 's-2'], 'gpt'), 'hello');
+  assert.equal(runtime.created.length, 0, 'nothing created');
+  assert.equal(runtime.resumed.length, 1);
+  const [id, options] = runtime.resumed[0];
+  assert.equal(id, 's-2', 'the last recorded session');
+  assert.deepEqual(options, { kind: 'chat', model: 'gpt', systemMessage: chatSystemMessage(true), tools: [tool], agents: [agent], hiddenBuiltinAgents: ['explore'] });
+  assert.equal(session.id, 's-2');
+  assert.deepEqual(session.sent, ['hello']);
+  assert.deepEqual(created, [], 'a resumed session is not recorded');
+});
+
+test('resume: the todo list is read once right after a resume', async () => {
+  const lists = [];
+  const { manager, sessions } = setup({ session: { todos: [{ id: '1', title: 'Step', status: 'pending' }] }, onTodos: (threadId, items) => lists.push(items) });
+  await manager.getOrCreateSession(recorded());
+  await manager.todosSettled('a');
+  assert.equal(sessions[0].todoReads, 1);
+  assert.equal(lists.length, 1);
+});
+
+test('resume: a conversation without recorded sessions creates one; a follow-up reuses the open session', async () => {
+  const { manager, sessions, runtime } = setup();
+  const t = recorded('a', []);
+  await sendAndIdle(manager, sessions, t, 'one');
+  await sendAndIdle(manager, sessions, t, 'two');
+  assert.equal(runtime.resumed.length, 0);
+  assert.equal(runtime.created.length, 1);
+  assert.deepEqual(sessions[0].sent, ['one', 'two']);
+});
+
+test('resume: after closeSession, closeAll or forgetAllSessions the next message resumes', async () => {
+  const { manager, sessions, runtime } = setup();
+  const t = recorded();
+  await sendAndIdle(manager, sessions, t, 'one');
+  t.model = 'gpt';
+  await manager.closeSession('a');
+  await sendAndIdle(manager, sessions, t, 'two');
+  await manager.closeAll();
+  await sendAndIdle(manager, sessions, t, 'three');
+  manager.forgetAllSessions();
+  await sendAndIdle(manager, sessions, t, 'four');
+  assert.equal(runtime.created.length, 0);
+  assert.deepEqual(runtime.resumed.map(([id, o]) => [id, o.model]), [['s-old', 'auto'], ['s-old', 'gpt'], ['s-old', 'gpt'], ['s-old', 'gpt']]);
+});
+
+test('fallback: a resume that fails creates a new session, records it, and the turn starts with session-not-resumed', async () => {
+  const created = [];
+  const { manager, sessions, runtime } = setup({ onSessionCreated: (...args) => created.push(args) });
+  runtime.resumeError = new Error('Session not found: s-old');
+  const events = [];
+  const t = recorded();
+  const { result, session } = await sendAndIdle(manager, sessions, t, 'hello', events);
+  assert.equal(result.status, 'completed');
+  assert.equal(runtime.created.length, 1);
+  assert.deepEqual(created, [['a', session.id]]);
+  assert.equal(events[0].type, 'session-not-resumed', 'the first event of the turn');
+  assert.equal(events.filter((e) => e.type === 'session-not-resumed').length, 1);
+  assert.deepEqual(session.sent, ['hello']);
+});
+
+test('fallback: RuntimeNotRunning and AbortError from a resume pass on, with no create', async () => {
+  const { RuntimeNotRunning } = loadSource('core/runtime/state.ts');
+  for (const error of [new RuntimeNotRunning({ status: 'signed-out' }), Object.assign(new Error('aborted'), { name: 'AbortError' })]) {
+    const { manager, runtime } = setup();
+    runtime.resumeError = error;
+    await assert.rejects(manager.getOrCreateSession(recorded()), (e) => e.name === error.name);
+    assert.equal(runtime.created.length, 0);
+  }
+});
+
+test('fallback: when the create fails too, the turn fails, and the next message tries the resume again', async () => {
+  const { manager, sessions, runtime } = setup();
+  runtime.resumeError = new Error('Session not found');
+  runtime.createError = new Error('model unavailable');
+  const t = recorded();
+  await assert.rejects(manager.sendMessage(t, 'one', () => {}), /Failed to create session/);
+  runtime.resumeError = null;
+  runtime.createError = null;
+  await sendAndIdle(manager, sessions, t, 'two');
+  assert.deepEqual(runtime.resumed.map(([id]) => id), ['s-old', 's-old']);
+});
+
+test('dropped: after an unconfirmed cancel the next message creates a session, and the mark clears after that create', async () => {
+  const timers = fakeTimers();
+  const { logger } = recordingLogger();
+  const sessions = [];
+  const runtime = {
+    beginActivity: () => () => {},
+    created: 0,
+    resumed: 0,
+    createSession: async () => { runtime.created++; const s = fakeSession(); sessions.push(s); return s; },
+    resumeSession: async (id) => { runtime.resumed++; const s = fakeSession({ id }); sessions.push(s); return s; },
+  };
+  const manager = new ChatSessionManager(() => runtime, logger.forSource('chat-session'), { timers, abortConfirmMs: 10_000 });
+  const t = recorded();
+  const controller = new AbortController();
+  const first = manager.sendMessage(t, 'one', () => {}, controller.signal);
+  await flush();
+  controller.abort();
+  await flush();
+  timers.advance(10_000);
+  const result = await first;
+  assert.equal(result.cancelConfirmed, false);
+  assert.equal(runtime.resumed, 1);
+
+  const second = manager.sendMessage(t, 'two', () => {});
+  await flush();
+  sessions.at(-1).emitEvent({ type: 'idle', at: 0 });
+  await second;
+  assert.equal(runtime.created, 1, 'a new session, not a resume');
+
+  // The new session is closed; the next message resumes again (t's ids are unchanged here).
+  await manager.closeSession('a');
+  const third = manager.sendMessage(t, 'three', () => {});
+  await flush();
+  sessions.at(-1).emitEvent({ type: 'idle', at: 0 });
+  await third;
+  assert.equal(runtime.resumed, 2);
+});
+
+test('closing: a message sent while the session still disconnects resumes only after the disconnect settled, also when it fails', async () => {
+  for (const fails of [false, true]) {
+    const { manager, sessions, runtime } = setup();
+    const t = recorded();
+    await sendAndIdle(manager, sessions, t, 'one');
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    sessions[0].disconnect = async () => { await gate; if (fails) throw new Error('disconnect failed'); };
+    const closing = manager.closeSession('a');
+    const opening = manager.getOrCreateSession(t);
+    await flush();
+    assert.equal(runtime.resumed.length, 1, 'not resumed while disconnecting');
+    release();
+    await closing;
+    const session = await opening;
+    assert.equal(runtime.resumed.length, 2);
+    assert.equal(session.id, 's-old');
+  }
+});
+
+test('log: "Session resumed" at info with ids and model; the failed resume at warn with the error; "Session created" debug says resumed; no text', async () => {
+  const { manager, sessions, runtime, entries } = setup();
+  await sendAndIdle(manager, sessions, recorded('a', ['s-1'], 'gpt'), 'SECRET PROMPT');
+  const info = entries.find((e) => e.level === 'info' && e.text.startsWith('Session resumed'));
+  assert.ok(info, 'info line');
+  assert.equal(info.source, 'chat-session');
+  assert.match(info.text, /"conversation":"a"/);
+  assert.match(info.text, /"session":"s-1"/);
+  assert.match(info.text, /"model":"gpt"/);
+  const debug = entries.find((e) => e.level === 'debug' && e.text.startsWith('Session created'));
+  assert.match(debug.text, /"resumed":true/);
+
+  runtime.resumeError = new Error('Session not found: s-2');
+  await sendAndIdle(manager, sessions, recorded('b', ['s-2']), 'SECRET PROMPT');
+  const warn = entries.find((e) => e.level === 'warn' && e.text.startsWith('Session could not be resumed; starting a new one'));
+  assert.ok(warn, 'warn line');
+  assert.match(warn.text, /"session":"s-2"/);
+  assert.match(warn.text, /Session not found: s-2/);
+  const createdLine = entries.filter((e) => e.level === 'debug' && e.text.startsWith('Session created')).at(-1);
+  assert.doesNotMatch(createdLine.text, /resumed/);
+  for (const e of entries) assert.ok(!e.text.includes('SECRET PROMPT'));
 });

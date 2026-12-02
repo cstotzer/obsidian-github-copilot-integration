@@ -274,6 +274,38 @@ test('a replaced chat session loses its approvals: the new session\'s first matc
   assert.equal((await asked).kind, 'reject', 'closing the view denies it');
 });
 
+test('a resumed chat session starts with no approvals: after "Allow for this session" and a close, the resumed session asks again (conversation-resume, Decision 8)', async () => {
+  const { ChatSessionManager } = loadSource('core/chat-session/session-manager.ts');
+  const { runtime } = await permissionRuntime();
+  const { logger } = recordingLogger();
+  const opened = [];
+  const keep = (session) => { session.sdk.disconnect = async () => { session.disconnected = true; }; opened.push(session); return session; };
+  const chatRuntime = {
+    beginActivity: () => () => {},
+    createSession: async (options) => keep(await runtime.createSession(options)),
+    resumeSession: async (id, options) => keep(await runtime.resumeSession(id, options)),
+  };
+  const manager = new ChatSessionManager(() => chatRuntime, logger.forSource('chat-session'));
+  const conversation = { id: 't1', model: 'auto', messages: [], created: 0, updated: 0, sessionIds: ['s-1'] };
+  const f = permFixture('url');
+  const first = await manager.getOrCreateSession(conversation);
+  const pending = first.sdk.config.permissions.onRequest(f.request, f.invocation);
+  first.answerPermission(f.invocation.requestId, { type: 'allow-session' });
+  await pending;
+
+  await manager.closeSession(conversation.id);
+  const resumed = await manager.getOrCreateSession(conversation);
+  assert.notEqual(resumed, first);
+  assert.equal(clients[0].calls.filter((c) => c === 'resumeSession').length, 2, 'both opened by resume');
+  let settled = false;
+  const asked = resumed.sdk.config.permissions.onRequest(f.request, { ...f.invocation, requestId: 'r-3' }).then((r) => { settled = true; return r; });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(settled, false, 'the resumed session asks');
+  await manager.closeAll();
+  assert.equal((await asked).kind, 'reject');
+});
+
 test('an action session denies every request with the old feedback, without a card', async () => {
   const { runtime } = await permissionRuntime();
   const session = await runtime.createSession({ kind: 'action', model: 'auto', systemMessage: 'Summarize the selection.' });

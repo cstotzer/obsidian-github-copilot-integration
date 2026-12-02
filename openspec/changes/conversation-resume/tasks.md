@@ -16,7 +16,7 @@ Known gaps (register kept outside this repo):
 
 ## 3. Core: resume or create in the session manager
 
-- [ ] 3.1 In `tests/chat-session-manager.test.cjs` (red, then green), make `getOrCreateSession` resume or create (Decision 1).
+- [x] 3.1 In `tests/chat-session-manager.test.cjs` (red, then green), make `getOrCreateSession` resume or create (Decision 1).
   - A conversation with `sessionIds` and no open session resumes the last id, with the same options a create would get now: model, system message for the current "Agents can change notes", tools, agents and hidden built-in agents.
   - It does not call `onSessionCreated`, and reads the todo list once after the resume (Decision 7).
   - A conversation without `sessionIds` creates a session as today.
@@ -24,25 +24,25 @@ Known gaps (register kept outside this repo):
   - After `closeSession`, `closeAll` or `forgetAllSessions`, the next message resumes.
 
   Verify: `npm test` and `npm run build:release` pass.
-- [ ] 3.2 Fallback (Decision 3), red then green.
+- [x] 3.2 Fallback (Decision 3), red then green.
   - A resume that rejects with any error other than `RuntimeNotRunning` or `AbortError` creates a new session, calls `onSessionCreated` with the new id, and makes `sendMessage` emit a `session-not-resumed` turn event before the turn's own events.
   - `RuntimeNotRunning` and `AbortError` from a resume pass on without a create.
   - A failed create after a failed resume fails the turn as today, and the next message tries the resume again.
 
   Verify: `npm test` and `npm run build:release` pass.
-- [ ] 3.3 Dropped and closing sessions (Decisions 4 and 6), red then green.
+- [x] 3.3 Dropped and closing sessions (Decisions 4 and 6), red then green.
   - After a cancel the CLI did not confirm (`dropSession`), the next message in that conversation creates a session instead of resuming, and the mark clears after that create.
   - A message sent while `closeSession`'s `disconnect()` is still pending resumes only after it has settled, also when the disconnect fails.
 
   Verify: `npm test` and `npm run build:release` pass.
-- [ ] 3.4 Log points (design.md Log points), with the recording `Log` fake, red then green.
+- [x] 3.4 Log points (design.md Log points), with the recording `Log` fake, red then green.
   - info `Session resumed`, with `conversation`, `session` and `model`.
   - warn `Session could not be resumed; starting a new one`, with `conversation`, `session` and the error as a detail.
   - The existing debug `Session created` carries `resumed: true` on the resume path.
   - No message text in any of them.
 
   Verify: `npm test` and `npm run build:release` pass.
-- [ ] 3.5 Approvals start empty (Decision 8). A test in `tests/chat-session-manager.test.cjs` or `tests/sdk-copilot-runtime.test.cjs` shows that a resumed session gets its own new permission broker, so an earlier "Allow for this session" does not cover its calls. Verify: `npm test` and `npm run build:release` pass.
+- [x] 3.5 Approvals start empty (Decision 8). A test in `tests/chat-session-manager.test.cjs` or `tests/sdk-copilot-runtime.test.cjs` shows that a resumed session gets its own new permission broker, so an earlier "Allow for this session" does not cover its calls. Verify: `npm test` and `npm run build:release` pass.
 
 ## 4. Transcript: the "earlier turns" line
 

@@ -110,6 +110,8 @@ export type TurnEventBody =
     }
   | { type: 'compaction'; phase: 'start' | 'end'; success?: boolean }
   | { type: 'todos-changed' }
+  /** The conversation's last session could not be resumed, so the turn runs in a new one (conversation-resume, design.md Decision 5). Sent by the session manager, never by the CLI. */
+  | { type: 'session-not-resumed' }
   | { type: 'error'; message: string }
   | { type: 'idle' };
 

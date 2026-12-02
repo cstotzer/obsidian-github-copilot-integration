@@ -119,6 +119,10 @@ export class ChatSessionManager {
   private readonly todoTrackers = new Map<string, TodoTracker>();
   /** The plugin tool names each session was created with: their arguments and output are not logged. */
   private readonly pluginToolNames = new Map<string, ReadonlySet<string>>();
+  /** Conversations whose next session is created, not resumed: their session was dropped (conversation-resume, Decision 4). */
+  private readonly fresh = new Set<string>();
+  /** A conversation's session disconnect still running (Decision 6). */
+  private readonly closing = new Map<string, Promise<void>>();
   private readonly now: () => number;
 
   /**
@@ -134,36 +138,84 @@ export class ChatSessionManager {
   }
 
   /**
-   * Get or create a Copilot session for a thread. Waits while Copilot is
-   * starting; rejects with RuntimeNotRunning when it isn't running, and with an
-   * AbortError when `signal` aborts the wait. Other failures resolve to null.
+   * Get, resume or create a Copilot session for a thread (conversation-resume,
+   * design.md Decision 1). Waits while Copilot is starting; rejects with
+   * RuntimeNotRunning when it isn't running, and with an AbortError when
+   * `signal` aborts the wait. Other failures resolve to null.
    */
   async getOrCreateSession(thread: ChatThread, signal?: AbortSignal): Promise<CopilotSession | null> {
+    return (await this.openSession(thread, signal))?.session ?? null;
+  }
+
+  /** The open session, else the resumed last one, else a new one; `notResumed` when a resume fell back to a new session. */
+  private async openSession(thread: ChatThread, signal?: AbortSignal): Promise<{ session: CopilotSession; notResumed: boolean } | null> {
     const existing = this.activeSessions.get(thread.id);
-    if (existing) return existing;
+    if (existing) return { session: existing, notResumed: false };
 
     const runtime = this.runtime();
     if (!runtime) throw new RuntimeNotRunning({ status: 'stopped' });
 
+    // A session still disconnecting is resumed only once it is closed (Decision 6).
+    const closing = this.closing.get(thread.id);
+    if (closing) {
+      await closing;
+      const opened = this.activeSessions.get(thread.id);
+      if (opened) return { session: opened, notResumed: false };
+    }
+
+    // Streaming, the denied tools and the working directory (ADR 0009) are set by the runtime.
+    // Tools, sub-agents and system message are read per session, so a settings change applies to the next session, resumed or new.
+    const tools = this.options.tools?.() ?? [];
+    const agents = this.options.agents?.() ?? [];
+    const hiddenBuiltinAgents = CHAT_HIDDEN_BUILTIN_AGENTS;
+    const systemMessage = this.options.systemMessage?.() ?? CHAT_SYSTEM_MESSAGE;
+    const options: SessionOptions = { kind: 'chat', model: thread.model, systemMessage, tools, agents, hiddenBuiltinAgents };
+
+    // A session dropped after an unconfirmed cancel may still be busy: not resumed in this view (Decision 4).
+    const ids = thread.sessionIds ?? [];
+    const lastId = this.fresh.has(thread.id) ? undefined : ids[ids.length - 1];
+    let notResumed = false;
+    if (lastId) {
+      try {
+        const session = await runtime.resumeSession(lastId, options, signal);
+        this.register(thread, session, options, true);
+        this.log.info('Session resumed', { conversation: thread.id, session: lastId, model: thread.model });
+        // A list the session still has shows again (Decision 7).
+        void this.todoTrackers.get(thread.id)?.changed();
+        return { session, notResumed: false };
+      } catch (error) {
+        if (isRuntimeNotRunning(error) || isAbortError(error)) throw error;
+        this.log.warn('Session could not be resumed; starting a new one', { conversation: thread.id, session: lastId }, error);
+        notResumed = true;
+      }
+    }
+
     try {
-      // Streaming, the denied tools and the working directory (ADR 0009) are set by the runtime.
-      // Tools, sub-agents and system message are read per new session, so a settings change applies to the next conversation.
-      const tools = this.options.tools?.() ?? [];
-      const agents = this.options.agents?.() ?? [];
-      const hiddenBuiltinAgents = CHAT_HIDDEN_BUILTIN_AGENTS;
-      const systemMessage = this.options.systemMessage?.() ?? CHAT_SYSTEM_MESSAGE;
-      const session = await runtime.createSession({ kind: 'chat', model: thread.model, systemMessage, tools, agents, hiddenBuiltinAgents }, signal);
-      this.activeSessions.set(thread.id, session);
+      const session = await runtime.createSession(options, signal);
+      this.register(thread, session, options, false);
+      this.fresh.delete(thread.id);
       this.options.onSessionCreated?.(thread.id, session.id);
-      this.pluginToolNames.set(thread.id, new Set(tools.map((tool) => tool.name)));
-      this.log.debug('Session created', { conversation: thread.id, model: thread.model, systemMessage: systemMessageKind(systemMessage), systemMessageLength: systemMessage.length, tools: tools.length, agents: agents.map((agent) => agent.name), hiddenBuiltinAgents: [...hiddenBuiltinAgents] });
-      this.todoTrackers.set(thread.id, new TodoTracker(session, this.log, (items) => this.options.onTodos?.(thread.id, items), this.now));
-      return session;
+      return { session, notResumed };
     } catch (error) {
-      if (isRuntimeNotRunning(error) || (error instanceof Error && error.name === 'AbortError')) throw error;
+      if (isRuntimeNotRunning(error) || isAbortError(error)) throw error;
       this.log.error('Failed to create Copilot session:', error);
       return null;
     }
+  }
+
+  /** Keeps an opened session for its thread, with its todo tracker and plugin tool names, and logs it at debug. */
+  private register(thread: ChatThread, session: CopilotSession, options: SessionOptions, resumed: boolean): void {
+    const tools = options.tools ?? [];
+    const agents = options.agents ?? [];
+    const systemMessage = options.systemMessage ?? '';
+    this.activeSessions.set(thread.id, session);
+    this.pluginToolNames.set(thread.id, new Set(tools.map((tool) => tool.name)));
+    this.log.debug('Session created', {
+      conversation: thread.id, model: thread.model, systemMessage: systemMessageKind(systemMessage), systemMessageLength: systemMessage.length,
+      tools: tools.length, agents: agents.map((agent) => agent.name), hiddenBuiltinAgents: [...(options.hiddenBuiltinAgents ?? [])],
+      ...(resumed ? { resumed: true } : {}),
+    });
+    this.todoTrackers.set(thread.id, new TodoTracker(session, this.log, (items) => this.options.onTodos?.(thread.id, items), this.now));
   }
 
   /**
@@ -179,10 +231,13 @@ export class ChatSessionManager {
     // A settings restart waits until this turn has ended.
     const endActivity = this.runtime()?.beginActivity() ?? (() => {});
     try {
-      const session = await this.getOrCreateSession(thread, signal);
-      if (!session) {
+      const opened = await this.openSession(thread, signal);
+      if (!opened) {
         throw new Error('Failed to create session');
       }
+      const { session } = opened;
+      // The reply starts with the line about the earlier turns (Decision 5).
+      if (opened.notResumed) onEvent({ type: 'session-not-resumed', at: this.now() });
       const tracker = this.todoTrackers.get(thread.id);
       const stats = new TurnStats(this.pluginToolNames.get(thread.id) ?? new Set());
       const started = this.now();
@@ -270,6 +325,7 @@ export class ChatSessionManager {
     const session = this.activeSessions.get(threadId);
     if (!session) return;
     this.forget(threadId);
+    this.fresh.add(threadId);
     denyOpen(session, 'closed', this.log);
     session.disconnect().catch((error: unknown) => {
       this.log.error('Error disconnecting session:', error);
@@ -305,7 +361,7 @@ export class ChatSessionManager {
     if (!session) return;
     this.forget(threadId);
     denyOpen(session, reason, this.log);
-    await this.disconnect(session);
+    await this.trackClosing(threadId, this.disconnect(session));
   }
 
   /**
@@ -315,10 +371,19 @@ export class ChatSessionManager {
    * cards denied as closed.
    */
   async closeAll(): Promise<void> {
-    const sessions = Array.from(this.activeSessions.values());
+    const sessions = Array.from(this.activeSessions.entries());
     this.forgetAllSessions();
-    for (const session of sessions) denyOpen(session, 'closed', this.log);
-    await Promise.all(sessions.map((session) => this.disconnect(session)));
+    for (const [, session] of sessions) denyOpen(session, 'closed', this.log);
+    await Promise.all(sessions.map(([threadId, session]) => this.trackClosing(threadId, this.disconnect(session))));
+  }
+
+  /** Remembers a conversation's running disconnect until it settles, so a resume waits for it (Decision 6). */
+  private trackClosing(threadId: string, closing: Promise<void>): Promise<void> {
+    this.closing.set(threadId, closing);
+    void closing.finally(() => {
+      if (this.closing.get(threadId) === closing) this.closing.delete(threadId);
+    });
+    return closing;
   }
 
   private async disconnect(session: CopilotSession): Promise<void> {
@@ -335,6 +400,10 @@ export class ChatSessionManager {
   hasSession(threadId: string): boolean {
     return this.activeSessions.has(threadId);
   }
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError';
 }
 
 /** Denies a session's open cards; a failure is logged and never stops a close. */
