@@ -27,3 +27,7 @@
 
 - Run openspec verify; fix every critical issue and warning or ask Christoph to accept it (record it here).
 - Archive, push `feat/user-message-markdown`, open the PR into `release/1.5`.
+
+## Verify record
+
+- Run 1 (2026-12-02): 8/10 tasks. Critical: 3.2 and 3.3 open (UI check not run yet: the dev vault was open in the normal Obsidian, and the Obsidian CLI did not answer). Warnings: the scenarios that need Obsidian's renderer (formatting, code block, callout, embed, a Markdown link in the user's message, reopen) are covered only by 3.2. Requirements: 2 ADDED and 1 MODIFIED (chat-session), 1 MODIFIED (conversation-history) implemented in `src/ui/chat/user-markdown.ts`, `message-view.ts`, `renderers/simple.ts`; 1 removal confirmed (the plain path is now only the render fallback). Design decisions 1 to 6 followed.
