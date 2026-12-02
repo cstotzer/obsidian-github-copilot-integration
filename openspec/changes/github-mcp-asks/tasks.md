@@ -7,8 +7,8 @@
 
 ## 2. Code
 
-- [ ] 2.1 `src/adapters/sdk/permissions.ts`: `CHAT_MANAGED_ASK_RULES` next to `CHAT_AVAILABLE_TOOLS`, with a comment saying why (the CLI auto-approves read-only tools of its built-in MCP servers in `manual` mode; the rule turns every MCP call into a request; a malformed rule fails session creation; re-check after every CLI update, design.md Decisions 1 and 2), and `managedPolicyFor(kind)`. Verify: the 1.1 tests pass.
-- [ ] 2.2 `src/adapters/sdk/copilot-runtime.ts`: `sessionConfig()` adds `policy` for chat sessions and logs the debug line. `createSession()` and `resumeSession()` catch a managed-rule error (design.md Decision 4), log the error line under `tool-permissions` and rethrow the original error. Update `tests/model-catalog.test.cjs` only if its exact-config assertions break (add the `policy` expectation; do not loosen the assertion). Verify: the 1.2 tests pass, and `npm run lint`, `npm run typecheck`, `npm test` and `npm run build:release` pass.
+- [x] 2.1 `src/adapters/sdk/permissions.ts`: `CHAT_MANAGED_ASK_RULES` next to `CHAT_AVAILABLE_TOOLS`, with a comment saying why (the CLI auto-approves read-only tools of its built-in MCP servers in `manual` mode; the rule turns every MCP call into a request; a malformed rule fails session creation; re-check after every CLI update, design.md Decisions 1 and 2), and `managedPolicyFor(kind)`. Verify: the 1.1 tests pass.
+- [x] 2.2 `src/adapters/sdk/copilot-runtime.ts`: `sessionConfig()` adds `policy` for chat sessions and logs the debug line. `createSession()` and `resumeSession()` catch a managed-rule error (design.md Decision 4), log the error line under `tool-permissions` and rethrow the original error. Update `tests/model-catalog.test.cjs` only if its exact-config assertions break (add the `policy` expectation; do not loosen the assertion). Verify: the 1.2 tests pass, and `npm run lint`, `npm run typecheck`, `npm test` and `npm run build:release` pass.
 
 ## 3. Integration tests (opt-in, signed-in CLI)
 

@@ -31,6 +31,23 @@ export const CHAT_AVAILABLE_TOOLS: readonly string[] = Object.freeze([
   'custom:*',
 ]);
 
+/**
+ * The managed `ask` rules a chat session gets (github-mcp-asks, design.md
+ * Decisions 1 and 2). In `manual` mode the CLI auto-approves the read-only
+ * tools of its built-in MCP servers (the GitHub server's `get_file_contents`,
+ * `search_code`, …) without a permission request. `Mcp(*)` turns every MCP
+ * call, built-in or user-configured, into an `mcp` request, so it reaches the
+ * broker and shows a card (ADR 0021). A bare `Mcp` is not a valid rule, and
+ * the CLI fails session creation on a malformed one. Re-check after every CLI
+ * update (tests-integration/tool-permissions.test.cjs).
+ */
+export const CHAT_MANAGED_ASK_RULES: readonly string[] = Object.freeze(['Mcp(*)']);
+
+/** The session's managed policy (`policy` in the SDK's session config): chat only, a fresh copy of the rules. */
+export function managedPolicyFor(kind: SessionKind): { managedSettings: { permissions: { ask: string[] } } } | undefined {
+  return kind === 'chat' ? { managedSettings: { permissions: { ask: [...CHAT_MANAGED_ASK_RULES] } } } : undefined;
+}
+
 /** Editor actions and inline edit: no tools at all. */
 export const ACTION_AVAILABLE_TOOLS: readonly string[] = Object.freeze([]);
 
