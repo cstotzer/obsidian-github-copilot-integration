@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Chat turns are logged without their content
-For each chat turn the plugin SHALL log, from `chat-session` at info, that it started and how it ended: its status, its duration, the number of tool calls, of denied calls and of refused calls, and the tokens when known. Prompt text, reply text, reasoning, tool arguments and tool output SHALL NOT be logged at info; tool arguments and output MAY be logged at debug, after redaction.
+For each chat turn the plugin SHALL log, from `chat-session` at info, that it started and how it ended: its status, its duration, the number of tool calls and of denied calls, the number of refused calls when there are any, and the tokens when known. Prompt text, reply text, reasoning, tool arguments and tool output SHALL NOT be logged at info; tool arguments and output MAY be logged at debug, after redaction.
 
 #### Scenario: A turn at level info
 - **GIVEN** "Log level" is info

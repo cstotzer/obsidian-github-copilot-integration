@@ -54,7 +54,7 @@ Turn ended: cancelled, 900 ms, 1 tool call, 0 denied
 
 "N denied" stays in every line (readers and the existing scenario expect it); "M refused" follows it only when M > 0, so turns without refusals log as today.
 
-*Alternatives:* (a) always "M refused", also "0 refused": steadier to grep, one more field on every line; (b) split "N denied by you, P denied by policy": more detail than the bug needs; (c) drop refusals from the line entirely: the plugin's refusals would vanish from the info log. If Christoph picks (a) or (c), only this decision, the log test and the spec requirement "Chat turns are logged without their content" (it names a refused count) change.
+*Alternatives:* (a) always "M refused", also "0 refused": steadier to grep, one more field on every line; (b) split "N denied by you, P denied by policy": more detail than the bug needs; (c) drop refusals from the line entirely: the plugin's refusals would vanish from the info log. If Christoph picks (a) or (c), only this decision, the log test and the spec requirement "Chat turns are logged without their content" (it names a refused count when there are any) change.
 
 ## Logging
 
