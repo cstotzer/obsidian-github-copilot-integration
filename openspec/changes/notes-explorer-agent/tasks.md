@@ -31,7 +31,7 @@
 
 ## 4. Docs
 
-- [ ] 4.1 `docs/architecture.md`: the plugin-tools and SDK adapter entries name `SessionOptions.agents` and `hiddenBuiltinAgents`, the mapping to `agents.definitions` and `excludedBuiltinAgents` (chat only), the Notes Explorer in `core/vault-tools/notes-explorer.ts` with `VaultTools.agents()`, and the hidden `explore`. `AGENTS.md`, the SDK-patches pitfall: after every CLI update also re-check the P3 case and the list of built-in agents (ADR 0024). `docs/known-gaps.md`: the `explore` row becomes `fixed (notes-explorer-agent)`, with the cause and the P1–P3 results in its notes. Verify: `npm test` and `npm run build:release` pass.
+- [x] 4.1 `docs/architecture.md`: the plugin-tools and SDK adapter entries name `SessionOptions.agents` and `hiddenBuiltinAgents`, the mapping to `agents.definitions` and `excludedBuiltinAgents` (chat only), the Notes Explorer in `core/vault-tools/notes-explorer.ts` with `VaultTools.agents()`, and the hidden `explore`. `AGENTS.md`, the SDK-patches pitfall: after every CLI update also re-check the P3 case and the list of built-in agents (ADR 0024). `docs/known-gaps.md`: the `explore` row becomes `fixed (notes-explorer-agent)`, with the cause and the P1–P3 results in its notes. Verify: `npm test` and `npm run build:release` pass.
 
 ## 5. Manual checks (Obsidian CLI, dev vault)
 
