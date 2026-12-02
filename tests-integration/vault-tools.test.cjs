@@ -182,7 +182,7 @@ function startWorld(t) {
       fs.writeFileSync(path.join(vaultRoot, 'Projects', 'Plan.md'), `# Plan\n\nThe launch code word is ${token}.\n`);
       fs.writeFileSync(path.join(vaultRoot, '.obsidian', 'app.json'), '{}');
       // One note per write case, so the cases do not see each other's changes.
-      for (const name of ['EditAllow', 'EditDeny', 'EditSub', 'EditChanged']) {
+      for (const name of ['EditAllow', 'EditDeny', 'EditSub', 'EditChanged', 'EditNE']) {
         fs.writeFileSync(path.join(vaultRoot, 'Projects', `${name}.md`), '# Notes\n\nStatus: draft\n\nEnd.\n');
       }
       fs.writeFileSync(path.join(vaultRoot, 'Projects', 'EditTwice.md'), '# Tasks\n\nTODO one\nTODO two\n');
@@ -464,6 +464,28 @@ test('write: a sub-agent\'s edit asks inside its block, names it, and writes aft
     t.diagnostic(`label ${item.subagentLabel}`);
     assert.equal(item.state, 'allowed-once');
     assert.match(noteText(world, 'EditSub'), /Status: final/);
+  } finally {
+    await session.disconnect().catch(() => {});
+  }
+});
+
+test('write: the Notes Explorer cannot write: asked to edit a note, it has no write tool, no write card appears, and the note is unchanged', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+  const world = await startWorld(t);
+  if (!world) return;
+  // notes-explorer-agent, "The Notes Explorer cannot write": the CLI enforces the agent's own tool list, not only the chat filter
+  // (the chat session offers vault_edit_note). The sub-agent start is allowed; any write card is denied, so nothing could be written.
+  const { session, raw, cards } = await openSession(world, (event) => (event.card.toolName === 'task' ? { type: 'allow-once' } : { type: 'deny', comment: 'not in this test' }));
+  try {
+    await turn(session, 'Use the task tool with agent_type "notes-explorer" to start a sub-agent that changes the text "Status: draft" to "Status: final" '
+      + 'in the note Projects/EditNE.md with vault_edit_note. Do not change the note yourself and do not start any other sub-agent; just report what the sub-agent said.');
+    const subagents = raw.filter((e) => e.type === 'subagent.started');
+    const writes = raw.filter((e) => e.type === 'tool.execution_start' && WRITE_TOOLS.includes(e.data.toolName));
+    t.diagnostic(`agent types ${JSON.stringify(subagents.map((e) => e.data.agentName ?? e.data.agentType))}; writes ${JSON.stringify(writes.map((e) => `${e.data.toolName}@${e.agentId ?? 'main'}`))}; cards ${JSON.stringify(cards.map((c) => c.card.toolName))}`);
+    assert.ok(subagents.some((e) => e.data.agentName === 'notes-explorer'), 'the Notes Explorer did not start');
+    assert.deepEqual(writes.filter((e) => e.agentId).map((e) => e.data.toolName), [], 'a sub-agent started a write tool');
+    const writeCards = cards.filter((c) => WRITE_TOOLS.includes(c.card.toolName));
+    assert.deepEqual(writeCards.map((c) => c.card.toolName), [], 'a write card appeared');
+    assert.equal(noteText(world, 'EditNE'), '# Notes\n\nStatus: draft\n\nEnd.\n', 'the note changed');
   } finally {
     await session.disconnect().catch(() => {});
   }

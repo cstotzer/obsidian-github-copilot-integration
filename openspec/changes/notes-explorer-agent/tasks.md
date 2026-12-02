@@ -45,6 +45,10 @@ Before the checks: `obsidian eval code="app.vault.getName()"` names the dev vaul
   - Seen besides (not part of this change): after the sub-agent failed, the main agent fetched the notes from the vault's public GitHub repository with `github-mcp-server-get_file_contents` and `search_code` (pre-tool hook "none", no card), and answered from there. This is today's MCP behaviour in chat (`mcp:*` in the filter, ADR 0021).
   - Setting back on (human): done; `plugin.vaultTools.enabled` = true afterwards.
 
+## Verify follow-up
+
+- Verify (2026-12-02) reported no critical issues or warnings and two suggestions, both done: (1) a new integration case in `tests-integration/vault-tools.test.cjs`, "write: the Notes Explorer cannot write…": the sub-agent is started with `agent_type "notes-explorer"` and asked to edit `Projects/EditNE.md`; write cards would be denied. Result (CLI 1.0.117): pass; agent types `["notes-explorer"]`, no write tool started, cards `["task"]` only, note unchanged. The full file then passed 11 of 11. So the CLI enforces the agent's own tool list, not only the chat filter. (2) The `vault-tools` row in `docs/product-spec.md` names the Notes Explorer.
+
 ## Workflow follow-up
 
 - Run `openspec validate notes-explorer-agent --type change --strict`, then `openspec-verify-change`, and again after every fix.
