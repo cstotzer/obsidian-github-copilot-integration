@@ -515,7 +515,7 @@ For each chat turn the plugin SHALL log, from `chat-session` at info, that it st
 - **THEN** the log has a `chat-session` warning naming the tool call id
 
 ### Requirement: Links to notes in the chat behave as in Obsidian
-A note link in a chat message, from the user or the agent, SHALL look and act as in Obsidian's reading view: wikilinks, embeds, and in replies Markdown links to a vault note. Links SHALL resolve from the vault root, live and reopened, whatever note is active. Cmd/Ctrl-click or a middle click SHALL open a new tab. With page preview on, hovering SHALL show the preview as in Obsidian's own views.
+A note link in a chat message, from the user or the agent, SHALL look and act as in Obsidian's reading view: wikilinks, embeds, and Markdown links to a vault note. Links SHALL resolve from the vault root, live and reopened, whatever note is active. Cmd/Ctrl-click or a middle click SHALL open a new tab. With page preview on, hovering SHALL show the preview as in Obsidian's own views.
 
 #### Scenario: Click a note link
 - **GIVEN** a reply contains a link to the note "SQL Guide"
@@ -562,6 +562,11 @@ A note link in a chat message, from the user or the agent, SHALL look and act as
 - **WHEN** the user clicks it
 - **THEN** it behaves as an external link in Obsidian and opens no note
 
+#### Scenario: A Markdown link to a note in the user's message
+- **GIVEN** the vault has the note "Projects/Plan.md"
+- **WHEN** the user sends "See [the plan](Projects/Plan.md)" and clicks "the plan"
+- **THEN** "Projects/Plan.md" opens
+
 ### Requirement: Starting another conversation ends the running turn
 When the user starts a new conversation while a turn of the current conversation runs, with or without an open approval card, the plugin SHALL deny the turn's open approval cards, cancel the turn and close the conversation's session before the new conversation starts. The ended reply SHALL stay with the earlier conversation, marked as cancelled, and SHALL NOT appear in the new one. Queued messages, waiting or held, SHALL move into the input as with Up and SHALL NOT be sent.
 
@@ -597,33 +602,6 @@ A note link in a chat message whose note does not exist SHALL show as unresolved
 - **WHEN** the note "Ideas" is created and the user then clicks the link
 - **THEN** the existing note "Ideas" opens and no second note is created
 - **AND** when the conversation is shown again, the link shows as resolved
-
-### Requirement: The user's message shows its wikilinks as links
-The user's message SHALL stay plain text, without Markdown formatting. Each wikilink in it, with or without an alias, a heading or a block, and each embed SHALL show as a note link that looks and acts as the same link in a reply, including the unresolved look for a note that does not exist. An embed SHALL show as a link, not as the note's content. A wikilink inside backticks, and Markdown link syntax, SHALL stay as typed.
-
-#### Scenario: A wikilink in the user's message
-- **GIVEN** the vault has the note "Plan"
-- **WHEN** the user sends "See [[Plan]] and *this*"
-- **THEN** the message shows "Plan" as a link to the note "Plan"
-- **AND** "*this*" shows as typed, with its asterisks and without emphasis
-
-#### Scenario: An alias in the user's message
-- **WHEN** the user sends "Read [[Projects/Plan|the plan]]" and the vault has "Projects/Plan.md"
-- **THEN** the message shows "the plan" as a link to "Projects/Plan"
-
-#### Scenario: A link to a missing note in the user's message
-- **GIVEN** the vault has no note "Ideas"
-- **WHEN** the user sends "Maybe [[Ideas]]"
-- **THEN** "Ideas" shows as an unresolved link, as in a reply
-
-#### Scenario: A wikilink in backticks
-- **WHEN** the user sends "Type `[[Plan]]` to link"
-- **THEN** "`[[Plan]]`" shows as typed and is not a link
-
-#### Scenario: An embed in the user's message
-- **GIVEN** the vault has the note "Plan"
-- **WHEN** the user sends "![[Plan]]"
-- **THEN** the message shows "Plan" as a link to the note, not the note's content
 
 ### Requirement: A tool call's path to a vault file links to it
 When a tool call's main argument is a path that names an existing file in the vault, the path SHALL show as a link to that file in the tool's row and in its expanded arguments. A path that names no existing vault file, or lies outside the vault folder, SHALL show as text, as before. Clicking such a link SHALL never create a file: when the file was removed after the row was shown, the chat SHALL say that the file was not found.
@@ -1030,3 +1008,69 @@ A divider SHALL run across the transcript as a wavy line on both sides of its la
 - **GIVEN** a conversation that shows both dividers
 - **WHEN** the user switches between a light and a dark theme
 - **THEN** both dividers take their green and red from the theme
+
+### Requirement: The user's message is rendered as Markdown
+The user's message SHALL be rendered as Obsidian Markdown with the same look as a reply's text: formatting, lists, code, tables, callouts, tags, note links and embeds. It SHALL be rendered once when shown, live and reopened. Links to notes that do not exist SHALL show as unresolved, as in a reply. When the message cannot be rendered, it SHALL show its text as typed, with its wikilinks as note links, and the chat SHALL keep working.
+
+#### Scenario: Formatting in the user's message
+- **WHEN** the user sends "Compare **this** with:" followed by a list of two items
+- **THEN** the message shows "this" in bold and the two items as a list, without the asterisks and dashes
+
+#### Scenario: A code block in the user's message
+- **WHEN** the user sends a message with a fenced code block in SQL
+- **THEN** the message shows the code as a code block, highlighted as in a note
+
+#### Scenario: A callout in the user's message
+- **WHEN** the user sends "> [!note] Context" followed by a line of text
+- **THEN** the message shows a note callout titled "Context" holding the text
+
+#### Scenario: A wikilink in the user's message
+- **GIVEN** the vault has the note "Plan"
+- **WHEN** the user sends "See [[Plan]]"
+- **THEN** the message shows "Plan" as a link to the note "Plan"
+
+#### Scenario: An alias in the user's message
+- **WHEN** the user sends "Read [[Projects/Plan|the plan]]" and the vault has "Projects/Plan.md"
+- **THEN** the message shows "the plan" as a link to "Projects/Plan"
+
+#### Scenario: A link to a missing note in the user's message
+- **GIVEN** the vault has no note "Ideas"
+- **WHEN** the user sends "Maybe [[Ideas]]"
+- **THEN** "Ideas" shows as an unresolved link, as in a reply
+
+#### Scenario: A wikilink in backticks
+- **WHEN** the user sends "Type `[[Plan]]` to link"
+- **THEN** "[[Plan]]" shows as inline code and is not a link
+
+#### Scenario: An embed in the user's message
+- **GIVEN** the vault has the note "Plan"
+- **WHEN** the user sends "![[Plan]]"
+- **THEN** the message shows the note "Plan" embedded, as a reply would
+
+#### Scenario: A long message with embeds
+- **GIVEN** the chat shows the end of the conversation
+- **WHEN** the user sends a message of 45 lines with an image embed and a note embed
+- **THEN** once the embeds have loaded and the reply is shown, the chat still shows the end of the conversation
+
+#### Scenario: The message cannot be rendered
+- **WHEN** rendering the user's message as Markdown fails
+- **THEN** the message shows its text as typed, with its wikilinks as note links
+- **AND** the log has a `chat-session` warning that names the message but holds none of its text
+
+### Requirement: The user's message keeps the text as typed
+Rendering SHALL NOT change the user's text: the saved conversation, the prompt sent to Copilot, prompt recall and the title of a new conversation SHALL use the text exactly as typed. The user's message SHALL offer Copy, which copies the text as typed. Queued messages SHALL still show their text as typed, without Markdown formatting.
+
+#### Scenario: Recall a formatted prompt
+- **GIVEN** the user sent "Use **bold** here"
+- **WHEN** the user presses Up in the empty input
+- **THEN** the input holds "Use **bold** here"
+
+#### Scenario: Copy the user's message
+- **GIVEN** the chat shows the user's message "Use **bold** here" rendered with "bold" in bold
+- **WHEN** the user clicks Copy on that message
+- **THEN** the clipboard holds "Use **bold** here"
+
+#### Scenario: A queued message stays plain
+- **GIVEN** a turn is running
+- **WHEN** the user sends "Then **this**"
+- **THEN** the queued block shows "Then **this**" as typed
