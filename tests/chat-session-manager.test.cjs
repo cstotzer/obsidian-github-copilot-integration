@@ -137,6 +137,19 @@ test('log: a bare CLI denied with no strong ending counts as neither denied nor 
   assert.equal(text, 'Turn ended: completed, 4200 ms, 1 tool call, 0 denied');
 });
 
+test('log: failed calls (a card that could not be shown, a plugin failure) count as neither denied nor refused', async () => {
+  const text = await turnEndLine([
+    start('c1'),
+    { type: 'permission-request', requestId: 'r1', toolCallId: 'c1', card: { kind: 'url', title: 'Fetch' }, at: 0 },
+    { type: 'permission-resolved', requestId: 'r1', toolCallId: 'c1', outcome: 'denied-error', at: 0 },
+    cliDenied('c1'),
+    start('c2', 'vault_create_note'),
+    { type: 'tool-ending', toolCallId: 'c2', kind: 'custom-tool', ending: 'failed', reason: 'failed: plugin error', reasonCode: 'plugin-error', detail: 'SECRET DETAIL', at: 0 },
+    cliDenied('c2'),
+  ]);
+  assert.equal(text, 'Turn ended: completed, 4200 ms, 2 tool calls, 0 denied');
+});
+
 test('log: event counts at turn end and tool start and end at debug', async () => {
   const { manager, sessions, entries } = setup();
   const turn = manager.sendMessage(thread(), 'p', () => {});
