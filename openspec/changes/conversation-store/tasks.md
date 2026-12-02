@@ -1,0 +1,200 @@
+# Tasks: conversation-store
+
+Decisions are in design.md and [ADR 0025](../../../docs/adr/0025-conversations-are-stored-outside-the-plugin-data-file.md). Every group ends with `npm test` and `npm run build:release` passing, and `npm run lint` and `npm run typecheck` clean. The prompt recall tests (`tests/prompt-history.test.cjs`, the prompt-recall cases in `tests/chat-turns.test.cjs`) stay green and are not edited.
+
+## 1. Baseline tests on the current code
+
+- [ ] 1.1 Add `tests/conversation-baseline.test.cjs` (green on the current code) for the `conversation-history` requirements this change touches. Use the plugin with a fake `SettingsStorage`, as `tests/settings-baseline.test.cjs` does, and a fresh plugin for each "restart":
+  - a completed, a failed and a tool-call reply each survive a restart
+  - the chat reopens the current conversation with its messages in order
+  - the first open with nothing saved creates, makes current and saves a conversation
+  - "New conversation" keeps the previous one saved, and after a restart shows the new one
+
+  Cases that already exist in `settings-baseline.test.cjs` are referenced by name in a comment, not repeated. Verify: the file passes on `release/1.5`'s code, and `npm test` and `npm run build:release` pass.
+- [ ] 1.2 Check `tests/settings-baseline.test.cjs`, `tests/settings-store.test.cjs` and `tests/plugin-data.test.cjs` against the `plugin-settings` requirements this change modifies:
+  - the version written
+  - each migration step, including that no step writes
+  - the unreadable file
+  - the newer version, including a reply completing in that session
+  - an invalid chat option
+  - options and conversations kept by each other's saves
+
+  Add the missing cases, green on the current code. Verify: each modified requirement has a test named after it, and `npm test` and `npm run build:release` pass.
+
+## 2. Core: formats, port and store
+
+- [ ] 2.1 Add `src/core/ports/conversation-storage.ts` (design.md Decision 4) and `tests/helpers/memory-conversation-storage.cjs`, an in-memory port with failure injection per call and per id that records calls.
+  - Add `src/core/conversation-history/format.ts` (Decision 3):
+    - `CONVERSATION_FORMAT`, `INDEX_FORMAT`
+    - `parseConversation` → `{ thread } | { skip: reason }` | `{ thread, newer: true }`
+    - `serializeConversation`, `parseIndex`, `serializeIndex`, `isFileId`
+  - Move `isChatThread`, `isChatMessage`, `readMessage` and `stopRunning` from `src/core/chat/settings.ts` into it. Re-export them from `src/core/chat/settings.ts` until group 5.
+  - Tests first in `tests/conversation-format.test.cjs` (red, then green):
+    - round trip with unknown keys at every level
+    - each skip reason
+    - `sessionIds` validation
+    - newer format
+    - a missing `formatVersion` read as 1
+    - an id mismatch
+
+  Verify: the new tests and `tests/chat-data.test.cjs` pass, and `npm test` and `npm run build:release` pass.
+- [ ] 2.2 Implement `ConversationStore.open` (Decisions 5 and 6). Tests first in `tests/conversation-store.test.cjs` on the in-memory port, one case per `conversation-history` scenario that needs no view:
+  - a broken file is skipped, kept, never written, and counted in the report
+  - a newer conversation is shown and never written
+  - a malformed message is dropped
+  - a missing or bad index is rebuilt and written
+  - G1: a missing current gives the most recently updated one; with none, the current id is null
+  - the settings store's `issue` stays null
+
+  Add the log-point cases with the recording `Log` fake for "Conversations loaded", "Conversation skipped" (no file text, no parser message), the list-rebuilt warn and debug lines, and "Current conversation not found…". Verify: the cases pass, and `npm test` and `npm run build:release` pass.
+- [ ] 2.3 Implement `save(id)`, `saveIndex()`, `whenIdle()` and `recordSession()` (Decisions 4 and 8). Tests first:
+  - a save writes exactly that conversation and the index, and no other id
+  - the text is taken at request time
+  - coalescing of a waiting write
+  - the queue order
+  - a failing write rejects only its caller and the next one runs
+  - a newer conversation is never written
+  - `recordSession` appends without duplicates and saves
+  - the debug lines "Conversation written", "Conversation list written" and "Session recorded"
+
+  Verify: the cases pass, and `npm test` and `npm run build:release` pass.
+
+## 3. Migration (settings version 5)
+
+- [ ] 3.1 In `src/core/settings/`:
+  - `SETTINGS_VERSION = 5`
+  - `MIGRATIONS[4]`, which removes `threads` and `currentThreadId` from `chatSettings`
+  - `migrate(data, from, to?)`
+  - the `SettingsStore` option `writeVersion` (migrate and write up to that version)
+  - `commitMove(movedIds)`: re-read, hold if an unseen conversation is found, else write version 5
+  - `SettingsStorage.backup(name)`, which keeps an existing backup
+  - `chatSection` reduced to `autoIncludeContext` plus unknown keys
+
+  Tests first in `tests/settings-migrations.test.cjs` and `tests/settings-store.test.cjs`:
+  - the 4 → 5 step is pure and keeps the other keys
+  - `writeVersion: 4` keeps `threads` across option saves
+  - each `commitMove` path, including ADR 0013's read-only cases
+
+  Update the cases from group 1 whose expected version is now 5 (the delta spec's scenarios). Verify: `npm test` and `npm run build:release` pass.
+- [ ] 3.2 Implement `src/core/conversation-history/move.ts` and `open.ts` (`openStores`, Decision 7). Tests first in `tests/conversation-move.test.cjs`, one per path:
+  - success
+  - nothing to move
+  - the backup fails
+  - a write fails
+  - the verify fails, removing only this run's files
+  - the commit finds an unseen conversation
+  - a retry with a newer folder copy, which is kept
+  - an id that cannot be a file name
+  - an unreadable `data.json`
+  - a newer `data.json`
+
+  Each failure path checks:
+  - `data.json` is unchanged
+  - the store shows the union
+  - an option save keeps the threads
+  - the next open finishes the move
+
+  Add the log cases: "Conversation move started", "Conversation move finished", "Conversation move failed…" with `{ step }`, and "Conversation left out of the move". Verify: the cases pass, and `npm test` and `npm run build:release` pass.
+
+## 4. Obsidian adapter
+
+- [ ] 4.1 Implement `src/adapters/obsidian/conversation-storage.ts` on `app.vault.adapter` with `manifest.dir` (Decisions 2 and 4):
+  - the temp-file replace
+  - the recovery on read, with the warn line "Interrupted conversation write resolved"
+  - `mkdir` on the first write
+  - one retry of `remove` and `rename`
+
+  Also implement `ObsidianSettingsStorage.backup`. Test in `tests/obsidian-conversation-storage.test.cjs` with a `DataAdapter` fake over `node:fs` in a temp folder from `fs.mkdtemp`. The fake mirrors probe 2: a non-atomic `write`, and a `rename` that throws on an existing target. Cases:
+  - a round trip
+  - each crash point of the replace, simulated by leaving `T.tmp` with or without `T`, read back
+  - a missing folder lists `[]`
+  - the backup is kept on a second call
+
+  Verify: the test and `npm run lint` pass (adapter rules), and `npm test` and `npm run build:release` pass.
+
+## 5. Session ids and wiring
+
+- [ ] 5.1 Session ids (Decision 8):
+  - `CopilotSession.id`
+  - `SdkSession.id` from `sdk.sessionId` (`SdkSessionLike` picks `sessionId`)
+  - fake sessions get ids
+  - `ChatSessionManagerOptions.onSessionCreated`
+
+  Tests first in `tests/sdk-session.test.cjs` and `tests/chat-session-manager.test.cjs`: the id passes through, and the callback fires once per new session, including after a model change and after a dropped session. Verify: `npm test` and `npm run build:release` pass.
+- [ ] 5.2 Wire it up (Decisions 1 and 11):
+  - `main.ts`:
+    - `loadSettings()` calls `openStores()`
+    - it builds `plugin.conversations` and the shared `plugin.chatData` (accessors onto both stores)
+    - the skipped and newer notices
+    - `reportConversationSaveFailure()`: one notice for the first failed conversation save in a run, later failures only logged (design.md Decision 11)
+    - `conversationExists` on the store
+    - `whenIdle()` on unload, not awaited by Obsidian
+  - `chatView.ts`:
+    - `loadSettings()` takes `plugin.chatData`
+    - `saveSettings()` becomes `saveConversation(threadId)` at each call site
+    - `onClose` saves the current thread and the turn's thread
+    - it passes `onSessionCreated`
+  - Test (in `tests/plugin-data.test.cjs`, with the in-memory port failing every write): two failed saves in one run, from two chat views, show exactly one notice, and both log "Could not save the conversation". After a new plugin load, a failure shows the notice again (spec scenario "A save that fails is reported once per run").
+  - Remove the re-exports from 2.1, and list any new imports in the `mocks` of the tests that load `main.ts` or `chatView.ts` (AGENTS.md).
+
+  Verify:
+  - the group 1 baseline tests pass on the new code, with only the version numbers changed in 3.1
+  - the prompt recall tests pass unedited
+  - `grep -rn "get('chat').threads" src` finds nothing
+  - `npm run lint`, `npm run typecheck`, `npm test` and `npm run build:release` pass
+
+## 6. Docs
+
+- [ ] 6.1 Update the docs:
+  - `docs/architecture.md`:
+    - `src/core/conversation-history/`, the `ConversationStorage` port row (Built)
+    - the module row of `conversation-history`
+    - `main.ts` (`openStores`, `chatData`), the chat view (saves by conversation)
+    - the `SettingsStorage` row (`backup`)
+  - `AGENTS.md`, Pitfalls: conversations live in `<plugin folder>/conversations/` behind `ConversationStorage`, never in `data.json`; tests use `tests/helpers/memory-conversation-storage.cjs`.
+  - `docs/adr/0025-…`: set Accepted once the human agrees, and its row in `docs/adr/README.md`.
+  - The Purpose of `openspec/specs/conversation-history/spec.md` ("Saves chat conversations with the plugin data…" → apart from the plugin data) at archive.
+  - Re-check `docs/known-gaps.md` against what was built.
+
+  Verify: `grep -n "conversation-history/" docs/architecture.md` and `grep -n "conversations/" AGENTS.md` find the entries, and `npm test` and `npm run build:release` pass.
+
+## 7. Manual checks (Obsidian CLI, dev vault)
+
+Before the checks:
+- `obsidian eval code="app.vault.getName()"` must name the dev vault that `copy-to-obsidian.sh` copies into. Stop and ask otherwise.
+- Copy the dev vault's `.obsidian/plugins/copilot-agents/data.json` to the scratchpad. Restore it after the checks, and delete `conversations/` and `data.json.bak-v4` then, so the vault ends as it started.
+- Each "restart" is `obsidian plugin:reload id=copilot-agents`. After each step, `obsidian dev:errors` must be empty, apart from the errors a step expects.
+
+Record each check in this file: what was run, and the result.
+
+- [ ] 7.1 Migration and the normal path:
+  1. Install the current release's build: check out `release/1.5` in a worktree (`git worktree add`), run `npm run build:release` there, and copy its `dist/main.js` into the dev vault's plugin folder. Chat until the history holds at least one reply with tool blocks (a vault read) and one cancelled reply, then note the thread count and current id from `data.json`.
+  2. Build this branch (`npm run build`) and reload. Expected:
+     - `conversations/` holds one file per thread plus `index.json`
+     - `data.json` has `settingsVersion` 5 and no `threads`
+     - `data.json.bak-v4` equals the copy
+     - the chat shows the same current conversation with its tool blocks (DOM query on `.copilot-chat-message`)
+     - the log has "Conversation move finished" with the counts
+  3. Reload: same conversation, no move lines.
+  4. Click "New conversation", send a message, reload: the new one is current and the old file is unchanged (compare its `mtime` before and after through `app.vault.adapter.stat`).
+  5. Repeat the save probe (design.md, probe 3) against the real store through the plugin: time `plugin.conversations.save(id)` and `whenIdle()`, and record the numbers next to the design's table.
+  6. Prompt recall after the reload: Up in the empty input recalls the newest prompt.
+  7. Two chat views: open a second view (`app.workspace.getRightLeaf(false).setViewState({type:'copilot-chat'})`), start a new conversation in one, complete a reply in the other, reload. Both conversations are saved, and the first view's new one is current.
+- [ ] 7.2 Broken files (dev vault, with `eval` writing only inside `conversations/`):
+  1. Overwrite one non-current conversation file with `{oops`, then reload. Expected:
+     - one notice says one conversation could not be read
+     - the warn line "Conversation skipped" has the reason `not-json` and no file text
+     - after a reply and an option change, the file still reads `{oops` and `data.json` has the option
+  2. Delete `index.json`, then reload. Expected: the most recently updated conversation is current, `index.json` exists again, and the warn line "Conversation list … rebuilt" is logged.
+  3. Set `currentId` in `index.json` to `missing`, then reload. Expected: the most recently updated conversation is shown, and the warn line "Current conversation not found…" is logged.
+  4. Leave a `<id>.json.tmp` beside a removed `<id>.json`, then reload. Expected: the conversation loads, and the warn line "Interrupted conversation write resolved" says `kept: 'new'`.
+  5. Write `formatVersion: 2` into one file, then reload. Expected: the newer-version notice, and the file is unchanged after a reply in it.
+- [ ] 7.3 (human) Sync, two devices, "Installed community plugins" on in Sync settings on both, this build on both:
+  1. Chat on device A and on device B, then let Sync run on both.
+  2. On device B: the `conversations/` folder holds only B's files, B's chat shows B's conversations, and an option changed on A (for example "Log level") has reached B.
+  3. Record the Obsidian versions and the result here.
+
+## Workflow follow-up
+
+- Run `openspec-verify-change`, and again after every fix. Archive only when it reports no critical issues and every warning is fixed or accepted by the human (recorded here).
+- Before archiving, check the capability table in `docs/product-spec.md` and `docs/known-gaps.md`.

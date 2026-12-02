@@ -29,3 +29,4 @@ Today's code edits settings objects in place: the settings tab assigns a field a
 - A subscriber compares `changed` with the fields it cares about. Field-level granularity is enough for the known users.
 - Because values are shared and edited in place, a reader must not keep a copy and expect it to stay current. It reads `get(id)` again, or subscribes.
 - Computing `changed` compares each top-level field with the last saved one. For the chat data, that means serialising the conversations once more per save. This is accepted for now. Moving the conversations into their own storage (conversation-history) removes the cost.
+  - Note (2026-12-02): the change `conversation-store` moves the conversations out of the settings ([ADR 0025](0025-conversations-are-stored-outside-the-plugin-data-file.md)). The chat section then holds only `autoIncludeContext`, so this cost goes away. Conversations are saved per conversation by their own store, which sends no change events.
