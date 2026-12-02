@@ -2602,3 +2602,17 @@ test('resume: after the view\'s sessions are closed (a restart of the view), the
   assert.deepEqual(runtime.resumed.map(([id]) => id), ['s-old', 's-old']);
   assert.deepEqual(earlier.sessionIds, ['s-old']);
 });
+
+// ── The typed text stays the source (user-message-markdown, design.md Decision 6) ──
+
+test('chat view: a Markdown prompt is saved, sent and recalled exactly as typed', async () => {
+  const { chat, thread: t } = createChat();
+  const pending = chat.send('Use **bold** here');
+  await flush();
+  assert.equal(t.messages[0].role, 'user');
+  assert.equal(t.messages[0].content, 'Use **bold** here');
+  assert.match(chat.turns[0].prompt, /Use \*\*bold\*\* here/);
+  assert.equal(chat.promptHistory.entries[0], 'Use **bold** here');
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+});

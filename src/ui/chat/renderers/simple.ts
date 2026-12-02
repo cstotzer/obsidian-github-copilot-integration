@@ -8,7 +8,7 @@ import type { EntryView } from '../keyed-list';
 import { formatTime } from '../format';
 import { MarkdownStream } from '../markdown-stream';
 import { STATUS_ICONS } from './blocks';
-import { appendPlainWithLinks } from '../note-links';
+import { renderUserMessage } from '../user-markdown';
 
 export class TextView implements EntryView<TextItem> {
   private readonly stream: MarkdownStream;
@@ -115,14 +115,15 @@ export class NoticeView implements EntryView<NoticeItem> {
 
 export class UserView implements EntryView<UserItem> {
   constructor(private readonly el: HTMLElement, item: UserItem, private readonly ctx: RenderContext) {
-    el.addClass('copilot-transcript-user');
+    el.addClass('copilot-transcript-user', 'markdown-rendered');
     this.update(item);
   }
 
-  /** Plain text with its wikilinks as note links (note-links, design.md Decision 4). */
+  /** The prompt as Obsidian Markdown (user-message-markdown, Decision 2). */
   update(item: UserItem): void {
     this.el.empty();
-    appendPlainWithLinks(this.el, item.text, this.ctx, item.id);
+    this.el.removeClass('copilot-md-plain');
+    void renderUserMessage(this.el, item.text, this.ctx, item.id);
   }
 }
 
