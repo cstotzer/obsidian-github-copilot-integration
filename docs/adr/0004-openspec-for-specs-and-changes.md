@@ -10,7 +10,7 @@ Work is done largely by AI agents. They need stable, reviewable requirements and
 
 ## Decision
 
-Use OpenSpec (spec-driven schema). The product splits into the capabilities listed in `docs/product-spec.md`; each capability has one spec in `openspec/specs/<capability>/`, and work happens in changes that are archived when done. Project context and artifact rules live in `openspec/config.yaml`. Skills are installed for GitHub Copilot and Claude Code.
+Use OpenSpec (spec-driven schema). The product splits into the capabilities listed in the product spec (kept outside this repo since 2026-12-02; the names are in `openspec/config.yaml`); each capability has one spec in `openspec/specs/<capability>/`, and work happens in changes that are archived when done. Project context and artifact rules live in `openspec/config.yaml`. Skills are installed for GitHub Copilot and Claude Code.
 
 ## Alternatives considered
 
