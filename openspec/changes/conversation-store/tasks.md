@@ -116,14 +116,14 @@ Decisions are in design.md and [ADR 0025](../../../docs/adr/0025-conversations-a
 
 ## 5. Session ids and wiring
 
-- [ ] 5.1 Session ids (Decision 8):
+- [x] 5.1 Session ids (Decision 8):
   - `CopilotSession.id`
   - `SdkSession.id` from `sdk.sessionId` (`SdkSessionLike` picks `sessionId`)
   - fake sessions get ids
   - `ChatSessionManagerOptions.onSessionCreated`
 
   Tests first in `tests/sdk-session.test.cjs` and `tests/chat-session-manager.test.cjs`: the id passes through, and the callback fires once per new session, including after a model change and after a dropped session. Verify: `npm test` and `npm run build:release` pass.
-- [ ] 5.2 Wire it up (Decisions 1 and 11):
+- [x] 5.2 Wire it up (Decisions 1 and 11):
   - `main.ts`:
     - `loadSettings()` calls `openStores()`
     - it builds `plugin.conversations` and the shared `plugin.chatData` (accessors onto both stores)
@@ -147,7 +147,11 @@ Decisions are in design.md and [ADR 0025](../../../docs/adr/0025-conversations-a
   - `grep -rn "get('chat').threads" src` finds nothing
   - `npm run lint`, `npm run typecheck`, `npm test` and `npm run build:release` pass
 
-## 6. Docs
+  **Done (apply, 2026-12-02):**
+  - Tests load the plugin with `loadSettings({ settingsStorage, conversationStorage })` through `tests/helpers/plugin-disk.cjs` (data.json with backups, and the conversation folder). Without it a test plugin has no plugin folder: the backup fails and the move rolls back.
+  - Prompt recall: `tests/prompt-history.test.cjs` and the prompt-recall cases are unedited. Their shared helper `openChat` in `tests/chat-turns.test.cjs` changed one line: it gives the view `plugin.chatData` instead of stubbing `settingsStore.get('chat')`, since the view now reads `plugin.chatData` (Decision 1).
+  - Group 1: `tests/conversation-baseline.test.cjs` passes with only its harness changed. In `tests/settings-baseline.test.cjs` the harness changed, conversation assertions read the folder, and the cases the delta spec changes moved to version 5; a version 2 or 3 load with conversations now writes once (the move).
+  - `tests/plugin-data.test.cjs` was rewritten for separate stores (one store per file is now the point), including "A save that fails is reported once per run".
 
 - [ ] 6.1 Update the docs:
   - `docs/architecture.md`:

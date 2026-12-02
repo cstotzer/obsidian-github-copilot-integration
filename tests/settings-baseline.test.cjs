@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
 const { stubRuntime } = require('./helpers/plugin-runtime.cjs');
+const { pluginDisk } = require('./helpers/plugin-disk.cjs');
 
 const notices = [];
 class Notice {
@@ -78,36 +79,31 @@ const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
 
 // ── Harness (the only part the refactor changes) ──────────────────────────────
 
-/** An in-memory data.json behind loadData/saveData. */
-function attachFile(plugin, initial) {
-  const file = { data: initial === undefined ? null : structuredClone(initial), writes: 0 };
-  plugin.loadData = async () => { await tick(); return file.data === null ? null : structuredClone(file.data); };
-  plugin.saveData = async (data) => { await tick(); file.data = structuredClone(data); file.writes++; };
-  return file;
-}
-
-/** Attaches what an earlier plugin saved (a restart). */
-function attachExisting(plugin, file) {
-  plugin.loadData = async () => { await tick(); return file.data === null ? null : structuredClone(file.data); };
-  plugin.saveData = async (data) => { await tick(); file.data = structuredClone(data); file.writes++; };
-  return file;
-}
-
 /** Restarts Obsidian: a fresh plugin on what the last one saved. */
 async function restartPlugin(file) {
   return (await loadPlugin(undefined, file)).plugin;
 }
 
-/** The plugin with its settings loaded from `initial` (the saved data), or from `disk` of an earlier start. */
+/**
+ * The plugin with its settings loaded from `initial` (the saved data), or from
+ * `disk` of an earlier start. Since conversation-store the disk is data.json
+ * and the conversation folder (tests/helpers/plugin-disk.cjs).
+ */
 async function loadPlugin(initial, disk) {
   const plugin = Object.create(Plugin.prototype);
-  const file = disk ? attachExisting(plugin, disk) : attachFile(plugin, initial);
+  const file = disk ?? pluginDisk(initial);
   plugin.app = { workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
   plugin.availableModels = [];
   plugin.runtime = null;
   plugin.abortControllers = [];
-  await plugin.loadSettings();
+  await plugin.loadSettings(file.ports);
+  await plugin.conversations.whenIdle();
   return { plugin, file };
+}
+
+/** The saved conversations and current id, as the next start reads them. */
+function saved(file) {
+  return file.saved;
 }
 
 /** The plugin options as the plugin uses them. */
@@ -307,7 +303,7 @@ test('chat-session: a new conversation starts with the saved chat default model'
   const chat = await openChat(plugin);
   chat.createNewThread();
   await settle();
-  assert.equal(file.data.chatSettings.threads[0].model, 'gpt-x');
+  assert.equal(saved(file).threads[0].model, 'gpt-x');
 });
 
 test('chat-session: on a fresh install the first conversation uses auto', async () => {
@@ -315,17 +311,17 @@ test('chat-session: on a fresh install the first conversation uses auto', async 
   const chat = await openChat(plugin);
   chat.createNewThread();
   await settle();
-  assert.equal(file.data.chatSettings.threads[0].model, 'auto');
-  assert.equal(file.data.chatSettings.currentThreadId, file.data.chatSettings.threads[0].id, 'it is saved as current');
+  assert.equal(saved(file).threads[0].model, 'auto');
+  assert.equal(saved(file).currentThreadId, saved(file).threads[0].id, 'it is saved as current');
 });
 
 test('conversation-history: a completed reply is saved with the conversation', async () => {
   const { plugin, file } = await loadPlugin({ chatSettings: { threads: [conversation('t1')], currentThreadId: 't1', defaultChatModel: 'auto', autoIncludeContext: false } });
   const chat = await openChat(plugin);
   await sendAndComplete(chat, 'hello', 'Hi there.');
-  const saved = file.data.chatSettings.threads[0].messages;
-  assert.deepEqual(saved.map((m) => [m.role, m.content]), [['user', 'hello'], ['assistant', 'Hi there.']]);
-  assert.equal(file.data.chatSettings.currentThreadId, 't1');
+  const messages = saved(file).threads[0].messages;
+  assert.deepEqual(messages.map((m) => [m.role, m.content]), [['user', 'hello'], ['assistant', 'Hi there.']]);
+  assert.equal(saved(file).currentThreadId, 't1');
 });
 
 test('conversation-history: the chat reopens the current conversation with its messages in order', async () => {
@@ -341,7 +337,7 @@ test('conversation-history: a new conversation keeps the previous one in the sav
   const chat = await openChat(plugin);
   chat.createNewThread();
   await settle();
-  const { threads, currentThreadId } = file.data.chatSettings;
+  const { threads, currentThreadId } = saved(file);
   assert.equal(threads.length, 2);
   assert.equal(threads[0].id, 't1');
   assert.equal(currentThreadId, threads[1].id);
@@ -349,43 +345,52 @@ test('conversation-history: a new conversation keeps the previous one in the sav
 
 // ── plugin-settings: settings version (vault-read-tools, task 1.1) ────────────
 
-test('plugin-settings: a save writes settingsVersion 4', async () => {
+test('plugin-settings: a save writes settingsVersion 5', async () => {
   const { plugin, file } = await loadPlugin(null);
   const control = await settingsTab(plugin);
   await control('toggle', 'Use custom CLI path').handler(true);
-  assert.equal(file.data.settingsVersion, 4);
+  assert.equal(file.data.settingsVersion, 5);
 });
 
-test('plugin-settings: version 3 data with vault tools off loads with note changes off, and the next save writes version 4 with the new key', async () => {
+test('plugin-settings: version 3 data with vault tools off and no conversation loads with note changes off, and the next save writes version 5 with the new key', async () => {
   const saved = {
     settingsVersion: 3, cliPathOverride: true, cliPath: '/opt/copilot', defaultChatModel: 'gpt-x', logLevel: 'debug', futureOption: { x: 1 },
     vaultToolsEnabled: false, vaultToolsFolders: [],
-    chatSettings: { threads: [conversation('t1', [message('1', 'user', 'a')])], currentThreadId: 't1', autoIncludeContext: true },
+    chatSettings: { autoIncludeContext: true },
   };
   const { plugin, file } = await loadPlugin(saved);
   assert.equal(file.writes, 0, 'loading writes nothing');
   assert.deepEqual(plugin.settingsStore.get('vaultTools'), { vaultWriteToolsEnabled: false, vaultToolsFolders: [] });
   const control = await settingsTab(plugin);
   await control('text', 'Path to Copilot executable').handler('/opt/copilot2');
-  assert.equal(file.data.settingsVersion, 4);
+  assert.equal(file.data.settingsVersion, 5);
   assert.equal(file.data.vaultWriteToolsEnabled, false);
   assert.equal('vaultToolsEnabled' in file.data, false);
-  for (const key of ['cliPathOverride', 'defaultChatModel', 'logLevel', 'futureOption', 'vaultToolsFolders']) assert.deepEqual(file.data[key], saved[key], key);
+  for (const key of ['cliPathOverride', 'defaultChatModel', 'logLevel', 'futureOption', 'vaultToolsFolders', 'chatSettings']) assert.deepEqual(file.data[key], saved[key], key);
   assert.equal(file.data.cliPath, '/opt/copilot2');
-  assert.deepEqual(file.data.chatSettings.threads.map((t) => t.id), ['t1']);
-  assert.equal(file.data.chatSettings.threads[0].messages[0].content, 'a');
 });
 
-test('plugin-settings: a new setting with a default keeps the version (version 4, "Allowed folders")', async () => {
-  const saved = { settingsVersion: 4, cliPath: '/opt/copilot', vaultWriteToolsEnabled: true, chatSettings: { threads: [conversation('t1')], currentThreadId: 't1', autoIncludeContext: true } };
+test('plugin-settings: version 3 data with conversations: loading moves them (the one write on load), and they are still shown', async () => {
+  const saved = { settingsVersion: 3, vaultToolsEnabled: false, chatSettings: { threads: [conversation('t1', [message('1', 'user', 'a')])], currentThreadId: 't1', autoIncludeContext: true } };
   const { plugin, file } = await loadPlugin(saved);
+  assert.equal(file.writes, 1);
+  assert.equal(file.data.settingsVersion, 5);
+  assert.equal('threads' in file.data.chatSettings, false);
+  assert.deepEqual((await shownMessages(plugin)).map((m) => m.content), ['a']);
+});
+
+test('plugin-settings: a new setting with a default keeps the version (version 5, "Allowed folders")', async () => {
+  const saved = { settingsVersion: 5, cliPath: '/opt/copilot', vaultWriteToolsEnabled: true, chatSettings: { autoIncludeContext: true } };
+  const disk = pluginDisk(saved);
+  disk.conversations.files.set('t1', JSON.stringify({ formatVersion: 1, ...conversation('t1') }));
+  const { plugin, file } = await loadPlugin(undefined, disk);
   assert.deepEqual(plugin.settingsStore.get('vaultTools'), { vaultWriteToolsEnabled: true, vaultToolsFolders: [] });
   await plugin.settingsStore.update('vaultTools', (v) => { v.vaultToolsFolders = ['Projects']; });
-  assert.equal(file.data.settingsVersion, 4);
+  assert.equal(file.data.settingsVersion, 5);
   assert.deepEqual(file.data.vaultToolsFolders, ['Projects']);
   assert.equal(file.data.vaultWriteToolsEnabled, true);
   assert.equal(file.data.cliPath, '/opt/copilot');
-  assert.deepEqual(file.data.chatSettings.threads.map((t) => t.id), ['t1']);
+  assert.deepEqual(file.saved.threads.map((t) => t.id), ['t1'], 'the conversation is still saved');
 });
 
 // ── plugin-settings requirements that conversation-store modifies (tasks.md 1.2) ──
@@ -428,7 +433,7 @@ test('plugin-settings: Saved data carries a settings version: the next save adds
   const { plugin, file } = await loadPlugin(saved);
   const control = await settingsTab(plugin);
   await control('toggle', 'Use custom CLI path').handler(true);
-  assert.equal(file.data.settingsVersion, 4);
+  assert.equal(file.data.settingsVersion, 5);
   assert.equal(file.data.cliPathOverride, true);
   assert.equal(file.data.cliPath, '/opt/copilot');
   assert.equal(file.data.defaultModel, 'gpt-x');
@@ -445,7 +450,9 @@ test('plugin-settings: Older saved data is migrated when it loads: a cancelled r
   const reply = { id: 'r', role: 'assistant', content: 'Half an answer\n\n_Cancelled_', timestamp: 1 };
   const { plugin, file } = await loadPlugin({ settingsVersion: 2, chatSettings: { threads: [conversation('t1', [message('1', 'user', 'q'), reply])], currentThreadId: 't1', autoIncludeContext: true } });
   await settle();
-  assert.equal(file.writes, 0, 'loading writes nothing');
+  // Step 4 → 5 is the one step that writes on load: it moves the conversations (conversation-store).
+  assert.equal(file.writes, 1);
+  assert.equal('threads' in file.data.chatSettings, false);
   const [, shown] = await shownMessages(plugin);
   assert.equal(shown.content, 'Half an answer');
   assert.equal(shown.turn.status, 'cancelled');

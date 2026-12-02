@@ -163,7 +163,7 @@ export function mapSessionEvent(event: IncomingEvent, now: () => number = Date.n
 }
 
 /** The SDK session behind the port, as far as SdkSession uses it. */
-export type SdkSessionLike = Pick<SdkCopilotSession, 'send' | 'on' | 'abort' | 'disconnect'> & {
+export type SdkSessionLike = Pick<SdkCopilotSession, 'sessionId' | 'send' | 'on' | 'abort' | 'disconnect'> & {
   rpc: { plan: { readSqlTodosWithDependencies(): Promise<unknown> } };
 };
 
@@ -201,6 +201,10 @@ export class SdkSession implements CopilotSession {
     /** The session's plugin tool endings (tool-block-outcomes). */
     private readonly endings: EndingsSink | null = null,
   ) {}
+
+  get id(): string {
+    return this.sdk.sessionId;
+  }
 
   send(options: { prompt: string }): Promise<unknown> {
     return this.sdk.send(options);

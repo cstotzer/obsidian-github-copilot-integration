@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
 const { createSettingStub } = require('./helpers/setting-stub.cjs');
+const { pluginDisk } = require('./helpers/plugin-disk.cjs');
 const { useRecordingLogger } = require('./helpers/recording-log.cjs');
 const { stubRuntime } = require('./helpers/plugin-runtime.cjs');
 
@@ -46,13 +47,13 @@ const models = [{ id: 'auto', name: 'Auto' }, { id: 'gpt-x', name: 'GPT X' }];
 async function loadPlugin(initial, { listModels = async () => models } = {}) {
   const plugin = Object.create(Plugin.prototype);
   plugin.logged = useRecordingLogger(plugin);
-  const file = { data: initial === undefined ? null : structuredClone(initial), writes: 0 };
-  plugin.loadData = async () => { await tick(); return file.data === null ? null : structuredClone(file.data); };
-  plugin.saveData = async (data) => { await tick(); file.data = structuredClone(data); file.writes++; };
+  // data.json and the conversation folder in memory (tests/helpers/plugin-disk.cjs).
+  const file = pluginDisk(initial);
   plugin.app = { workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
   plugin.availableModels = [];
   plugin.runtime = stubRuntime({ listModels: (...args) => listModels(...args) });
-  await plugin.loadSettings();
+  await plugin.loadSettings(file.ports);
+  await plugin.conversations.whenIdle();
   return { plugin, file };
 }
 
@@ -238,7 +239,7 @@ test('changing Default chat model applies to the next new conversation; the acti
   await chat.loadSettings();
   chat.createNewThread();
   await settle();
-  const threads = file.data.chatSettings.threads;
+  const threads = file.saved.threads;
   assert.equal(threads[1].model, 'gpt-x');
   assert.equal(threads[0].model, 'auto', 'the earlier conversation keeps its model');
 
@@ -688,7 +689,7 @@ test('Vault tools: "Agents can change notes" (off by default) and the folders fi
   await toggle.handler(true);
   assert.equal(file.data.vaultWriteToolsEnabled, true);
   assert.equal('vaultToolsEnabled' in file.data, false);
-  assert.equal(file.data.settingsVersion, 4);
+  assert.equal(file.data.settingsVersion, 5);
   await toggle.handler(false);
   assert.equal(file.data.vaultWriteToolsEnabled, false);
 });

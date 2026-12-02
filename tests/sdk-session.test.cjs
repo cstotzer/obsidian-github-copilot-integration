@@ -185,3 +185,9 @@ test('SdkSession: a plugin tool\'s ending becomes tool-ending (custom-tool); uns
   broker.noteHookDecision('task', 'deny', 'c4');
   assert.equal(got.length, 1);
 });
+
+test('SdkSession: its id is the SDK session id (conversation-store, Decision 8)', () => {
+  const { logger } = recordingLogger();
+  const sdk = { sessionId: 'sess-4f0c', on: () => () => {}, send: async () => 'id', abort: async () => {}, disconnect: async () => {}, rpc: { plan: { readSqlTodosWithDependencies: async () => ({ rows: [] }) } } };
+  assert.equal(new SdkSession(sdk, logger.forSource('chat-session')).id, 'sess-4f0c');
+});

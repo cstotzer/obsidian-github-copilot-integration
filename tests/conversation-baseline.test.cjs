@@ -13,6 +13,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
+const { pluginDisk } = require('./helpers/plugin-disk.cjs');
 
 class Notice { constructor() {} }
 
@@ -43,21 +44,20 @@ const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
 
 // ── Harness (the only part the move changes) ──────────────────────────────────
 
-/** What survives a restart: the saved data (data.json). */
+/** What survives a restart: data.json and, since the move, the conversation folder (tests/helpers/plugin-disk.cjs). */
 function createDisk(initial = null) {
-  return { data: structuredClone(initial) };
+  return pluginDisk(initial);
 }
 
-/** A fresh plugin on `disk`, with its settings loaded (one "start" of Obsidian). */
+/** A fresh plugin on `disk`, with its settings and conversations loaded (one "start" of Obsidian). */
 async function startPlugin(disk) {
   const plugin = Object.create(Plugin.prototype);
-  plugin.loadData = async () => { await tick(); return disk.data === null ? null : structuredClone(disk.data); };
-  plugin.saveData = async (data) => { await tick(); disk.data = structuredClone(data); };
   plugin.app = { workspace: { getLeavesOfType: () => [], updateOptions: () => {}, on: () => ({}), getActiveFile: () => null } };
   plugin.availableModels = [];
   plugin.runtime = null;
   plugin.abortControllers = [];
-  await plugin.loadSettings();
+  await plugin.loadSettings(disk.ports);
+  await plugin.conversations.whenIdle();
   return plugin;
 }
 

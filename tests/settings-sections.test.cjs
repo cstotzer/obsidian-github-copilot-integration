@@ -73,51 +73,27 @@ test('actions: unknown fields of a saved action are kept', () => {
 
 const message = (id, extra = {}) => ({ id, role: 'user', content: `text ${id}`, timestamp: 1, ...extra });
 const thread = (id, messages = [], extra = {}) => ({ id, model: 'auto', messages, created: 1, updated: 2, ...extra });
-const chat = (extra = {}) => ({ chatSettings: { threads: [], currentThreadId: null, autoIncludeContext: true, ...extra } });
 
-test('chat: no chat data, or chat data that is not an object, gives the defaults', () => {
-  const defaults = { threads: [], currentThreadId: null, autoIncludeContext: true };
-  assert.deepEqual(chatSection.read({}), defaults);
-  assert.deepEqual(chatSection.read({ chatSettings: 'broken' }), defaults);
-  assert.deepEqual(chatSection.read({ chatSettings: [] }), defaults);
+// The chat section holds only the chat options since conversation-store (settings version 5).
+// Conversations and messages are validated by the conversation store: tests/conversation-format.test.cjs.
+
+test('chat: no chat data, or chat data that is not an object, gives the default option', () => {
+  assert.deepEqual(chatSection.read({}), { autoIncludeContext: true });
+  assert.deepEqual(chatSection.read({ chatSettings: 'broken' }), { autoIncludeContext: true });
+  assert.deepEqual(chatSection.read({ chatSettings: [] }), { autoIncludeContext: true });
 });
 
-test('chat: a malformed conversation is dropped and the others kept in order', () => {
-  const value = chatSection.read(chat({
-    threads: [thread('a'), { id: 'b', model: 'auto', created: 1, updated: 1 }, thread('c'), thread('d', [], { contextFile: 3 }), 'x'],
-  }));
-  assert.deepEqual(value.threads.map((t) => t.id), ['a', 'c']);
-});
-
-test('chat: a malformed message is dropped and the others kept in order', () => {
-  const messages = [message('1'), message('2', { role: 'robot' }), message('3'), message('4', { timestamp: 'now' }), message('5', { streaming: 'no' }), message('6', { streaming: false })];
-  const value = chatSection.read(chat({ threads: [thread('a', messages)] }));
-  assert.deepEqual(value.threads[0].messages.map((m) => m.id), ['1', '3', '6']);
-});
-
-test('chat: each chat option falls back on its own', () => {
-  const value = chatSection.read(chat({ threads: [thread('a'), thread('b')], currentThreadId: 5, autoIncludeContext: 'yes' }));
-  assert.equal(value.currentThreadId, null);
-  assert.equal(value.autoIncludeContext, true);
-  assert.equal(value.threads.length, 2);
-  const kept = chatSection.read(chat({ currentThreadId: 'b', autoIncludeContext: false }));
-  assert.equal(kept.currentThreadId, 'b');
-  assert.equal(kept.autoIncludeContext, false);
-});
-
-test('chat: unknown keys in the chat data, a conversation and a message are kept', () => {
-  const value = chatSection.read(chat({ pinned: ['a'], threads: [thread('a', [message('1', { tokens: 12 })], { title: 'Hello' })] }));
-  assert.deepEqual(value.pinned, ['a']);
-  assert.equal(value.threads[0].title, 'Hello');
-  assert.equal(value.threads[0].messages[0].tokens, 12);
+test('chat: automatic note context falls back on its own; unknown keys are kept and written back', () => {
+  assert.equal(chatSection.read({ chatSettings: { autoIncludeContext: 'yes' } }).autoIncludeContext, true);
+  const value = chatSection.read({ chatSettings: { autoIncludeContext: false, pinned: ['a'] } });
+  assert.deepEqual(value, { autoIncludeContext: false, pinned: ['a'] });
   assert.deepEqual(chatSection.write(value), { chatSettings: value });
 });
 
-test('chat: reading copies the stored objects', () => {
-  const data = chat({ threads: [thread('a', [message('1')])] });
-  const value = chatSection.read(data);
-  value.threads[0].messages.push(message('2'));
-  assert.equal(data.chatSettings.threads[0].messages.length, 1);
+test('chat: before the move finished (version 4 data) the conversations pass through as unknown keys, unchanged', () => {
+  const stored = { threads: [thread('a', [message('1'), message('2', { role: 'robot' })]), 'x'], currentThreadId: 'a', autoIncludeContext: false };
+  const value = chatSection.read({ chatSettings: structuredClone(stored) });
+  assert.deepEqual(chatSection.write(value), { chatSettings: stored }, 'written back exactly, nothing dropped');
 });
 
 // ── chat-session ──────────────────────────────────────────────────────────────

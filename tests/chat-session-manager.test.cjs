@@ -32,6 +32,7 @@ function setup(options = {}) {
     timers: fakeTimers(),
     now: () => now,
     onTodos: options.onTodos,
+    ...(options.onSessionCreated ? { onSessionCreated: options.onSessionCreated } : {}),
     ...(options.undoNotes ? { undoNotes: options.undoNotes } : {}),
   });
   return { manager, sessions, runtime, entries, logger, advance: (ms) => { now += ms; } };
@@ -686,4 +687,46 @@ test('log: at level info there is no "Session created" line with the sub-agents'
   const { manager, entries } = agentSetup({ level: 'info' });
   await manager.getOrCreateSession(thread('a'));
   assert.equal(entries.filter((e) => e.text.includes('Session created') || e.text.includes('notes-explorer')).length, 0);
+});
+
+// ── Session ids (conversation-store, Decision 8) ──────────────────────────────
+
+test('onSessionCreated: once per new session with its id; again after a model change and after a dropped session', async () => {
+  const created = [];
+  const { manager, sessions } = setup({ onSessionCreated: (threadId, sessionId) => created.push([threadId, sessionId]) });
+  const t = thread('a');
+  const first = manager.sendMessage(t, 'one', () => {});
+  await flush();
+  sessions[0].emitEvent({ type: 'idle' });
+  await first;
+  const second = manager.sendMessage(t, 'two', () => {});
+  await flush();
+  sessions[0].emitEvent({ type: 'idle' });
+  await second;
+  assert.deepEqual(created, [['a', sessions[0].id]], 'one session, one call');
+
+  // A model change closes the session; the next message creates a new one.
+  await manager.closeSession('a');
+  const third = manager.sendMessage(t, 'three', () => {});
+  await flush();
+  sessions[1].emitEvent({ type: 'idle' });
+  await third;
+
+  // A dropped session (the CLI stopped unexpectedly) is forgotten; the next message creates a new one.
+  manager.forgetAllSessions();
+  const fourth = manager.sendMessage(t, 'four', () => {});
+  await flush();
+  sessions[2].emitEvent({ type: 'idle' });
+  await fourth;
+
+  assert.deepEqual(created, [['a', sessions[0].id], ['a', sessions[1].id], ['a', sessions[2].id]]);
+  assert.equal(new Set(created.map(([, id]) => id)).size, 3, 'each fake session has its own id');
+});
+
+test('onSessionCreated is not called when the session cannot be created', async () => {
+  const created = [];
+  const { manager, runtime } = setup({ onSessionCreated: (...args) => created.push(args) });
+  runtime.createSession = async () => { throw new Error('nope'); };
+  await assert.rejects(manager.sendMessage(thread('a'), 'x', () => {}));
+  assert.deepEqual(created, []);
 });

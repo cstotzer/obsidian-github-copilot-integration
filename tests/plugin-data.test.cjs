@@ -1,17 +1,22 @@
-// Writes to the plugin data file (data.json): plugin options and chat history
-// share one file and one serialized write path (fix-settings-overwrite).
+// Writes to the plugin data file (data.json) and to the conversation storage:
+// plugin options and conversations are saved apart since conversation-store
+// (ADR 0025), each without touching the other.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
+const { pluginDisk } = require('./helpers/plugin-disk.cjs');
+const { serializeConversation, serializeIndex } = loadSource('core/conversation-history/format.ts');
 
+const notices = [];
 const diag = diagnosticsStubs();
 const mocks = {
   ...diag.mocks,
   // The write diff's CodeMirror view (vault-write-tools); renderer tests load the real one.
   './diff-view': { mountDiffView: () => ({ destroy() {} }) },
   obsidian: {
-    Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice: class {},
+    Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {},
+    Notice: class { constructor(message) { notices.push(message); } },
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
   './core/chat-session/session-manager': { ChatSessionManager: class {} },
@@ -28,29 +33,17 @@ const mocks = {
 const { CopilotChatView } = loadSource('chatView.ts', mocks);
 mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
 const Plugin = loadSource('main.ts', mocks).default;
+const { useRecordingLogger } = require('./helpers/recording-log.cjs');
 
-const tick = () => new Promise((resolve) => setImmediate(resolve));
-
-/** A plugin whose loadData/saveData work on an in-memory "file"; loads take a tick, like real I/O. */
-async function createPlugin(initial) {
+/** A plugin on an in-memory data.json and conversation folder (tests/helpers/plugin-disk.cjs). */
+async function createPlugin(initial, disk = pluginDisk(initial)) {
   const plugin = Object.create(Plugin.prototype);
-  const file = { data: initial === undefined ? null : structuredClone(initial), writes: 0, failNext: null };
-  plugin.loadData = async () => {
-    await tick();
-    return file.data === null ? null : structuredClone(file.data);
-  };
-  plugin.saveData = async (data) => {
-    await tick();
-    if (file.failNext) {
-      const error = file.failNext;
-      file.failNext = null;
-      throw error;
-    }
-    file.data = structuredClone(data);
-    file.writes++;
-  };
-  await plugin.loadSettings();
-  return { plugin, file };
+  plugin.logged = useRecordingLogger(plugin);
+  notices.length = 0;
+  await plugin.loadSettings(disk.ports);
+  await plugin.conversations.whenIdle();
+  disk.conversations.calls.length = 0;
+  return { plugin, file: disk };
 }
 
 // ── Harness: how a plugin option and the conversations are changed and saved ──
@@ -64,84 +57,156 @@ function setOption(plugin, key, value) {
   return plugin.settingsStore.save(section);
 }
 
-/** The options a save of `cliPathOverride`'s section writes. */
-function runtimeOptions(plugin) {
-  return { ...plugin.settingsStore.get('runtime') };
+/** A chat view of `plugin`, as far as saving goes. */
+async function chatView(plugin) {
+  const chat = Object.create(CopilotChatView.prototype);
+  chat.plugin = plugin;
+  await chat.loadSettings();
+  return chat;
 }
 
-/** Replaces the chat data as the chat view does when it saves conversations. */
-function saveChat(plugin, chatData) {
-  Object.assign(plugin.settingsStore.get('chat'), structuredClone(chatData));
-  return plugin.settingsStore.save('chat');
+const conversation = (id, text = 'hi') => ({ id, messages: [{ id: `${id}-m`, role: 'user', content: text, timestamp: 1 }], model: 'auto', created: Number(id), updated: Number(id) });
+
+/** A disk with `count` saved conversations at version 5. */
+function diskWith(count, options = {}) {
+  const disk = pluginDisk({ settingsVersion: 5, defaultModel: 'gpt-x', cliPath: '/bin/copilot', chatSettings: { autoIncludeContext: true }, ...options });
+  const threads = Array.from({ length: count }, (_, i) => conversation(String(i + 1)));
+  for (const t of threads) disk.conversations.files.set(t.id, serializeConversation(t));
+  disk.conversations.index = serializeIndex({ threads, currentThreadId: '1' });
+  return disk;
 }
 
-// Chat data in the shape of settings version 2 (the chat default model is a plugin option).
-const savedChat = { threads: [{ id: 't1', messages: [{ id: 'm1', role: 'user', content: 'hi', timestamp: 1 }], model: 'auto', created: 1, updated: 1 }], currentThreadId: 't1', autoIncludeContext: true };
+const writes = (disk) => disk.conversations.calls.filter(([m]) => m.startsWith('write'));
 
-test('saving plugin options keeps the saved conversations', async () => {
-  const { plugin, file } = await createPlugin({ defaultModel: 'auto', chatSettings: savedChat });
+// ── conversation-history: "Saving a conversation leaves the others and the plugin options untouched" ──
+
+test('a reply in one of 200 conversations writes only that conversation and the list, never data.json', async () => {
+  const { plugin, file } = await createPlugin(undefined, diskWith(200));
+  const chat = await chatView(plugin);
+  const before = structuredClone(file.data);
+  const t = plugin.chatData.threads.find((x) => x.id === '57');
+  t.messages.push({ id: 'r', role: 'assistant', content: 'reply', timestamp: 2 });
+  await chat.saveConversation('57');
+  assert.deepEqual(writes(file), [['writeConversation', '57'], ['writeIndex']]);
+  assert.equal(file.writes, 0);
+  assert.deepEqual(file.data, before);
+});
+
+test('an option change with conversations saved writes no conversation', async () => {
+  const { plugin, file } = await createPlugin(undefined, diskWith(3));
   await setOption(plugin, 'cliPathOverride', true);
   assert.equal(file.data.cliPathOverride, true);
-  assert.deepEqual(file.data.chatSettings, savedChat);
+  assert.deepEqual(file.conversations.calls, []);
 });
+
+test('the plugin data file holds no message, prompt or reply text after a reply is saved', async () => {
+  const { plugin, file } = await createPlugin(undefined, diskWith(1));
+  const chat = await chatView(plugin);
+  plugin.chatData.threads[0].messages.push({ id: 'r', role: 'assistant', content: 'SECRET REPLY', timestamp: 2 });
+  await chat.saveConversation('1');
+  await setOption(plugin, 'cliPath', '/x');
+  assert.ok(!JSON.stringify(file.data).includes('SECRET REPLY'));
+  assert.ok(!JSON.stringify(file.data).includes('"content"'));
+  assert.ok(file.conversations.files.get('1').includes('SECRET REPLY'));
+});
+
+// ── plugin-settings ───────────────────────────────────────────────────────────
 
 test('saving plugin options on an empty file writes just the options', async () => {
   const { plugin, file } = await createPlugin();
   await setOption(plugin, 'cliPath', '');
-  assert.deepEqual(file.data, { ...runtimeOptions(plugin), settingsVersion: 4 });
-});
-
-test('saving conversations keeps the plugin options', async () => {
-  const { plugin, file } = await createPlugin({ defaultModel: 'gpt-x', cliPathOverride: true, cliPath: '/bin/copilot', actions: [] });
-  await saveChat(plugin, savedChat);
-  assert.equal(file.data.defaultModel, 'gpt-x');
-  assert.equal(file.data.cliPath, '/bin/copilot');
-  assert.deepEqual(file.data.chatSettings, savedChat);
-});
-
-test('the chat view saves through the plugin and keeps the plugin options', async () => {
-  const { plugin, file } = await createPlugin({ defaultModel: 'gpt-x', actions: [] });
-  const chat = Object.create(CopilotChatView.prototype);
-  chat.plugin = plugin;
-  await chat.loadSettings();
-  Object.assign(chat.settings, structuredClone(savedChat));
-  await chat.saveSettings();
-  assert.equal(file.data.defaultModel, 'gpt-x');
-  assert.deepEqual(file.data.chatSettings, savedChat);
+  assert.deepEqual(file.data, { ...plugin.settingsStore.get('runtime'), settingsVersion: 5 });
 });
 
 test('a conversation save and an options save started together are both kept', async () => {
-  const { plugin, file } = await createPlugin({ defaultModel: 'auto', actions: [] });
-  const both = Promise.all([saveChat(plugin, savedChat), setOption(plugin, 'defaultModel', 'gpt-new')]);
-  await both;
+  const { plugin, file } = await createPlugin(undefined, diskWith(1));
+  const chat = await chatView(plugin);
+  plugin.chatData.threads[0].model = 'gpt-new';
+  await Promise.all([chat.saveConversation('1'), setOption(plugin, 'defaultModel', 'gpt-new')]);
   assert.equal(file.data.defaultModel, 'gpt-new');
-  assert.deepEqual(file.data.chatSettings, savedChat);
-  assert.equal(file.writes, 2);
-
-  // The other order as well.
-  const newerChat = { ...savedChat, currentThreadId: null };
-  await Promise.all([setOption(plugin, 'defaultModel', 'gpt-newer'), saveChat(plugin, newerChat)]);
-  assert.equal(file.data.defaultModel, 'gpt-newer');
-  assert.deepEqual(file.data.chatSettings, newerChat);
+  assert.equal(JSON.parse(file.conversations.files.get('1')).model, 'gpt-new');
+  assert.equal(file.writes, 1);
 });
 
-test('a failed write rejects its caller and the next write still runs', async () => {
-  const { plugin, file } = await createPlugin({ defaultModel: 'auto', actions: [] });
-  file.failNext = new Error('disk full');
-  const failing = saveChat(plugin, savedChat);
-  const next = setOption(plugin, 'cliPath', '/x');
+test('a failed options write rejects its caller; conversation saves are not affected', async () => {
+  const { plugin, file } = await createPlugin(undefined, diskWith(1));
+  const chat = await chatView(plugin);
+  file.failNextSave = new Error('disk full');
+  const failing = setOption(plugin, 'cliPath', '/x');
+  const conversationSave = chat.saveConversation('1');
   await assert.rejects(failing, /disk full/);
-  await next;
-  assert.equal(file.data.defaultModel, 'auto');
-  assert.equal(file.data.chatSettings, undefined, 'the failed chat save wrote nothing');
-  await saveChat(plugin, savedChat);
-  assert.deepEqual(file.data.chatSettings, savedChat);
+  await conversationSave;
+  assert.deepEqual(writes(file).map(([m]) => m), ['writeConversation', 'writeIndex']);
+  assert.deepEqual(notices, [], 'no conversation save failed');
+});
+
+// ── conversation-history: "A save that fails is reported once per run" (tasks.md 5.2) ──
+
+test('two failed saves from two chat views show one notice; both are logged; a new load shows it again', async () => {
+  const disk = diskWith(2);
+  disk.conversations.fail('writeConversation', { error: new Error('ENOSPC: disk full') });
+  const { plugin } = await createPlugin(undefined, disk);
+  const first = await chatView(plugin);
+  const second = await chatView(plugin);
+  await first.saveConversation('1');
+  await second.saveConversation('2');
+  const shown = notices.filter((n) => /could not save a conversation/.test(n));
+  assert.equal(shown.length, 1);
+  assert.match(shown[0], /See the log/);
+  const logged = plugin.logged.filter((e) => e.text.startsWith('Could not save the conversation'));
+  assert.equal(logged.length, 2);
+  assert.ok(logged.every((e) => e.level === 'error' && e.source === 'conversation-history'));
+  assert.match(logged[0].text, /"id":"1"/);
+  assert.match(logged[1].text, /"id":"2"/);
+  assert.match(logged[0].text, /ENOSPC/);
+
+  // The next run (a new plugin load) reports its first failure again.
+  const { plugin: next } = await createPlugin(undefined, disk);
+  await (await chatView(next)).saveConversation('1');
+  assert.equal(notices.filter((n) => /could not save a conversation/.test(n)).length, 1);
+});
+
+test('a session id recorded for a conversation is saved with it', async () => {
+  const disk = diskWith(1);
+  const { plugin } = await createPlugin(undefined, disk);
+  await plugin.conversations.recordSession('1', 'sess-1');
+  assert.deepEqual(JSON.parse(disk.conversations.files.get('1')).sessionIds, ['sess-1']);
+});
+
+// ── conversation-history: notices on load (design.md Decision 11) ─────────────
+
+test('a load with an unreadable and a newer conversation shows one notice each', async () => {
+  const disk = diskWith(2);
+  disk.conversations.files.set('3', '{oops');
+  disk.conversations.files.set('4', '{oops too');
+  disk.conversations.files.set('5', JSON.stringify({ formatVersion: 2, ...conversation('5') }));
+  await createPlugin(undefined, disk);
+  assert.deepEqual(notices, [
+    'Copilot Agents could not read 2 saved conversations. They were left as they are; see the log.',
+    '1 conversation was saved by a newer version of Copilot Agents. Changes to it will not be saved until you update.',
+  ]);
+  notices.length = 0;
+  disk.conversations.files.delete('4');
+  await createPlugin(undefined, disk);
+  assert.equal(notices[0], 'Copilot Agents could not read 1 saved conversation. It was left as it is; see the log.');
+});
+
+test('a load without a plugin folder keeps conversations in memory and logs one error', async () => {
+  const plugin = Object.create(Plugin.prototype);
+  const logged = useRecordingLogger(plugin);
+  const disk = pluginDisk(null);
+  await plugin.loadSettings({ settingsStorage: disk.settingsStorage });
+  const errors = logged.filter((e) => e.level === 'error' && e.source === 'conversation-history');
+  assert.equal(errors.length, 1);
+  assert.match(errors[0].text, /kept in memory/);
+  plugin.chatData.threads.push(conversation('1'));
+  await plugin.conversations.save('1');
+  assert.deepEqual(plugin.chatData.threads.map((t) => t.id), ['1']);
 });
 
 // ── cli-environment-and-discovery task 6.3: "Environment variables" stay out of data.json and the log ──
 
 const { ObsidianSecretStore } = loadSource('adapters/obsidian/secret-store.ts', mocks);
-const { useRecordingLogger } = require('./helpers/recording-log.cjs');
 
 function secretStorage() {
   const secrets = new Map();

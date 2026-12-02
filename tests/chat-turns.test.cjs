@@ -189,7 +189,7 @@ function createChat({ threads = [] } = {}) {
   chat.renderMessage = () => ({ el: {}, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {} });
   chat.scrollToBottom = () => {};
   chat.saveCount = 0;
-  chat.saveSettings = async () => { chat.saveCount++; };
+  chat.saveConversation = async () => { chat.saveCount++; };
   chat.updates = [];
   chat.updateMessageContent = (id, content, streaming = true) => chat.updates.push({ id, content, streaming });
   chat.turns = [];
@@ -1118,16 +1118,20 @@ test('chat view: a reply with only a note shows no Copy or Insert; a reply with 
   }
 });
 
-test('log: a save that fails is logged at error as "Could not save the conversation"', async () => {
+test('log: a save that fails is logged at error as "Could not save the conversation" and reported to the plugin', async () => {
   logged.length = 0;
-  const { chat } = createChat();
-  delete chat.saveSettings; // the real one
-  chat.plugin.settingsStore = { save: async () => { throw new Error('disk full'); } };
-  await chat.saveSettings();
+  const { chat, thread: t } = createChat();
+  delete chat.saveConversation; // the real one
+  let reported = 0;
+  chat.plugin.conversations = { save: async () => { throw new Error('disk full'); } };
+  chat.plugin.reportConversationSaveFailure = () => { reported++; };
+  await chat.saveConversation(t.id);
   const line = logged.find((e) => e.text.startsWith('Could not save the conversation'));
   assert.equal(line.level, 'error');
-  assert.equal(line.source, 'chat-session');
+  assert.equal(line.source, 'conversation-history');
+  assert.match(line.text, new RegExp(`"id":"${t.id}"`));
   assert.match(line.text, /disk full/);
+  assert.equal(reported, 1);
 });
 
 test('verbose: the toggle switches this view only, logs at debug, and a new view starts compact', () => {
@@ -2070,7 +2074,7 @@ function savedThread(id, prompts, start = 1000) {
 async function openChat(threads) {
   const { chat, thread: t } = createChat({ threads });
   const data = chat.settings;
-  chat.plugin.settingsStore = { get: (section) => { assert.equal(section, 'chat'); return data; } };
+  chat.plugin.chatData = data;
   chat.app = { workspace: { on: () => ({}) } };
   chat.registerEvent = () => {};
   chat.buildUI = () => {};
