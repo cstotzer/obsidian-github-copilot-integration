@@ -15,7 +15,7 @@ How a coding agent checks its own UI work in Obsidian: it clicks through the cha
 3. `npm run dev:obsidian -- start`. The first start of the dev instance may show Obsidian's "trust this vault" prompt; answer it once in the window.
 4. Claude Code asks once to approve the project MCP server `obsidian-ui` from `.mcp.json`. It starts with the session, so start the dev instance before the session, or run `/mcp` to reconnect after starting it.
 
-Node 22 or later is needed for the script (global `WebSocket`). macOS was tested; the script has default Obsidian paths for Windows and Linux too (`OBSIDIAN_BIN` overrides).
+Node 22 or later is needed for the script (global `WebSocket`). macOS was tested (Obsidian 1.12.4 installer, Playwright MCP 0.0.86, 2026-12-02); the script has default Obsidian paths for Windows and Linux too (`OBSIDIAN_BIN` overrides).
 
 ## Commands
 
@@ -23,8 +23,13 @@ Node 22 or later is needed for the script (global `WebSocket`). macOS was tested
 |---|---|
 | `npm run dev:obsidian -- start` | Starts the dev instance, or reports the running one |
 | `npm run dev:obsidian -- status` | Running? Which vault? Is `copilot-agents` loaded? |
-| `npm run dev:obsidian -- reload` | Reloads the window, plugins included. Use after `npm run build` |
+| `npm run dev:obsidian -- reload` | Reloads the window, plugins included, and shows it. Use after `npm run build` |
+| `npm run dev:obsidian -- show` | Unhides or restores the window without taking the focus |
 | `npm run dev:obsidian -- stop` | Quits the dev instance |
+
+## A hidden window blocks clicks
+
+When the dev window is hidden (⌘H) or minimized, the page stops drawing frames. Playwright then waits for the element "to be visible, enabled and stable" until the click times out (5 s). Snapshots and screenshots still work. `npm run dev:obsidian -- show` brings the window back without stealing the focus; `start` and `reload` do it too. A window that is only covered by other windows should keep working, because the script starts Obsidian with `--disable-backgrounding-occluded-windows` and `--disable-renderer-backgrounding` (not yet seen failing or passing in that state; use `show` if it does).
 
 ## The Obsidian CLI and the dev instance
 

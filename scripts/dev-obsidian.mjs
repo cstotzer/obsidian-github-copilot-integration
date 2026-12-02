@@ -8,6 +8,7 @@
 //   node scripts/dev-obsidian.mjs start    start it (or report the running one)
 //   node scripts/dev-obsidian.mjs status   is it running, which vault
 //   node scripts/dev-obsidian.mjs reload   reload the window (after npm run build)
+//   node scripts/dev-obsidian.mjs show     unhide the window without taking focus
 //   node scripts/dev-obsidian.mjs stop     quit it
 //
 // Settings (environment variables, all optional):
@@ -142,6 +143,24 @@ async function waitFor(check, what, seconds = 30) {
 }
 
 const layoutReady = () => evaluate('!!(window.app && app.workspace && app.workspace.layoutReady)');
+const pluginLoaded = () => evaluate("!!app.plugins.plugins['copilot-agents']");
+
+// Community plugins load after the layout; wait a little, but don't fail:
+// the plugin may be disabled on purpose.
+async function waitForPlugin() {
+  for (let i = 0; i < 20; i++) {
+    if (await pluginLoaded().catch(() => false)) return;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
+// A hidden or minimized window stops animation frames, and Playwright's
+// clicks then time out ("waiting for element to be visible, enabled and
+// stable"). showInactive() brings it back without taking the focus.
+const showWindow = () =>
+  evaluate(
+    "(() => { const w = require('@electron/remote').getCurrentWindow(); if (w.isMinimized()) w.restore(); w.showInactive(); return true; })()",
+  );
 
 async function isOurs(info) {
   return info && /obsidian\//i.test(info['User-Agent'] || '');
@@ -151,6 +170,7 @@ async function start() {
   const running = await version();
   if (running) {
     if (!(await isOurs(running))) fail(`port ${port} is in use by something other than Obsidian.`);
+    await showWindow().catch(() => undefined);
     console.log(`Already running: vault "${await evaluate('app.vault.getName()')}", CDP ${base}`);
     return;
   }
@@ -180,7 +200,16 @@ async function start() {
   const log = fs.openSync(path.join(userData, 'dev-obsidian.log'), 'a');
   const child = spawn(
     obsidianBin(),
-    [`--user-data-dir=${userData}`, `--remote-debugging-port=${port}`, `--remote-debugging-address=${host}`],
+    [
+      `--user-data-dir=${userData}`,
+      `--remote-debugging-port=${port}`,
+      `--remote-debugging-address=${host}`,
+      // Keep the page "visible" while the window is behind others. Otherwise
+      // animation frames stop and Playwright's clicks time out waiting for
+      // the element to be stable.
+      '--disable-backgrounding-occluded-windows',
+      '--disable-renderer-backgrounding',
+    ],
     { detached: true, stdio: ['ignore', log, log] },
   );
   child.on('error', (err) => fail(`cannot start ${obsidianBin()}: ${err.message}`));
@@ -188,6 +217,7 @@ async function start() {
 
   await waitFor(version, 'the CDP port');
   await waitFor(layoutReady, 'the Obsidian workspace');
+  await waitForPlugin();
   console.log(`Started: vault "${await evaluate('app.vault.getName()')}", CDP ${base}`);
   console.log(`Log: ${path.join(userData, 'dev-obsidian.log')}`);
 }
@@ -199,7 +229,7 @@ async function status() {
     process.exit(1);
   }
   const name = await evaluate('app.vault.getName()');
-  const plugin = await evaluate("!!app.plugins.plugins['copilot-agents']");
+  const plugin = await pluginLoaded();
   console.log(`Running: vault "${name}", copilot-agents loaded: ${plugin}, CDP ${base}`);
 }
 
@@ -210,7 +240,15 @@ async function reload() {
   await evaluate("app.commands.executeCommandById('app:reload')").catch(() => undefined);
   await new Promise((r) => setTimeout(r, 1000));
   await waitFor(layoutReady, 'the reloaded workspace');
+  await waitForPlugin();
+  await showWindow().catch(() => undefined);
   await status();
+}
+
+async function show() {
+  if (!(await isOurs(await version()))) fail('not running; use start.');
+  await showWindow();
+  console.log('Window shown.');
 }
 
 async function stop() {
@@ -224,7 +262,7 @@ async function stop() {
   console.log('Stopped.');
 }
 
-const commands = { start, status, reload, stop };
+const commands = { start, status, reload, show, stop };
 const command = commands[process.argv[2]];
-if (!command) fail('usage: node scripts/dev-obsidian.mjs start|status|reload|stop [--force]');
+if (!command) fail('usage: node scripts/dev-obsidian.mjs start|status|reload|show|stop [--force]');
 await command();

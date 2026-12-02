@@ -55,6 +55,7 @@ Agents run manual checks themselves. The human only confirms what cannot be chec
 **UI checks (preferred): click, look, screenshot.** A separate dev Obsidian instance and the Playwright MCP server `obsidian-ui` let the agent use the UI like a user ([docs/ui-checks.md](docs/ui-checks.md) for setup and risks).
 
 - **Loop:** `npm run dev:obsidian -- status` (if not running: `-- start`; if the dev vault is open in the normal Obsidian, ask the human to close it) → `npm run build` → `npm run dev:obsidian -- reload` → `browser_snapshot` → click through the change (`browser_click`, `browser_type`, `browser_press_key`) → `browser_take_screenshot` with `filename: ".ui-checks/<change>-<step>.png"` at each state that matters, and look at it → `browser_console_messages` for errors.
+- **A click times out** ("waiting for element to be visible, enabled and stable"): the window is hidden or minimized; run `npm run dev:obsidian -- show` and retry.
 - **Reload** only with `dev:obsidian -- reload`. Never disable and enable the plugin to reload it; that once crashed Obsidian.
 - **Don't** navigate, open new tabs or close the window with the MCP tools. `browser_evaluate` follows the `eval` rule below.
 - The Obsidian CLI talks to the normal Obsidian, not to the dev instance. While the dev instance runs, use the loop above, not `obsidian eval` or `obsidian plugin:reload`.
