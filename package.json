@@ -9,6 +9,7 @@
     "build": "node build.js && bash ./copy-to-obsidian.sh",
     "build:release": "node build.js --production",
     "dev": "npm run build && node ./watch-and-copy.js",
+    "dev:obsidian": "node scripts/dev-obsidian.mjs",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit"
   },

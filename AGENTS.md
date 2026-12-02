@@ -50,7 +50,18 @@ Local setup: copy `copy-to-obsidian.sh.sample` to `copy-to-obsidian.sh` and set 
 
 ## Manual checks in Obsidian
 
-Agents run manual checks themselves through the official Obsidian CLI (`obsidian`, Obsidian 1.12+, enabled in Settings → General → Command line interface) against the running dev vault. The human only confirms what cannot be checked this way.
+Agents run manual checks themselves. The human only confirms what cannot be checked this way, such as taste and feel.
+
+**UI checks (preferred): click, look, screenshot.** A separate dev Obsidian instance and the Playwright MCP server `obsidian-ui` let the agent use the UI like a user ([docs/ui-checks.md](docs/ui-checks.md) for setup and risks).
+
+- **Loop:** `npm run dev:obsidian -- status` (if not running: `-- start`; if the dev vault is open in the normal Obsidian, ask the human to close it) → `npm run build` → `npm run dev:obsidian -- reload` → `browser_snapshot` → click through the change (`browser_click`, `browser_type`, `browser_press_key`) → `browser_take_screenshot` with `filename: ".ui-checks/<change>-<step>.png"` at each state that matters, and look at it → `browser_console_messages` for errors.
+- **A click times out** ("waiting for element to be visible, enabled and stable"): the window is hidden or minimized; run `npm run dev:obsidian -- show` and retry.
+- **Reload** only with `dev:obsidian -- reload`. Never disable and enable the plugin to reload it; that once crashed Obsidian.
+- **Don't** navigate, open new tabs or close the window with the MCP tools. `browser_evaluate` follows the `eval` rule below.
+- The Obsidian CLI talks to the normal Obsidian, not to the dev instance. While the dev instance runs, use the loop above, not `obsidian eval` or `obsidian plugin:reload`.
+- `npm run dev:obsidian -- stop` when the checks are done.
+
+**Without the dev instance:** the official Obsidian CLI (`obsidian`, Obsidian 1.12+, enabled in Settings → General → Command line interface) against the running dev vault. It covers state, logs and the DOM; its screenshots can be stale.
 
 - **Dev vault only.** The dev vault is the one `copy-to-obsidian.sh` copies into. Before any check, confirm the open vault is the dev vault (e.g. `obsidian eval code="app.vault.getName()"`); if it is not, stop and ask. Never run checks against another vault.
 - **Loop:** `npm run build` → `obsidian plugin:reload id=copilot-agents` → act (`obsidian eval code="…"`, commands) → verify (`obsidian dev:errors`, `obsidian dev:console level=error`, `obsidian dev:screenshot path=…`, DOM queries through `eval`).
