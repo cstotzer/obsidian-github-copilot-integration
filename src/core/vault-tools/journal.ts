@@ -2,7 +2,7 @@
 // one entry per applied agent write, in memory for this plugin instance, so a
 // reload or restart empties it. An undo changes the vault only while the note
 // still holds exactly the text the agent wrote; it does not check the scope or
-// "Vault tools in chat". Log lines name paths, never note text.
+// "Agents can change notes". Log lines name paths, never note text.
 
 import type { Log } from '../diagnostics/logger';
 import { Emitter } from '../events/emitter';

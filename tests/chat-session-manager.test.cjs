@@ -235,8 +235,8 @@ test('system message: a created session is told to link the notes it mentions as
 });
 
 test('system message: the link guidance names the heading form and forbids Markdown links to notes, in both messages (wikilink-guidance)', async () => {
-  const { CHAT_NOTE_LINKS_INSTRUCTION, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS } = loadSource('core/chat-session/session-manager.ts');
-  for (const message of [CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS]) {
+  const { CHAT_NOTE_LINKS_INSTRUCTION, CHAT_SYSTEM_MESSAGE_READ_WRITE, CHAT_SYSTEM_MESSAGE_READ_ONLY } = loadSource('core/chat-session/session-manager.ts');
+  for (const message of [CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_READ_WRITE, CHAT_SYSTEM_MESSAGE_READ_ONLY]) {
     assert.ok(message.includes(CHAT_NOTE_LINKS_INSTRUCTION), 'the sentence is in the message');
   }
   assert.ok(CHAT_NOTE_LINKS_INSTRUCTION.includes('[[Note#Heading]]'), 'heading form');
@@ -266,7 +266,7 @@ test('a new chat session is created with kind chat, the thread\'s model, today\'
 
 // ── Plugin tools and system message per new session (vault-read-tools, tasks 4.3 and 4.4) ──
 
-const { chatSystemMessage, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS } = loadSource('core/chat-session/session-manager.ts');
+const { chatSystemMessage, CHAT_SYSTEM_MESSAGE_READ_WRITE, CHAT_SYSTEM_MESSAGE_READ_ONLY } = loadSource('core/chat-session/session-manager.ts');
 
 function providerSetup() {
   const { logger, entries } = recordingLogger();
@@ -299,7 +299,7 @@ test('a new chat session gets the provider\'s tools, none when off; the provider
   assert.equal(state.toolCalls, 2);
 });
 
-test('system message: on names the write tools and says the user approves every change; off is today\'s message', async () => {
+test('system message: on names the write tools and says the user approves every change; off is the read-only message', async () => {
   const { manager, created, state } = providerSetup();
   await manager.getOrCreateSession(thread('a'));
   state.on = false;
@@ -308,7 +308,7 @@ test('system message: on names the write tools and says the user approves every 
   await manager.getOrCreateSession(thread('c'));
   assert.equal(state.messageCalls, 3, 'called per new session, so a toggle applies to the next conversation');
   const on = created[0].systemMessage;
-  assert.equal(on, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS);
+  assert.equal(on, CHAT_SYSTEM_MESSAGE_READ_WRITE);
   for (const name of ['vault_create_note', 'vault_edit_note']) assert.ok(on.includes(name), name);
   assert.match(on, /read, list and search the user's Markdown notes with the vault tools/);
   assert.match(on, /You may change notes only with vault_create_note and vault_edit_note\./);
@@ -316,10 +316,43 @@ test('system message: on names the write tools and says the user approves every 
   assert.match(on, /never claim a change was made unless the tool reported success/);
   assert.match(on, /Do not create, modify or save files any other way\./);
   assert.ok(!/only provide the content or suggestions/.test(on), 'the read-only wording is gone');
-  assert.equal(created[1].systemMessage, CHAT_SYSTEM_MESSAGE);
-  assert.equal(created[1].systemMessage, TODAYS_CHAT_SYSTEM_MESSAGE);
-  assert.equal(created[2].systemMessage, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS);
-  assert.equal(chatSystemMessage(false), CHAT_SYSTEM_MESSAGE);
+  assert.equal(created[1].systemMessage, CHAT_SYSTEM_MESSAGE_READ_ONLY);
+  assert.equal(created[2].systemMessage, CHAT_SYSTEM_MESSAGE_READ_WRITE);
+  assert.equal(chatSystemMessage(false), CHAT_SYSTEM_MESSAGE_READ_ONLY);
+});
+
+// ── vault-write-toggle, Decision 4: read-write and read-only messages ────────
+
+const { CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION: MD, CHAT_NOTE_LINKS_INSTRUCTION: LINKS, systemMessageKind } = loadSource('core/chat-session/session-manager.ts');
+
+const TODAYS_READ_WRITE_MESSAGE = 'You are a helpful AI assistant integrated into Obsidian. You can read, list and search the user\'s Markdown notes with the vault tools. '
+  + 'You may change notes only with vault_create_note and vault_edit_note. The user sees each change as a diff and approves or denies it; '
+  + 'never claim a change was made unless the tool reported success. Do not create, modify or save files any other way. '
+  + 'Read a note before you edit it and copy old_text exactly from it. If a change is denied or refused, do not repeat it unchanged; '
+  + 'tell the user what happened. When the user wants content rather than a change to a note, give it in your reply. '
+  + MD + ' ' + LINKS;
+
+const READ_ONLY_MESSAGE = 'You are a helpful AI assistant integrated into Obsidian. You can read, list and search the user\'s Markdown notes with the vault tools (vault_read_note, vault_list_folder, vault_search_notes); use them to find and read the notes the user refers to. When helping users with their documents, provide suggestions, explanations, and content they can use. Never attempt to create, modify, or save files yourself - only provide the content or suggestions. If the user asks you to make changes to their document, provide the modified content that they can review and apply. '
+  + MD + ' ' + LINKS;
+
+test('chatSystemMessage(true) is the read-write message, its text unchanged', () => {
+  assert.equal(chatSystemMessage(true), CHAT_SYSTEM_MESSAGE_READ_WRITE);
+  assert.equal(CHAT_SYSTEM_MESSAGE_READ_WRITE, TODAYS_READ_WRITE_MESSAGE);
+});
+
+test('chatSystemMessage(false) is the read-only message: the three read tools, no write tool, ending with the Markdown and link instructions', () => {
+  assert.equal(chatSystemMessage(false), CHAT_SYSTEM_MESSAGE_READ_ONLY);
+  assert.equal(CHAT_SYSTEM_MESSAGE_READ_ONLY, READ_ONLY_MESSAGE);
+  for (const name of ['vault_read_note', 'vault_list_folder', 'vault_search_notes']) assert.ok(CHAT_SYSTEM_MESSAGE_READ_ONLY.includes(name), name);
+  for (const name of ['vault_create_note', 'vault_edit_note']) assert.ok(!CHAT_SYSTEM_MESSAGE_READ_ONLY.includes(name), name);
+  assert.ok(CHAT_SYSTEM_MESSAGE_READ_ONLY.endsWith(`${MD} ${LINKS}`));
+});
+
+test('systemMessageKind: read-write, read-only, and other for CHAT_SYSTEM_MESSAGE and any custom text', () => {
+  assert.equal(systemMessageKind(CHAT_SYSTEM_MESSAGE_READ_WRITE), 'read-write');
+  assert.equal(systemMessageKind(CHAT_SYSTEM_MESSAGE_READ_ONLY), 'read-only');
+  assert.equal(systemMessageKind(CHAT_SYSTEM_MESSAGE), 'other');
+  assert.equal(systemMessageKind('Custom message.'), 'other');
 });
 
 test('log: a plugin tool\'s arguments and output stay out of the debug lines; other tools are logged as before', async () => {
@@ -397,7 +430,7 @@ test('a new conversation (left) and closing the view (closed) leave no pending w
   const vaultTools = new VaultTools({
     port: fakeVault({ notes: { 'VT/Plan.md': 'Status: draft\n' } }),
     log: logger.forSource('vault-tools'),
-    settings: () => ({ vaultToolsEnabled: true, vaultToolsFolders: [] }),
+    settings: () => ({ vaultWriteToolsEnabled: true, vaultToolsFolders: [] }),
   });
   const rules = new ToolRuleRegistry();
   vaultTools.registerRules(rules);
@@ -521,8 +554,8 @@ test('undo notes: a note queued while a turn runs is not in that turn and goes w
 // ── Obsidian Markdown guidance (obsidian-markdown-guidance) ──────────────────
 
 test('system message: the Obsidian Markdown guidance is in both messages, before the link sentence, which still ends them', () => {
-  const { CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION, CHAT_NOTE_LINKS_INSTRUCTION, CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS } = loadSource('core/chat-session/session-manager.ts');
-  for (const message of [CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS]) {
+  const { CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION, CHAT_NOTE_LINKS_INSTRUCTION, CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_READ_WRITE, CHAT_SYSTEM_MESSAGE_READ_ONLY } = loadSource('core/chat-session/session-manager.ts');
+  for (const message of [CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_READ_WRITE, CHAT_SYSTEM_MESSAGE_READ_ONLY]) {
     const at = message.indexOf(CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION);
     assert.ok(at > 0, 'the guidance is in the message');
     assert.ok(at < message.indexOf(CHAT_NOTE_LINKS_INSTRUCTION), 'the guidance comes before the link sentence');
@@ -541,21 +574,31 @@ test('the Obsidian Markdown guidance names the dialect, the forms and the no-fen
 });
 
 test('log: a created chat session logs one debug "Session created" line with its message kind, length and tool count, never the message text', async () => {
-  const { manager, entries, created, state } = providerSetup();
+  const { logger, entries } = recordingLogger();
+  const runtime = { beginActivity: () => () => {}, createSession: async () => fakeSession() };
+  const read = ['vault_read_note', 'vault_list_folder', 'vault_search_notes'].map((name) => ({ name, description: 'd', parameters: {}, access: 'read', handler: async () => ({ ok: true, text: '' }) }));
+  const write = ['vault_create_note', 'vault_edit_note'].map((name) => ({ name, description: 'd', parameters: {}, access: 'write', handler: async () => ({ ok: true, text: '' }) }));
+  const state = { on: true };
+  const manager = new ChatSessionManager(() => runtime, logger.forSource('chat-session'), {
+    timers: fakeTimers(),
+    tools: () => (state.on ? [...read, ...write] : read),
+    systemMessage: () => chatSystemMessage(state.on),
+  });
   await manager.getOrCreateSession(thread('on'));
   state.on = false;
   await manager.getOrCreateSession(thread('off'));
-  const { CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS } = loadSource('core/chat-session/session-manager.ts');
   const lines = entries.filter((e) => e.text.includes('Session created'));
   assert.equal(lines.length, 2);
   assert.equal(lines[0].level, 'debug');
-  assert.match(lines[0].text, /vault-tools/);
-  assert.ok(lines[0].text.includes(String(CHAT_SYSTEM_MESSAGE_VAULT_TOOLS.length)), 'the length');
-  assert.match(lines[1].text, /no-vault-tools/);
-  assert.ok(lines[1].text.includes(String(CHAT_SYSTEM_MESSAGE.length)), 'the length');
-  assert.equal(created.length, 2);
+  assert.match(lines[0].text, /read-write/);
+  assert.match(lines[0].text, /tools\W+5\b/);
+  assert.ok(lines[0].text.includes(String(CHAT_SYSTEM_MESSAGE_READ_WRITE.length)), 'the length');
+  assert.match(lines[1].text, /read-only/);
+  assert.match(lines[1].text, /tools\W+3\b/);
+  assert.ok(lines[1].text.includes(String(CHAT_SYSTEM_MESSAGE_READ_ONLY.length)), 'the length');
   for (const entry of entries) {
     assert.ok(!entry.text.includes('You may change notes only with'), 'no system message text in the log');
+    assert.ok(!entry.text.includes('use them to find and read the notes'), 'no system message text in the log');
   }
 });
 

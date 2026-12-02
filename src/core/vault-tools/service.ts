@@ -1,9 +1,11 @@
 // VaultTools (vault-tools; design.md of vault-read-tools, Decisions 3 and 8,
 // and of vault-write-tools, Decisions 3 and 6, and of vault-undo, Decision 1):
 // the read and write tools on one port, log and live settings, the one store
-// of pending write plans and the undo journal of applied writes. New sessions get the
-// tools (and the Notes Explorer sub-agent, notes-explorer-agent) only while "Vault tools in chat" is on; each handler checks the
-// setting on every call, so open sessions stop using them when it is off.
+// of pending write plans and the undo journal of applied writes. Every new chat
+// session gets the read tools and the Notes Explorer sub-agent (notes-explorer-agent);
+// the write tools only while "Agents can change notes" is on (vault-write-toggle,
+// Decision 1). The write handlers check the setting on every call, so open
+// sessions have their writes refused when it is off.
 
 import type { Log } from '../diagnostics/logger';
 import type { ToolRule } from '../permissions/types';
@@ -78,19 +80,19 @@ export class VaultTools {
     return this.pending.size;
   }
 
-  /** "Vault tools in chat", read live. */
-  get enabled(): boolean {
-    return this.options.settings().vaultToolsEnabled;
+  /** "Agents can change notes", read live. */
+  get writesEnabled(): boolean {
+    return this.options.settings().vaultWriteToolsEnabled;
   }
 
-  /** The tools for a new chat session: none while vault tools are off. */
+  /** The tools for a new chat session: the three read tools, and the two write tools while note changes are on. */
   tools(): readonly PluginTool[] {
-    return this.enabled ? this.all : [];
+    return this.writesEnabled ? this.all : this.all.filter((tool) => tool.access === 'read');
   }
 
-  /** The sub-agents for a new chat session (ADR 0024): the Notes Explorer, none while vault tools are off. */
+  /** The sub-agents for a new chat session (ADR 0024): the Notes Explorer, whatever the setting. */
   agents(): readonly AgentDefinition[] {
-    return this.enabled ? [NOTES_EXPLORER] : [];
+    return [NOTES_EXPLORER];
   }
 
   /** Registers one rule per tool (read rules, and write rules with prepare and release), whatever the setting; a second call throws (one owner per name). */

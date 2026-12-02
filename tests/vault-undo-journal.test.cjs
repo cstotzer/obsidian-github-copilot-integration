@@ -184,12 +184,12 @@ test('no note text in any log line', async () => {
   for (const secret of ['secret', 'alpha', 'hidden', 'beta', 'gamma', 'delta']) assert.ok(!text.includes(secret), secret);
 });
 
-test('undo does not depend on the scope or the vault tools setting (the journal never reads them)', async () => {
+test('undo does not depend on the scope or the note-changes setting (the journal never reads them)', async () => {
   // The journal gets no settings at all; a vault-tools setup with tools off and another folder allowed still undoes.
   const { VaultTools } = loadSource('core/vault-tools/service.ts');
   const vault = fakeVault({ notes: { 'VT/Plan.md': DRAFT } });
   const { logger } = recordingLogger();
-  const settings = { vaultToolsEnabled: true, vaultToolsFolders: [] };
+  const settings = { vaultWriteToolsEnabled: true, vaultToolsFolders: [] };
   const tools = new VaultTools({ port: vault, log: logger.forSource('vault-tools'), settings: () => settings, now: () => 0, yieldNow: async () => {} });
   const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
   const rules = new ToolRuleRegistry();
@@ -198,7 +198,7 @@ test('undo does not depend on the scope or the vault tools setting (the journal 
   await rules.lookup('vault_edit_note').prepare(args, { toolCallId: 'c1' });
   await tools.tools().find((t) => t.name === 'vault_edit_note').handler(args, { toolCallId: 'c1' });
   settings.vaultToolsFolders = ['Journal'];
-  settings.vaultToolsEnabled = false;
+  settings.vaultWriteToolsEnabled = false;
   const outcome = await tools.journal.undo('c1', 'button');
   assert.equal(outcome.type, 'undone');
   assert.equal(vault.textOf('VT/Plan.md'), DRAFT);

@@ -1,13 +1,13 @@
-// Settings of vault-tools (design.md of vault-read-tools, Decision 7). Two new
-// top-level keys with defaults: no migration and no new settings version
-// (ADR 0013, Consequences).
+// Settings of vault-tools (design.md of vault-read-tools, Decision 7, and of
+// vault-write-toggle, Decision 2). "Agents can change notes" was stored
+// under another key until settings version 4 (migration step 3 → 4).
 
 import { readBoolean, readList, type SettingsSection } from '../settings/section';
 import type { TabSectionInfo } from '../settings/tab-sections';
 
 export interface VaultToolsSettings {
-  /** "Vault tools in chat"; default on. */
-  vaultToolsEnabled: boolean;
+  /** "Agents can change notes": the write tools; the read tools are always on. Default off. */
+  vaultWriteToolsEnabled: boolean;
   /** "Allowed folders": vault folders as typed (trimmed, no empty entries); empty means the whole vault. */
   vaultToolsFolders: string[];
 }
@@ -20,13 +20,13 @@ export function folderEntries(lines: readonly string[]): string[] {
 }
 
 export const vaultToolsSection: SettingsSection<VaultToolsSettings> = {
-  keys: ['vaultToolsEnabled', 'vaultToolsFolders'],
+  keys: ['vaultWriteToolsEnabled', 'vaultToolsFolders'],
   read: (data) => ({
-    vaultToolsEnabled: readBoolean(data.vaultToolsEnabled, true),
+    vaultWriteToolsEnabled: readBoolean(data.vaultWriteToolsEnabled, false),
     // Entries are validated by the scope, not here: an invalid entry stays stored and visible.
     vaultToolsFolders: folderEntries(readList(data.vaultToolsFolders, isString, () => [])),
   }),
-  write: (value) => ({ vaultToolsEnabled: value.vaultToolsEnabled, vaultToolsFolders: [...value.vaultToolsFolders] }),
+  write: (value) => ({ vaultWriteToolsEnabled: value.vaultWriteToolsEnabled, vaultToolsFolders: [...value.vaultToolsFolders] }),
 };
 
 export const vaultToolsTabSection: TabSectionInfo = { id: 'vault-tools', heading: 'Vault tools', order: 250 };

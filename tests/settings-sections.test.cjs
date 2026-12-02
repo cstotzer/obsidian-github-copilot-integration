@@ -28,8 +28,8 @@ test('runtime: version-2 data without the environment keys reads with the defaul
   const value = runtimeSection.read({ settingsVersion: 2, cliPathOverride: true, cliPath: '/x' });
   assert.equal(value.useLoginShellEnvironment, true);
   assert.equal(value.extraPathEntries, '');
-  // Version 3 came with chat-transcript's chat data, not with these keys.
-  assert.equal(loadSource('core/settings/migrations.ts').SETTINGS_VERSION, 3);
+  // Version 3 came with chat-transcript's chat data, version 4 with vault-write-toggle, not with these keys.
+  assert.equal(loadSource('core/settings/migrations.ts').SETTINGS_VERSION, 4);
 });
 
 // ── actions ───────────────────────────────────────────────────────────────────
@@ -154,8 +154,8 @@ test('diagnostics: each field falls back on its own', () => {
 test('diagnostics: writes only its own two keys; adding them needs no new settings version', () => {
   assert.deepEqual(diagnosticsSection.keys, ['logLevel', 'logFilePath']);
   assert.deepEqual(diagnosticsSection.write({ logLevel: 'warn', logFilePath: '' }), { logLevel: 'warn', logFilePath: '' });
-  // Version 3 came with chat-transcript's chat data, not with these keys.
-  assert.equal(SETTINGS_VERSION, 3);
+  // Version 3 came with chat-transcript's chat data, version 4 with vault-write-toggle, not with these keys.
+  assert.equal(SETTINGS_VERSION, 4);
 });
 
 test('diagnostics: the tab section comes after the others, at 900', () => {
@@ -170,23 +170,24 @@ test('diagnostics: the tab section comes after the others, at 900', () => {
 
 const { vaultToolsSection, vaultToolsTabSection, folderEntries } = loadSource('core/vault-tools/settings.ts');
 
-test('vault-tools: defaults are on and no allowed folders', () => {
-  assert.deepEqual(vaultToolsSection.read({}), { vaultToolsEnabled: true, vaultToolsFolders: [] });
+test('vault-tools: defaults are note changes off and no allowed folders', () => {
+  assert.deepEqual(vaultToolsSection.read({}), { vaultWriteToolsEnabled: false, vaultToolsFolders: [] });
 });
 
 test('vault-tools: each field falls back on its own; invalid list entries are dropped, the rest kept as typed (trimmed)', () => {
-  assert.deepEqual(vaultToolsSection.read({ vaultToolsEnabled: 'no', vaultToolsFolders: ['Projects', 3, ' Work ', '', '../outside'] }), {
-    vaultToolsEnabled: true, vaultToolsFolders: ['Projects', 'Work', '../outside'],
+  assert.deepEqual(vaultToolsSection.read({ vaultWriteToolsEnabled: 'yes', vaultToolsFolders: ['Projects', 3, ' Work ', '', '../outside'] }), {
+    vaultWriteToolsEnabled: false, vaultToolsFolders: ['Projects', 'Work', '../outside'],
   });
-  assert.deepEqual(vaultToolsSection.read({ vaultToolsEnabled: false, vaultToolsFolders: 'Projects' }), { vaultToolsEnabled: false, vaultToolsFolders: [] });
+  for (const value of [1, null, 'true']) assert.equal(vaultToolsSection.read({ vaultWriteToolsEnabled: value }).vaultWriteToolsEnabled, false, JSON.stringify(value));
+  assert.deepEqual(vaultToolsSection.read({ vaultWriteToolsEnabled: true, vaultToolsFolders: 'Projects' }), { vaultWriteToolsEnabled: true, vaultToolsFolders: [] });
   assert.deepEqual(folderEntries([' a ', '', '  ', 'b/c']), ['a', 'b/c']);
 });
 
-test('vault-tools: writes only its own two keys, so unknown keys stay with the store; no new settings version', () => {
-  assert.deepEqual(vaultToolsSection.keys, ['vaultToolsEnabled', 'vaultToolsFolders']);
-  const value = vaultToolsSection.read({ vaultToolsEnabled: false, vaultToolsFolders: ['A'], futureKey: 1 });
-  assert.deepEqual(vaultToolsSection.write(value), { vaultToolsEnabled: false, vaultToolsFolders: ['A'] });
-  assert.equal(SETTINGS_VERSION, 3);
+test('vault-tools: writes only its own two keys, so unknown keys stay with the store', () => {
+  assert.deepEqual(vaultToolsSection.keys, ['vaultWriteToolsEnabled', 'vaultToolsFolders']);
+  const value = vaultToolsSection.read({ vaultWriteToolsEnabled: true, vaultToolsEnabled: false, vaultToolsFolders: ['A'], futureKey: 1 });
+  assert.deepEqual(vaultToolsSection.write(value), { vaultWriteToolsEnabled: true, vaultToolsFolders: ['A'] });
+  assert.equal(SETTINGS_VERSION, 4);
 });
 
 test('vault-tools: the tab section sits between Chat (200) and Editor actions (300)', () => {

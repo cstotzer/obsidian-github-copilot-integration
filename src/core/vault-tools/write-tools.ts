@@ -7,7 +7,7 @@
 
 import type { PrepareResult, ToolRule } from '../permissions/types';
 import type { PluginTool, PluginToolCall, PluginToolResult } from '../ports/copilot-runtime';
-import { checkScoped, refuseWhenOff, scopeOf, type VaultToolContext } from './context';
+import { checkScoped, refuseWriteWhenOff, scopeOf, type VaultToolContext } from './context';
 import type { UndoJournal } from './journal';
 import type { PendingWrites, WritePlan } from './pending';
 import { CONTENT_MAX_CHARS, CREATE_NOTE, EDIT_NOTE, NEW_TEXT_MAX_CHARS, OLD_TEXT_MAX_CHARS, planCreate, planEdit, type PlanResult, type WriteToolName } from './plan';
@@ -99,7 +99,7 @@ async function applyPlan(ctx: VaultToolContext, pending: PendingWrites, journal:
     return NO_APPROVED_CHANGE;
   }
   // The setting and the scope may have changed while the card was open.
-  const off = refuseWhenOff(ctx, tool);
+  const off = refuseWriteWhenOff(ctx, tool);
   if (off) return off;
   const checked = checkScoped(ctx, scopeOf(ctx), tool, plan.path, 'note');
   if (!checked.ok) return checked.result;

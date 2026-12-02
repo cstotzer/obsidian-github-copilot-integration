@@ -16,7 +16,7 @@ const PLAN = '# Plan\nStatus: draft\n';
 function setup({ notes = { 'VT/Plan.md': PLAN }, enabled = true, folders = [] } = {}) {
   const vault = fakeVault({ notes });
   const { logger, entries } = recordingLogger();
-  const settings = { vaultToolsEnabled: enabled, vaultToolsFolders: folders };
+  const settings = { vaultWriteToolsEnabled: enabled, vaultToolsFolders: folders };
   const tools = new VaultTools({ port: vault, log: logger.forSource('vault-tools'), settings: () => settings, now: () => 0, yieldNow: async () => {} });
   const rules = new ToolRuleRegistry();
   tools.registerRules(rules);
@@ -122,17 +122,28 @@ test('create: a note that appeared meanwhile is "note changed" too', async () =>
   assert.equal(vault.textOf('VT/New.md'), 'theirs');
 });
 
-test('turned off after the plan: nothing written; the plan is gone', async () => {
-  const { rules, tool, vault, settings, tools } = setup();
+test('note changes turned off after the plan: refused at Allow once, nothing written, one warn line; the plan is gone', async () => {
+  const { rules, tool, vault, settings, tools, entries } = setup();
   await rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'c1' });
   const edit = tool('vault_edit_note'); // an open session keeps its tools
-  settings.vaultToolsEnabled = false;
+  settings.vaultWriteToolsEnabled = false;
   const result = await edit.handler(editArgs, { toolCallId: 'c1' });
-  assert.ok(result.forModel.startsWith(PREFIX));
-  assert.match(result.forModel, /turned off/);
-  assert.equal(result.reason, 'refused: vault tools off');
+  assert.equal(result.ok, false);
+  assert.equal(result.refused, true);
+  assert.equal(result.reason, 'refused: note changes off');
+  assert.equal(result.forModel, 'Not a user decision: the plugin refused this call because changing notes is turned off in the plugin settings.');
   assert.equal(vault.textOf('VT/Plan.md'), PLAN);
   assert.equal(tools.pendingWrites, 0, 'taken before the checks, so a refused call leaves no plan');
+  assert.deepEqual(entries.filter((e) => e.level === 'warn').map((e) => [e.source, e.text]), [['vault-tools', 'Write called while note changes are off: vault_edit_note']]);
+});
+
+test('create with note changes off: refused before the card, nothing written', async () => {
+  const { rules, vault, settings, tools } = setup();
+  settings.vaultWriteToolsEnabled = false;
+  const prepared = await rules.lookup('vault_create_note').prepare({ path: 'VT/New.md', content: 'x' }, { toolCallId: 'c2' });
+  assert.deepEqual(prepared, { type: 'refused', feedback: 'Not a user decision: the plugin refused this call because changing notes is turned off in the plugin settings.', reason: 'refused: note changes off' });
+  assert.equal(vault.textOf('VT/New.md'), undefined);
+  assert.equal(tools.pendingWrites, 0);
 });
 
 test('scope changed after the plan: nothing written, refused by the scope', async () => {

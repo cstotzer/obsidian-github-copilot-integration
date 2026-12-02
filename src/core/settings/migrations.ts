@@ -5,7 +5,7 @@
 import { isRecord } from './section';
 
 /** The version this plugin writes. */
-export const SETTINGS_VERSION = 3;
+export const SETTINGS_VERSION = 4;
 
 type Migration = (data: Record<string, unknown>) => Record<string, unknown>;
 
@@ -43,6 +43,15 @@ export const MIGRATIONS: readonly Migration[] = [
         ),
       };
     }
+    return result;
+  },
+  // 3 → 4 (vault-write-toggle): "Vault tools in chat" becomes "Agents can change notes", which gates
+  // only the write tools. A boolean vaultToolsEnabled moves to vaultWriteToolsEnabled; any other
+  // value is dropped, so the section's default (off) applies. The old key always goes.
+  (data) => {
+    const { vaultToolsEnabled, ...rest } = data;
+    const result: Record<string, unknown> = { ...rest, settingsVersion: 4 };
+    if (typeof vaultToolsEnabled === 'boolean' && !('vaultWriteToolsEnabled' in data)) result.vaultWriteToolsEnabled = vaultToolsEnabled;
     return result;
   },
 ];

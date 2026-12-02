@@ -104,7 +104,7 @@ test('the tab shows the sections Copilot CLI, Chat, Vault tools, Editor actions 
     'Use login shell environment', 'Extra PATH entries', 'Environment variables', 'Model catalog',
   ]);
   assert.deepEqual(under('Chat'), ['Default chat model']);
-  assert.deepEqual(under('Vault tools'), ['Vault tools in chat', 'Allowed folders']);
+  assert.deepEqual(under('Vault tools'), ['Agents can change notes', 'Allowed folders']);
   const actions = under('Editor actions');
   assert.equal(actions[0], 'Default action model');
   assert.equal(actions[1], 'Actions');
@@ -677,16 +677,20 @@ function allowedFolders(tab) {
   return { area, notes };
 }
 
-test('Vault tools: the toggle (on by default) and the folders field with their descriptions; a toggle change saves the section', async () => {
+test('Vault tools: "Agents can change notes" (off by default) and the folders field with their descriptions; a toggle change saves the section', async () => {
   const { plugin, file } = await loadPlugin(null);
   openTab(plugin);
-  const toggle = ui.setting('Vault tools in chat').controls.find((c) => c.kind === 'toggle');
-  assert.equal(toggle.value, true);
-  assert.match(ui.setting('Vault tools in chat').desc, /read, list and search your notes, without asking/);
+  const toggle = ui.setting('Agents can change notes').controls.find((c) => c.kind === 'toggle');
+  assert.equal(toggle.value, false);
+  assert.equal(ui.setting('Agents can change notes').desc,
+    'Agents in the chat always read, list and search your notes, only within "Allowed folders". Turn this on to let them also create and edit notes: each change shows a diff and waits for your approval. New conversations get the write tools; in open conversations, changes are refused while this is off.');
   assert.match(ui.setting('Allowed folders').desc, /Empty: the whole vault\. The config folder and \.trash are never available\./);
+  await toggle.handler(true);
+  assert.equal(file.data.vaultWriteToolsEnabled, true);
+  assert.equal('vaultToolsEnabled' in file.data, false);
+  assert.equal(file.data.settingsVersion, 4);
   await toggle.handler(false);
-  assert.equal(file.data.vaultToolsEnabled, false);
-  assert.equal(file.data.settingsVersion, 3);
+  assert.equal(file.data.vaultWriteToolsEnabled, false);
 });
 
 test('Vault tools: ignored entries are listed with their reason, under the field', async () => {

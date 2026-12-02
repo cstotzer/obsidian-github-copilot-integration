@@ -1,5 +1,6 @@
 // Settings tab section of vault-tools (design.md of vault-read-tools,
-// Decision 7): "Vault tools in chat" and "Allowed folders". The ignored
+// Decision 7, and of vault-write-toggle, Decision 2): "Agents can change notes"
+// and "Allowed folders". The ignored
 // entries and, when every entry is ignored, a warning show under the field
 // and update while the user types; the list saves when the field loses focus.
 
@@ -8,9 +9,10 @@ import { folderEntries, vaultToolsTabSection } from '../../core/vault-tools/sett
 import type { EffectiveFolders } from '../../core/vault-tools/scope';
 import type { SettingsTabSection } from './context';
 
-export const VAULT_TOOLS_TOGGLE_DESCRIPTION =
-  'Lets agents in the chat read, list and search your notes, without asking. '
-  + 'New conversations get the tools; in open conversations they stop working when this is off.';
+export const VAULT_WRITE_TOGGLE_DESCRIPTION =
+  'Agents in the chat always read, list and search your notes, only within "Allowed folders". '
+  + 'Turn this on to let them also create and edit notes: each change shows a diff and waits for your approval. '
+  + 'New conversations get the write tools; in open conversations, changes are refused while this is off.';
 export const ALLOWED_FOLDERS_DESCRIPTION = 'One folder per line. Empty: the whole vault. The config folder and .trash are never available.';
 export const NO_FOLDER_WARNING =
   'No folder is available to vault tools: every entry is ignored. Agents can\'t read any note until you fix or clear this list.';
@@ -29,11 +31,11 @@ export const vaultToolsSettingsSection: SettingsTabSection = {
     const vaultTools = context.store.get('vaultTools');
 
     new Setting(containerEl)
-      .setName('Vault tools in chat')
-      .setDesc(VAULT_TOOLS_TOGGLE_DESCRIPTION)
+      .setName('Agents can change notes')
+      .setDesc(VAULT_WRITE_TOGGLE_DESCRIPTION)
       .addToggle((toggle) => {
-        toggle.setValue(vaultTools.vaultToolsEnabled).onChange(async (value) => {
-          vaultTools.vaultToolsEnabled = value;
+        toggle.setValue(vaultTools.vaultWriteToolsEnabled).onChange(async (value) => {
+          vaultTools.vaultWriteToolsEnabled = value;
           await context.store.save('vaultTools');
         });
       });

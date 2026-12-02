@@ -1,5 +1,6 @@
 // VaultTools (src/core/vault-tools/service.ts; design.md of vault-read-tools,
-// Decisions 3 and 8): tools on and off, the live check, the rules.
+// Decisions 3 and 8, and of vault-write-toggle, Decision 1): the read tools
+// always, the write tools while note changes are on, the live check, the rules.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
@@ -13,7 +14,7 @@ const { SessionApprovals } = loadSource('core/permissions/approvals.ts');
 
 function setup(enabled = true) {
   const { logger, entries } = recordingLogger();
-  const settings = { vaultToolsEnabled: enabled, vaultToolsFolders: [] };
+  const settings = { vaultWriteToolsEnabled: enabled, vaultToolsFolders: [] };
   const service = new VaultTools({ port: fakeVault({ notes: { 'a.md': 'text' } }), log: logger.forSource('vault-tools'), settings: () => settings });
   return { service, settings, entries };
 }
@@ -21,26 +22,24 @@ function setup(enabled = true) {
 const NAMES = ['vault_read_note', 'vault_list_folder', 'vault_search_notes'];
 const WRITE_NAMES = ['vault_create_note', 'vault_edit_note'];
 
-test('tools(): the three read and two write tools when on, none when off, read live', () => {
-  const { service, settings } = setup();
+test('tools(): the three read tools with note changes off; all five, in order, with them on; read live', () => {
+  const { service, settings } = setup(false);
+  assert.deepEqual(service.tools().map((t) => [t.name, t.access]), NAMES.map((n) => [n, 'read']));
+  assert.equal(service.writesEnabled, false);
+  settings.vaultWriteToolsEnabled = true;
   assert.deepEqual(service.tools().map((t) => [t.name, t.access]), [...NAMES.map((n) => [n, 'read']), ...WRITE_NAMES.map((n) => [n, 'write'])]);
-  assert.equal(service.enabled, true);
-  settings.vaultToolsEnabled = false;
-  assert.deepEqual(service.tools(), []);
-  assert.equal(service.enabled, false);
-  settings.vaultToolsEnabled = true;
-  assert.equal(service.tools().length, 5);
+  assert.equal(service.writesEnabled, true);
+  settings.vaultWriteToolsEnabled = false;
+  assert.deepEqual(service.tools().map((t) => t.name), NAMES);
+  assert.equal(service.writesEnabled, false);
 });
 
-test('a tool taken while on fails with "turned off" once the setting is off, with a warn line', async () => {
+test('a read tool keeps working with note changes off and logs no toggle line', async () => {
   const { service, settings, entries } = setup();
   const [read] = service.tools();
+  settings.vaultWriteToolsEnabled = false;
   assert.equal((await read.handler({ path: 'a.md' }, { toolCallId: 'c' })).ok, true);
-  settings.vaultToolsEnabled = false;
-  const off = await read.handler({ path: 'a.md' }, { toolCallId: 'c' });
-  assert.equal(off.reason, 'refused: vault tools off');
-  assert.equal(off.forModel, 'Not a user decision: the plugin refused this call because vault tools are turned off in the plugin settings.');
-  assert.deepEqual(entries.filter((e) => e.level === 'warn').map((e) => e.text), ['Called while vault tools are off: vault_read_note']);
+  assert.deepEqual(entries.filter((e) => e.level === 'warn'), []);
 });
 
 test('registerRules: one rule per name (read, and write for the write tools), whatever the setting; a second call throws', () => {
@@ -92,12 +91,14 @@ test('a permission request for a vault read tool that arrives anyway is allowed 
 
 // ── Notes Explorer (notes-explorer-agent, task 1.3; ADR 0024) ────────────────
 
-test('agents(): the Notes Explorer while on, none while off, read live', () => {
-  const { service, settings } = setup();
+test('agents(): the Notes Explorer with note changes on or off, read live', () => {
+  const { NOTES_EXPLORER } = loadSource('core/vault-tools/notes-explorer.ts');
+  const { service, settings } = setup(false);
   assert.deepEqual(service.agents().map((a) => [a.name, a.displayName]), [['notes-explorer', 'Notes Explorer']]);
-  settings.vaultToolsEnabled = false;
-  assert.deepEqual(service.agents(), []);
-  settings.vaultToolsEnabled = true;
+  assert.deepEqual(service.agents().map((a) => a.name), [NOTES_EXPLORER.name]);
+  settings.vaultWriteToolsEnabled = true;
+  assert.deepEqual(service.agents().map((a) => a.name), [NOTES_EXPLORER.name]);
+  settings.vaultWriteToolsEnabled = false;
   assert.equal(service.agents().length, 1);
 });
 

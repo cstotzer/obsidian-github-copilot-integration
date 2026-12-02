@@ -52,8 +52,8 @@ const mocks = {
 mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
 const turnRunner = loadSource('core/turn/run-turn.ts', mocks);
 mocks['./core/turn/run-turn'] = turnRunner;
-const { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_VAULT_TOOLS } = loadSource('core/chat-session/session-manager.ts', mocks);
-mocks['./core/chat-session/session-manager'] = { ChatSessionManager, chatSystemMessage };
+const { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_READ_WRITE, CHAT_SYSTEM_MESSAGE_READ_ONLY } = loadSource('core/chat-session/session-manager.ts', mocks);
+mocks['./core/chat-session/session-manager'] = { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE };
 const { CopilotChatView } = loadSource('chatView.ts', mocks);
 mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
 const Plugin = loadSource('main.ts', mocks).default;
@@ -1471,23 +1471,24 @@ test('approval cards: the chat input is busy only while it is focused and holds 
 // ── vault-tools: the chat view passes the plugin's vault tools and system message (vault-read-tools, tasks 4.3 and 4.4) ──
 
 test('the chat view gives new sessions plugin.vaultTools.tools(), .agents() and the system message for its setting, read per call', () => {
-  const tools = [{ name: 'vault_read_note' }];
+  const reads = [{ name: 'vault_read_note' }];
+  const writes = [{ name: 'vault_edit_note' }];
   const agents = [{ name: 'notes-explorer' }];
-  const vaultTools = { enabled: true, tools: () => (vaultTools.enabled ? tools : []), agents: () => (vaultTools.enabled ? agents : []) };
+  const vaultTools = { writesEnabled: true, tools: () => (vaultTools.writesEnabled ? [...reads, ...writes] : reads), agents: () => agents };
   const view = new CopilotChatView({}, { logger: testLogger, vaultTools });
   const options = view.sessionManager.options;
-  assert.deepEqual(options.tools(), tools);
+  assert.deepEqual(options.tools(), [...reads, ...writes]);
   assert.deepEqual(options.agents(), agents);
-  assert.equal(options.systemMessage(), CHAT_SYSTEM_MESSAGE_VAULT_TOOLS);
-  vaultTools.enabled = false;
-  assert.deepEqual(options.tools(), []);
-  assert.deepEqual(options.agents(), []);
-  assert.equal(options.systemMessage(), CHAT_SYSTEM_MESSAGE);
+  assert.equal(options.systemMessage(), CHAT_SYSTEM_MESSAGE_READ_WRITE);
+  vaultTools.writesEnabled = false;
+  assert.deepEqual(options.tools(), reads);
+  assert.deepEqual(options.agents(), agents);
+  assert.equal(options.systemMessage(), CHAT_SYSTEM_MESSAGE_READ_ONLY);
   const before = new CopilotChatView({}, { logger: testLogger });
   assert.deepEqual(before.sessionManager.options.tools(), [], 'no vault tools before onload');
   assert.deepEqual(before.sessionManager.options.agents(), [], 'no sub-agents before onload');
   assert.equal(before.sessionManager.options.systemMessage(), CHAT_SYSTEM_MESSAGE);
-  assert.equal(chatSystemMessage(true), CHAT_SYSTEM_MESSAGE_VAULT_TOOLS);
+  assert.equal(chatSystemMessage(true), CHAT_SYSTEM_MESSAGE_READ_WRITE);
 });
 
 // ── vault-undo: the undo note goes to the agent, not into the shown or saved user message (task 3.5, suggestion) ──

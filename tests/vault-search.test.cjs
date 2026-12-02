@@ -152,3 +152,10 @@ test('log: the debug line holds the query\'s length, not its text, nor the tag',
   assert.match(debug[0], /^vault_search_notes: query of 13 characters, tag yes, folder no: 1 results, 1 of 1 notes scanned, \d+ ms$/);
   assert.ok(!/salary|review|secret|due/.test(logText()));
 });
+
+test('search succeeds with note changes off and logs no toggle line (vault-write-toggle)', async () => {
+  const { search, entries } = setup({ enabled: false });
+  const result = await search.handler({ query: 'quarterly review' }, call);
+  assert.equal(result.ok, true);
+  assert.ok(!entries.some((e) => /note changes|vault tools are off/.test(e.text)));
+});
