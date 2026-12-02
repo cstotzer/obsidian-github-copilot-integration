@@ -32,4 +32,16 @@ export class ObsidianSettingsStorage implements SettingsStorage {
   save(data: Record<string, unknown>): Promise<void> {
     return this.plugin.saveData(data);
   }
+
+  /** Copies data.json's exact text to `<plugin folder>/<name>`; an existing backup is kept (conversation-store, Decision 7). */
+  async backup(name: string): Promise<void> {
+    const dir = this.plugin.manifest?.dir;
+    const adapter = this.plugin.app?.vault?.adapter;
+    if (!dir || !adapter) throw new Error('No plugin folder to back up the plugin data in');
+    const target = `${dir}/${name}`;
+    if (await adapter.exists(target)) return;
+    const source = `${dir}/data.json`;
+    if (!(await adapter.exists(source))) throw new Error('No plugin data file to back up');
+    await adapter.write(target, await adapter.read(source));
+  }
 }

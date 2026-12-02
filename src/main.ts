@@ -781,6 +781,8 @@ export default class CopilotPlugin extends Plugin {
     const settingsLog = this.logger.forSource('plugin-settings');
     this.settingsStore = await SettingsStore.open(new ObsidianSettingsStorage(this), SETTINGS_SECTIONS, {
       onListenerError: (error) => settingsLog.error('Settings listener failed:', error),
+      // The conversations are still in data.json until openStores() moves them (conversation-store, tasks.md 5.2).
+      writeVersion: 4,
     });
     if (this.settingsStore.issue) this.reportSettingsIssue(this.settingsStore.issue);
     this.settingsStore.onIssue((issue) => this.reportSettingsIssue(issue));

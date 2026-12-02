@@ -27,7 +27,17 @@ export type LoadResult = { data: unknown } | { error: unknown };
 export interface SettingsStoreOptions {
   /** Gets the error of a change listener that throws. Default: console.error. */
   onListenerError?: (error: unknown) => void;
+  /**
+   * The version to migrate the loaded data to and to write; default
+   * SETTINGS_VERSION. openStores() passes 4 while the conversations are not
+   * moved yet, so they survive every save (conversation-store, Decision 7);
+   * commitMove() then raises it.
+   */
+  writeVersion?: number;
 }
+
+/** How commitMove() ended: written at the current version, held at the old one, or nothing written (read-only). */
+export type CommitResult = 'committed' | 'held' | 'read-only';
 
 /** Reading and saving some of the store's sections; what a UI section needs (ADR 0014). */
 export interface SettingsAccess<V> {
@@ -56,6 +66,10 @@ export class SettingsStore<V extends { [K in keyof V]: object }> {
   private readonly issues: Emitter<IssueEvents>;
   private writes: Promise<void> = Promise.resolve();
   private currentIssue: SettingsIssue | null = null;
+  /** The version the live values have the shape of: the loaded data was migrated to it. */
+  private readonly shapeVersion: number;
+  /** The version saves write. */
+  private writeVersion: number;
 
   /** Loads the storage and builds every section from it. Writes nothing. */
   static async open<V extends { [K in keyof V]: object }>(
@@ -82,6 +96,8 @@ export class SettingsStore<V extends { [K in keyof V]: object }> {
     const onListenerError = options.onListenerError ?? ((error: unknown) => console.error('Settings listener failed:', error));
     this.changes = new Emitter(onListenerError);
     this.issues = new Emitter(onListenerError);
+    this.shapeVersion = options.writeVersion ?? SETTINGS_VERSION;
+    this.writeVersion = this.shapeVersion;
 
     let data: Record<string, unknown> = {};
     if ('error' in loaded) {
@@ -92,7 +108,7 @@ export class SettingsStore<V extends { [K in keyof V]: object }> {
         this.currentIssue = { kind: 'newer-version', found: version, supported: SETTINGS_VERSION };
         data = loaded.data;
       } else {
-        data = migrate(loaded.data, version);
+        data = migrate(loaded.data, version, this.shapeVersion);
       }
     }
     for (const id of Object.keys(sections) as (keyof V)[]) {
@@ -147,31 +163,77 @@ export class SettingsStore<V extends { [K in keyof V]: object }> {
     return this.issues.subscribe('issue', listener);
   }
 
+  /**
+   * Finishes the conversation move (conversation-store, design.md Decision 7,
+   * step 6): after the writes queued before it, reads the file again and, when
+   * every conversation it still holds was moved or kept (`handled`: id → the
+   * `updated` the move saw), writes it at the current version, which drops them.
+   * From then on saves write the current version. A conversation the move did
+   * not see, or a newer copy, holds the commit: nothing is written and the next
+   * load moves it. An unreadable file or a newer version makes the session
+   * read-only (ADR 0013).
+   */
+  commitMove(handled: ReadonlyMap<string, number>): Promise<CommitResult> {
+    let result: CommitResult = 'read-only';
+    return this.enqueue(async () => {
+      if (this.currentIssue) return;
+      const fresh = await this.loadFresh();
+      if (!fresh) return;
+      const old = migrate(fresh.base, fresh.version, Math.max(fresh.version, 4));
+      const chat = old.chatSettings;
+      const threads = isRecord(chat) && Array.isArray(chat.threads) ? chat.threads : [];
+      const unseen = threads.some((thread) => {
+        if (!isRecord(thread) || typeof thread.id !== 'string') return false;
+        const seen = handled.get(thread.id);
+        return seen === undefined || (typeof thread.updated === 'number' && thread.updated > seen);
+      });
+      if (unseen) {
+        result = 'held';
+        return;
+      }
+      await this.storage.save({ ...migrate(old, readVersion(old)), settingsVersion: SETTINGS_VERSION });
+      this.writeVersion = SETTINGS_VERSION;
+      result = 'committed';
+    }).then(() => result);
+  }
+
   private enqueue(job: () => Promise<void>): Promise<void> {
     const run = this.writes.then(job);
     this.writes = run.catch(() => { /* the caller gets the error; later writes still run */ });
     return run;
   }
 
-  /** Reads the storage again and writes this section's keys on top of it (ADR 0013). */
-  private async write<K extends keyof V>(id: K): Promise<void> {
-    if (this.currentIssue) return;
+  /** The stored data read again, or null when it is unreadable or newer (the session is then read-only). */
+  private async loadFresh(): Promise<{ base: Record<string, unknown>; version: number } | null> {
     let stored: unknown;
     try {
       stored = await this.storage.load();
     } catch (error) {
       // The file became unreadable since the load: never write over it.
       this.becomeReadOnly({ kind: 'unreadable', reason: reasonOf(error) });
-      return;
+      return null;
     }
     const base = isRecord(stored) ? stored : {};
     const version = readVersion(base);
     if (version > SETTINGS_VERSION) {
       this.becomeReadOnly({ kind: 'newer-version', found: version, supported: SETTINGS_VERSION });
-      return;
+      return null;
     }
+    return { base, version };
+  }
+
+  /** Reads the storage again and writes this section's keys on top of it (ADR 0013). */
+  private async write<K extends keyof V>(id: K): Promise<void> {
+    if (this.currentIssue) return;
+    const fresh = await this.loadFresh();
+    if (!fresh) return;
+    // The section's keys go on top of the fresh data in the shape the live values have; the
+    // result is then migrated to the version saves write (after commitMove, 4 → 5).
     const patch = this.sections[id].write(this.values[id]);
-    await this.storage.save({ ...migrate(base, version), ...patch, settingsVersion: SETTINGS_VERSION });
+    // A file a newer instance already moved (version 5 while this one holds at 4) is written at 4
+    // again: the next load then moves once more, which keeps the newer folder copies (Decision 7).
+    const shaped = { ...migrate(fresh.base, fresh.version, this.shapeVersion), ...patch, settingsVersion: this.shapeVersion };
+    await this.storage.save(migrate(shaped, this.shapeVersion, this.writeVersion));
   }
 
   private becomeReadOnly(issue: SettingsIssue): void {

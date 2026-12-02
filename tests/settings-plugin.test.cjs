@@ -164,7 +164,7 @@ test('an unknown top-level key and an unknown key in a conversation survive save
 // ── Data the plugin cannot handle ─────────────────────────────────────────────
 
 test('data from a newer version loads, is reported once, and no save writes it', async () => {
-  const saved = { settingsVersion: 5, cliPathOverride: true, chatSettings: chatData({ threads: [conversation('a', [message('1', 'user', 'old')])], currentThreadId: 'a' }) };
+  const saved = { settingsVersion: 6, cliPathOverride: true, chatSettings: chatData({ threads: [conversation('a', [message('1', 'user', 'old')])], currentThreadId: 'a' }) };
   const { plugin, file } = await loadPlugin(saved);
   assert.equal(plugin.settingsStore.get('runtime').cliPathOverride, true);
   assert.equal(notices.length, 1);

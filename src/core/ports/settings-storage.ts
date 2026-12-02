@@ -6,4 +6,10 @@ export interface SettingsStorage {
   load(): Promise<unknown>;
   /** Replaces the stored data. */
   save(data: Record<string, unknown>): Promise<void>;
+  /**
+   * Copies the stored data's exact text beside it as `name` (conversation-store,
+   * design.md Decision 7). An existing backup of that name is kept: the first
+   * one is the true state before the change. Rejects when the copy fails.
+   */
+  backup(name: string): Promise<void>;
 }

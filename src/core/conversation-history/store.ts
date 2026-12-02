@@ -27,6 +27,12 @@ export interface ConversationOpenOptions {
   preferCurrent?: string | null;
 }
 
+/** What open() found, for the move: which legacy conversations it took and which files it skipped. */
+export interface ConversationOpenDetails {
+  /** Ids of conversation files that were skipped (not shown, never written). */
+  skippedIds: ReadonlySet<string>;
+}
+
 type IndexReadState = 'ok' | 'missing' | 'unreadable' | 'not-json' | 'invalid';
 
 /** One write waiting in the queue: a conversation file (`text` taken when asked for) or the list. */
@@ -69,7 +75,7 @@ export class ConversationStore {
    * a current id that names no loaded conversation is replaced by the most
    * recently updated one. Never rejects.
    */
-  static async open(storage: ConversationStorage, log: Log, options: ConversationOpenOptions = {}): Promise<{ store: ConversationStore; report: ConversationLoadReport }> {
+  static async open(storage: ConversationStorage, log: Log, options: ConversationOpenOptions = {}): Promise<{ store: ConversationStore; report: ConversationLoadReport; details: ConversationOpenDetails }> {
     const started = Date.now();
     let fileIds: string[];
     try {
@@ -81,6 +87,7 @@ export class ConversationStore {
 
     const loaded = new Map<string, ChatThread>();
     const readOnly = new Set<string>();
+    const skippedIds = new Set<string>();
     let skipped = 0;
     let newer = 0;
     const results = await Promise.all(fileIds.map(async (id) => {
@@ -95,6 +102,7 @@ export class ConversationStore {
       if (text === null) continue; // gone since it was listed
       const skip = (reason: SkipReason, bytes?: number) => {
         skipped++;
+        skippedIds.add(id);
         log.warn('Conversation skipped', { id, reason, ...(bytes !== undefined ? { bytes } : {}) });
       };
       if (text === undefined) {
@@ -114,6 +122,8 @@ export class ConversationStore {
     }
 
     for (const thread of options.legacy?.threads ?? []) {
+      // A broken file of the same id is never overwritten: its legacy copy stays in data.json.
+      if (skippedIds.has(thread.id)) continue;
       const folder = loaded.get(thread.id);
       if (folder && folder.updated >= thread.updated) continue;
       loaded.set(thread.id, thread);
@@ -161,17 +171,21 @@ export class ConversationStore {
 
     const store = new ConversationStore(storage, log, { threads, currentThreadId }, readOnly, indexWritable);
     const rebuilt = state !== 'ok' && (threads.length > 0 || indexText !== null);
-    if (rebuilt) log.warn('Conversation list missing or unreadable; rebuilt', { reason: state });
+    // A folder without files and without a list is new (first save, or the move), not lost.
+    if (rebuilt && (fileIds.length > 0 || indexText !== null || state === 'unreadable')) {
+      log.warn('Conversation list missing or unreadable; rebuilt', { reason: state });
+    }
     if (rebuilt || dropped.length > 0 || added.length > 0) {
       log.debug('Conversation list rebuilt', { conversations: threads.length, dropped, added, current: currentThreadId });
     }
-    if (rebuilt || dropped.length > 0 || added.length > 0 || (state === 'ok' && currentThreadId !== index.currentId)) {
+    // With legacy conversations the move writes the list once they are in the folder (Decision 7).
+    if (!options.legacy && (rebuilt || dropped.length > 0 || added.length > 0 || (state === 'ok' && currentThreadId !== index.currentId))) {
       // Derived data: writing it on load is safe (Decision 6).
       store.saveIndex().catch((error: unknown) => log.error('Could not save the conversation list', error));
     }
 
     log.info('Conversations loaded', { conversations: threads.length, skipped, newer, durationMs: Date.now() - started });
-    return { store, report: { skipped, newer } };
+    return { store, report: { skipped, newer }, details: { skippedIds } };
   }
 
   /**

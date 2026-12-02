@@ -61,7 +61,7 @@ Decisions are in design.md and [ADR 0025](../../../docs/adr/0025-conversations-a
 
 ## 3. Migration (settings version 5)
 
-- [ ] 3.1 In `src/core/settings/`:
+- [x] 3.1 In `src/core/settings/`:
   - `SETTINGS_VERSION = 5`
   - `MIGRATIONS[4]`, which removes `threads` and `currentThreadId` from `chatSettings`
   - `migrate(data, from, to?)`
@@ -76,7 +76,9 @@ Decisions are in design.md and [ADR 0025](../../../docs/adr/0025-conversations-a
   - each `commitMove` path, including ADR 0013's read-only cases
 
   Update the cases from group 1 whose expected version is now 5 (the delta spec's scenarios). Verify: `npm test` and `npm run build:release` pass.
-- [ ] 3.2 Implement `src/core/conversation-history/move.ts` and `open.ts` (`openStores`, Decision 7). Tests first in `tests/conversation-move.test.cjs`, one per path:
+
+  **Moved to 5.2 (apply, 2026-12-02):** the `chatSection` reduction, and updating the plugin-level cases from group 1 to version 5. Reducing the section before the wiring would leave `main.ts` and `chatView.ts` without conversations (and typecheck red) for groups 3 and 4. Until 5.2, `main.ts` opens the settings with `writeVersion: 4`, so the plugin behaves as before. The pure version tests (`settings-migrations`, `settings-sections`, the newer-version case in `settings-plugin`) moved to 5 and 6 here.
+- [x] 3.2 Implement `src/core/conversation-history/move.ts` and `open.ts` (`openStores`, Decision 7). Tests first in `tests/conversation-move.test.cjs`, one per path:
   - success
   - nothing to move
   - the backup fails
@@ -129,6 +131,8 @@ Decisions are in design.md and [ADR 0025](../../../docs/adr/0025-conversations-a
     - `reportConversationSaveFailure()`: one notice for the first failed conversation save in a run, later failures only logged (design.md Decision 11)
     - `conversationExists` on the store
     - `whenIdle()` on unload, not awaited by Obsidian
+    - remove the interim `writeVersion: 4` (from 3.1)
+  - `chatSection` reduced to `autoIncludeContext` plus unknown keys (moved from 3.1), and the plugin-level cases from group 1 updated to version 5
   - `chatView.ts`:
     - `loadSettings()` takes `plugin.chatData`
     - `saveSettings()` becomes `saveConversation(threadId)` at each call site

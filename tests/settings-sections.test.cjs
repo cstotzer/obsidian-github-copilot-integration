@@ -29,7 +29,7 @@ test('runtime: version-2 data without the environment keys reads with the defaul
   assert.equal(value.useLoginShellEnvironment, true);
   assert.equal(value.extraPathEntries, '');
   // Version 3 came with chat-transcript's chat data, version 4 with vault-write-toggle, not with these keys.
-  assert.equal(loadSource('core/settings/migrations.ts').SETTINGS_VERSION, 4);
+  assert.equal(loadSource('core/settings/migrations.ts').SETTINGS_VERSION, 5);
 });
 
 // ── actions ───────────────────────────────────────────────────────────────────
@@ -155,7 +155,7 @@ test('diagnostics: writes only its own two keys; adding them needs no new settin
   assert.deepEqual(diagnosticsSection.keys, ['logLevel', 'logFilePath']);
   assert.deepEqual(diagnosticsSection.write({ logLevel: 'warn', logFilePath: '' }), { logLevel: 'warn', logFilePath: '' });
   // Version 3 came with chat-transcript's chat data, version 4 with vault-write-toggle, not with these keys.
-  assert.equal(SETTINGS_VERSION, 4);
+  assert.equal(SETTINGS_VERSION, 5);
 });
 
 test('diagnostics: the tab section comes after the others, at 900', () => {
@@ -187,7 +187,7 @@ test('vault-tools: writes only its own two keys, so unknown keys stay with the s
   assert.deepEqual(vaultToolsSection.keys, ['vaultWriteToolsEnabled', 'vaultToolsFolders']);
   const value = vaultToolsSection.read({ vaultWriteToolsEnabled: true, vaultToolsEnabled: false, vaultToolsFolders: ['A'], futureKey: 1 });
   assert.deepEqual(vaultToolsSection.write(value), { vaultWriteToolsEnabled: true, vaultToolsFolders: ['A'] });
-  assert.equal(SETTINGS_VERSION, 4);
+  assert.equal(SETTINGS_VERSION, 5);
 });
 
 test('vault-tools: the tab section sits between Chat (200) and Editor actions (300)', () => {
