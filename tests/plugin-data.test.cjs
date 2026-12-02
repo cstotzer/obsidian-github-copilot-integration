@@ -15,7 +15,7 @@ const mocks = {
   // The write diff's CodeMirror view (vault-write-tools); renderer tests load the real one.
   './diff-view': { mountDiffView: () => ({ destroy() {} }) },
   obsidian: {
-    Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {},
+    Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, SuggestModal: class {}, ItemView: class {},
     Notice: class { constructor(message) { notices.push(message); } },
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },

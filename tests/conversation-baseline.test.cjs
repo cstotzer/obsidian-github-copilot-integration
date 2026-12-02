@@ -21,7 +21,7 @@ const diag = diagnosticsStubs();
 const mocks = {
   ...diag.mocks,
   obsidian: {
-    Plugin: class {}, Modal: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice, Setting: class {},
+    Plugin: class {}, Modal: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, SuggestModal: class {}, ItemView: class {}, Notice, Setting: class {},
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: { forSpawnedStdio: (o) => o, forSpawnedTcp: (o) => o } },
   './spinnerPlugin': {},

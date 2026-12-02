@@ -18,7 +18,7 @@ const diag = diagnosticsStubs();
 const mocks = {
   ...diag.mocks,
   obsidian: {
-    Plugin: class {}, Modal: class {}, Setting: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice, FileSystemAdapter: class {},
+    Plugin: class {}, Modal: class {}, Setting: class {}, FuzzySuggestModal: class {}, SuggestModal: class {}, ItemView: class {}, Notice, FileSystemAdapter: class {},
     PluginSettingTab: class { constructor(app, plugin) { this.app = app; this.plugin = plugin; } },
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
@@ -92,13 +92,34 @@ test('commands, the chat view and the settings tab exist while the CLI is still 
   await plugin.runtime.shutdown();
 });
 
-test('the fixed commands, besides one per action, none with a default hotkey (baseline, plus undo-last-agent-edit)', async () => {
+test('the fixed commands, besides one per action, none with a default hotkey (baseline, plus undo-last-agent-edit and the conversation-list commands)', async () => {
   const { plugin, registered, gate } = createPlugin();
   await plugin.onload();
   const actionIds = new Set(plugin.settingsStore.get('actions').actions.map((a) => 'copilot-' + a.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')));
   assert.deepEqual(registered.commands.filter((id) => !actionIds.has(id)),
-    ['open-copilot-chat', 'toggle-copilot-chat', 'toggle-verbose-transcript', 'copilot-action-palette', 'copilot-inline-edit', 'undo-last-agent-edit']);
+    ['open-copilot-chat', 'toggle-copilot-chat', 'toggle-verbose-transcript', 'open-conversation-history', 'rename-current-conversation', 'copilot-action-palette', 'copilot-inline-edit', 'undo-last-agent-edit']);
   assert.ok(registered.commandObjects.every((c) => c.hotkeys === undefined));
+  gate.resolve();
+  await settle();
+  await plugin.runtime.shutdown();
+});
+
+// conversation-list task 4.6 (design.md Decision 9).
+test('"Open conversation history" and "Rename current conversation" act on the chat view, opening the chat first when none is open', async () => {
+  const { plugin, registered, gate } = createPlugin();
+  await plugin.onload();
+  const calls = [];
+  const view = { openHistory: () => calls.push('history'), openRename: () => calls.push('rename') };
+  let views = [];
+  plugin.app.workspace.getActiveViewOfType = () => null;
+  plugin.getChatViews = () => views;
+  plugin.activateChatView = async () => { calls.push('open chat'); views = [view]; };
+  const run = async (id) => { registered.commandObjects.find((c) => c.id === id).callback(); await settle(); };
+  await run('open-conversation-history');
+  await run('rename-current-conversation');
+  assert.deepEqual(calls, ['open chat', 'history', 'rename']);
+  assert.equal(registered.commandObjects.find((c) => c.id === 'open-conversation-history').name, 'Open conversation history');
+  assert.equal(registered.commandObjects.find((c) => c.id === 'rename-current-conversation').name, 'Rename current conversation');
   gate.resolve();
   await settle();
   await plugin.runtime.shutdown();

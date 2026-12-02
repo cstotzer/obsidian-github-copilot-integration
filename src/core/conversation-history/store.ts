@@ -6,7 +6,7 @@
 import type { ChatThread, ConversationData } from '../chat/types';
 import type { Log } from '../diagnostics/logger';
 import type { ConversationStorage } from '../ports/conversation-storage';
-import { byRecency, summarize, type ConversationSummary } from './titles';
+import { TITLE_NAME_MAX, byRecency, summarize, type ConversationSummary } from './titles';
 import { isFileId, parseConversation, parseIndex, serializeConversation, serializeIndex, type IndexContent, type SkipReason } from './format';
 
 /** What loading found that the user should be told about (main.ts shows one notice each). */
@@ -45,9 +45,6 @@ interface Job {
   resolve: () => void;
   reject: (error: unknown) => void;
 }
-
-/** The longest name a conversation keeps (Decision 7). */
-export const TITLE_NAME_MAX = 200;
 
 const encoder = new TextEncoder();
 const byteLength = (text: string) => encoder.encode(text).length;

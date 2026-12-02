@@ -72,7 +72,7 @@ Queue take-back trigger: `TakeBackTrigger` (`src/core/chat/queue.ts`, today `'up
 
 ### 8. Toolbar: moved out of `chatView.ts`
 
-New `src/ui/chat/toolbar.ts`: `ChatToolbar` builds New conversation (`plus`), History (`history`), the title button (text, ellipsis on overflow, `aria-label` "Rename conversation", tooltip with the full title), the verbose toggle and the context indicator, in that order, and exposes `setTitle(text)`. The view passes callbacks. Moving it keeps `chatView.ts` from growing (AGENTS.md: move touched code into the target structure). The title updates on open, New conversation, switch, rename and when a reply ends (the first prompt creates the derived title).
+New `src/ui/chat/toolbar.ts`: `ChatToolbar` builds New conversation (`plus`), History (`history`), the title button (text, ellipsis on overflow, `aria-label` "Rename conversation", tooltip with the full title), the verbose toggle and the context indicator, in that order, and exposes `setTitle(text)`. The view passes callbacks. Moving it keeps `chatView.ts` from growing (AGENTS.md: move touched code into the target structure). The title updates on open, New conversation, switch, rename and when a message is sent (the first prompt creates the derived title).
 
 ### 9. Commands
 
@@ -90,7 +90,7 @@ New `src/ui/chat/toolbar.ts`: `ChatToolbar` builds New conversation (`plus`), Hi
 
 ### 11. Libraries
 
-None new. Obsidian's `SuggestModal`, `Modal`, `setIcon`, `setTooltip` and its bundled `moment` (relative last activity: `fromNow()` within 7 days, else `D MMM` or `D MMM YYYY` in another year). Considered: `prepareFuzzySearch` (Decision 4, not used); no date library (moment ships with Obsidian).
+None new. Obsidian's `SuggestModal`, `Modal`, `setIcon`, `setTooltip` and the built-in `Intl.RelativeTimeFormat` and `toLocaleDateString` (relative last activity within 7 days, else day and month, with the year when it is another one). Considered: `prepareFuzzySearch` (Decision 4, not used); Obsidian's bundled `moment` (its typing is not callable under this tsconfig, and `Intl` does the same without it).
 
 ### 12. No ADR
 

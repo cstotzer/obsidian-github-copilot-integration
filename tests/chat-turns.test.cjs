@@ -27,7 +27,7 @@ const mocks = {
   // The write diff's CodeMirror view (vault-write-tools); renderer tests load the real one.
   './diff-view': { mountDiffView: () => ({ destroy() {} }) },
   obsidian: {
-    Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, ItemView: class {}, Notice,
+    Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, SuggestModal: class {}, ItemView: class {}, Notice,
     MarkdownView,
     // For the tests that render real elements on the fake DOM (chat-transcript).
     MarkdownRenderer: { render: async (app, markdown, el) => { el.setText(markdown); } },
@@ -2315,4 +2315,177 @@ test('recall: one "Prompt history built" debug line per open with the entry coun
   chat.onInput();
   assert.equal(lines().length, 1, 'no line per key press');
   assert.ok(!logged.some((e) => e.text.includes('secret-')), 'no prompt text in the log');
+});
+
+// ── conversation-list (tasks.md 4.2, 4.3, 4.5) ────────────────────────────────
+
+/** A chat with an earlier conversation "Weekly review" next to the current one, and fakes for leaving and the store. */
+function chatWithHistory() {
+  const earlier = {
+    id: 'w1', model: 'gpt', created: 1, updated: 5,
+    messages: [
+      { id: 'a', role: 'user', content: 'Weekly review', timestamp: 1 },
+      { id: 'b', role: 'assistant', content: 'Sure', timestamp: 2 },
+    ],
+  };
+  const { chat, thread: t } = createChat({ threads: [earlier] });
+  const calls = [];
+  chat.modelSelect = { disabled: false, value: 'auto', options: [{ value: 'auto' }, { value: 'gpt' }] };
+  chat.messagesContainer = { empty() {}, appendChild() {} };
+  chat.defaultChatModel = () => 'auto';
+  chat.sessionManager.denyOpenPermissions = (id, reason) => calls.push(`deny ${id} ${reason}`);
+  chat.sessionManager.closeSession = async (id, reason) => { calls.push(`close ${id} ${reason}`); };
+  chat.sessionManager.todos = () => [];
+  chat.toolbar = { title: null, contextEl: { empty() {}, setText() {} }, setTitle(text) { this.title = text; } };
+  chat.plugin.conversations = {
+    saveIndex: async () => { calls.push('save index'); },
+    rename: async (id, name) => { calls.push(`rename ${id} ${name}`); const th = chat.settings.threads.find((x) => x.id === id); if (name.trim()) th.title = name.trim(); else delete th.title; return true; },
+  };
+  chat.plugin.refreshChatTitles = () => calls.push('refresh titles');
+  chat.shown = [];
+  chat.showMessage = (message) => chat.shown.push(message.id);
+  return { chat, current: t, earlier, calls };
+}
+
+test('switch: scenario "Switch to an earlier conversation": its messages and model are shown, it becomes current and the list is saved', () => {
+  logged.length = 0;
+  const { chat, earlier, calls } = chatWithHistory();
+  chat.switchTo('w1');
+  assert.equal(chat.currentThreadId, 'w1');
+  assert.equal(chat.settings.currentThreadId, 'w1', 'the saved current conversation');
+  assert.deepEqual(chat.shown, ['a', 'b'], 'its messages, in order');
+  assert.equal(chat.modelSelect.value, 'gpt', 'its model in the picker');
+  assert.equal(chat.toolbar.title, 'Weekly review');
+  assert.ok(calls.includes('save index'));
+  assert.ok(calls.includes('deny t1 left') && calls.includes('close t1 left'), 'leaving the previous conversation as New conversation does');
+  const line = logged.filter((e) => e.text.startsWith('Switched conversation'));
+  assert.equal(line.length, 1);
+  assert.equal(line[0].source, 'conversation-history');
+  assert.equal(line[0].level, 'info');
+  assert.match(line[0].text, /"id":"w1"/);
+  assert.match(line[0].text, /"messages":2/);
+  assert.ok(!line[0].text.includes('Weekly'), 'no title or message text in the log');
+  assert.equal(earlier.messages.length, 2, 'switching adds nothing');
+});
+
+test('switch: a message sent next goes into the switched-to conversation', async () => {
+  const { chat, earlier } = chatWithHistory();
+  chat.switchTo('w1');
+  const pending = chat.send('Next point');
+  await flush();
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+  assert.equal(earlier.messages[2].content, 'Next point');
+});
+
+test('switch: picking the conversation already shown changes nothing; one that is gone shows a notice', () => {
+  notices.length = 0;
+  const { chat, calls } = chatWithHistory();
+  chat.switchTo('t1');
+  assert.deepEqual(calls, []);
+  chat.switchTo('gone');
+  assert.equal(chat.currentThreadId, 't1');
+  assert.deepEqual(calls, []);
+  assert.ok(notices.includes('That conversation is no longer available'));
+});
+
+test('switch: scenario "Switch while a reply streams": the turn is cancelled and stays with the earlier conversation, not the switched-to one', async () => {
+  const { chat, current, earlier } = chatWithHistory();
+  const pending = chat.send('one');
+  await flush();
+  chat.turns[0].onDelta('partial');
+  chat.switchTo('w1');
+  assert.equal(chat.turns[0].signal.aborted, true, 'the turn is cancelled');
+  chat.turns[0].finish({ status: 'cancelled', text: 'partial', cancelConfirmed: true });
+  await pending;
+  assert.equal(current.messages.at(-1).turn.status, 'cancelled');
+  assert.equal(current.messages.at(-1).content, 'partial');
+  assert.equal(earlier.messages.length, 2, 'the switched-to conversation does not get the reply');
+  assert.equal(chat.sendButton.text, 'Send');
+});
+
+test('switch: scenario "Switch while a card waits": the card\'s call is denied before the turn is cancelled', async () => {
+  const { chat, calls } = chatWithHistory();
+  const pending = chat.send('one');
+  await flush();
+  chat.turns[0].signal.addEventListener('abort', () => calls.push('turn cancelled'));
+  chat.switchTo('w1');
+  assert.deepEqual(calls.slice(0, 3), ['deny t1 left', 'turn cancelled', 'close t1 left']);
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+});
+
+test('switch: scenario "Switch with queued messages": they go into the input with the trigger "switch", and none is sent', async () => {
+  logged.length = 0;
+  const { chat } = chatWithHistory();
+  const pending = chat.send('one');
+  await flush();
+  await chat.send('two');
+  await chat.send('three');
+  chat.switchTo('w1');
+  assert.equal(chat.inputElement.value, 'two\n\nthree');
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+  await flush();
+  assert.equal(chat.turns.length, 1, 'no queued message was sent');
+  assert.ok(logged.some((e) => e.text.startsWith('Queued messages taken back') && e.text.includes('"trigger":"switch"')));
+});
+
+test('switch: scenario "Two chat views": the other view keeps its own conversation', () => {
+  const { chat } = chatWithHistory();
+  const other = Object.create(Object.getPrototypeOf(chat));
+  other.settings = chat.settings;
+  other.currentThreadId = 't1';
+  chat.switchTo('w1');
+  assert.equal(other.currentThreadId, 't1');
+  assert.equal(other.getCurrentThread().id, 't1');
+});
+
+test('title: the toolbar shows the title on New conversation, after a switch, and once the first message of a new conversation is sent', async () => {
+  const { chat } = chatWithHistory();
+  chat.refreshTitle();
+  assert.equal(chat.toolbar.title, 'New conversation', 'the empty current conversation');
+  chat.switchTo('w1');
+  assert.equal(chat.toolbar.title, 'Weekly review');
+  chat.createNewThread();
+  assert.equal(chat.toolbar.title, 'New conversation');
+  const pending = chat.send('Plan the garden\nwith details');
+  await flush();
+  assert.equal(chat.toolbar.title, 'Plan the garden', 'derived from the first prompt as soon as it is sent');
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+});
+
+test('rename: scenario "Rename a conversation": the name is saved through the store and every chat view refreshes its title', async () => {
+  const { chat, calls } = chatWithHistory();
+  chat.switchTo('w1');
+  calls.length = 0;
+  await chat.rename('w1', 'Review notes');
+  assert.deepEqual(calls, ['rename w1 Review notes', 'refresh titles']);
+  chat.refreshTitle();
+  assert.equal(chat.toolbar.title, 'Review notes');
+});
+
+test('rename: scenario "Remove the given name": an empty name brings back the derived title', async () => {
+  const { chat, earlier } = chatWithHistory();
+  earlier.title = 'Review notes';
+  chat.switchTo('w1');
+  assert.equal(chat.toolbar.title, 'Review notes');
+  await chat.rename('w1', '');
+  chat.refreshTitle();
+  assert.equal(chat.toolbar.title, 'Weekly review');
+});
+
+test('rename: a conversation saved by a newer version is not renamed and a notice says why; a failed save is reported', async () => {
+  notices.length = 0;
+  const { chat, calls } = chatWithHistory();
+  chat.plugin.conversations.rename = async () => false;
+  await chat.rename('t1', 'x');
+  assert.ok(notices.includes('This conversation was saved by a newer version and cannot be renamed'));
+  assert.ok(!calls.includes('refresh titles'));
+  const failures = [];
+  chat.saveFailed = (id, error) => failures.push([id, error.message]);
+  chat.plugin.conversations.rename = async () => { throw new Error('disk full'); };
+  await chat.rename('t1', 'y');
+  assert.deepEqual(failures, [['t1', 'disk full']]);
 });

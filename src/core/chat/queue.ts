@@ -21,7 +21,7 @@ export interface QueuedMessage {
 export type TurnEnding = 'completed' | 'cancelled' | 'failed' | 'inactive' | 'runtime-lost' | 'not-connected';
 
 /** What took queued messages back into the input. */
-export type TakeBackTrigger = 'up' | 'edit' | 'new-conversation';
+export type TakeBackTrigger = 'up' | 'edit' | 'new-conversation' | 'switch';
 
 let lastId = 0;
 const defaultId = (): string => `queued-${Date.now()}-${++lastId}`;

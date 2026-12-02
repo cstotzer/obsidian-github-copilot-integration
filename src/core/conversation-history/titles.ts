@@ -7,6 +7,8 @@ import type { ChatThread } from '../chat/types';
 export const NEW_CONVERSATION_TITLE = 'New conversation';
 /** How many characters of the first prompt a derived title keeps. */
 export const TITLE_MAX = 60;
+/** The longest name a conversation keeps (Decision 7). */
+export const TITLE_NAME_MAX = 200;
 /** A word boundary this close to the limit is preferred over a cut inside a word. */
 const WORD_SLACK = 15;
 

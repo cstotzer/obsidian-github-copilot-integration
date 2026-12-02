@@ -328,12 +328,59 @@
 .copilot-chat-context {
   font-size: var(--font-ui-smaller);
   color: var(--text-muted);
-  flex: 1;
+  flex: 0 1 auto;
+  max-width: 35%;
   min-width: 0;
-  text-align: center;
+  text-align: right;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* The current conversation's title; click to rename (conversation-list). */
+.copilot-chat-title {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  background: none;
+  box-shadow: none;
+  padding: 0 var(--size-4-1);
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-medium);
+  color: var(--text-normal);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.copilot-chat-title:hover {
+  background: var(--background-modifier-hover);
+}
+
+/* The conversation history picker (conversation-list). */
+.copilot-history-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--size-4-2);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.copilot-history-current {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-accent);
+  flex-shrink: 0;
+}
+
+.copilot-history-meta {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.copilot-rename-input {
+  width: 100%;
 }
 
 /* Messages Container */

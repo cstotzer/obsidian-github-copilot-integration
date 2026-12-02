@@ -26,6 +26,10 @@ import { PromptHistory, PromptWalk, type WalkResult } from './core/chat/prompt-h
 import { QueuedMessagesView } from './ui/chat/queued-messages';
 import { selectionLabel } from './ui/chat/selection-label';
 import { isRuntimeNotRunning } from './core/runtime/state';
+import { conversationTitle } from './core/conversation-history/titles';
+import { ChatToolbar } from './ui/chat/toolbar';
+import { HistoryModal } from './ui/chat/history-modal';
+import { RenameModal } from './ui/chat/rename-modal';
 
 /** Shown in the reply while a message waits for Copilot to start. */
 export const STARTING_TEXT = 'Copilot is starting…';
@@ -66,6 +70,7 @@ export class CopilotChatView extends ItemView {
   /** Verbose transcript in this view (not saved). */
   private verbose = false;
   private statusLine: StatusLine | null = null;
+  private toolbar: ChatToolbar | null = null;
   private todoList: TodoList | null = null;
   /** The last context use the CLI reported, per conversation, in this session. */
   private contextUse: Map<string, ContextUse> = new Map();
@@ -235,28 +240,15 @@ export class CopilotChatView extends ItemView {
     container.empty();
     container.addClass('copilot-chat-view');
 
-    // Toolbar
-    const toolbar = container.createDiv({ cls: 'copilot-chat-toolbar' });
-
-    // New thread button
-    const newButton = toolbar.createEl('button', {
-      cls: 'clickable-icon',
-      attr: { 'aria-label': 'New conversation' },
+    // Toolbar: New conversation, History, the title, verbose, the note context (conversation-list, Decision 8)
+    this.toolbar = new ChatToolbar(container.createDiv(), { setIcon }, {
+      newConversation: () => this.createNewThread(),
+      openHistory: () => this.openHistory(),
+      rename: () => this.openRename(),
+      toggleVerbose: () => this.toggleVerbose(),
     });
-    setIcon(newButton, 'plus');
-    newButton.addEventListener('click', () => this.createNewThread());
-
-    // Compact or verbose transcript (chat-transcript)
-    const verboseButton = toolbar.createEl('button', {
-      cls: 'clickable-icon copilot-chat-verbose',
-      attr: { 'aria-label': 'Toggle verbose transcript' },
-    });
-    setIcon(verboseButton, 'list-tree');
-    verboseButton.addEventListener('click', () => this.toggleVerbose());
-
-    // Context indicator
-    const contextIndicator = toolbar.createDiv({ cls: 'copilot-chat-context' });
-    this.updateContextIndicator(contextIndicator);
+    this.updateContextIndicator(this.toolbar.contextEl);
+    this.refreshTitle();
 
     // Messages container
     this.messagesContainer = container.createDiv({ cls: 'copilot-chat-messages' });
@@ -463,11 +455,7 @@ export class CopilotChatView extends ItemView {
   }
 
   private updateContextDisplay(): void {
-    const toolbar = this.containerEl.querySelector('.copilot-chat-toolbar');
-    const contextIndicator = toolbar?.querySelector('.copilot-chat-context');
-    if (contextIndicator instanceof HTMLElement) {
-      this.updateContextIndicator(contextIndicator);
-    }
+    if (this.toolbar) this.updateContextIndicator(this.toolbar.contextEl);
   }
 
   private toggleContextAttachment(): void {
@@ -487,11 +475,7 @@ export class CopilotChatView extends ItemView {
     }
 
     void this.saveConversation(currentThread.id);
-    const toolbar = this.containerEl.querySelector('.copilot-chat-toolbar');
-    const contextIndicator = toolbar?.querySelector('.copilot-chat-context');
-    if (contextIndicator instanceof HTMLElement) {
-      this.updateContextIndicator(contextIndicator);
-    }
+    if (this.toolbar) this.updateContextIndicator(this.toolbar.contextEl);
   }
 
   /** "Default chat model" (chat-session), read when needed so a change applies to the next conversation. */
@@ -505,17 +489,7 @@ export class CopilotChatView extends ItemView {
   }
 
   private createNewThread(): void {
-    // Queued messages, waiting or held, go into the input and are not sent (chat-queue, Decision 9).
-    this.takeBack(this.queue.takeAll('new-conversation'));
-    this.promptWalk.end();
-    // Leaving a conversation denies its open approval cards, cancels its turn
-    // and closes its session, which ends its session approvals (tool-permissions).
-    const previous = this.getCurrentThread();
-    if (previous) {
-      this.sessionManager.denyOpenPermissions(previous.id, 'left');
-      this.handleAbort();
-      void this.sessionManager.closeSession(previous.id, 'left');
-    }
+    this.leaveCurrent('new-conversation');
 
     const thread: ChatThread = {
       id: Date.now().toString(),
@@ -526,6 +500,32 @@ export class CopilotChatView extends ItemView {
     };
 
     this.settings.threads.push(thread);
+    this.show(thread);
+    void this.saveConversation(thread.id);
+
+    new Notice('New conversation started');
+  }
+
+  /**
+   * Leaves the current conversation (chat-session, "Starting another
+   * conversation ends the running turn"; conversation-list, Decision 6).
+   */
+  private leaveCurrent(trigger: 'new-conversation' | 'switch'): void {
+    // Queued messages, waiting or held, go into the input and are not sent (chat-queue, Decision 9).
+    this.takeBack(this.queue.takeAll(trigger));
+    this.promptWalk.end();
+    // Leaving a conversation denies its open approval cards, cancels its turn
+    // and closes its session, which ends its session approvals (tool-permissions).
+    const previous = this.getCurrentThread();
+    if (previous) {
+      this.sessionManager.denyOpenPermissions(previous.id, 'left');
+      this.handleAbort();
+      void this.sessionManager.closeSession(previous.id, 'left');
+    }
+  }
+
+  /** Makes `thread` this view's and the saved current conversation, and shows it. */
+  private show(thread: ChatThread): void {
     this.currentThreadId = thread.id;
     this.settings.currentThreadId = thread.id;
 
@@ -533,9 +533,71 @@ export class CopilotChatView extends ItemView {
     this.updateModelSelectValue();
     this.todoList?.render(this.sessionManager.todos(thread.id));
     this.updateIdleStatus();
-    void this.saveConversation(thread.id);
+    this.updateContextDisplay();
+    this.refreshTitle();
+  }
 
-    new Notice('New conversation started');
+  /**
+   * Shows the earlier conversation `id` in this view (conversation-list,
+   * Decision 6): the current one changes nothing; one that is gone shows a
+   * notice. The next message goes into it, in a new session.
+   */
+  switchTo(id: string): void {
+    if (id === this.currentThreadId) return;
+    const thread = this.settings.threads.find((t) => t.id === id);
+    if (!thread) {
+      new Notice('That conversation is no longer available');
+      return;
+    }
+    this.leaveCurrent('switch');
+    this.show(thread);
+    this.plugin.conversations.saveIndex().catch((error: unknown) => this.saveFailed(id, error));
+    this.historyLog.info('Switched conversation', { id, messages: thread.messages.length });
+  }
+
+  /** Shows the current conversation's title in the toolbar (also after another view renamed it). */
+  refreshTitle(): void {
+    const thread = this.getCurrentThread();
+    this.toolbar?.setTitle(thread ? conversationTitle(thread) : '');
+  }
+
+  /** Opens the history list for this view (conversation-list, Decision 1). */
+  openHistory(): void {
+    new HistoryModal(this.app, {
+      summaries: () => this.plugin.conversations.summaries(),
+      currentId: this.currentThreadId,
+      modelName: (id) => this.modelName(id),
+      choose: (id) => this.switchTo(id),
+    }).open();
+  }
+
+  /** Opens the rename dialog for the current conversation (conversation-list, Decision 7). */
+  openRename(): void {
+    const thread = this.getCurrentThread();
+    if (!thread) return;
+    new RenameModal(this.app, conversationTitle(thread), (name) => void this.rename(thread.id, name)).open();
+  }
+
+  /** Renames conversation `id`; every chat view shows the new title. Never rejects. */
+  async rename(id: string, name: string): Promise<void> {
+    let renamed: boolean;
+    try {
+      renamed = await this.plugin.conversations.rename(id, name);
+    } catch (error) {
+      this.saveFailed(id, error);
+      this.plugin.refreshChatTitles();
+      return;
+    }
+    if (!renamed) {
+      new Notice('This conversation was saved by a newer version and cannot be renamed');
+      return;
+    }
+    this.plugin.refreshChatTitles();
+  }
+
+  /** The conversation-history log (conversation-list, Decision 10). */
+  private get historyLog(): Log {
+    return this.plugin.logger.forSource('conversation-history');
   }
 
   private renderMessages(): void {
@@ -792,6 +854,8 @@ export class CopilotChatView extends ItemView {
     // Every sent prompt, typed, queued or played, can be recalled (prompt-recall, design.md Decision 1).
     this.promptHistory.record(content);
     this.showMessage(userMessage);
+    // The first prompt gives an unnamed conversation its title (conversation-list, Decision 2).
+    if (currentThread.id === this.currentThreadId) this.refreshTitle();
 
     // Create assistant message placeholder
     const assistantMessage: ChatMessage = {
