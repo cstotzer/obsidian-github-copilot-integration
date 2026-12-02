@@ -3,7 +3,7 @@
 // filtered by title (every typed word, ignoring case). Choosing one switches
 // the chat view to it.
 
-import { SuggestModal, type App } from 'obsidian';
+import { SuggestModal, setIcon, type App } from 'obsidian';
 import { filterSummaries, type ConversationSummary } from '../../core/conversation-history/titles';
 
 export interface HistoryHost {
@@ -15,6 +15,8 @@ export interface HistoryHost {
   modelName(id: string): string;
   /** Switches the chat view to conversation `id`. */
   choose(id: string): void;
+  /** Asks, then deletes conversation `id` (conversation-delete); true when it was deleted. */
+  delete(id: string): Promise<boolean>;
 }
 
 const MINUTE = 60 * 1000;
@@ -36,7 +38,7 @@ export function lastActivity(updated: number, now: number = Date.now(), locale?:
 }
 
 export class HistoryModal extends SuggestModal<ConversationSummary> {
-  private readonly all: ConversationSummary[];
+  private all: ConversationSummary[];
 
   constructor(app: App, private readonly host: HistoryHost) {
     super(app);
@@ -70,6 +72,23 @@ export class HistoryModal extends SuggestModal<ConversationSummary> {
       cls: 'copilot-history-meta',
       text: `${lastActivity(summary.updated)} · ${messages} · ${this.host.modelName(summary.model)}`,
     });
+    // conversation-delete (design.md Decision 5): shown on hover and on the selected row; never chooses the row.
+    const remove = el.createEl('button', { cls: 'copilot-history-delete clickable-icon', attr: { 'aria-label': 'Delete conversation' } });
+    setIcon(remove, 'trash-2');
+    remove.addEventListener('mousedown', (event) => event.stopPropagation());
+    remove.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      void this.deleteRow(summary.id);
+    });
+  }
+
+  /** Asks and deletes; after a delete the list shows again in place, with the query kept. */
+  private async deleteRow(id: string): Promise<void> {
+    if (!(await this.host.delete(id))) return;
+    this.all = this.host.summaries();
+    this.emptyStateText = this.all.length === 0 ? 'No conversations yet' : 'No conversation matches';
+    this.inputEl.dispatchEvent(new Event('input'));
   }
 
   onChooseSuggestion(summary: ConversationSummary): void {

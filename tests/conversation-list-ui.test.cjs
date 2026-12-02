@@ -17,7 +17,7 @@ class SuggestModal {
   setPlaceholder(text) { this.placeholder = text; }
   setInstructions(list) { this.instructions = list; }
 }
-const { HistoryModal, lastActivity } = loadSource('ui/chat/history-modal.ts', { obsidian: { SuggestModal } });
+const { HistoryModal, lastActivity } = loadSource('ui/chat/history-modal.ts', { obsidian: { SuggestModal, setIcon } });
 
 // ── Toolbar ───────────────────────────────────────────────────────────────────
 
@@ -124,4 +124,63 @@ test('history: last activity is relative within a week, else a date with the yea
   assert.equal(lastActivity(at - 24 * 60 * 60 * 1000, at, 'en'), 'yesterday');
   assert.equal(lastActivity(at - 10 * 24 * 60 * 60 * 1000, at, 'en'), 'Nov 22');
   assert.equal(lastActivity(Date.UTC(2025, 5, 3, 12), at, 'en'), 'Jun 3, 2025');
+});
+
+// ── Delete (conversation-delete, design.md Decision 5) ────────────────────────
+
+function deletingPicker(answer) {
+  let list = [...summaries];
+  const asked = [];
+  const chosen = [];
+  const modal = new HistoryModal({}, {
+    summaries: () => list,
+    currentId: 'a',
+    modelName: (id) => id,
+    choose: (id) => chosen.push(id),
+    delete: async (id) => { asked.push(id); if (answer) list = list.filter((s) => s.id !== id); return answer; },
+  });
+  modal.inputEl = createDiv();
+  const inputs = [];
+  modal.inputEl.dispatchEvent = (event) => inputs.push(event.type);
+  return { modal, asked, chosen, inputs, list: () => list };
+}
+
+test('history delete: each row has a delete button; its click asks, does not choose the row, and refreshes the list in place', async () => {
+  const { modal, asked, chosen, inputs } = deletingPicker(true);
+  const row = createDiv();
+  modal.renderSuggestion(summaries[1], row);
+  const button = row.find('copilot-history-delete');
+  assert.ok(button, 'a delete button');
+  assert.equal(button.attributes['aria-label'], 'Delete conversation');
+  assert.equal(button.icon, 'trash-2');
+  let stopped = 0;
+  button.dispatch('click', { stopPropagation() { stopped++; } });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(asked, ['b']);
+  assert.deepEqual(chosen, [], 'the row is not chosen');
+  assert.equal(stopped, 1);
+  assert.deepEqual(modal.getSuggestions('').map((s) => s.id), ['a'], 'the list without the deleted one');
+  assert.deepEqual(inputs, ['input'], 'the shown list is refreshed, the query kept');
+});
+
+test('history delete: Cancel keeps the conversation and the list as it was', async () => {
+  const { modal, asked, inputs } = deletingPicker(false);
+  const row = createDiv();
+  modal.renderSuggestion(summaries[0], row);
+  row.find('copilot-history-delete').click();
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(asked, ['a']);
+  assert.deepEqual(modal.getSuggestions('').map((s) => s.id), ['a', 'b']);
+  assert.deepEqual(inputs, []);
+});
+
+test('history delete: deleting the last one says the history is empty', async () => {
+  const { modal } = deletingPicker(true);
+  for (const summary of summaries) {
+    const row = createDiv();
+    modal.renderSuggestion(summary, row);
+    row.find('copilot-history-delete').click();
+    await new Promise((r) => setImmediate(r));
+  }
+  assert.equal(modal.emptyStateText, 'No conversations yet');
 });

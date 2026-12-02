@@ -381,6 +381,11 @@ export class ChatSessionManager {
     await Promise.all(sessions.map(([threadId, session]) => this.trackClosing(threadId, this.disconnect(session))));
   }
 
+  /** Resolves once the conversation's running disconnect, if any, has settled (conversation-delete, Decision 4). */
+  async whenClosed(threadId: string): Promise<void> {
+    await this.closing.get(threadId)?.catch(() => {});
+  }
+
   /** Remembers a conversation's running disconnect until it settles, so a resume waits for it (Decision 6). */
   private trackClosing(threadId: string, closing: Promise<void>): Promise<void> {
     this.closing.set(threadId, closing);

@@ -225,7 +225,7 @@ test('Default chat model lists the catalog and keeps a saved model that is not i
 });
 
 test('changing Default chat model applies to the next new conversation; the action model stays separate', async () => {
-  const { plugin, file } = await loadPlugin({ chatSettings: { threads: [{ id: 'a', model: 'auto', messages: [], created: 1, updated: 1 }], currentThreadId: 'a' } });
+  const { plugin, file } = await loadPlugin({ chatSettings: { threads: [{ id: 'a', model: 'auto', messages: [{ id: '1', role: 'user', content: 'hi', timestamp: 1 }], created: 1, updated: 1 }], currentThreadId: 'a' } });
   plugin.availableModels = models;
   openTab(plugin);
   await dropdown('Default chat model').handler('gpt-x');

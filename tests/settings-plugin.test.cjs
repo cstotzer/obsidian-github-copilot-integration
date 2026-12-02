@@ -131,7 +131,7 @@ test('the next save adds the current settings version and keeps everything else'
 });
 
 test('version 1: the chat default model is carried over into the plugin options', async () => {
-  const saved = { settingsVersion: 1, cliPath: '/x', chatSettings: { ...chatData({ threads: [conversation('a')], currentThreadId: 'a' }), defaultChatModel: 'gpt-x' } };
+  const saved = { settingsVersion: 1, cliPath: '/x', chatSettings: { ...chatData({ threads: [conversation('a', [message('1', 'user', 'hi')])], currentThreadId: 'a' }), defaultChatModel: 'gpt-x' } };
   const { plugin, file } = await loadPlugin(saved);
   assert.equal(plugin.settingsStore.get('chatSession').defaultChatModel, 'gpt-x');
   assert.equal(file.writes, 1, 'the move is the one write on load');
@@ -296,7 +296,7 @@ test('chat data that is not an object: automatic note context is on, the saved c
 // ── One shared copy across chat views ─────────────────────────────────────────
 
 test('two chat views: a new conversation in one and a reply in the other are both saved', async () => {
-  const { plugin, file } = await loadPlugin({ chatSettings: chatData({ threads: [conversation('a')], currentThreadId: 'a' }) });
+  const { plugin, file } = await loadPlugin({ chatSettings: chatData({ threads: [conversation('a', [message('0', 'user', 'earlier')])], currentThreadId: 'a' }) });
   const first = await openChat(plugin);
   const second = await openChat(plugin);
 
@@ -309,7 +309,7 @@ test('two chat views: a new conversation in one and a reply in the other are bot
   assert.equal(saved.threads.length, 2);
   const newId = saved.threads[1].id;
   assert.notEqual(newId, 'a');
-  assert.deepEqual(saved.threads[0].messages.map((m) => m.content), ['hello', 'reply in the second view']);
+  assert.deepEqual(saved.threads[0].messages.map((m) => m.content), ['earlier', 'hello', 'reply in the second view']);
   assert.equal(saved.currentThreadId, newId, 'the conversation started last is current after a restart');
 
   const next = await sendAndComplete(second, 'again', 'ok');

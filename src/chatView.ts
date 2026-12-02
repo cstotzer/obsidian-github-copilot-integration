@@ -30,6 +30,7 @@ import { conversationTitle } from './core/conversation-history/titles';
 import { ChatToolbar } from './ui/chat/toolbar';
 import { HistoryModal } from './ui/chat/history-modal';
 import { RenameModal } from './ui/chat/rename-modal';
+import { confirmDialog } from './ui/settings/confirm-modal';
 
 /** Shown in the reply while a message waits for Copilot to start. */
 export const STARTING_TEXT = 'Copilot is starting…';
@@ -519,8 +520,20 @@ export class CopilotChatView extends ItemView {
   }
 
   private createNewThread(): void {
+    // A current conversation without messages is the new one (conversation-delete, Decision 6).
+    const current = this.getCurrentThread();
+    if (current && current.messages.length === 0) {
+      this.show(current);
+      new Notice('New conversation started');
+      return;
+    }
     this.leaveCurrent('new-conversation');
+    this.addEmptyThread();
+    new Notice('New conversation started');
+  }
 
+  /** Adds an empty conversation, shows it and saves it. */
+  private addEmptyThread(): void {
     const thread: ChatThread = {
       id: Date.now().toString(),
       messages: [],
@@ -528,12 +541,51 @@ export class CopilotChatView extends ItemView {
       created: Date.now(),
       updated: Date.now(),
     };
-
     this.settings.threads.push(thread);
     this.show(thread);
     void this.saveConversation(thread.id);
+  }
 
-    new Notice('New conversation started');
+  /**
+   * Conversation `id` is about to be deleted (conversation-delete, design.md
+   * Decision 4): when this view shows it, it leaves it like a switch and shows
+   * the most recently used other conversation with messages, or a new empty
+   * one. Resolves once this view's session of it is closed.
+   */
+  async conversationDeleting(id: string): Promise<void> {
+    if (this.currentThreadId === id) {
+      this.leaveCurrent('switch');
+      const next = this.plugin.conversations.summaries().find((summary) => summary.id !== id);
+      const thread = next ? this.settings.threads.find((t) => t.id === next.id) : undefined;
+      if (thread) this.show(thread);
+      else this.addEmptyThread();
+    }
+    await this.sessionManager.closeSession(id, 'left');
+    await this.sessionManager.whenClosed(id);
+  }
+
+  /** Asks, then deletes conversation `id` (conversation-delete, Decision 4). Resolves true when it was deleted. */
+  async confirmDelete(id: string): Promise<boolean> {
+    const thread = this.settings.threads.find((t) => t.id === id);
+    if (!thread) return false;
+    const confirmed = await confirmDialog(this.app, {
+      title: 'Delete conversation',
+      message: `Delete "${conversationTitle(thread)}"? Its messages and its Copilot sessions are deleted. This cannot be undone.`,
+      confirmText: 'Delete',
+    });
+    if (!confirmed) return false;
+    return this.plugin.deleteConversation(id);
+  }
+
+  /** The command "Delete current conversation" (conversation-delete, Decision 5). */
+  async deleteCurrent(): Promise<void> {
+    const thread = this.getCurrentThread();
+    if (!thread) return;
+    if (thread.messages.length === 0) {
+      new Notice('This conversation has no messages to delete');
+      return;
+    }
+    await this.confirmDelete(thread.id);
   }
 
   /**
@@ -593,11 +645,14 @@ export class CopilotChatView extends ItemView {
 
   /** Opens the history list for this view (conversation-list, Decision 1). */
   openHistory(): void {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- the getter reads this view's current id at render time
+    const view = this;
     new HistoryModal(this.app, {
       summaries: () => this.plugin.conversations.summaries(),
-      currentId: this.currentThreadId,
+      get currentId() { return view.currentThreadId; },
       modelName: (id) => this.modelName(id),
       choose: (id) => this.switchTo(id),
+      delete: (id) => this.confirmDelete(id),
     }).open();
   }
 

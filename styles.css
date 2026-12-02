@@ -379,6 +379,30 @@
   color: var(--text-muted);
 }
 
+/* The delete button of a history row (conversation-delete): on hover and on the selected row. */
+.copilot-history-item {
+  position: relative;
+  padding-right: calc(var(--size-4-8) + var(--size-4-2));
+}
+
+.copilot-history-delete {
+  position: absolute;
+  top: 50%;
+  right: var(--size-4-2);
+  transform: translateY(-50%);
+  opacity: 0;
+}
+
+.copilot-history-item:hover .copilot-history-delete,
+.copilot-history-item.is-selected .copilot-history-delete,
+.copilot-history-delete:focus-visible {
+  opacity: 1;
+}
+
+.copilot-history-delete:hover {
+  color: var(--text-error);
+}
+
 .copilot-rename-input {
   width: 100%;
 }

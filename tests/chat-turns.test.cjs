@@ -47,7 +47,11 @@ const mocks = {
   './inlineEditPopup': {},
   './inlineDiffView': {},
   fs: { existsSync: () => false, mkdirSync: () => {} },
+  // conversation-delete: the delete dialog answers what `confirmAnswer` holds and records what it asked.
+  './ui/settings/confirm-modal': { confirmDialog: async (app, options) => { confirmAsked.push(options); return confirmAnswer.value; } },
 };
+const confirmAsked = [];
+const confirmAnswer = { value: true };
 
 mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
 const turnRunner = loadSource('core/turn/run-turn.ts', mocks);
@@ -1532,6 +1536,7 @@ test('status line: a turn that ends after a new conversation was started stops w
 
 test('starting another conversation while idle closes the old session', async () => {
   const { chat, thread: t } = createChat();
+  t.messages.push({ id: 'm', role: 'user', content: 'hi', timestamp: 1 });
   const order = [];
   chat.modelSelect = null;
   chat.messagesContainer = { empty() {}, appendChild() {} };
@@ -2626,4 +2631,121 @@ test('chat view: nextPinned keeps the end pinned while content grows and unpins 
   // The user scrolled up away from the end: unpinned, and growth later does not re-pin.
   assert.equal(nextPinned(true, 600, { scrollTop: 300, scrollHeight: 1000, clientHeight: 400 }), false);
   assert.equal(nextPinned(false, 300, { scrollTop: 300, scrollHeight: 1400, clientHeight: 400 }), false);
+});
+
+// ── conversation-delete (design.md Decisions 4, 5 and 6) ──────────────────────
+
+test('new conversation: a current conversation without messages is kept; nothing is added or left', () => {
+  const { chat, current, calls } = chatWithHistory();
+  const before = chat.settings.threads.length;
+  chat.createNewThread();
+  assert.equal(chat.currentThreadId, current.id);
+  assert.equal(chat.settings.threads.length, before, 'no conversation added');
+  assert.deepEqual(calls.filter((c) => c.startsWith('deny') || c.startsWith('close')), [], 'nothing to leave');
+});
+
+/** chatWithHistory, with the store's summaries and the plugin's delete recorded. */
+function deletingChat() {
+  const setup = chatWithHistory();
+  const { chat, current, earlier, calls } = setup;
+  current.messages.push({ id: 'c1', role: 'user', content: 'Current', timestamp: 9 });
+  current.updated = 9;
+  chat.plugin.conversations.summaries = () => chat.settings.threads.filter((t) => t.messages.length > 0).sort((a, b) => b.updated - a.updated).map((t) => ({ id: t.id }));
+  chat.plugin.deleteConversation = async (id) => { calls.push(`delete ${id}`); return true; };
+  chat.saveConversation = async (id) => { calls.push(`save ${id}`); };
+  chat.sessionManager.whenClosed = async (id) => { calls.push(`closed ${id}`); };
+  return { ...setup, current, earlier };
+}
+
+test('delete on screen: the view leaves it like a switch, shows the most recently used other conversation, and waits for the close', async () => {
+  const { chat, current, calls } = deletingChat();
+  await chat.conversationDeleting(current.id);
+  assert.equal(chat.currentThreadId, 'w1', 'the other conversation with messages');
+  assert.equal(chat.settings.currentThreadId, 'w1');
+  assert.ok(calls.indexOf(`deny ${current.id} left`) < calls.indexOf(`close ${current.id} left`));
+  assert.equal(calls.at(-1), `closed ${current.id}`, 'resolves after the disconnect settled');
+});
+
+test('delete on screen: with no other conversation, a new empty one is shown and saved', async () => {
+  const { chat, current, earlier, calls } = deletingChat();
+  chat.settings.threads.splice(chat.settings.threads.indexOf(earlier), 1);
+  await chat.conversationDeleting(current.id);
+  const shown = chat.getCurrentThread();
+  assert.notEqual(shown.id, current.id);
+  assert.deepEqual(shown.messages, []);
+  assert.ok(calls.includes(`save ${shown.id}`));
+});
+
+test('delete elsewhere: a view that shows another conversation only closes its session of the deleted one', async () => {
+  const { chat, current, calls } = deletingChat();
+  await chat.conversationDeleting('w1');
+  assert.equal(chat.currentThreadId, current.id, 'still on its conversation');
+  assert.deepEqual(calls.filter((c) => c.includes('w1')), ['close w1 left', 'closed w1']);
+});
+
+test('confirmDelete: asks with the title and a Delete button; Cancel deletes nothing; confirm deletes', async () => {
+  const { chat, calls } = deletingChat();
+  confirmAsked.length = 0;
+  confirmAnswer.value = false;
+  assert.equal(await chat.confirmDelete('w1'), false);
+  assert.equal(confirmAsked[0].title, 'Delete conversation');
+  assert.equal(confirmAsked[0].confirmText, 'Delete');
+  assert.match(confirmAsked[0].message, /"Weekly review"/);
+  assert.match(confirmAsked[0].message, /cannot be undone/);
+  assert.equal(calls.some((c) => c.startsWith('delete')), false);
+  confirmAnswer.value = true;
+  assert.equal(await chat.confirmDelete('w1'), true);
+  assert.ok(calls.includes('delete w1'));
+});
+
+test('deleteCurrent: asks for the conversation on screen; one without messages gets a notice and no dialog', async () => {
+  const { chat, current, calls } = deletingChat();
+  confirmAsked.length = 0;
+  confirmAnswer.value = true;
+  await chat.deleteCurrent();
+  assert.ok(calls.includes(`delete ${current.id}`));
+  current.messages.length = 0;
+  notices.length = 0;
+  await chat.deleteCurrent();
+  assert.equal(confirmAsked.length, 1, 'no second dialog');
+  assert.ok(notices.includes('This conversation has no messages to delete'));
+});
+
+test('plugin.deleteConversation: every view leaves first, then the store deletes, titles refresh and the cleanup runs', async () => {
+  const order = [];
+  const plugin = Object.create(Plugin.prototype);
+  const view = (name) => ({
+    conversationDeleting: async (id) => { order.push(`${name} leaves ${id}`); },
+    refreshTitle: () => order.push(`${name} title`),
+  });
+  plugin.getChatViews = () => [view('v1'), view('v2')];
+  plugin.conversations = { delete: async (id) => { order.push(`store delete ${id}`); return true; } };
+  plugin.sessionCleanup = { run: async () => { order.push('cleanup'); } };
+  Object.defineProperty(plugin, 'logger', { value: testLogger, configurable: true });
+  assert.equal(await plugin.deleteConversation('w1'), true);
+  assert.deepEqual(order, ['v1 leaves w1', 'v2 leaves w1', 'store delete w1', 'v1 title', 'v2 title', 'cleanup']);
+});
+
+test('plugin.deleteConversation: a failed delete logs, shows a notice and resolves false', async () => {
+  const plugin = Object.create(Plugin.prototype);
+  plugin.getChatViews = () => [];
+  plugin.conversations = { delete: async () => { throw new Error('EACCES'); } };
+  plugin.sessionCleanup = { run: async () => assert.fail('no cleanup') };
+  Object.defineProperty(plugin, 'logger', { value: testLogger, configurable: true });
+  logged.length = 0;
+  notices.length = 0;
+  assert.equal(await plugin.deleteConversation('w1'), false);
+  const line = logged.find((e) => e.text.includes('Could not delete the conversation'));
+  assert.equal(line.level, 'error');
+  assert.equal(line.source, 'conversation-history');
+  assert.ok(notices.some((n) => n.includes('could not delete the conversation')));
+});
+
+test('the cleanup runs when Copilot becomes ready', () => {
+  const plugin = Object.create(Plugin.prototype);
+  let runs = 0;
+  plugin.sessionCleanup = { run: async () => { runs++; } };
+  plugin.loadCatalogAfterStart = async () => {};
+  plugin.onRuntimeStateChanged({ previous: { status: 'starting' }, current: { status: 'ready' } });
+  assert.equal(runs, 1);
 });
