@@ -428,6 +428,10 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
       if (info && call && (call.kind === 'tool' || call.kind === 'subagent')) draft.put(withEnding(call, info));
       break;
     }
+    case 'session-not-resumed':
+      // conversation-resume (design.md Decision 5): a neutral line, sent before the turn's own events.
+      draft.add({ kind: 'notice', id: draft.nextId('notice'), notice: 'not-resumed', text: NOT_RESUMED_TEXT, at: event.at }, ROOT);
+      break;
     case 'activity':
     case 'todos-changed':
     case 'error':
@@ -445,6 +449,9 @@ export interface ReplyOutcome {
   status: ReplyStatus;
   error?: string;
 }
+
+/** The line a reply starts with when the conversation's session could not be resumed (conversation-resume). */
+export const NOT_RESUMED_TEXT = 'Copilot no longer has the earlier turns of this conversation';
 
 /** The note a reply ends with, by how it ended; none for a completed reply. */
 export function outcomeNotice(outcome: ReplyOutcome): { notice: NoticeItem['notice']; text: string } | null {

@@ -428,6 +428,7 @@ test('markers: every kind renders exactly one dot in its row, with the modifier 
     { kind: 'reasoning', id: 'r', text: 'Hmm', firstAt: 0, lastAt: 2000, done: true },
     notice('n1', 'error'), notice('n2', 'inactive'), notice('n3', 'stopped-unexpectedly'),
     notice('n4', 'cancelled'), notice('n5', 'interrupted'), notice('n6', 'compaction'),
+    notice('n7', 'not-resumed'),
   ]);
   const expected = [
     ['text', 'is-text', null],
@@ -437,6 +438,7 @@ test('markers: every kind renders exactly one dot in its row, with the modifier 
     ['reasoning', null, 'brain'],
     ['error', 'is-failed', 'x'], ['inactive', 'is-failed', 'x'], ['stopped-unexpectedly', 'is-failed', 'x'],
     ['cancelled', 'is-stopped', 'square'], ['interrupted', 'is-stopped', 'square'], ['compaction', 'is-text', null],
+    ['not-resumed (conversation-resume: neutral)', 'is-text', null],
   ];
   assert.equal(container.children.length, expected.length);
   container.children.forEach((entry, i) => {

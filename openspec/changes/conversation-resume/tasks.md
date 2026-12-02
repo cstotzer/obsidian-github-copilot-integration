@@ -46,8 +46,8 @@ Known gaps (register kept outside this repo):
 
 ## 4. Transcript: the "earlier turns" line
 
-- [ ] 4.1 In `tests/transcript-reducer.test.cjs` (red, then green), add the `session-not-resumed` `TurnEvent` (`src/core/turn/events.ts`) and the `NoticeKind` `not-resumed` (Decision 5). The reducer adds a root notice "Copilot no longer has the earlier turns of this conversation" as the reply's first item. The notice survives `saved.ts` save and load (`tests/transcript-saved.test.cjs`), and the renderer gives it the neutral marker (`tests/transcript-view.test.cjs`). Verify: `npm test` and `npm run build:release` pass.
-- [ ] 4.2 In `tests/chat-turns.test.cjs` (red, then green), test the chat view end to end with the fake runtime.
+- [x] 4.1 In `tests/transcript-reducer.test.cjs` (red, then green), add the `session-not-resumed` `TurnEvent` (`src/core/turn/events.ts`) and the `NoticeKind` `not-resumed` (Decision 5). The reducer adds a root notice "Copilot no longer has the earlier turns of this conversation" as the reply's first item. The notice survives `saved.ts` save and load (`tests/transcript-saved.test.cjs`), and the renderer gives it the neutral marker (`tests/transcript-view.test.cjs`). Verify: `npm test` and `npm run build:release` pass.
+- [x] 4.2 In `tests/chat-turns.test.cjs` (red, then green), test the chat view end to end with the fake runtime.
   - Switching to an earlier conversation and sending resumes its last session, and the sent message reaches it.
   - Only switching opens nothing.
   - A model change and the next message resume with the new model.

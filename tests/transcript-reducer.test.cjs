@@ -262,3 +262,15 @@ test('baseline: a failed sub-agent shows as failed and keeps its error', () => {
   assert.equal(block.status, 'failed');
   assert.equal(block.error, 'model unavailable\nretry later');
 });
+
+test('session-not-resumed (conversation-resume): a neutral root notice that stays the reply\'s first item', () => {
+  let state = R.emptyTranscript();
+  state = R.reduce(state, ev('session-not-resumed', {})).state;
+  state = R.reduce(state, ev('message', { messageId: 'm', content: 'Hello' })).state;
+  const items = R.listItems(state);
+  assert.equal(items[0].kind, 'notice');
+  assert.equal(items[0].notice, 'not-resumed');
+  assert.equal(items[0].text, 'Copilot no longer has the earlier turns of this conversation');
+  assert.equal(R.NOT_RESUMED_TEXT, items[0].text);
+  assert.equal(items[1].kind, 'text');
+});

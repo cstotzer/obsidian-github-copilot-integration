@@ -2489,3 +2489,100 @@ test('rename: a conversation saved by a newer version is not renamed and a notic
   await chat.rename('t1', 'y');
   assert.deepEqual(failures, [['t1', 'disk full']]);
 });
+
+// ── conversation-resume (task 4.2): the chat view with the real session manager ──
+
+/** A chat with an earlier conversation that recorded session `s-old`, the real ChatSessionManager and a fake runtime that can resume. */
+function resumeChat({ resumeError = null } = {}) {
+  const { chat, current, earlier, calls } = chatWithHistory();
+  earlier.sessionIds = ['s-old'];
+  const runtime = {
+    created: [],
+    resumed: [],
+    sessions: [],
+    beginActivity: () => () => {},
+    async createSession(options) {
+      runtime.created.push(options.model);
+      const session = fakeSession();
+      runtime.sessions.push(session);
+      return session;
+    },
+    async resumeSession(id, options) {
+      runtime.resumed.push([id, options.model]);
+      if (runtime.resumeError) throw runtime.resumeError;
+      const session = fakeSession({ id });
+      runtime.sessions.push(session);
+      return session;
+    },
+    resumeError,
+  };
+  chat.plugin.runtime = runtime;
+  chat.sessionManager = new ChatSessionManager(() => runtime, chatLog, {
+    timers: fakeTimers(),
+    onSessionCreated: (threadId, sessionId) => {
+      const th = chat.settings.threads.find((x) => x.id === threadId);
+      (th.sessionIds ??= []).push(sessionId);
+    },
+  });
+  chat.renderReply = () => {};
+  return { chat, current, earlier, calls, runtime };
+}
+
+/** Sends `text` in the chat and ends the turn on the session that got it. */
+async function sendIdle(chat, runtime, text) {
+  const pending = chat.send(text);
+  await flush();
+  const session = runtime.sessions.find((s) => s.sent.some((p) => p.includes(text)));
+  session.emitEvent({ type: 'idle', at: 0 });
+  await pending;
+  return session;
+}
+
+test('resume: switching to an earlier conversation opens nothing; its next message resumes its last session', async () => {
+  const { chat, earlier, runtime } = resumeChat();
+  chat.switchTo('w1');
+  await flush();
+  assert.deepEqual(runtime.resumed, [], 'viewing opens nothing');
+  assert.deepEqual(runtime.created, []);
+  const session = await sendIdle(chat, runtime, 'Which word?');
+  assert.equal(session.id, 's-old');
+  assert.deepEqual(runtime.resumed, [['s-old', 'gpt']]);
+  assert.deepEqual(earlier.sessionIds, ['s-old'], 'not recorded again');
+  assert.equal(earlier.messages.at(-1).role, 'assistant');
+  assert.equal(noteOf(earlier.messages.at(-1)), undefined, 'no "earlier turns" line');
+});
+
+test('resume: a model change and the next message resume the session with the new model', async () => {
+  const { chat, earlier, runtime } = resumeChat();
+  chat.switchTo('w1');
+  await sendIdle(chat, runtime, 'one');
+  // What the model picker's change handler does.
+  earlier.model = 'auto';
+  await chat.sessionManager.closeSession('w1');
+  await sendIdle(chat, runtime, 'two');
+  assert.deepEqual(runtime.resumed, [['s-old', 'gpt'], ['s-old', 'auto']]);
+  assert.deepEqual(runtime.created, []);
+});
+
+test('resume: a session that is gone gives a reply starting with the line, and the new session is recorded', async () => {
+  const { chat, earlier, runtime } = resumeChat({ resumeError: new Error('Session not found: s-old') });
+  chat.switchTo('w1');
+  const session = await sendIdle(chat, runtime, 'hello');
+  assert.notEqual(session.id, 's-old');
+  assert.deepEqual(earlier.sessionIds, ['s-old', session.id]);
+  const reply = earlier.messages.at(-1);
+  assert.equal(reply.items[0].kind, 'notice');
+  assert.equal(reply.items[0].notice, 'not-resumed');
+  assert.equal(reply.items[0].text, 'Copilot no longer has the earlier turns of this conversation');
+  assert.equal(reply.turn.status, 'completed');
+});
+
+test('resume: after the view\'s sessions are closed (a restart of the view), the next message resumes and the ids stay unchanged', async () => {
+  const { chat, earlier, runtime } = resumeChat();
+  chat.switchTo('w1');
+  await sendIdle(chat, runtime, 'one');
+  await chat.sessionManager.closeAll();
+  await sendIdle(chat, runtime, 'two');
+  assert.deepEqual(runtime.resumed.map(([id]) => id), ['s-old', 's-old']);
+  assert.deepEqual(earlier.sessionIds, ['s-old']);
+});

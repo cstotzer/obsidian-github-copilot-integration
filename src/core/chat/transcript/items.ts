@@ -7,7 +7,7 @@ import type { ToolEnding } from './ending';
 
 export type ItemStatus = 'running' | 'succeeded' | 'failed' | 'denied' | 'stopped';
 
-export type NoticeKind = 'error' | 'cancelled' | 'inactive' | 'stopped-unexpectedly' | 'compaction' | 'interrupted' | 'not-saved';
+export type NoticeKind = 'error' | 'cancelled' | 'inactive' | 'stopped-unexpectedly' | 'compaction' | 'interrupted' | 'not-saved' | 'not-resumed';
 
 /** A user prompt shown inside the transcript (reserved for chat-controls; sub-agent prompts in verbose). */
 export interface UserItem {
