@@ -21,7 +21,8 @@ import { MessageView } from './ui/chat/message-view';
 import { StatusLine, type ContextUse } from './ui/chat/status-line';
 import { TodoList } from './ui/chat/todo-list';
 import { ChatQueue, takeBackText, turnEnding, type QueuedMessage, type SelectionContext, type TurnEnding } from './core/chat/queue';
-import { caretOf, upAction } from './core/chat/input-keys';
+import { caretOf, downAction, upAction } from './core/chat/input-keys';
+import { PromptHistory, PromptWalk, type WalkResult } from './core/chat/prompt-history';
 import { QueuedMessagesView } from './ui/chat/queued-messages';
 import { selectionLabel } from './ui/chat/selection-label';
 import { isRuntimeNotRunning } from './core/runtime/state';
@@ -75,6 +76,9 @@ export class CopilotChatView extends ItemView {
   private queue: ChatQueue;
   /** The queued blocks below the messages (chat-queue). */
   private queueView: QueuedMessagesView | null = null;
+  /** The prompts Up and Down recall (prompt-recall); rebuilt from the saved conversations in onOpen(). */
+  private promptHistory: PromptHistory;
+  private promptWalk: PromptWalk;
 
   constructor(leaf: WorkspaceLeaf, plugin: CopilotPlugin) {
     super(leaf);
@@ -94,6 +98,8 @@ export class CopilotChatView extends ItemView {
     });
     this.settings = { ...DEFAULT_CHAT_SETTINGS };
     this.queue = new ChatQueue(plugin.logger.forSource('chat-session'));
+    this.promptHistory = PromptHistory.fromThreads([]);
+    this.promptWalk = new PromptWalk(this.promptHistory);
   }
 
   private get log(): Log {
@@ -170,6 +176,11 @@ export class CopilotChatView extends ItemView {
   async onOpen(): Promise<void> {
     // Load chat settings
     await this.loadSettings();
+
+    // The prompts Up and Down recall, from every saved conversation (prompt-recall, design.md Decision 1).
+    this.promptHistory = PromptHistory.fromThreads(this.settings.threads);
+    this.promptWalk = new PromptWalk(this.promptHistory);
+    this.log.debug('Prompt history built', { entries: this.promptHistory.entries.length });
 
     // Build UI
     this.buildUI();
@@ -278,14 +289,10 @@ export class CopilotChatView extends ItemView {
       attr: { placeholder: 'Type a message...', rows: '1' },
     });
 
-    // Auto-resize textarea
-    this.inputElement.addEventListener('input', () => {
-      if (this.inputElement) {
-        this.resizeInput();
-      }
-    });
+    // Auto-resize textarea; an edit ends a prompt walk
+    this.inputElement.addEventListener('input', () => this.onInput());
 
-    // Enter sends (or queues), Shift+Enter adds a line, Escape cancels, Up takes back the queue
+    // Enter sends (or queues), Shift+Enter adds a line, Escape cancels, Up takes back the queue, Up and Down recall
     this.inputElement.addEventListener('keydown', (e) => this.onInputKeydown(e));
 
     // Send button
@@ -310,22 +317,49 @@ export class CopilotChatView extends ItemView {
     });
   }
 
-  /** The chat input's keys; Up is decided by upAction() (chat-queue, design.md Decision 4). */
+  /**
+   * The chat input's keys; Up and Down are decided by upAction() and
+   * downAction() (chat-queue Decision 4, prompt-recall Decision 3).
+   */
   private onInputKeydown(e: KeyboardEvent): void {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       void this.handleSendMessage();
     } else if (e.key === 'Escape') {
       this.handleAbort();
-    } else if (e.key === 'ArrowUp' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
+    } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
       const input = this.inputElement;
       if (!input) return;
       const caret = caretOf(input.value, input.selectionStart, input.selectionEnd);
-      if (upAction(caret, this.queue.items.length) === 'take-back-queue') {
-        e.preventDefault();
-        this.takeBack(this.queue.takeAll('up'));
+      if (e.key === 'ArrowUp') {
+        const action = upAction(caret, this.queue.items.length);
+        if (action === 'take-back-queue') {
+          e.preventDefault();
+          this.takeBack(this.queue.takeAll('up'));
+        } else if (action === 'recall-older') {
+          this.applyRecall(e, this.promptWalk.older(input.value));
+        }
+      } else if (downAction(caret) === 'recall-newer') {
+        this.applyRecall(e, this.promptWalk.newer());
       }
     }
+  }
+
+  /** Writes a recalled prompt or the draft into the input, caret at the end; `'default'` leaves the key alone. */
+  private applyRecall(e: KeyboardEvent, result: WalkResult): void {
+    const input = this.inputElement;
+    if (!input || result === 'default') return;
+    e.preventDefault();
+    if (result === 'unchanged') return;
+    input.value = result.text;
+    input.selectionStart = input.selectionEnd = input.value.length;
+    this.resizeInput();
+  }
+
+  /** The input's text was edited by the user: resize, and end a prompt walk so the text is the draft. */
+  private onInput(): void {
+    this.resizeInput();
+    if (this.promptWalk.active) this.promptWalk.end();
   }
 
   /**
@@ -336,6 +370,7 @@ export class CopilotChatView extends ItemView {
   private takeBack(messages: readonly QueuedMessage[]): void {
     const input = this.inputElement;
     if (input && messages.length > 0) {
+      this.promptWalk.end();
       input.value = takeBackText(messages, input.value);
       if (!this.pendingSelectionContext) {
         const selection = messages.find((m) => m.selection)?.selection;
@@ -467,6 +502,7 @@ export class CopilotChatView extends ItemView {
   private createNewThread(): void {
     // Queued messages, waiting or held, go into the input and are not sent (chat-queue, Decision 9).
     this.takeBack(this.queue.takeAll('new-conversation'));
+    this.promptWalk.end();
     // Leaving a conversation denies its open approval cards, cancels its turn
     // and closes its session, which ends its session approvals (tool-permissions).
     const previous = this.getCurrentThread();
@@ -664,6 +700,7 @@ export class CopilotChatView extends ItemView {
     if (this.queue.turnRunning) {
       this.queue.add(content, this.pendingSelectionContext);
       this.clearSelectionContext();
+      this.promptWalk.end();
       this.inputElement.value = '';
       this.inputElement.setCssProps({ '--copilot-chat-input-height': 'auto' });
       this.renderQueueAndFollow();
@@ -680,7 +717,8 @@ export class CopilotChatView extends ItemView {
     const selectionContext = this.pendingSelectionContext;
     this.clearSelectionContext();
 
-    // Clear input
+    // Clear input; the prompt walk ends
+    this.promptWalk.end();
     this.inputElement.value = '';
     this.inputElement.setCssProps({ '--copilot-chat-input-height': 'auto' });
 
@@ -746,6 +784,8 @@ export class CopilotChatView extends ItemView {
     };
 
     currentThread.messages.push(userMessage);
+    // Every sent prompt, typed, queued or played, can be recalled (prompt-recall, design.md Decision 1).
+    this.promptHistory.record(content);
     this.showMessage(userMessage);
 
     // Create assistant message placeholder
