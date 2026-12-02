@@ -27,7 +27,7 @@ Known gaps (register kept outside this repo): F14 partly fixed further (list, sw
 
 ## 5. Docs and checks
 
-- [ ] 5.1 Update `docs/architecture.md`: `titles.ts`, the store's `summaries()`/`rename()`, `src/ui/chat/toolbar.ts`, `history-modal.ts`, `rename-modal.ts`, the two commands. Check `AGENTS.md` (no new command or pitfall expected). Verify: `npm run lint`, `npm run typecheck`, `npm test` and `npm run build:release` pass; `openspec validate conversation-list --strict` passes.
+- [x] 5.1 Update `docs/architecture.md`: `titles.ts`, the store's `summaries()`/`rename()`, `src/ui/chat/toolbar.ts`, `history-modal.ts`, `rename-modal.ts`, the two commands. Check `AGENTS.md` (no new command or pitfall expected). Verify: `npm run lint`, `npm run typecheck`, `npm test` and `npm run build:release` pass; `openspec validate conversation-list --strict` passes.
 - [ ] 5.2 Manual checks through the Obsidian CLI against the dev vault (confirm `obsidian eval code="app.vault.getName()"` is the dev vault first; `npm run build`, `obsidian plugin:reload id=copilot-agents`). Record each command and result here:
   - a. The toolbar shows New, History, the title and the verbose toggle (`obsidian dev:screenshot`); the title of the current conversation matches its first prompt.
   - b. `obsidian command id=copilot-agents:open-conversation-history` opens the list; DOM query: rows are in recency order, each with title, activity, count and model; the current one is marked; empty conversations are absent. Typing a word (set the prompt input value and dispatch `input`) filters by title.
