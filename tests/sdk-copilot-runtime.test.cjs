@@ -945,6 +945,9 @@ test('deleteSession (conversation-delete, Decision 3): deleted; the CLI\'s "Sess
     assert.ok(clients[0].calls.includes('deleteSession s-1'));
     CopilotClient.deleteError = new Error('Request session.delete failed with message: Session not found: s-2');
     assert.equal(await runtime.deleteSession('s-2'), 'gone');
+    // CLI 1.0.117's actual answer (tests-integration/session-delete.test.cjs).
+    CopilotClient.deleteError = new Error('Request session.delete failed with message: Session file not found for s-4');
+    assert.equal(await runtime.deleteSession('s-4'), 'gone');
     CopilotClient.deleteError = new Error('connection closed');
     await assert.rejects(runtime.deleteSession('s-3'), /connection closed/);
   } finally {

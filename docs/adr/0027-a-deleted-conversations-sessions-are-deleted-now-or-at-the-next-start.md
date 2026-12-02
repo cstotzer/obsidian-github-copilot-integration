@@ -12,7 +12,7 @@ ADR 0026 keeps every Copilot session a conversation started, so the conversation
 
 - Deleting a conversation removes it from the conversation store at once and moves its recorded session ids into a list of sessions to delete, saved in the conversation list (`index.json`, field `sessionsToDelete`, each with the number of attempts).
 - A core `SessionCleanup` deletes the listed sessions through the runtime manager whenever Copilot is ready: right after a delete, and after each start. One run at a time.
-- A session the CLI no longer has ("Session not found") counts as deleted. Any other failure counts one attempt; after the third, the id is dropped with a warning. "Copilot is not running" counts no attempt.
+- A session the CLI no longer has ("Session file not found", CLI 1.0.117) counts as deleted. Any other failure counts one attempt; after the third, the id is dropped with a warning. "Copilot is not running" counts no attempt.
 - An open session of the conversation is closed in every chat view before its id is listed, so the CLI never deletes a session a view still uses.
 - Only sessions the plugin recorded are ever deleted; the CLI's other sessions (the terminal's) are never touched.
 

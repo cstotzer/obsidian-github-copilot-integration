@@ -183,8 +183,8 @@ export interface SdkCopilotRuntimeOptions {
   pluginToolLog?: Log;
 }
 
-/** The CLI's answer for a session id it does not have (checked by tests-integration/session-delete.test.cjs). */
-const SESSION_NOT_FOUND = /session not found/i;
+/** The CLI's answer for a session id it does not have: "Session file not found for <id>" (CLI 1.0.117, tests-integration/session-delete.test.cjs). */
+const SESSION_NOT_FOUND = /session (file )?not found/i;
 
 export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
   private client: CopilotClient | null = null;

@@ -14,7 +14,7 @@ The conversation store (`src/core/conversation-history/store.ts`, ADR 0025) hold
 
 ### 1. Sessions are deleted now or at the next start — ADR 0027
 
-See [ADR 0027](../../../docs/adr/0027-a-deleted-conversations-sessions-are-deleted-now-or-at-the-next-start.md). The conversation goes at once; its session ids go into `sessionsToDelete` in `index.json` and a core `SessionCleanup` (`src/core/conversation-history/session-cleanup.ts`) deletes them whenever Copilot is ready, with "Session not found" counted as deleted and at most three attempts.
+See [ADR 0027](../../../docs/adr/0027-a-deleted-conversations-sessions-are-deleted-now-or-at-the-next-start.md). The conversation goes at once; its session ids go into `sessionsToDelete` in `index.json` and a core `SessionCleanup` (`src/core/conversation-history/session-cleanup.ts`) deletes them whenever Copilot is ready, with the CLI's "Session file not found" counted as deleted and at most three attempts.
 
 ### 2. `ConversationStore.delete(id)` and the queue
 
@@ -24,7 +24,7 @@ See [ADR 0027](../../../docs/adr/0027-a-deleted-conversations-sessions-are-delet
 
 ### 3. Deleting a session through the runtime
 
-The runtime port gets `deleteSession(id): Promise<'deleted' | 'gone'>`; the SDK adapter calls `client.deleteSession` and maps the CLI's "Session not found" to `'gone'` (pattern checked by the integration test). `RuntimeManager.deleteSession` uses the same ready/shutdown/sign-out handling as `createSession` and `resumeSession` (`onReadyRuntime`). `SessionCleanup.run()` takes a snapshot of the pending list, deletes one id at a time, updates the list and saves the index once at the end; `RuntimeNotRunning` ends the run without counting an attempt. A run asked for while one runs runs again after it. main.ts calls `run()` after each delete and on every `RuntimeStateChanged` to ready.
+The runtime port gets `deleteSession(id): Promise<'deleted' | 'gone'>`; the SDK adapter calls `client.deleteSession` and maps the CLI's "Session file not found for <id>" (CLI 1.0.117, found by the integration test) to `'gone'`. `RuntimeManager.deleteSession` uses the same ready/shutdown/sign-out handling as `createSession` and `resumeSession` (`onReadyRuntime`). `SessionCleanup.run()` takes a snapshot of the pending list, deletes one id at a time, updates the list and saves the index once at the end; `RuntimeNotRunning` ends the run without counting an attempt. A run asked for while one runs runs again after it. main.ts calls `run()` after each delete and on every `RuntimeStateChanged` to ready.
 
 ### 4. The delete flow in the chat views
 

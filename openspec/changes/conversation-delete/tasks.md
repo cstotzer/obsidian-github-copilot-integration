@@ -27,6 +27,10 @@ Known gaps (register kept outside this repo):
 
 ## 5. Integration, docs and checks
 
-- [ ] 5.1 In `tests-integration/session-resume.test.cjs` (or a new `session-delete.test.cjs`): `deleteSession` of a session removes it (a resume then rejects), and of an unknown id maps to `'gone'`; record the CLI's message. Run `npm run test:integration` against the installed CLI.
-- [ ] 5.2 Update `docs/architecture.md` (store, cleanup, port, history modal) and add ADR 0027 to `docs/adr/README.md`. Verify: `npm test` and `npm run build:release` pass.
+- [x] 5.1 In `tests-integration/session-resume.test.cjs` (or a new `session-delete.test.cjs`): `deleteSession` of a session removes it (a resume then rejects), and of an unknown id maps to `'gone'`; record the CLI's message. Run `npm run test:integration` against the installed CLI.
+- [x] 5.2 Update `docs/architecture.md` (store, cleanup, port, history modal) and add ADR 0027 to `docs/adr/README.md`. Verify: `npm test` and `npm run build:release` pass.
 - [ ] 5.3 UI checks in the dev Obsidian (AGENTS.md, Manual checks; screenshots `.ui-checks/conversation-delete-*.png`): (a) the history shows a trash button on hover/selection; deleting a non-current conversation asks, removes it, keeps the modal open; (b) "Delete current conversation" on the conversation on screen shows the previous one; (c) deleting while a reply runs stops it first; (d) the deleted conversation's file is gone from `conversations/` and its session ids from `index.json` once Copilot ran the cleanup (CLI no longer resumes them); (e) "New conversation" twice adds one conversation; (f) after a reload, `data.json.bak-v4` is gone and empty non-current conversations are removed. The look is Christoph's (human).
+
+## Records
+
+- 5.1 (2026-12-02, CLI 1.0.117, protocol 4): `tests-integration/session-delete.test.cjs` 3/3. A deleted session no longer resumes; an unused session is deleted; an unknown id answers "Request session.delete failed with message: Session file not found for <id>", which the first run showed the adapter's pattern ("Session not found") did not match. The pattern is now `/session (file )?not found/i`, with a unit case for the real text.
