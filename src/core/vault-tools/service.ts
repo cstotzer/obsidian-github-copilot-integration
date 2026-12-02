@@ -2,17 +2,18 @@
 // and of vault-write-tools, Decisions 3 and 6, and of vault-undo, Decision 1):
 // the read and write tools on one port, log and live settings, the one store
 // of pending write plans and the undo journal of applied writes. New sessions get the
-// tools only while "Vault tools in chat" is on; each handler checks the
+// tools (and the Notes Explorer sub-agent, notes-explorer-agent) only while "Vault tools in chat" is on; each handler checks the
 // setting on every call, so open sessions stop using them when it is off.
 
 import type { Log } from '../diagnostics/logger';
 import type { ToolRule } from '../permissions/types';
-import type { PluginTool } from '../ports/copilot-runtime';
+import type { AgentDefinition, PluginTool } from '../ports/copilot-runtime';
 import type { VaultPort } from '../ports/vault';
 import type { VaultToolContext } from './context';
 import { UndoJournal } from './journal';
 import { UndoNotes } from './undo-notes';
 import { PendingWrites } from './pending';
+import { NOTES_EXPLORER } from './notes-explorer';
 import { LIST_FOLDER, READ_NOTE, listFolderTool, readNoteTool } from './read-tools';
 import { SEARCH_NOTES, searchNotesTool } from './search';
 import type { VaultToolsSettings } from './settings';
@@ -85,6 +86,11 @@ export class VaultTools {
   /** The tools for a new chat session: none while vault tools are off. */
   tools(): readonly PluginTool[] {
     return this.enabled ? this.all : [];
+  }
+
+  /** The sub-agents for a new chat session (ADR 0024): the Notes Explorer, none while vault tools are off. */
+  agents(): readonly AgentDefinition[] {
+    return this.enabled ? [NOTES_EXPLORER] : [];
   }
 
   /** Registers one rule per tool (read rules, and write rules with prepare and release), whatever the setting; a second call throws (one owner per name). */

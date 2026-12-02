@@ -13,7 +13,7 @@ import type { Log } from '../diagnostics/logger';
 import { SUBAGENT_OUTPUT_TOOLS, SUBAGENT_PROMPT_TOOLS, subagentArguments, subagentOutputLength } from '../diagnostics/subagent-log';
 import type { DenyOpenReason, PermissionAnswer } from '../permissions/types';
 import type { CopilotSession, TodoItem } from '../ports/copilot-session';
-import type { PluginTool, SessionOptions } from '../ports/copilot-runtime';
+import type { AgentDefinition, PluginTool, SessionOptions } from '../ports/copilot-runtime';
 import { RuntimeNotRunning, isRuntimeNotRunning } from '../runtime/state';
 import type { TurnEvent } from '../turn/events';
 import { runTurn, type RunTurnOptions, type TurnResult } from '../turn/run-turn';
@@ -55,6 +55,12 @@ export function systemMessageKind(message: string): 'vault-tools' | 'no-vault-to
   return 'other';
 }
 
+/**
+ * Built-in sub-agents every chat session hides (notes-explorer-agent, Decision 4; ADR 0024):
+ * `explore` has no tool the chat filter offers, with vault tools on or off.
+ */
+export const CHAT_HIDDEN_BUILTIN_AGENTS: readonly string[] = Object.freeze(['explore']);
+
 /** What the debug lines show instead of a plugin tool's arguments and output: they hold note text and queries. */
 export const PLUGIN_TOOL_CONTENT_NOT_LOGGED = '[plugin tool: not logged]';
 
@@ -86,6 +92,8 @@ export interface ChatSessionManagerOptions extends Pick<RunTurnOptions, 'inactiv
   onTodos?: (threadId: string, items: TodoItem[] | null) => void;
   /** The plugin tools for a new chat session (vault-tools, ADR 0022); called per new session. Default: none. */
   tools?: () => readonly PluginTool[];
+  /** The sub-agents for a new chat session (ADR 0024); called per new session. Default: none. */
+  agents?: () => readonly AgentDefinition[];
   /** The system message for a new chat session; called per new session. Default: CHAT_SYSTEM_MESSAGE. */
   systemMessage?: () => string;
   /** Undo notes (vault-undo); none by default. */
@@ -127,13 +135,15 @@ export class ChatSessionManager {
 
     try {
       // Streaming, the denied tools and the working directory (ADR 0009) are set by the runtime.
-      // Tools and system message are read per new session, so a settings change applies to the next conversation.
+      // Tools, sub-agents and system message are read per new session, so a settings change applies to the next conversation.
       const tools = this.options.tools?.() ?? [];
+      const agents = this.options.agents?.() ?? [];
+      const hiddenBuiltinAgents = CHAT_HIDDEN_BUILTIN_AGENTS;
       const systemMessage = this.options.systemMessage?.() ?? CHAT_SYSTEM_MESSAGE;
-      const session = await runtime.createSession({ kind: 'chat', model: thread.model, systemMessage, tools }, signal);
+      const session = await runtime.createSession({ kind: 'chat', model: thread.model, systemMessage, tools, agents, hiddenBuiltinAgents }, signal);
       this.activeSessions.set(thread.id, session);
       this.pluginToolNames.set(thread.id, new Set(tools.map((tool) => tool.name)));
-      this.log.debug('Session created', { conversation: thread.id, model: thread.model, systemMessage: systemMessageKind(systemMessage), systemMessageLength: systemMessage.length, tools: tools.length });
+      this.log.debug('Session created', { conversation: thread.id, model: thread.model, systemMessage: systemMessageKind(systemMessage), systemMessageLength: systemMessage.length, tools: tools.length, agents: agents.map((agent) => agent.name), hiddenBuiltinAgents: [...hiddenBuiltinAgents] });
       this.todoTrackers.set(thread.id, new TodoTracker(session, this.log, (items) => this.options.onTodos?.(thread.id, items), this.now));
       return session;
     } catch (error) {

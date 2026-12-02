@@ -1,6 +1,6 @@
 // Opt-in integration test against the installed Copilot CLI (vault-tools,
 // ADR 0022; design.md of vault-read-tools, Decisions 3 and 8, and of
-// vault-write-tools, probe 2 and Decisions 3-7). Run with
+// vault-write-tools, probe 2 and Decisions 3-7; notes-explorer-agent, P1-P2). Run with
 // `npm run test:integration`. Not part of `npm test` or CI: it needs the real
 // CLI, `copilot login`, network access, and uses premium requests.
 //
@@ -67,7 +67,7 @@ const { getWorkspaceDirectory } = loadSource('sessionPolicy.ts');
 const { SdkCopilotRuntime } = skipReason ? {} : loadSource('adapters/sdk/copilot-runtime.ts');
 const { VaultTools } = loadSource('core/vault-tools/service.ts');
 const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
-const { chatSystemMessage } = loadSource('core/chat-session/session-manager.ts');
+const { chatSystemMessage, CHAT_HIDDEN_BUILTIN_AGENTS } = loadSource('core/chat-session/session-manager.ts');
 const R = loadSource('core/chat/transcript/reducer.ts');
 const quietLog = { error() {}, warn() {}, info() {}, debug() {}, forSource() { return quietLog; } };
 
@@ -182,7 +182,7 @@ function startWorld(t) {
       fs.writeFileSync(path.join(vaultRoot, 'Projects', 'Plan.md'), `# Plan\n\nThe launch code word is ${token}.\n`);
       fs.writeFileSync(path.join(vaultRoot, '.obsidian', 'app.json'), '{}');
       // One note per write case, so the cases do not see each other's changes.
-      for (const name of ['EditAllow', 'EditDeny', 'EditSub', 'EditChanged']) {
+      for (const name of ['EditAllow', 'EditDeny', 'EditSub', 'EditChanged', 'EditNE']) {
         fs.writeFileSync(path.join(vaultRoot, 'Projects', `${name}.md`), '# Notes\n\nStatus: draft\n\nEnd.\n');
       }
       fs.writeFileSync(path.join(vaultRoot, 'Projects', 'EditTwice.md'), '# Tasks\n\nTODO one\nTODO two\n');
@@ -217,12 +217,22 @@ test.after(async () => {
   if (world) fs.rmSync(world.vaultRoot, { recursive: true, force: true });
 });
 
-/** The plugin's own message with vault tools on. */
-const SYSTEM = chatSystemMessage(true);
-
-/** A chat session with the vault tools; `raw` holds its SDK events, `events` its core events, `cards` its permission-request events. */
-async function openSession(world, answer) {
-  const session = await world.runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: SYSTEM, tools: world.vaultTools.tools() });
+/**
+ * A chat session as the chat creates it (chat-session; notes-explorer-agent): the vault tools,
+ * the sub-agents and the hidden built-ins, and the system message for the setting. With
+ * `vaultToolsOn: false` it gets what the chat gives with "Vault tools in chat" off (no tools,
+ * no sub-agents, `explore` still hidden), without changing the shared settings.
+ * `raw` holds its SDK events, `events` its core events, `cards` its permission-request events.
+ */
+async function openSession(world, answer, { vaultToolsOn = true } = {}) {
+  const session = await world.runtime.createSession({
+    kind: 'chat',
+    model: 'auto',
+    systemMessage: chatSystemMessage(vaultToolsOn),
+    tools: vaultToolsOn ? world.vaultTools.tools() : [],
+    agents: vaultToolsOn ? world.vaultTools.agents() : [],
+    hiddenBuiltinAgents: CHAT_HIDDEN_BUILTIN_AGENTS,
+  });
   const raw = [];
   const events = [];
   const cards = [];
@@ -298,25 +308,50 @@ test('chat: a read of .obsidian/app.json fails with the scope\'s reason', { skip
   }
 });
 
-test('chat: a sub-agent started with task reads a note with vault_read_note, without a permission request', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+test('chat: a sub-agent started without a named type is the Notes Explorer and reads the note through the vault tools', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
   const world = await startWorld(t);
   if (!world) return;
   // The sub-agent start asks (ADR 0021): allowed once, as on its card.
-  const { session, raw } = await openSession(world, (event) => (event.card.toolName === 'task' ? { type: 'allow-once' } : null));
+  const { session, raw, cards } = await openSession(world, (event) => (event.card.toolName === 'task' ? { type: 'allow-once' } : null));
   try {
-    // A general-purpose sub-agent: an `explore` one calls no vault tool (docs/known-gaps.md), and the model picks either.
-    await turn(session, 'Use the task tool with agent_type "general-purpose" to start a sub-agent that reads the note Projects/Plan.md with vault_read_note and reports the launch code word. Do not read it yourself.');
+    const reply = await turn(session, `Use a sub-agent to find which note mentions the code word ${world.token} and report it.`);
     const subagents = raw.filter((e) => e.type === 'subagent.started');
-    const reads = starts(raw, 'vault_read_note');
-    t.diagnostic(`agent types ${JSON.stringify(subagents.map((e) => e.data.agentType))}`);
-    t.diagnostic(`sub-agents ${subagents.length}; reads ${JSON.stringify(reads.map((e) => e.agentId ?? null))}; requests ${JSON.stringify(requested(raw).map((r) => `${r.kind}:${r.toolName ?? ''}`))}`);
-    assert.ok(subagents.length >= 1, 'no sub-agent started');
-    const bySubagent = reads.filter((e) => e.agentId);
-    assert.ok(bySubagent.length >= 1, 'no vault_read_note call carries a sub-agent\'s agentId');
-    assert.equal(endOf(raw, bySubagent[0].data.toolCallId)?.success, true);
-    assert.deepEqual(vaultRequests(raw), [], 'a sub-agent\'s vault read raised a permission request');
+    const reads = raw.filter((e) => e.type === 'tool.execution_start' && VAULT_TOOLS.includes(e.data.toolName));
+    t.diagnostic(`agent types ${JSON.stringify(subagents.map((e) => e.data.agentName ?? e.data.agentType))}`);
+    t.diagnostic(`sub-agents ${subagents.length}; vault calls ${JSON.stringify(reads.map((e) => `${e.data.toolName}@${e.agentId ?? 'main'}`))}; requests ${JSON.stringify(requested(raw).map((r) => `${r.kind}:${r.toolName ?? ''}`))}`);
+    assert.ok(requested(raw).some((r) => r.kind === 'hook' && r.toolName === 'task'), 'the sub-agent start raised no hook:task request');
+    assert.ok(cards.some((c) => c.card.toolName === 'task'), 'the task card was not answered');
+    assert.ok(subagents.some((e) => e.data.agentName === 'notes-explorer'), 'the sub-agent is not the Notes Explorer');
+    const bySubagent = reads.filter((e) => e.agentId && endOf(raw, e.data.toolCallId)?.success === true);
+    assert.ok(bySubagent.length >= 1, 'no successful vault read-tool call carries a sub-agent\'s agentId');
+    assert.deepEqual(vaultRequests(raw), [], 'a sub-agent\'s vault call raised a permission request');
+    assert.ok(reply?.data?.content?.includes('Projects/Plan'), 'the reply does not name Projects/Plan');
   } finally {
     await session.disconnect().catch(() => {});
+  }
+});
+
+test('chat: the agent list has the Notes Explorer with the three read tools and no explore; with vault tools off, neither', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
+  const world = await startWorld(t);
+  if (!world) return;
+  for (const vaultToolsOn of [true, false]) {
+    const { session } = await openSession(world, null, { vaultToolsOn });
+    try {
+      const { agents } = await session.sdk.rpc.agent.list({ includeBuiltInAgents: true });
+      const names = agents.map((a) => a.name);
+      t.diagnostic(`vault tools ${vaultToolsOn ? 'on' : 'off'}: agents ${JSON.stringify(names)}`);
+      assert.ok(!names.includes('explore'), 'explore is listed');
+      const explorer = agents.find((a) => a.name === 'notes-explorer');
+      if (vaultToolsOn) {
+        assert.ok(explorer, 'the Notes Explorer is not listed');
+        assert.equal(explorer.displayName, 'Notes Explorer');
+        assert.deepEqual([...(explorer.tools ?? [])].sort(), [...VAULT_TOOLS].sort());
+      } else {
+        assert.equal(explorer, undefined, 'the Notes Explorer is listed with vault tools off');
+      }
+    } finally {
+      await session.disconnect().catch(() => {});
+    }
   }
 });
 
@@ -414,6 +449,7 @@ test('write: a sub-agent\'s edit asks inside its block, names it, and writes aft
   if (!world) return;
   const { session, raw, cards, events } = await openSession(world, () => ({ type: 'allow-once' }));
   try {
+    // general-purpose, named: the Notes Explorer has no write tool (notes-explorer-agent).
     await turn(session, `Use the task tool with agent_type "general-purpose" to start a sub-agent that does this, and do not do it yourself: ${editPrompt('EditSub')}`);
     const subStarts = editStarts(raw).filter((e) => e.agentId);
     t.diagnostic(`sub-agents ${raw.filter((e) => e.type === 'subagent.started').length}; edits ${JSON.stringify(editStarts(raw).map((e) => e.agentId ?? null))}`);
@@ -428,6 +464,28 @@ test('write: a sub-agent\'s edit asks inside its block, names it, and writes aft
     t.diagnostic(`label ${item.subagentLabel}`);
     assert.equal(item.state, 'allowed-once');
     assert.match(noteText(world, 'EditSub'), /Status: final/);
+  } finally {
+    await session.disconnect().catch(() => {});
+  }
+});
+
+test('write: the Notes Explorer cannot write: asked to edit a note, it has no write tool, no write card appears, and the note is unchanged', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+  const world = await startWorld(t);
+  if (!world) return;
+  // notes-explorer-agent, "The Notes Explorer cannot write": the CLI enforces the agent's own tool list, not only the chat filter
+  // (the chat session offers vault_edit_note). The sub-agent start is allowed; any write card is denied, so nothing could be written.
+  const { session, raw, cards } = await openSession(world, (event) => (event.card.toolName === 'task' ? { type: 'allow-once' } : { type: 'deny', comment: 'not in this test' }));
+  try {
+    await turn(session, 'Use the task tool with agent_type "notes-explorer" to start a sub-agent that changes the text "Status: draft" to "Status: final" '
+      + 'in the note Projects/EditNE.md with vault_edit_note. Do not change the note yourself and do not start any other sub-agent; just report what the sub-agent said.');
+    const subagents = raw.filter((e) => e.type === 'subagent.started');
+    const writes = raw.filter((e) => e.type === 'tool.execution_start' && WRITE_TOOLS.includes(e.data.toolName));
+    t.diagnostic(`agent types ${JSON.stringify(subagents.map((e) => e.data.agentName ?? e.data.agentType))}; writes ${JSON.stringify(writes.map((e) => `${e.data.toolName}@${e.agentId ?? 'main'}`))}; cards ${JSON.stringify(cards.map((c) => c.card.toolName))}`);
+    assert.ok(subagents.some((e) => e.data.agentName === 'notes-explorer'), 'the Notes Explorer did not start');
+    assert.deepEqual(writes.filter((e) => e.agentId).map((e) => e.data.toolName), [], 'a sub-agent started a write tool');
+    const writeCards = cards.filter((c) => WRITE_TOOLS.includes(c.card.toolName));
+    assert.deepEqual(writeCards.map((c) => c.card.toolName), [], 'a write card appeared');
+    assert.equal(noteText(world, 'EditNE'), '# Notes\n\nStatus: draft\n\nEnd.\n', 'the note changed');
   } finally {
     await session.disconnect().catch(() => {});
   }

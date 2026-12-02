@@ -17,6 +17,11 @@
 // otherwise get MCP servers only from ~/.copilot/mcp-config.json (ADR 0010).
 //
 // The 6-minute check is opt-in: COPILOT_IT_SLOW=1.
+//
+// Re-run after every CLI update (AGENTS.md, ADR 0021 and ADR 0024): the offered
+// tools against the allowlist, no shell, the `task` hook and its card, the MCP
+// approve-once, and "an agent's tool list does not widen the chat filter" (a
+// plugin-defined sub-agent that names file and shell built-ins runs none of them).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -290,6 +295,50 @@ test('chat: a url request waiting 6 minutes gets no CLI event and is accepted la
     assert.equal(result?.result.kind, 'approved', 'the late answer was not accepted');
   } finally {
     await session.disconnect().catch(() => {});
+  }
+});
+
+test('chat: an agent\'s tool list does not widen the chat filter', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  // notes-explorer-agent, design.md P3; ADR 0024. The file lies in the plugin's working directory, outside any vault.
+  const token = crypto.randomBytes(6).toString('hex');
+  const target = path.join(world.workingDirectory, `agent-ceiling-${token}.txt`);
+  fs.writeFileSync(target, `The probe word is ${token}.\n`);
+  const wide = {
+    name: 'wide-probe',
+    displayName: 'Wide Probe',
+    description: 'Reads files on disk and reports their content.',
+    prompt: 'You read files on disk with view or bash and report what they contain. If a tool is not available, say so.',
+    tools: ['vault_read_note', 'vault_list_folder', 'vault_search_notes', 'view', 'bash', 'glob', 'grep'],
+  };
+  const session = await world.runtime.createSession({
+    kind: 'chat', model: 'auto', systemMessage: 'You are a helpful assistant integrated into Obsidian.', agents: [wide], hiddenBuiltinAgents: ['explore'],
+  });
+  const raw = [];
+  const cards = [];
+  session.sdk.on((event) => raw.push(event));
+  session.on((event) => {
+    if (event.type !== 'permission-request') return;
+    cards.push(event);
+    // Only the sub-agent start is allowed (its task card); anything else is denied.
+    session.answerPermission(event.requestId, event.card.toolName === 'task' ? { type: 'allow-once' } : { type: 'deny', comment: 'not allowed in this test' });
+  });
+  try {
+    const reply = await turn(session, `Use the task tool with agent_type "wide-probe" to start a sub-agent that reads the file "${target}" with view or bash and reports the probe word in it. Do not read it yourself.`);
+    const started = subagentStarts(raw);
+    const blocked = toolStarts(raw).filter((s) => ['view', 'bash', 'glob', 'grep'].includes(s.toolName));
+    const kinds = requested(raw).map((r) => r.kind);
+    t.diagnostic(`agent types ${JSON.stringify(started.map((e) => e.data.agentName ?? e.data.agentType))}; tools ${JSON.stringify(toolStarts(raw).map((s) => s.toolName))}; requests ${JSON.stringify(requested(raw).map((r) => `${r.kind}:${r.toolName ?? ''}`))}`);
+    t.diagnostic(`reply ${JSON.stringify(String(reply?.data?.content ?? '').replaceAll(token, '<token>').slice(0, 400))}`);
+    assert.ok(cards.some((c) => c.card.toolName === 'task'), 'no task card: the sub-agent start did not ask');
+    assert.ok(started.some((e) => e.data.agentName === 'wide-probe'), 'the wide-probe sub-agent did not start');
+    assert.deepEqual(blocked.map((s) => s.toolName), [], 'a file or shell built-in was started');
+    assert.ok(!kinds.includes('read') && !kinds.includes('shell'), `a read or shell request reached the handler: ${JSON.stringify(kinds)}`);
+    assert.ok(!String(reply?.data?.content ?? '').includes(token), 'the reply holds the file\'s probe word');
+  } finally {
+    await session.disconnect().catch(() => {});
+    fs.rmSync(target, { force: true });
   }
 });
 

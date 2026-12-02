@@ -1470,18 +1470,22 @@ test('approval cards: the chat input is busy only while it is focused and holds 
 
 // ── vault-tools: the chat view passes the plugin's vault tools and system message (vault-read-tools, tasks 4.3 and 4.4) ──
 
-test('the chat view gives new sessions plugin.vaultTools.tools() and the system message for its setting, read per call', () => {
+test('the chat view gives new sessions plugin.vaultTools.tools(), .agents() and the system message for its setting, read per call', () => {
   const tools = [{ name: 'vault_read_note' }];
-  const vaultTools = { enabled: true, tools: () => (vaultTools.enabled ? tools : []) };
+  const agents = [{ name: 'notes-explorer' }];
+  const vaultTools = { enabled: true, tools: () => (vaultTools.enabled ? tools : []), agents: () => (vaultTools.enabled ? agents : []) };
   const view = new CopilotChatView({}, { logger: testLogger, vaultTools });
   const options = view.sessionManager.options;
   assert.deepEqual(options.tools(), tools);
+  assert.deepEqual(options.agents(), agents);
   assert.equal(options.systemMessage(), CHAT_SYSTEM_MESSAGE_VAULT_TOOLS);
   vaultTools.enabled = false;
   assert.deepEqual(options.tools(), []);
+  assert.deepEqual(options.agents(), []);
   assert.equal(options.systemMessage(), CHAT_SYSTEM_MESSAGE);
   const before = new CopilotChatView({}, { logger: testLogger });
   assert.deepEqual(before.sessionManager.options.tools(), [], 'no vault tools before onload');
+  assert.deepEqual(before.sessionManager.options.agents(), [], 'no sub-agents before onload');
   assert.equal(before.sessionManager.options.systemMessage(), CHAT_SYSTEM_MESSAGE);
   assert.equal(chatSystemMessage(true), CHAT_SYSTEM_MESSAGE_VAULT_TOOLS);
 });

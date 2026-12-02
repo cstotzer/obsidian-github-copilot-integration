@@ -74,6 +74,7 @@ export class CopilotChatView extends ItemView {
       onTodos: (threadId, items) => this.showTodos(threadId, items),
       // Read per new session: a settings change applies to the next conversation (vault-tools).
       tools: () => plugin.vaultTools?.tools() ?? [],
+      agents: () => plugin.vaultTools?.agents() ?? [],
       systemMessage: () => chatSystemMessage(plugin.vaultTools?.enabled ?? false),
       // Undo notes for the agent (vault-undo), read when used like the tools above.
       undoNotes: {

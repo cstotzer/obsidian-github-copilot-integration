@@ -49,6 +49,18 @@ export interface CliLauncher {
   probeVersion?(launch: CliLaunch): Promise<string | null>;
 }
 
+/** A sub-agent the plugin defines for a session (ADR 0024). Plain data: no SDK types, no paths. */
+export interface AgentDefinition {
+  /** Unique, kebab-case. */
+  name: string;
+  displayName: string;
+  /** Written for the main agent: when to pick it. */
+  description: string;
+  prompt: string;
+  /** Tool names; never more than the session's filter offers, and never left out (the SDK reads that as all tools; ADR 0024). */
+  tools: readonly string[];
+}
+
 export interface SessionOptions {
   /** Chat, or an editor action / inline edit: sets the tool filter and the permission policy (tool-permissions). */
   kind: SessionKind;
@@ -56,6 +68,10 @@ export interface SessionOptions {
   systemMessage: string;
   /** The plugin's own tools (ADR 0022). Only chat sessions get them; an action session ignores them. */
   tools?: readonly PluginTool[];
+  /** Sub-agents for a chat session (ADR 0024); an action session ignores them. */
+  agents?: readonly AgentDefinition[];
+  /** Built-in sub-agents to hide in a chat session; an action session ignores them. */
+  hiddenBuiltinAgents?: readonly string[];
 }
 
 /** The call a plugin tool's handler runs for. */

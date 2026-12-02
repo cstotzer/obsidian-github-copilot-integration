@@ -750,3 +750,64 @@ test('plugin tools: the handler guard logs through the pluginToolLog', async () 
   assert.equal(result.resultType, 'failure');
   assert.deepEqual(entries.filter((e) => e.level === 'error').map((e) => e.source), ['vault-tools']);
 });
+
+// ── Sub-agents (notes-explorer-agent, task 1.2; ADR 0024) ────────────────────
+
+const probeAgent = () => ({
+  name: 'notes-explorer',
+  displayName: 'Notes Explorer',
+  description: 'Finds notes.',
+  prompt: 'Read notes.',
+  tools: ['vault_read_note', 'vault_list_folder', 'vault_search_notes'],
+});
+
+test('sub-agents: a chat session maps agents to definitions (infer, no model, a copy of tools) and hidden built-ins to excludedBuiltinAgents', async () => {
+  const { runtime } = await permissionRuntime();
+  const agent = probeAgent();
+  const hidden = ['explore'];
+  const chat = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', agents: [agent], hiddenBuiltinAgents: hidden });
+  const agents = chat.sdk.config.agents;
+  assert.deepEqual(agents, {
+    definitions: [{
+      name: 'notes-explorer',
+      displayName: 'Notes Explorer',
+      description: 'Finds notes.',
+      prompt: 'Read notes.',
+      tools: ['vault_read_note', 'vault_list_folder', 'vault_search_notes'],
+      infer: true,
+    }],
+    excludedBuiltinAgents: ['explore'],
+  });
+  assert.ok(!('model' in agents.definitions[0]), 'the agent inherits the chat model');
+  assert.notStrictEqual(agents.definitions[0].tools, agent.tools, 'tools is a copy');
+  assert.notStrictEqual(agents.excludedBuiltinAgents, hidden, 'excludedBuiltinAgents is a copy');
+});
+
+test('sub-agents: a chat session with only hidden built-ins gets excludedBuiltinAgents and no definitions', async () => {
+  const { runtime } = await permissionRuntime();
+  const chat = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', agents: [], hiddenBuiltinAgents: ['explore'] });
+  assert.deepEqual(chat.sdk.config.agents, { excludedBuiltinAgents: ['explore'] });
+});
+
+test('sub-agents: a chat session with neither has no agents key', async () => {
+  const { runtime } = await permissionRuntime();
+  const chat = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys' });
+  assert.ok(!('agents' in chat.sdk.config));
+  const empty = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', agents: [], hiddenBuiltinAgents: [] });
+  assert.ok(!('agents' in empty.sdk.config));
+});
+
+test('sub-agents: an action session with both has no agents key', async () => {
+  const { runtime } = await permissionRuntime();
+  const action = await runtime.createSession({ kind: 'action', model: 'auto', systemMessage: 'sys', agents: [probeAgent()], hiddenBuiltinAgents: ['explore'] });
+  assert.ok(!('agents' in action.sdk.config));
+});
+
+test('sub-agents: resumeSession maps them the same way', async () => {
+  const { runtime } = await permissionRuntime();
+  const resumed = await runtime.resumeSession('s-3', { kind: 'chat', model: 'auto', systemMessage: 'sys', agents: [probeAgent()], hiddenBuiltinAgents: ['explore'] });
+  assert.deepEqual(resumed.sdk.config.agents.definitions.map((d) => [d.name, d.infer]), [['notes-explorer', true]]);
+  assert.deepEqual(resumed.sdk.config.agents.excludedBuiltinAgents, ['explore']);
+  const action = await runtime.resumeSession('s-4', { kind: 'action', model: 'auto', systemMessage: 'sys', agents: [probeAgent()], hiddenBuiltinAgents: ['explore'] });
+  assert.ok(!('agents' in action.sdk.config));
+});
