@@ -89,3 +89,34 @@ test('a permission request for a vault read tool that arrives anyway is allowed 
   assert.equal(opened.length, 0);
   assert.ok(entries.some((e) => e.source === 'tool-permissions' && e.level === 'info' && /custom-tool vault_read_note → allowed by rule/.test(e.text)));
 });
+
+// ── Notes Explorer (notes-explorer-agent, task 1.3; ADR 0024) ────────────────
+
+test('agents(): the Notes Explorer while on, none while off, read live', () => {
+  const { service, settings } = setup();
+  assert.deepEqual(service.agents().map((a) => [a.name, a.displayName]), [['notes-explorer', 'Notes Explorer']]);
+  settings.vaultToolsEnabled = false;
+  assert.deepEqual(service.agents(), []);
+  settings.vaultToolsEnabled = true;
+  assert.equal(service.agents().length, 1);
+});
+
+test('the Notes Explorer: exactly the three read tools, all offered by tools(), no write tool', () => {
+  const { service } = setup();
+  const [agent] = service.agents();
+  assert.deepEqual([...agent.tools], NAMES);
+  const offered = service.tools().map((t) => t.name);
+  for (const name of agent.tools) assert.ok(offered.includes(name), `${name} is a vault tool`);
+  for (const name of WRITE_NAMES) assert.ok(!agent.tools.includes(name), `${name} is not given`);
+  const access = new Map(service.tools().map((t) => [t.name, t.access]));
+  assert.ok(agent.tools.every((name) => access.get(name) === 'read'));
+});
+
+test('the Notes Explorer: the prompt ends with the chat\'s note-link guidance, and the description is about notes', () => {
+  const { CHAT_NOTE_LINKS_INSTRUCTION } = loadSource('core/chat-session/session-manager.ts');
+  const { service } = setup();
+  const [agent] = service.agents();
+  assert.ok(agent.prompt.endsWith(CHAT_NOTE_LINKS_INSTRUCTION));
+  assert.ok(agent.prompt.length > CHAT_NOTE_LINKS_INSTRUCTION.length, 'the prompt has its own text before the guidance');
+  assert.match(agent.description, /notes/i);
+});

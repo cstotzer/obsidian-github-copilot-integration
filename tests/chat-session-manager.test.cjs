@@ -573,3 +573,74 @@ test('log: the message kind is "other" for any other system message, and there i
   await infoManager.getOrCreateSession(thread('y'));
   assert.equal(quiet.entries.filter((e) => e.text.includes('Session created')).length, 0);
 });
+
+// ── Sub-agents (notes-explorer-agent, task 1.4; ADR 0024) ────────────────────
+
+const explorerAgent = {
+  name: 'notes-explorer',
+  displayName: 'Notes Explorer',
+  description: 'AGENT DESCRIPTION TEXT about notes',
+  prompt: 'AGENT PROMPT TEXT for notes',
+  tools: ['vault_read_note', 'vault_list_folder', 'vault_search_notes'],
+};
+
+function agentSetup({ withProvider = true, level = 'debug' } = {}) {
+  const { logger, entries } = recordingLogger(level);
+  const created = [];
+  const runtime = {
+    beginActivity: () => () => {},
+    createSession: async (options) => { created.push(options); return fakeSession(); },
+  };
+  const state = { on: true, agentCalls: 0 };
+  const manager = new ChatSessionManager(() => runtime, logger.forSource('chat-session'), {
+    timers: fakeTimers(),
+    ...(withProvider ? { agents: () => { state.agentCalls++; return state.on ? [explorerAgent] : []; } } : {}),
+  });
+  return { manager, created, state, entries };
+}
+
+test('sub-agents: a new chat session gets the provider\'s agents and hides explore; with the provider empty, explore is still hidden', async () => {
+  const { CHAT_HIDDEN_BUILTIN_AGENTS } = loadSource('core/chat-session/session-manager.ts');
+  assert.deepEqual([...CHAT_HIDDEN_BUILTIN_AGENTS], ['explore']);
+  const { manager, created, state } = agentSetup();
+  await manager.getOrCreateSession(thread('a'));
+  await manager.getOrCreateSession(thread('a'));
+  assert.equal(state.agentCalls, 1, 'read per new session only');
+  assert.deepEqual(created[0].agents, [explorerAgent]);
+  assert.deepEqual([...created[0].hiddenBuiltinAgents], ['explore']);
+  state.on = false;
+  await manager.getOrCreateSession(thread('b'));
+  assert.deepEqual(created[1].agents, []);
+  assert.deepEqual([...created[1].hiddenBuiltinAgents], ['explore']);
+});
+
+test('sub-agents: with no agents option, agents is [] and explore is still hidden', async () => {
+  const { manager, created } = agentSetup({ withProvider: false });
+  await manager.getOrCreateSession(thread('a'));
+  assert.deepEqual(created[0].agents, []);
+  assert.deepEqual([...created[0].hiddenBuiltinAgents], ['explore']);
+});
+
+test('log: "Session created" names the sub-agents and the hidden built-ins, never an agent\'s prompt or description', async () => {
+  const { manager, state, entries } = agentSetup();
+  await manager.getOrCreateSession(thread('on'));
+  state.on = false;
+  await manager.getOrCreateSession(thread('off'));
+  const lines = entries.filter((e) => e.text.includes('Session created'));
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0].level, 'debug');
+  assert.match(lines[0].text, /agents[^\n]*notes-explorer/);
+  assert.match(lines[0].text, /hiddenBuiltinAgents[^\n]*explore/);
+  assert.ok(!lines[1].text.includes('notes-explorer'), 'off: no agent named');
+  assert.match(lines[1].text, /hiddenBuiltinAgents[^\n]*explore/);
+  for (const entry of entries) {
+    assert.ok(!entry.text.includes('AGENT PROMPT TEXT'), 'no prompt in the log');
+    assert.ok(!entry.text.includes('AGENT DESCRIPTION TEXT'), 'no description in the log');
+  }
+});
+
+test('log: at level info there is no "Session created" line with the sub-agents', async () => {
+  const { manager, entries } = agentSetup({ level: 'info' });
+  await manager.getOrCreateSession(thread('a'));
+  assert.equal(entries.filter((e) => e.text.includes('Session created') || e.text.includes('notes-explorer')).length, 0);
+});
