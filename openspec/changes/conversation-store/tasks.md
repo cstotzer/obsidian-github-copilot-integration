@@ -100,7 +100,7 @@ Decisions are in design.md and [ADR 0025](../../../docs/adr/0025-conversations-a
 
 ## 4. Obsidian adapter
 
-- [ ] 4.1 Implement `src/adapters/obsidian/conversation-storage.ts` on `app.vault.adapter` with `manifest.dir` (Decisions 2 and 4):
+- [x] 4.1 Implement `src/adapters/obsidian/conversation-storage.ts` on `app.vault.adapter` with `manifest.dir` (Decisions 2 and 4):
   - the temp-file replace
   - the recovery on read, with the warn line "Interrupted conversation write resolved"
   - `mkdir` on the first write
