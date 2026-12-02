@@ -153,7 +153,7 @@ Decisions are in design.md and [ADR 0025](../../../docs/adr/0025-conversations-a
   - Group 1: `tests/conversation-baseline.test.cjs` passes with only its harness changed. In `tests/settings-baseline.test.cjs` the harness changed, conversation assertions read the folder, and the cases the delta spec changes moved to version 5; a version 2 or 3 load with conversations now writes once (the move).
   - `tests/plugin-data.test.cjs` was rewritten for separate stores (one store per file is now the point), including "A save that fails is reported once per run".
 
-- [ ] 6.1 Update the docs:
+- [x] 6.1 Update the docs:
   - `docs/architecture.md`:
     - `src/core/conversation-history/`, the `ConversationStorage` port row (Built)
     - the module row of `conversation-history`
@@ -165,6 +165,8 @@ Decisions are in design.md and [ADR 0025](../../../docs/adr/0025-conversations-a
   - Re-check `docs/known-gaps.md` against what was built.
 
   Verify: `grep -n "conversation-history/" docs/architecture.md` and `grep -n "conversations/" AGENTS.md` find the entries, and `npm test` and `npm run build:release` pass.
+
+  **Done (apply, 2026-12-02):** architecture.md, AGENTS.md and the moved reference in known-gaps.md updated; the known-gaps rows from the proposal match what was built. Still open: ADR 0025 stays Proposed until the human agrees (then Accepted here and in `docs/adr/README.md`), and the Purpose of `openspec/specs/conversation-history/spec.md` changes at archive.
 
 ## 7. Manual checks (Obsidian CLI, dev vault)
 
