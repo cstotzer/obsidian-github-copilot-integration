@@ -2,7 +2,7 @@
 
 ## 1. Tests first for the touched baseline (green on today's code)
 
-- [ ] 1.1 In `tests/chat-turns.test.cjs`, pin today's behaviour of the requirements the send-path move touches, against the current `handleSendMessage()`. A typed message reads the active note at send time (`autoIncludeContext` on, `app.workspace.getActiveFile()` changed between Enter and the turn's start). The selection chip is captured and cleared on send. The undo note reaches the prompt and not the shown message (existing case, keep it). The catch turns `RuntimeNotRunning` into a failed reply with the "Copilot isn't running" note (existing case, keep it). Then extend the case "starting another conversation denies open cards…" with a variant **without** a card: the turn is cancelled, the reply is saved with the earlier conversation as `cancelled` and keeps its text, the new conversation is empty, and after `finish()` the button reads Send and is enabled. Verify: the new cases pass on the unchanged code, and `npm test` and `npm run build:release` pass.
+- [ ] 1.1 In `tests/chat-turns.test.cjs`, pin today's behaviour of the requirements the send-path move touches, against the current `handleSendMessage()`. A typed message reads the active note at send time (`autoIncludeContext` on, `app.workspace.getActiveFile()` changed between Enter and the turn's start). The selection chip is captured and cleared on send. The undo note reaches the prompt and not the shown message (existing case, keep it). Requirement "Without a running Copilot the reply says why" (renamed and rewritten by this change, design.md Decision 10): the catch turns `RuntimeNotRunning` into a failed reply with the "Copilot isn't running" note and notice, with the user's message shown, the input cleared and no session (existing cases "after a failed start…", "chat while signed out…" and "a message during startup shows that Copilot is starting"; keep them and name the requirement in their comments). Then extend the case "starting another conversation denies open cards…" with a variant **without** a card: the turn is cancelled, the reply is saved with the earlier conversation as `cancelled` and keeps its text, the new conversation is empty, and after `finish()` the button reads Send and is enabled. Verify: the new cases pass on the unchanged code, and `npm test` and `npm run build:release` pass.
 
 ## 2. Core: queue model and Up decision
 
@@ -20,7 +20,7 @@
 
   `caretOf()`: the first and last line with `\n` texts, a single-line text (both true), and a selection (`hasSelection`). `upAction()`: `take-back-queue` only on the first line, with no selection and a non-empty queue. Log cases with the recording Log (`tests/helpers/recording-log.cjs`), checking source `chat-session`, level, text and details for every line in design.md Decision 8:
   - "Queue held" is logged once, at info, with `{ count, reason }`, and not again after a played turn that fails.
-  - A take-back without a trigger logs nothing.
+  - "Queued messages taken back" names the trigger `up`, `edit` or `new-conversation` with the count, and a take-back of an empty queue logs nothing.
   - No line holds a message's text or selection (the cases use texts like `secret-text` and assert they are absent from every entry).
 
   Verify: the file fails because the modules do not exist.
@@ -68,7 +68,7 @@
 
 ## 5. Starting another conversation (known gap)
 
-- [ ] 5.1 In `tests/chat-turns.test.cjs` (red): with two queued messages and a running turn, `createNewThread()` puts both into the input in order, separated by a blank line, shows no queued block, sends neither, and holds nothing when the earlier turn then ends `cancelled`. No "Queued messages taken back" line is logged. Then implement it in `createNewThread()` (`takeBack(queue.takeAll())` before today's steps, design.md Decision 9). Verify: the case passes, the group-1 new-conversation cases still pass, and `npm test` and `npm run build:release` pass.
+- [ ] 5.1 In `tests/chat-turns.test.cjs` (red): with two queued messages and a running turn, `createNewThread()` puts both into the input in order, separated by a blank line, shows no queued block, sends neither, and holds nothing when the earlier turn then ends `cancelled`. The recording Log has one `chat-session` debug line "Queued messages taken back" with `trigger: 'new-conversation'` and `count: 2`, and no message text; with an empty queue, nothing is logged. Then implement it in `createNewThread()` (`takeBack(queue.takeAll('new-conversation'))` before today's steps, design.md Decision 9). Verify: the case passes, the group-1 new-conversation cases still pass, and `npm test` and `npm run build:release` pass.
 
 ## 6. Docs
 
@@ -81,7 +81,7 @@
   In `docs/known-gaps.md`:
   - Move the `conversation-history` row "Starting a new conversation while a reply streams hides that reply…" to the archive with status `fixed (chat-queue)` and a note summarising design.md Decision 9: checked in code and dev vault on 2026-12-02; the turn has been cancelled since tool-permissions; chat-queue specifies it; the earlier conversation being unreachable is F14.
   - Add an open `chat-session` row: "Queued messages are not saved: closing the chat view or reloading the plugin drops them", fixed by "a later change, if asked for".
-  - Add an open `chat-session` row: "After a new conversation is started while a turn runs, the status line of the new, empty conversation shows the earlier conversation's context use once that turn ends", fixed by "chat-session (the next change that touches the turn end)", found in chat-queue on 2026-12-02. Leave it out if Christoph has decided to fold its fix in.
+  - Add an open `chat-session` row: "After a new conversation is started while a turn runs, the status line of the new, empty conversation shows the earlier conversation's context use once that turn ends", fixed by "chat-session (the next change that touches the turn end)", found in chat-queue on 2026-12-02.
 
   `docs/product-spec.md` stays (its `chat-session` row does not describe the input), and `AGENTS.md` stays (no command, pitfall or workflow changes). Verify: `grep -n "chat-queue" docs/known-gaps.md docs/architecture.md` finds the new entries, and `npm test` and `npm run build:release` pass.
 

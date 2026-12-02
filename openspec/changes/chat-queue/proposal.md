@@ -23,7 +23,7 @@ None.
 
 ### Modified Capabilities
 
-- `chat-session`: Enter while a turn runs queues the message ("The user sends a message from the chat input"). The "Send right after cancel" scenario queues the message and holds it when the cancelled turn ends ("Chat turns do not overlap"). New requirements cover the queue: shown as queued, sent one by one after a completed turn, held after any other ending and sent then only by Play, taken back with Up and Edit, and logged without message text. "Starting another conversation denies open approval cards" is renamed "Starting another conversation ends the running turn" and covers any running turn and the queue.
+- `chat-session`: Enter while a turn runs queues the message ("The user sends a message from the chat input"). The "Send right after cancel" scenario queues the message and holds it when the cancelled turn ends ("Chat turns do not overlap"). New requirements cover the queue: shown as queued, sent one by one after a completed turn, held after any other ending and sent then only by Play, taken back with Up and Edit, and logged without message text. "Starting another conversation denies open approval cards" is renamed "Starting another conversation ends the running turn" and covers any running turn and the queue. The stale baseline "Without a connection the chat sends nothing" is renamed "Without a running Copilot the reply says why" and describes what the code has done since runtime-manager (no code change); the queue's "not running" scenario relies on it.
 
 Settings: none (`plugin-settings` unchanged). Log output: new `chat-session` debug and info lines (design.md, Logging). The `diagnostics-logging` spec is unchanged.
 

@@ -35,13 +35,13 @@ Several queued messages are sent one by one, each as its own turn, in the order 
 
 The next queued message is sent only after a turn that ended `completed`. After any other ending the queue is **held**: `cancelled` (Stop, Escape, a cancel the CLI did not confirm, Reconnect), `failed`, `inactive`, `runtime-lost` (Copilot stopped unexpectedly) or `not-connected` (the turn failed with `RuntimeNotRunning`, "Copilot isn't running"). The messages stay as blocks, in order, each with **Play** and **Edit**. A held message is sent only by its own Play. Play is offered only while no turn runs. Playing one sends it as a normal turn and does not restart automatic sending for the others, whatever that turn's outcome.
 
-Being held is a state of the whole queue, not of each message. A message queued while the queue is held is held too, and the queue stops being held only when it is empty (every message played, taken back, or moved into the input by a new conversation). This keeps one rule, "nothing is sent automatically while anything is held", and it keeps the order the user sees, since no newer message can overtake a held one.
+**Decided by Christoph (2026-12-02):** being held is a state of the whole queue, not of each message. A message queued while the queue is held is held too, and the queue stops being held only when it is empty (every message played, taken back, or moved into the input by a new conversation). This keeps one rule, "nothing is sent automatically while anything is held", and it keeps the order the user sees, since no newer message can overtake a held one.
 
 ### D-d. Selection chip captured, active note read at send time (Christoph, 2026-12-02)
 
 A queued message keeps the selection chip that was attached when it was queued, and the chip is cleared from the input, as on send. The active note is read when the message is actually sent (`buildPromptWithContext()` runs inside the shared send path), as for a message sent directly today.
 
-When messages are taken back (Up, Edit, new conversation), their text goes into the input. If the input has no chip at that moment, the chip of the first taken-back message that has one comes back to the input. Every other taken-back selection is dropped, because the input holds one chip. The queued block shows its selection (below), so the user can see what a take-back would drop.
+**Decided by Christoph (2026-12-02):** when messages are taken back (Up, Edit, new conversation), their text goes into the input. If the input has no chip at that moment, the chip of the first taken-back message that has one comes back to the input. Every other taken-back selection is dropped, because the input holds one chip. The queued block shows its selection (below), so the user can see what a take-back would drop.
 
 ### D-e. Up only on the first line, no selection (roadmap, 2026-12-01)
 
@@ -55,7 +55,7 @@ Pure, no imports from Obsidian, the SDK, CodeMirror or Node. One instance per ch
 export interface SelectionContext { text: string; sourceFile: string }   // moved from chatView's inline type
 export interface QueuedMessage { id: string; text: string; selection: SelectionContext | null }
 export type TurnEnding = 'completed' | 'cancelled' | 'failed' | 'inactive' | 'runtime-lost' | 'not-connected';
-export type TakeBackTrigger = 'up' | 'edit';
+export type TakeBackTrigger = 'up' | 'edit' | 'new-conversation';
 
 export class ChatQueue {
   constructor(log: Log, newId?: () => string);
@@ -63,8 +63,8 @@ export class ChatQueue {
   get held(): boolean;
   get turnRunning(): boolean;
   add(text: string, selection: SelectionContext | null): QueuedMessage | null; // trims; null for blank
-  takeAll(trigger?: TakeBackTrigger): QueuedMessage[];  // empties; held ends
-  take(id: string, trigger?: TakeBackTrigger): QueuedMessage | null;  // held ends when it was the last
+  takeAll(trigger: TakeBackTrigger): QueuedMessage[];  // empties; held ends
+  take(id: string, trigger: TakeBackTrigger): QueuedMessage | null;  // held ends when it was the last
   turnStarted(): void;
   turnEnded(ending: TurnEnding): QueuedMessage | null;  // completed and not held: removes and returns the first; else holds when not empty
   play(id: string): QueuedMessage | null;  // only when held and no turn runs
@@ -77,7 +77,7 @@ export function takeBackText(taken: readonly QueuedMessage[], current: string): 
 - `turnEnding()`: `runtime-lost` when `result.runtimeLost`; `not-connected` when the turn failed with `RuntimeNotRunning`, which the view knows from `isRuntimeNotRunning(error)` in its catch; else `result.status`.
 - `takeBackText()`: the taken texts joined by `\n\n`, then `\n\n` and the current input when that is not blank. The view puts the caret at the end.
 - `turnEnded()` with a held queue returns `null` even for `completed` (D-c: a played turn does not restart sending).
-- The model logs its own lines (Logging), so the log rules are unit-tested with the recording Log. A take-back without a trigger (the new-conversation case, Decision 9) is not logged, because the log table names only `up` and `edit`.
+- The model logs its own lines (Logging), so the log rules are unit-tested with the recording Log. A take-back that finds the queue empty logs nothing.
 - An `onChange` listener is not needed: every mutation is called by the view, which re-renders right after.
 
 ### 2. One send path: `sendText()` and `runTurnFor()`
@@ -159,7 +159,7 @@ Never the message text, in line with "Chat turns are logged without their conten
 | Level | Text | Details | When |
 | --- | --- | --- | --- |
 | debug | Message queued | `{ length }` (queue length after adding) | Enter while a turn runs |
-| debug | Queued messages taken back | `{ count, trigger }`, trigger `up` or `edit` | Up or Edit |
+| debug | Queued messages taken back | `{ count, trigger }`, trigger `up`, `edit` or `new-conversation` | Up, Edit, or a new conversation with a non-empty queue (Christoph, 2026-12-02) |
 | debug | Sending queued message | `{ remaining }` | a completed turn sends the next queued message |
 | info | Queue held | `{ count, reason }`, reason `cancelled`, `failed`, `inactive`, `runtime-lost` or `not-connected` | a turn that did not complete ends with a non-empty queue that was not held yet |
 | debug | Held message played | `{ held }` (how many stay held) | Play |
@@ -187,11 +187,25 @@ The ended turn still finishes in `handleSendMessage()`: its reply is final, mark
 
 *Against the row*, "it keeps running" and "the button stays Stop until it ends" no longer happen: the turn is cancelled, and the button is a disabled Stop only until the CLI confirms the cancel (10 s at most, as "The chat shows a Stop button while a turn runs" specifies). "Hides that reply … saved into the earlier, now unreachable conversation" is the expected result of starting another conversation. The reply is saved there as cancelled, and the earlier conversation being unreachable is F14 (no list or switch). So the row is fixed. The requirement is renamed and widened to any running turn, with the queue rule, and the row moves to the archive.
 
-*Found during the check, not in the row:* when the ended turn finishes after the switch, `statusLine.stop()` uses the ended turn's conversation. The status line of the new, empty conversation then showed "4% context used", the earlier conversation's context use. This change only records it as a new open known-gap row and does not fix it (see Open Questions).
+*Found during the check, not in the row:* when the ended turn finishes after the switch, `statusLine.stop()` uses the ended turn's conversation. The status line of the new, empty conversation then showed "4% context used", the earlier conversation's context use. **Decided by Christoph (2026-12-02):** a known-gap row only; chat-queue does not fix it.
 
-**The queue rule:** `createNewThread()` first calls `takeBack(queue.takeAll())`, without a trigger and so without a log line, and then does what it does today. Queued messages, waiting or held, land in the input of the new conversation, and nothing is sent. When the ended turn's `turnEnded('cancelled')` then runs, the queue is empty, so nothing is held. One case remains: if the user queues a message in the new conversation before the CLI has confirmed the earlier cancel, that message is held when the earlier turn ends (D-c, applied literally). See Risks.
+**The queue rule:** `createNewThread()` first calls `takeBack(queue.takeAll('new-conversation'))`, which logs "Queued messages taken back" at debug with the count and `trigger: 'new-conversation'` (Christoph, 2026-12-02), nothing when the queue was empty, and never the text, and then does what it does today. Queued messages, waiting or held, land in the input of the new conversation, and nothing is sent. When the ended turn's `turnEnded('cancelled')` then runs, the queue is empty, so nothing is held. One case remains: if the user queues a message in the new conversation before the CLI has confirmed the earlier cancel, that message is held when the earlier turn ends (D-c, applied literally). See Risks.
 
-### 10. Libraries
+### 10. The stale baseline "Without a connection the chat sends nothing" (Christoph, 2026-12-02)
+
+That baseline (from `baseline-settings-runtime-chat`) says a message sent without a connection adds nothing and leaves the text in the input. Since runtime-manager the code does something else, and this change touches the requirement because its scenario "Copilot is not running for a queued message" relies on what really happens: the queued message's turn fails like a typed one, which is the `not-connected` ending. The requirement is renamed "Without a running Copilot the reply says why" and describes today's behaviour; there is no code change.
+
+What the code does (`handleSendMessage()`, after this change `runTurnFor()`; `docs/architecture.md`, "Background start"):
+- While Copilot is starting, a start is queued, or a Reconnect has not yet stopped the old CLI (`runtime.waiting`), the message is shown with its reply, the reply shows `STARTING_TEXT` ("Copilot is starting…"), and `createSession()` waits; Stop or Escape cancels the wait (runtime-connection, "Chat and actions wait while Copilot is starting").
+- In any other state that is not `ready`, `createSession()` throws `RuntimeNotRunning`. The user's message and the reply are already in the conversation and the input is cleared; the catch fails the turn with the error's text; no session is created. The reply's note is `Error: <text>` and a notice shows `Error: <text>`, where `<text>` is `describeRuntimeState(state).notRunning` (`src/core/runtime/state.ts`), for example:
+  - stopped or failed start: "Copilot isn't running: <reason> Use Reconnect in Settings → Copilot Agents → Copilot CLI to try again."
+  - no CLI found: "Copilot isn't running: <reason> Use Reconnect in Settings → Copilot Agents → Copilot CLI after installing it."
+  - signed out: "Copilot isn't signed in. Run copilot login in a terminal, then use Check again in Settings → Copilot Agents → Copilot CLI."
+  - CLI too old or too new, restart limit reached: the matching `notRunning` text, each saying what to do.
+
+The literal texts stay here, not in the spec. The tests "after a failed start no session is created; the reply says why and points to Reconnect", "chat while signed out" and "a message during startup shows that Copilot is starting" already pin this; task 1.1 names the requirement.
+
+### 11. Libraries
 
 - **The SDK's queue** (`session.send({ mode: 'enqueue' | 'immediate' })`, experimental `session.rpc.queue.*`): rejected by D3. It is experimental, delivers into the running turn instead of starting a new one, and is neither visible nor editable in our transcript.
 - **An npm queue package:** not needed. The queue is a FIFO over an array, about 60 lines of model with rules specific to this chat. An npm search (2026-12-02, "input history up arrow") found no browser-side package for a chat input queue or prompt recall, only Node terminal readers (`read` 6.0.0, `@toiroakr/read-multiline` 0.4.3), which do not run in Obsidian's renderer.
@@ -199,7 +213,7 @@ The ended turn still finishes in `handleSendMessage()`: its reply is final, mark
 
 So there is no new dependency.
 
-### 11. No ADR
+### 12. No ADR
 
 The queue is a behaviour of `chat-session` alone and constrains no other capability. The one cross-cutting rule, that turns never overlap, already exists. The seam for `prompt-recall` and the CodeMirror input is a function signature, recorded here and in `prompt-recall`'s design.
 
@@ -215,8 +229,3 @@ The queue is a behaviour of `chat-session` alone and constrains no other capabil
 ## Migration Plan
 
 No stored data changes, so there is no migration and no `SETTINGS_VERSION` change. Rollback is reverting the change. Nothing persists.
-
-## Open Questions
-
-- The status line showing the earlier conversation's context use after a new conversation (Decision 9) is recorded as a known-gap row only. Whether to fold its fix (use the shown conversation in the turn end's `statusLine.stop()`) into this change is Christoph's call. It changes no spec here.
-- Whether the new-conversation take-back should have its own trigger value (`new-conversation`) in "Queued messages taken back". It is left out because the log table was fixed. It changes no spec and only one test.

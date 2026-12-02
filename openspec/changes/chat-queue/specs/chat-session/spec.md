@@ -4,6 +4,8 @@
 
 - FROM: `### Requirement: Starting another conversation denies open approval cards`
 - TO: `### Requirement: Starting another conversation ends the running turn`
+- FROM: `### Requirement: Without a connection the chat sends nothing`
+- TO: `### Requirement: Without a running Copilot the reply says why`
 
 ## MODIFIED Requirements
 
@@ -66,6 +68,27 @@ When the user starts a new conversation while a turn of the current conversation
 - **WHEN** the user starts a new conversation
 - **THEN** both messages are in the input, in the order they were queued, separated by a blank line
 - **AND** no queued message is shown and neither is sent
+
+### Requirement: Without a running Copilot the reply says why
+A message sent while Copilot is starting, a start is queued or a Reconnect is under way SHALL wait as runtime-connection specifies, with a reply that says Copilot is starting. In any other state where Copilot is not running, the plugin SHALL show the user's message, clear the input, create no session, and fail the reply with a note and a notice that say why Copilot is not running and what to do, such as using Reconnect.
+
+#### Scenario: CLI not found at start
+- **GIVEN** no Copilot CLI was found when the plugin started
+- **WHEN** the user types a message and presses Enter
+- **THEN** the user's message appears in the conversation and the input is cleared
+- **AND** the reply fails with a note that Copilot isn't running, with the reason, pointing to Reconnect, and a notice says the same
+- **AND** no session is created
+
+#### Scenario: Signed out
+- **GIVEN** the Copilot CLI is running but not signed in
+- **WHEN** the user sends a message
+- **THEN** the user's message appears, no session is created, and the reply fails with a note that says to sign in with copilot login and then use Check again
+
+#### Scenario: Message while Copilot starts
+- **GIVEN** Copilot is starting
+- **WHEN** the user sends a message
+- **THEN** the user's message appears and the reply says that Copilot is starting
+- **AND** once Copilot is ready, the message is sent and the reply streams
 
 ## ADDED Requirements
 
