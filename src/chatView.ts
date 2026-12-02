@@ -20,6 +20,11 @@ import { vaultPathCandidates, type NoteLinkKind } from './core/chat/note-links';
 import { MessageView } from './ui/chat/message-view';
 import { StatusLine, type ContextUse } from './ui/chat/status-line';
 import { TodoList } from './ui/chat/todo-list';
+import { ChatQueue, takeBackText, turnEnding, type QueuedMessage, type SelectionContext, type TurnEnding } from './core/chat/queue';
+import { caretOf, upAction } from './core/chat/input-keys';
+import { QueuedMessagesView } from './ui/chat/queued-messages';
+import { selectionLabel } from './ui/chat/selection-label';
+import { isRuntimeNotRunning } from './core/runtime/state';
 
 /** Shown in the reply while a message waits for Copilot to start. */
 export const STARTING_TEXT = 'Copilot is starting…';
@@ -54,7 +59,7 @@ export class CopilotChatView extends ItemView {
   /** Each shown message, by message id. */
   private messageViews: Map<string, MessageView> = new Map();
   private abortController: AbortController | null = null;
-  private pendingSelectionContext: { text: string; sourceFile: string } | null = null;
+  private pendingSelectionContext: SelectionContext | null = null;
   private selectionContextChip: HTMLElement | null = null;
   private modelSelect: HTMLSelectElement | null = null;
   /** Verbose transcript in this view (not saved). */
@@ -66,6 +71,10 @@ export class CopilotChatView extends ItemView {
   private renderCtx: RenderContext | null = null;
   /** The thread of the running turn; approval card answers go to its session. */
   private turnThreadId: string | null = null;
+  /** Messages typed while a turn runs (chat-queue); sent one by one after a completed turn. */
+  private queue: ChatQueue;
+  /** The queued blocks below the messages (chat-queue). */
+  private queueView: QueuedMessagesView | null = null;
 
   constructor(leaf: WorkspaceLeaf, plugin: CopilotPlugin) {
     super(leaf);
@@ -84,6 +93,7 @@ export class CopilotChatView extends ItemView {
       },
     });
     this.settings = { ...DEFAULT_CHAT_SETTINGS };
+    this.queue = new ChatQueue(plugin.logger.forSource('chat-session'));
   }
 
   private get log(): Log {
@@ -240,6 +250,11 @@ export class CopilotChatView extends ItemView {
       if (event.button === 1) this.openNoteLink(event);
     });
     this.registerDomEvent(this.messagesContainer, 'mouseover', (event) => this.previewNoteLink(event));
+    // The queued messages, always the last child of the messages (chat-queue).
+    this.queueView = new QueuedMessagesView(this.messagesContainer.createDiv(), this.renderContext(), {
+      edit: (id) => this.editQueued(id),
+      play: (id) => this.playQueued(id),
+    });
 
     // The agent's todo list and the status line, between the messages and the input
     this.todoList = new TodoList(container.createDiv(), this.renderContext());
@@ -270,15 +285,8 @@ export class CopilotChatView extends ItemView {
       }
     });
 
-    // Handle Enter key (send) and Shift+Enter (newline)
-    this.inputElement.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        void this.handleSendMessage();
-      } else if (e.key === 'Escape') {
-        this.handleAbort();
-      }
-    });
+    // Enter sends (or queues), Shift+Enter adds a line, Escape cancels, Up takes back the queue
+    this.inputElement.addEventListener('keydown', (e) => this.onInputKeydown(e));
 
     // Send button
     this.sendButton = inputRow.createEl('button', {
@@ -300,6 +308,53 @@ export class CopilotChatView extends ItemView {
         this.updateIdleStatus();
       }
     });
+  }
+
+  /** The chat input's keys; Up is decided by upAction() (chat-queue, design.md Decision 4). */
+  private onInputKeydown(e: KeyboardEvent): void {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      void this.handleSendMessage();
+    } else if (e.key === 'Escape') {
+      this.handleAbort();
+    } else if (e.key === 'ArrowUp' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
+      const input = this.inputElement;
+      if (!input) return;
+      const caret = caretOf(input.value, input.selectionStart, input.selectionEnd);
+      if (upAction(caret, this.queue.items.length) === 'take-back-queue') {
+        e.preventDefault();
+        this.takeBack(this.queue.takeAll('up'));
+      }
+    }
+  }
+
+  /**
+   * Puts taken-back queued messages into the input, before its text, with the
+   * caret at the end. Without a chip in the input, the first taken-back
+   * selection comes back (design.md D-d).
+   */
+  private takeBack(messages: readonly QueuedMessage[]): void {
+    const input = this.inputElement;
+    if (input && messages.length > 0) {
+      input.value = takeBackText(messages, input.value);
+      if (!this.pendingSelectionContext) {
+        const selection = messages.find((m) => m.selection)?.selection;
+        if (selection) {
+          this.pendingSelectionContext = selection;
+          this.showSelectionContextChip();
+        }
+      }
+      this.resizeInput();
+      input.selectionStart = input.selectionEnd = input.value.length;
+      input.focus();
+    }
+    this.renderQueue();
+  }
+
+  /** Edit: moves one queued message into the input. */
+  private editQueued(id: string): void {
+    const message = this.queue.take(id, 'edit');
+    this.takeBack(message ? [message] : []);
   }
 
   populateModelSelect(): void {
@@ -410,6 +465,8 @@ export class CopilotChatView extends ItemView {
   }
 
   private createNewThread(): void {
+    // Queued messages, waiting or held, go into the input and are not sent (chat-queue, Decision 9).
+    this.takeBack(this.queue.takeAll('new-conversation'));
     // Leaving a conversation denies its open approval cards, cancels its turn
     // and closes its session, which ends its session approvals (tool-permissions).
     const previous = this.getCurrentThread();
@@ -446,6 +503,7 @@ export class CopilotChatView extends ItemView {
     this.messagesContainer.empty();
     for (const view of this.messageViews.values()) view.destroy();
     this.messageViews.clear();
+    if (this.queueView) this.messagesContainer.appendChild(this.queueView.el);
 
     const currentThread = this.getCurrentThread();
     if (!currentThread) return;
@@ -473,7 +531,10 @@ export class CopilotChatView extends ItemView {
     const view = this.renderMessage(message);
     this.messageViews.get(message.id)?.destroy();
     this.messageViews.set(message.id, view);
-    this.messagesContainer.appendChild(view.el);
+    // Above the queued messages, which stay last.
+    const queueEl = this.queueView?.el;
+    if (queueEl) this.messagesContainer.insertBefore(view.el, queueEl);
+    else this.messagesContainer.appendChild(view.el);
   }
 
   /**
@@ -589,14 +650,25 @@ export class CopilotChatView extends ItemView {
     this.scrollToBottom();
   }
 
+  /**
+   * Reads the input. While a turn runs, including a cancel the CLI has not
+   * confirmed yet, the text is queued (chat-queue); else it is sent.
+   */
   private async handleSendMessage(): Promise<void> {
     if (!this.inputElement || !this.messagesContainer) return;
-    // One turn at a time: Enter and Send do nothing until the previous turn,
-    // including a cancel the CLI has not confirmed yet, has ended.
-    if (this.abortController) return;
 
     const content = this.inputElement.value.trim();
     if (!content) return;
+
+    // One turn at a time: the queue sends it after the running turn has ended.
+    if (this.queue.turnRunning) {
+      this.queue.add(content, this.pendingSelectionContext);
+      this.clearSelectionContext();
+      this.inputElement.value = '';
+      this.inputElement.setCssProps({ '--copilot-chat-input-height': 'auto' });
+      this.renderQueueAndFollow();
+      return;
+    }
 
     const currentThread = this.getCurrentThread();
     if (!currentThread) {
@@ -612,7 +684,58 @@ export class CopilotChatView extends ItemView {
     this.inputElement.value = '';
     this.inputElement.setCssProps({ '--copilot-chat-input-height': 'auto' });
 
+    await this.sendText(content, selectionContext);
+  }
+
+  /**
+   * The one send path for a typed, a queued and a played message: runs its
+   * turn, then, after a completed turn, the next queued message (chat-queue,
+   * design.md Decision 2).
+   */
+  private async sendText(text: string, selection: SelectionContext | null): Promise<void> {
+    let next: { text: string; selection: SelectionContext | null } | null = { text, selection };
+    while (next) {
+      const currentThread = this.getCurrentThread();
+      if (!currentThread) return;
+      const ending = await this.runTurnFor(currentThread, next.text, next.selection);
+      const wasHeld = this.queue.held;
+      next = this.queue.turnEnded(ending); // logs "Sending queued message"
+      // The queue became held: bring the held blocks into view, as when a message is queued.
+      if (!wasHeld && this.queue.held) this.renderQueueAndFollow();
+      else this.renderQueue();
+    }
+  }
+
+  /** Sends one held message now (Play); only while no turn runs. */
+  private playQueued(id: string): void {
+    if (!this.getCurrentThread()) return;
+    const message = this.queue.play(id);
+    this.renderQueue();
+    if (message) void this.sendText(message.text, message.selection);
+  }
+
+  /**
+   * Redraws the queue and, when the messages were near the bottom before the
+   * redraw, scrolls to the bottom after it (design.md Decision 6): a queued
+   * block is taller than the follow margin, so measuring afterwards would never
+   * follow. A user who has scrolled up is not pulled down.
+   */
+  private renderQueueAndFollow(): void {
+    const el = this.messagesContainer;
+    const follow = !!el && isNearBottom(el);
+    this.renderQueue();
+    if (follow) this.scrollToBottom(true);
+  }
+
+  private renderQueue(): void {
+    this.queueView?.render(this.queue.items, { held: this.queue.held, turnRunning: this.queue.turnRunning });
+  }
+
+  /** One turn: the user message and reply, the prompt with context read now, the send and the save. */
+  private async runTurnFor(currentThread: ChatThread, content: string, selectionContext: SelectionContext | null): Promise<TurnEnding> {
     this.setTurnRunning(true);
+    this.queue.turnStarted();
+    this.renderQueue();
 
     // Add user message
     const userMessage: ChatMessage = {
@@ -652,6 +775,7 @@ export class CopilotChatView extends ItemView {
 
     let result: TurnResult;
     let turnEnded = false;
+    let notConnected = false;
     let sawOutput = false;
     // Until the first output, say that the message waits for Copilot to start:
     // while starting, with a start queued, or during a Reconnect (runtime.waiting).
@@ -691,6 +815,7 @@ export class CopilotChatView extends ItemView {
       if (error instanceof Error && error.name === 'AbortError') {
         result = { status: 'cancelled', text: '', cancelConfirmed: true };
       } else {
+        notConnected = isRuntimeNotRunning(error);
         const message = error instanceof Error ? error.message : 'Unknown error';
         result = { status: 'failed', text: '', error: message };
       }
@@ -731,6 +856,7 @@ export class CopilotChatView extends ItemView {
     this.statusLine?.stop(this.modelName(currentThread.model), this.contextUse.get(currentThread.id));
     currentThread.updated = Date.now();
     await this.saveSettings();
+    return turnEnding(result, notConnected);
   }
 
   /** The button reads Send while idle and Stop while a turn runs. */
@@ -781,7 +907,7 @@ export class CopilotChatView extends ItemView {
 
   private async buildPromptWithContext(
     userPrompt: string,
-    selectionContext?: { text: string; sourceFile: string } | null,
+    selectionContext?: SelectionContext | null,
   ): Promise<string> {
     const currentThread = this.getCurrentThread();
     if (!currentThread) return userPrompt;
@@ -853,10 +979,7 @@ export class CopilotChatView extends ItemView {
     this.selectionContextChip.removeClass('is-hidden');
 
     const label = this.selectionContextChip.createSpan({ cls: 'copilot-chat-selection-label' });
-    const preview = this.pendingSelectionContext.text.length > 60
-      ? this.pendingSelectionContext.text.slice(0, 60) + '...'
-      : this.pendingSelectionContext.text;
-    label.setText(`\u{1F4CE} "${this.pendingSelectionContext.sourceFile}" — ${preview}`);
+    label.setText(selectionLabel(this.pendingSelectionContext));
 
     const dismissBtn = this.selectionContextChip.createEl('button', {
       cls: 'clickable-icon copilot-chat-selection-dismiss',

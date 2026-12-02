@@ -55,6 +55,7 @@ mocks['./core/turn/run-turn'] = turnRunner;
 const { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_READ_WRITE, CHAT_SYSTEM_MESSAGE_READ_ONLY } = loadSource('core/chat-session/session-manager.ts', mocks);
 mocks['./core/chat-session/session-manager'] = { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE };
 const { CopilotChatView } = loadSource('chatView.ts', mocks);
+const { ChatQueue } = loadSource('core/chat/queue.ts', mocks);
 mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
 const Plugin = loadSource('main.ts', mocks).default;
 
@@ -146,7 +147,7 @@ function createChat() {
   chat.settings = { threads: [t], currentThreadId: t.id, defaultChatModel: 'auto', autoIncludeContext: false };
   chat.currentThreadId = t.id;
   chat.messagesContainer = { appendChild() {} };
-  chat.inputElement = { value: '', setCssProps() {} };
+  chat.inputElement = { value: '', selectionStart: 0, selectionEnd: 0, focused: 0, focus() { this.focused++; }, setCssProps() {} };
   chat.sendButton = {
     disabled: false,
     text: 'Send',
@@ -168,6 +169,15 @@ function createChat() {
   chat.pendingSelectionContext = null;
   chat.selectionContextChip = null;
   chat.abortController = null;
+  // The queue (chat-queue): the real model, and a fake view that records each render.
+  chat.queue = new ChatQueue(chatLog);
+  chat.queueView = {
+    renders: [],
+    render(items, state) { this.renders.push({ texts: items.map((m) => m.text), ...state }); },
+    get last() { return this.renders.at(-1); },
+    edit: (id) => chat.editQueued(id),
+    play: (id) => chat.playQueued(id),
+  };
   chat.renderMessage = () => ({ el: {}, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {} });
   chat.scrollToBottom = () => {};
   chat.saveCount = 0;
@@ -451,6 +461,47 @@ test('chat view: when the active note cannot be read, the message is still sent 
   await pending;
 });
 
+// chat-queue task 1.1: baseline for the send path that moves out of
+// handleSendMessage(), written against the code before the move.
+
+test('chat view: a typed message reads the active note when it is sent, not when it was typed', async () => {
+  const { chat } = createChat();
+  chat.settings.autoIncludeContext = true;
+  const notes = { A: 'note A', B: 'note B' };
+  let active = 'A';
+  chat.app = {
+    workspace: { getActiveFile: () => ({ basename: active }) },
+    vault: { read: async (file) => notes[file.basename] },
+  };
+  chat.inputElement.value = 'hello';
+  active = 'B';
+  const pending = chat.handleSendMessage();
+  await flush();
+  assert.equal(chat.turns.length, 1);
+  assert.match(chat.turns[0].prompt, /File: B\nContent:\n"""\nnote B\n"""/);
+  assert.ok(!chat.turns[0].prompt.includes('note A'));
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+});
+
+/** A selection chip fake: records whether it is hidden and emptied. */
+function chipFake() {
+  return { hidden: false, emptied: 0, addClass(cls) { if (cls === 'is-hidden') this.hidden = true; }, removeClass(cls) { if (cls === 'is-hidden') this.hidden = false; }, empty() { this.emptied++; } };
+}
+
+test('chat view: the selection chip is captured and cleared on send, and its selection reaches the prompt', async () => {
+  const { chat } = createChat();
+  chat.selectionContextChip = chipFake();
+  chat.pendingSelectionContext = { text: 'selected words', sourceFile: 'Plan' };
+  const pending = chat.send('explain');
+  await flush();
+  assert.equal(chat.pendingSelectionContext, null, 'the chip is cleared');
+  assert.equal(chat.selectionContextChip.hidden, true);
+  assert.equal(chat.turns[0].prompt, 'Referenced selection from "Plan":\n"""\nselected words\n"""\n\nUser question: explain');
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+});
+
 // diagnostics-logging "Messages the plugin already reports are logged" (task 6.2).
 
 test('log: a session that cannot be created and the failed send are logged at error from chat-session', async () => {
@@ -632,6 +683,7 @@ function chatOn(manager) {
   return { chat, thread: t };
 }
 
+// chat-session requirement "Without a running Copilot the reply says why" (chat-queue task 1.1, design.md Decision 10).
 test('chat view: a message during startup shows that Copilot is starting, then is sent once it is ready', async () => {
   const { world, manager, sessions } = managerWorld({ holdStart: true });
   void manager.start();
@@ -670,6 +722,7 @@ test('chat view: Stop while waiting for the start sends nothing and the chat is 
   assert.equal(sessions.length, 0, 'the message was not sent');
 });
 
+// chat-session requirement "Without a running Copilot the reply says why" (chat-queue task 1.1, design.md Decision 10).
 test('chat view: after a failed start no session is created; the reply says why and points to Reconnect', async () => {
   notices.length = 0;
   const { world, manager, sessions } = managerWorld();
@@ -809,6 +862,7 @@ test('chat view: a message sent while stopped with a start queued shows that Cop
 
 // ── runtime-health-checks: chat and actions while signed out or with a CLI that needs an update (task 5.3) ──
 
+// chat-session requirement "Without a running Copilot the reply says why" (chat-queue task 1.1, design.md Decision 10).
 test('chat while signed out: no session; the reply says to run copilot login and use Check again', async () => {
   notices.length = 0;
   const { world, manager, sessions } = managerWorld();
@@ -1389,6 +1443,33 @@ test('starting another conversation denies open cards, cancels the turn, closes 
   assert.equal(t.messages.at(-1).turn.status, 'cancelled', 'the earlier turn is marked as cancelled');
 });
 
+// chat-queue task 1.1: requirement "Starting another conversation ends the
+// running turn", scenario "New conversation while a reply streams" (no card).
+test('starting another conversation while a reply streams without a card cancels the turn; the reply stays with the earlier conversation and Send returns', async () => {
+  const { chat, thread: t } = createChat();
+  chat.modelSelect = null;
+  chat.messagesContainer = { empty() {}, appendChild() {} };
+  chat.defaultChatModel = () => 'auto';
+  chat.sessionManager.denyOpenPermissions = () => {};
+  chat.sessionManager.closeSession = async () => {};
+  chat.sessionManager.todos = () => [];
+  const pending = chat.send('one');
+  await flush();
+  chat.turns[0].onDelta('partial text');
+  chat.createNewThread();
+  assert.equal(chat.turns[0].signal.aborted, true, 'the turn is cancelled');
+  assert.deepEqual(chat.getCurrentThread().messages, [], 'the new conversation is empty');
+  chat.turns[0].finish({ status: 'cancelled', text: 'partial text', cancelConfirmed: true });
+  await pending;
+  const reply = t.messages.at(-1);
+  assert.equal(reply.turn.status, 'cancelled');
+  assert.equal(reply.content, 'partial text', 'the reply keeps its text');
+  assert.ok(chat.settings.threads.includes(t), 'saved with the earlier conversation');
+  assert.deepEqual(chat.getCurrentThread().messages, []);
+  assert.equal(chat.sendButton.text, 'Send');
+  assert.equal(chat.sendButton.disabled, false);
+});
+
 test('starting another conversation while idle closes the old session', async () => {
   const { chat, thread: t } = createChat();
   const order = [];
@@ -1527,4 +1608,440 @@ test('chat view: an undo note reaches the agent with the next message, but not t
   assert.equal(userSaved.content, 'What did you change?', 'the saved message is the user\'s text only');
   assert.ok(!JSON.stringify(t.messages).includes('plugin note'), 'no note in the saved conversation');
   assert.equal(undoNotes.take(t.id), null, 'the note was sent once, and is gone');
+});
+
+// ── chat-queue: Enter while a turn runs queues; one send path; holding; Play (task 3.1) ──
+
+const userTexts = (t) => t.messages.filter((m) => m.role === 'user').map((m) => m.content);
+const settle = async () => { for (let i = 0; i < 5; i++) await flush(); };
+
+test('queue: Enter while a turn runs queues the message, clears the input and starts no turn, also after Stop before the turn ended', async () => {
+  const { chat, thread: t } = createChat();
+  const pending = chat.send('one');
+  await flush();
+  await chat.send('  First  ');
+  assert.equal(chat.turns.length, 1, 'no second turn');
+  assert.equal(chat.inputElement.value, '');
+  assert.deepEqual(chat.queue.items.map((m) => m.text), ['First']);
+  assert.deepEqual(chat.queueView.last, { texts: ['First'], held: false, turnRunning: true });
+  assert.deepEqual(userTexts(t), ['one'], 'a queued message is not in the conversation');
+
+  chat.handleAbort();
+  await chat.send('Second');
+  assert.equal(chat.turns.length, 1, 'no turn during an unconfirmed cancel');
+  assert.deepEqual(chat.queue.items.map((m) => m.text), ['First', 'Second']);
+  assert.equal(chat.sendButton.text, 'Stop', 'the button stays Stop');
+
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+  await settle();
+  assert.equal(chat.turns.length, 1, 'the cancelled turn holds the queue');
+  assert.equal(chat.queue.held, true);
+});
+
+test('queue: a blank input queues nothing while a turn runs', async () => {
+  const { chat } = createChat();
+  const pending = chat.send('one');
+  await flush();
+  await chat.send('   ');
+  assert.deepEqual(chat.queue.items, []);
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+  assert.equal(chat.turns.length, 1);
+});
+
+test('queue: after a completed turn "First" and then "Second" are sent as separate turns, in order', async () => {
+  logged.length = 0;
+  const { chat, thread: t } = createChat();
+  const pending = chat.send('one');
+  await flush();
+  await chat.send('First');
+  await chat.send('Second');
+  assert.deepEqual(userTexts(t), ['one']);
+
+  chat.turns[0].finish({ status: 'completed', text: 'reply one' });
+  await settle();
+  assert.equal(chat.turns.length, 2);
+  assert.equal(chat.turns[1].prompt, 'First');
+  assert.deepEqual(userTexts(t), ['one', 'First'], '"First" joins the conversation when its turn starts');
+  assert.deepEqual(chat.queue.items.map((m) => m.text), ['Second']);
+  assert.deepEqual(chat.queueView.last, { texts: ['Second'], held: false, turnRunning: true });
+
+  chat.turns[1].finish({ status: 'completed', text: 'reply First' });
+  await settle();
+  assert.equal(chat.turns.length, 3);
+  assert.equal(chat.turns[2].prompt, 'Second');
+  chat.turns[2].finish({ status: 'completed', text: 'reply Second' });
+  await pending;
+  assert.deepEqual(t.messages.map((m) => [m.role, m.content]), [
+    ['user', 'one'], ['assistant', 'reply one'],
+    ['user', 'First'], ['assistant', 'reply First'],
+    ['user', 'Second'], ['assistant', 'reply Second'],
+  ]);
+  assert.deepEqual(chat.queueView.last, { texts: [], held: false, turnRunning: false });
+  assert.equal(chat.sendButton.text, 'Send');
+  assert.equal(logged.filter((e) => e.text.startsWith('Sending queued message')).length, 2);
+});
+
+test('queue: a cancelled, failed or inactive turn and a lost runtime hold the queue; nothing more is sent', async () => {
+  const endings = {
+    cancel: (chat) => { chat.handleAbort(); chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true }); },
+    failed: (chat) => chat.turns[0].finish({ status: 'failed', text: '', error: 'x', cancelConfirmed: true }),
+    inactive: (chat) => chat.turns[0].finish({ status: 'inactive', text: '', error: turnRunner.INACTIVITY_MESSAGE, cancelConfirmed: true }),
+    'runtime-lost': (chat) => { chat.endRunningTurn(LOST); chat.turns[0].finish({ status: 'failed', text: '', error: LOST, cancelConfirmed: false, runtimeLost: true }); },
+  };
+  for (const [name, end] of Object.entries(endings)) {
+    logged.length = 0;
+    const { chat, thread: t } = createChat();
+    chat.sessionManager.forgetAllSessions = () => {};
+    const pending = chat.send('one');
+    await flush();
+    await chat.send('secret-queued');
+    end(chat);
+    await pending;
+    await settle();
+    assert.equal(chat.turns.length, 1, name);
+    assert.equal(chat.queue.held, true, name);
+    assert.deepEqual(chat.queueView.last, { texts: ['secret-queued'], held: true, turnRunning: false }, name);
+    assert.deepEqual(userTexts(t), ['one'], `${name}: the saved conversation holds no queued message`);
+    const reason = name === 'cancel' ? 'cancelled' : name;
+    assert.ok(logged.some((e) => e.level === 'info' && e.text === `Queue held {"count":1,"reason":"${reason}"}`), name);
+    assert.ok(!logged.some((e) => e.text.includes('secret-queued')), name);
+  }
+});
+
+test('queue: a queued message whose turn fails because Copilot is not running holds the rest', async () => {
+  logged.length = 0;
+  const { chat, thread: t } = createChat();
+  const send = chat.sessionManager.sendMessage;
+  let calls = 0;
+  chat.sessionManager.sendMessage = (...args) => {
+    calls++;
+    if (calls === 2) {
+      const error = new Error("Copilot isn't running: gone.");
+      error.name = 'RuntimeNotRunning';
+      return Promise.reject(error);
+    }
+    return send(...args);
+  };
+  const pending = chat.send('one');
+  await flush();
+  await chat.send('First');
+  await chat.send('Second');
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+  await settle();
+  assert.equal(calls, 2, 'Second is not sent');
+  assert.deepEqual(userTexts(t), ['one', 'First']);
+  assert.match(noteOf(t.messages[3]), /^Error: Copilot isn't running/);
+  assert.equal(chat.queue.held, true);
+  assert.deepEqual(chat.queueView.last, { texts: ['Second'], held: true, turnRunning: false });
+  assert.ok(logged.some((e) => e.level === 'info' && e.text === 'Queue held {"count":1,"reason":"not-connected"}'));
+});
+
+/** A chat with "A" and "B" held after a cancelled turn. */
+async function heldChat() {
+  const { chat, thread: t } = createChat();
+  const pending = chat.send('one');
+  await flush();
+  await chat.send('A');
+  await chat.send('B');
+  chat.handleAbort();
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+  await settle();
+  assert.equal(chat.queue.held, true);
+  return { chat, thread: t };
+}
+
+test('queue: Play sends exactly that held message; the other stays held after it completes; no Play while it runs', async () => {
+  const { chat, thread: t } = await heldChat();
+  const [a, b] = chat.queue.items;
+  chat.playQueued(b.id);
+  await settle();
+  assert.equal(chat.turns.length, 2);
+  assert.equal(chat.turns[1].prompt, 'B');
+  assert.deepEqual(chat.queueView.last, { texts: ['A'], held: true, turnRunning: true }, 'no Play while a turn runs');
+  chat.playQueued(a.id);
+  await settle();
+  assert.equal(chat.turns.length, 2, 'Play does nothing while a turn runs');
+  chat.turns[1].finish({ status: 'completed', text: 'ok' });
+  await settle();
+  assert.equal(chat.turns.length, 2, 'A stays held after the played turn completes');
+  assert.deepEqual(chat.queueView.last, { texts: ['A'], held: true, turnRunning: false });
+  assert.deepEqual(userTexts(t), ['one', 'B']);
+});
+
+test('queue: Enter while idle with a held queue sends only the typed message', async () => {
+  const { chat, thread: t } = await heldChat();
+  const pending = chat.send('typed');
+  await flush();
+  assert.equal(chat.turns.length, 2);
+  assert.equal(chat.turns[1].prompt, 'typed');
+  chat.turns[1].finish({ status: 'completed', text: 'ok' });
+  await pending;
+  await settle();
+  assert.equal(chat.turns.length, 2);
+  assert.deepEqual(userTexts(t), ['one', 'typed']);
+  assert.deepEqual(chat.queue.items.map((m) => m.text), ['A', 'B']);
+});
+
+test('queue: the selection chip goes with the queued message; the active note is read when it is sent', async () => {
+  const { chat } = createChat();
+  chat.settings.autoIncludeContext = true;
+  let active = 'A';
+  chat.app = { workspace: { getActiveFile: () => ({ basename: active }) }, vault: { read: async (f) => `note ${f.basename}` } };
+  chat.selectionContextChip = chipFake();
+  const pending = chat.send('one');
+  await flush();
+  chat.pendingSelectionContext = { text: 'picked', sourceFile: 'Plan' };
+  await chat.send('queued');
+  assert.deepEqual(chat.queue.items[0].selection, { text: 'picked', sourceFile: 'Plan' });
+  assert.equal(chat.pendingSelectionContext, null, 'the input loses the chip');
+  assert.equal(chat.selectionContextChip.hidden, true);
+  active = 'B';
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await settle();
+  const prompt = chat.turns[1].prompt;
+  assert.match(prompt, /File: B\nContent:\n"""\nnote B\n"""/);
+  assert.match(prompt, /Referenced selection from "Plan":\n"""\npicked\n"""/);
+  assert.ok(prompt.endsWith('User question: queued'));
+  chat.turns[1].finish({ status: 'completed', text: 'ok' });
+  await pending;
+});
+
+// ── chat-queue: Up and Edit take queued messages back (task 4.1) ──
+
+const { createDiv: fakeDiv } = require('./helpers/fake-dom.cjs');
+
+/** A keydown event fake; `prevented` counts preventDefault calls. */
+const key = (k, extra = {}) => ({ key: k, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, isComposing: false, prevented: 0, preventDefault() { this.prevented++; }, ...extra });
+
+/** A chat with a running turn and "First" and "Second" queued (the second with a selection when `selection`). */
+async function queuedChat({ selection = null } = {}) {
+  const { chat, thread: t } = createChat();
+  chat.selectionContextChip = fakeDiv({ cls: 'copilot-chat-selection-context is-hidden' });
+  const pending = chat.send('one');
+  await flush();
+  await chat.send('First');
+  chat.pendingSelectionContext = selection;
+  await chat.send('Second');
+  return { chat, thread: t, pending };
+}
+
+test('queue: Up on the first line takes back every queued message before the typed text, caret at the end', async () => {
+  logged.length = 0;
+  const { chat, pending } = await queuedChat();
+  chat.inputElement.value = 'Typed';
+  chat.inputElement.selectionStart = chat.inputElement.selectionEnd = 0;
+  const event = key('ArrowUp');
+  chat.onInputKeydown(event);
+  assert.equal(event.prevented, 1);
+  assert.equal(chat.inputElement.value, 'First\n\nSecond\n\nTyped');
+  assert.equal(chat.inputElement.selectionStart, chat.inputElement.value.length);
+  assert.equal(chat.inputElement.selectionEnd, chat.inputElement.value.length);
+  assert.ok(chat.inputElement.focused > 0, 'the input is focused');
+  assert.deepEqual(chat.queue.items, []);
+  assert.deepEqual(chat.queueView.last, { texts: [], held: false, turnRunning: true });
+  assert.ok(logged.some((e) => e.level === 'debug' && e.text === 'Queued messages taken back {"count":2,"trigger":"up"}'));
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+  await settle();
+  assert.equal(chat.turns.length, 1, 'nothing taken back is sent');
+});
+
+test('queue: Up on a middle line, with a selection, with a modifier or while composing keeps its normal behaviour', async () => {
+  const { chat, pending } = await queuedChat();
+  const input = chat.inputElement;
+  const cases = [
+    ['middle line', { value: 'a\nb\nc', start: 2, end: 2 }, key('ArrowUp')],
+    ['selection', { value: 'abc', start: 0, end: 2 }, key('ArrowUp')],
+    ['shift', { value: 'abc', start: 0, end: 0 }, key('ArrowUp', { shiftKey: true })],
+    ['alt', { value: 'abc', start: 0, end: 0 }, key('ArrowUp', { altKey: true })],
+    ['ctrl', { value: 'abc', start: 0, end: 0 }, key('ArrowUp', { ctrlKey: true })],
+    ['meta', { value: 'abc', start: 0, end: 0 }, key('ArrowUp', { metaKey: true })],
+    ['composing', { value: 'abc', start: 0, end: 0 }, key('ArrowUp', { isComposing: true })],
+  ];
+  for (const [name, { value, start, end }, event] of cases) {
+    input.value = value;
+    input.selectionStart = start;
+    input.selectionEnd = end;
+    chat.onInputKeydown(event);
+    assert.equal(event.prevented, 0, name);
+    assert.equal(input.value, value, name);
+    assert.equal(chat.queue.items.length, 2, name);
+  }
+  chat.handleAbort();
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+});
+
+test('queue: Edit on the second of two moves only it into the input', async () => {
+  logged.length = 0;
+  const { chat, pending } = await queuedChat();
+  chat.editQueued(chat.queue.items[1].id);
+  assert.equal(chat.inputElement.value, 'Second');
+  assert.deepEqual(chat.queue.items.map((m) => m.text), ['First']);
+  assert.deepEqual(chat.queueView.last, { texts: ['First'], held: false, turnRunning: true });
+  assert.ok(chat.inputElement.focused > 0);
+  assert.ok(logged.some((e) => e.text === 'Queued messages taken back {"count":1,"trigger":"edit"}'));
+  chat.handleAbort();
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+});
+
+test('queue: a take-back restores the first taken-back selection when the input has none, and keeps the input\'s own', async () => {
+  const plan = { text: 'from plan', sourceFile: 'Plan' };
+  {
+    const { chat, pending } = await queuedChat({ selection: plan });
+    assert.equal(chat.pendingSelectionContext, null);
+    chat.inputElement.value = '';
+    chat.onInputKeydown(key('ArrowUp'));
+    assert.deepEqual(chat.pendingSelectionContext, plan, 'the queued selection comes back');
+    assert.equal(chat.selectionContextChip.classes.has('is-hidden'), false, 'the chip is shown');
+    chat.handleAbort();
+    chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+    await pending;
+  }
+  {
+    const { chat, pending } = await queuedChat({ selection: plan });
+    const own = { text: 'mine', sourceFile: 'Own' };
+    chat.pendingSelectionContext = own;
+    chat.editQueued(chat.queue.items[1].id);
+    assert.deepEqual(chat.pendingSelectionContext, own, 'the input keeps its own selection');
+    chat.handleAbort();
+    chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+    await pending;
+  }
+});
+
+test('queue: take back, change and Enter queues the changed text; the old text is not sent', async () => {
+  const { chat, thread: t } = createChat();
+  const pending = chat.send('one');
+  await flush();
+  await chat.send('Frist');
+  chat.inputElement.selectionStart = chat.inputElement.selectionEnd = 0;
+  chat.onInputKeydown(key('ArrowUp'));
+  assert.equal(chat.inputElement.value, 'Frist');
+  assert.deepEqual(chat.queue.items, []);
+  chat.inputElement.value = 'First';
+  chat.onInputKeydown(key('Enter'));
+  await flush();
+  assert.deepEqual(chat.queue.items.map((m) => m.text), ['First']);
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await settle();
+  chat.turns[1].finish({ status: 'completed', text: 'ok' });
+  await pending;
+  assert.deepEqual(userTexts(t), ['one', 'First']);
+  assert.deepEqual(chat.turns.map((x) => x.prompt), ['one', 'First']);
+});
+
+// ── chat-queue: starting another conversation takes the queue back into the input (task 5.1) ──
+
+function newConversationChat() {
+  const { chat, thread: t } = createChat();
+  chat.modelSelect = null;
+  chat.messagesContainer = { empty() {}, appendChild() {} };
+  chat.defaultChatModel = () => 'auto';
+  chat.sessionManager.denyOpenPermissions = () => {};
+  chat.sessionManager.closeSession = async () => {};
+  chat.sessionManager.todos = () => [];
+  return { chat, thread: t };
+}
+
+test('queue: a new conversation during a turn puts the queued messages into the input and sends neither', async () => {
+  logged.length = 0;
+  const { chat, thread: t } = newConversationChat();
+  const pending = chat.send('one');
+  await flush();
+  await chat.send('secret-first');
+  await chat.send('secret-second');
+  chat.createNewThread();
+  assert.equal(chat.inputElement.value, 'secret-first\n\nsecret-second');
+  assert.deepEqual(chat.queue.items, []);
+  assert.deepEqual(chat.queueView.last.texts, [], 'no queued block');
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+  await settle();
+  assert.equal(chat.turns.length, 1, 'neither is sent');
+  assert.equal(chat.queue.held, false, 'nothing is held');
+  assert.deepEqual(userTexts(t), ['one']);
+  assert.deepEqual(chat.getCurrentThread().messages, []);
+  const taken = logged.filter((e) => e.text.startsWith('Queued messages taken back'));
+  assert.deepEqual(taken.map((e) => [e.source, e.level, e.text]), [['chat-session', 'debug', 'Queued messages taken back {"count":2,"trigger":"new-conversation"}']]);
+  assert.ok(!logged.some((e) => e.text.includes('secret-')));
+});
+
+test('queue: a new conversation with an empty queue logs no take-back', async () => {
+  logged.length = 0;
+  const { chat } = newConversationChat();
+  chat.createNewThread();
+  assert.ok(!logged.some((e) => e.text.startsWith('Queued messages taken back')));
+});
+
+// ── chat-queue: queueing and holding follow the end of the messages (design.md Decision 6, option A) ──
+
+/**
+ * Records queue renders and the scrolls that move, in order ('render:held', 'render', 'scroll', 'scroll:forced').
+ * The messages container is at the bottom (`nearBottom`) or scrolled up; a queue render adds
+ * 70 px, like a real queued block, so a check made after the render would not follow.
+ */
+function recordScrolls(chat, { nearBottom }) {
+  const events = [];
+  const el = { appendChild() {}, scrollHeight: 1000, clientHeight: 400, scrollTop: nearBottom ? 600 : 100 };
+  chat.messagesContainer = el;
+  // Like the real scrollToBottom: moves only when forced or within 40 px of the bottom, and records only a move.
+  chat.scrollToBottom = (force = false) => {
+    if (!force && el.scrollHeight - el.scrollTop - el.clientHeight > 40) return;
+    el.scrollTop = el.scrollHeight - el.clientHeight;
+    events.push(force ? 'scroll:forced' : 'scroll');
+  };
+  const render = chat.queueView.render.bind(chat.queueView);
+  chat.queueView.render = (items, state) => { events.push(state.held ? 'render:held' : 'render'); el.scrollHeight += 70; render(items, state); };
+  return events;
+}
+
+/** A running turn with "First" and "Second" queued while the scrolls are recorded. */
+async function queueTwo(nearBottom) {
+  const { chat } = createChat();
+  const pending = chat.send('one');
+  await flush();
+  const events = recordScrolls(chat, { nearBottom });
+  await chat.send('First');
+  await chat.send('Second');
+  return { chat, events, pending };
+}
+
+async function stop(chat, pending) {
+  chat.handleAbort();
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+  await settle();
+}
+
+test('queue: at the bottom, queueing scrolls after each render, and the queue becoming held scrolls the held blocks into view', async () => {
+  const { chat, events, pending } = await queueTwo(true);
+  assert.deepEqual(events, ['render', 'scroll:forced', 'render', 'scroll:forced'], 'each queued message follows');
+  await stop(chat, pending);
+  const held = events.indexOf('render:held');
+  assert.ok(held >= 0, events.join(' '));
+  assert.deepEqual(events.slice(held), ['render:held', 'scroll:forced'], 'one scroll after the held render');
+});
+
+test('queue: a user who has scrolled up is not pulled down by queueing or by the queue becoming held', async () => {
+  const { chat, events, pending } = await queueTwo(false);
+  await stop(chat, pending);
+  assert.ok(events.includes('render:held'), events.join(' '));
+  assert.equal(events.filter((e) => e.startsWith('scroll')).length, 0, events.join(' '));
+});
+
+test('queue: a turn that ends with an empty queue does not scroll for the queue', async () => {
+  const { chat } = createChat();
+  const pending = chat.send('one');
+  await flush();
+  const events = recordScrolls(chat, { nearBottom: true });
+  await stop(chat, pending);
+  const last = events.lastIndexOf('render');
+  assert.ok(last >= 0, events.join(' '));
+  assert.deepEqual(events.slice(last), ['render'], 'nothing scrolls after the queue render');
 });
