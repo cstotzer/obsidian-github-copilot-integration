@@ -113,7 +113,12 @@ It is built by `refused()`, so `refused: true` and the block shows as refused (r
 An existing `vaultWriteToolsEnabled` wins (same rule as step 1 → 2). It can't occur in real version 3 data, but this keeps the step safe to run twice. Like every step, it is pure, and the file is written on the next save (ADR 0013).
 
 **Consequences, accepted with D1:**
-- **Downgrade.** After the first save, `data.json` holds version 4. An older plugin (a BRAT tester going back one RC) sees a newer version and opens the data read-only, with the notice (ADR 0013): changes are lost at restart. It also doesn't know `vaultWriteToolsEnabled` and finds no `vaultToolsEnabled`, so it uses its own default, on (all vault tools, including writes; each write still shows its card). Upgrading again restores the stored value. See Open Questions.
+- **Downgrade.** After the first save, `data.json` holds version 4. An older plugin (a BRAT tester going back one RC) sees a newer version and opens the data read-only, with the notice (ADR 0013): changes are lost at restart. It also doesn't know `vaultWriteToolsEnabled` and finds no `vaultToolsEnabled`, so it uses its own default, on (all vault tools, including writes). Upgrading again restores the stored value.
+- **The step removes `vaultToolsEnabled` and does not keep it for a downgrade** (Christoph, 2026-12-02, answering the proposal's open question). So a user who had writes off sees the write tools again in a downgraded plugin. Accepted because:
+  - a downgrade is rare;
+  - the older plugin opens the data read-only;
+  - each write it offers still waits for Allow once on a diff card (ADR 0022), so nothing is written without approval;
+  - a kept old key would go stale as soon as the user changes the new toggle.
 - **Data without the key.** A version 3 file without `vaultToolsEnabled` comes from a user who never saved a setting since vault tools shipped, and who therefore had the old default (on). That user now gets writes off. This follows from the default-off decision and is accepted.
 
 ### 6. Logging (ADR 0015)
@@ -144,7 +149,3 @@ This narrows one capability's setting and decides nothing across capabilities. A
 ## Migration Plan
 
 Shipped in the next `release/1.5` RC. On load, version 3 data migrates in memory, and the next save writes version 4. Rollback means installing the previous RC, which opens the data read-only (Decision 5). No manual steps.
-
-## Open Questions
-
-- **Downgrade default.** A downgraded plugin finds no `vaultToolsEnabled` and uses its default (on), so a user who had writes off sees the write tools again until they upgrade. If that matters, step 3 → 4 could keep `vaultToolsEnabled` next to the new key (the section would ignore it, and the older plugin would honour it). That needs a decision against the "removes the old key" in the brief. It doesn't change the specs or the task breakdown, only one line of the step and its test.
