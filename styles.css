@@ -463,6 +463,74 @@
   height: var(--icon-xs);
 }
 
+/* Queued messages (chat-queue, design.md Decision 5): last in the column, like the
+   user's message but muted; a held block has a solid border and the label "Held". */
+.copilot-queue {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-2);
+  align-self: stretch;
+}
+
+.copilot-queue.is-hidden {
+  display: none;
+}
+
+.copilot-queued-message {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: break-word;
+  background: var(--background-secondary);
+  opacity: 0.75;
+  color: var(--text-muted);
+  border: 1px dashed var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  padding: var(--size-4-2) var(--size-4-3);
+}
+
+.copilot-queued-message.is-held {
+  border-style: solid;
+  border-color: var(--background-modifier-border-hover);
+}
+
+.copilot-queued-text {
+  white-space: pre-wrap;
+}
+
+.copilot-queued-selection {
+  margin-top: var(--size-2-2);
+  font-size: var(--font-ui-smaller);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.copilot-queued-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: var(--size-2-1);
+  margin-top: var(--size-2-2);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+}
+
+.copilot-queued-label {
+  margin-right: auto;
+  color: var(--text-faint);
+}
+
+.copilot-queued-message.is-held .copilot-queued-label {
+  color: var(--text-warning);
+}
+
+.copilot-queued-action svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .copilot-message {
     animation: none;

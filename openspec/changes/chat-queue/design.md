@@ -87,21 +87,23 @@ export function takeBackText(taken: readonly QueuedMessage[], current: string): 
 1. Trim the input. Blank: return.
 2. `queue.turnRunning` (equivalently `abortController` is set, also during an unconfirmed cancel): `queue.add(text, pendingSelectionContext)`, then clear the chip and the input, render the queue, scroll to the bottom, and return.
 3. No current conversation: the "No active conversation" notice, as today.
-4. Capture and clear the chip and the input, then `void this.sendText(text, selection)`.
+4. Capture and clear the chip and the input, then `await this.sendText(text, selection)`. The keydown and button handlers still call `void this.handleSendMessage()`, so no caller waits for the turn; the returned promise ends when the turn, and any queued turns after it, have ended.
 
 `private async sendText(text, selection)` is the loop that serves a typed, a queued and a played message:
 
 ```ts
 let next: { text; selection } | null = { text, selection };
 while (next) {
-  const ending = await this.runTurnFor(next.text, next.selection);   // today's body of handleSendMessage, from setTurnRunning(true) to the save
+  const thread = this.getCurrentThread();
+  if (!thread) return;
+  const ending = await this.runTurnFor(thread, next.text, next.selection);   // today's body of handleSendMessage, from setTurnRunning(true) to the save
   const queued = this.queue.turnEnded(ending);
   this.renderQueue();
   next = queued;   // "Sending queued message" is logged by turnEnded
 }
 ```
 
-`runTurnFor()` is today's body, moved unchanged except for four lines. It calls `queue.turnStarted()` next to `setTurnRunning(true)`, renders the queue (Play disappears), remembers in the catch whether the error was `RuntimeNotRunning`, and returns `turnEnding(result, notConnected)` after the save. The user message, reply placeholder, `buildPromptWithContext()` at send time, `sessionManager.sendMessage()` (undo notes) and the save stay where they are. So a queued message moves from the queue into the conversation exactly when its user message is pushed, inside `runTurnFor()`.
+`runTurnFor(thread, text, selection)` takes the conversation as a parameter (`sendText()` reads the current conversation before each turn) and is today's body, moved unchanged except for four lines. The Send/Stop button state is set inside it: it starts with `setTurnRunning(true)`, and its `finally` calls `setTurnRunning(false)` as today. It calls `queue.turnStarted()` next to `setTurnRunning(true)`, renders the queue (Play disappears), remembers in the catch whether the error was `RuntimeNotRunning`, and returns `turnEnding(result, notConnected)` after the save. The user message, reply placeholder, `buildPromptWithContext()` at send time, `sessionManager.sendMessage()` (undo notes) and the save stay where they are. So a queued message moves from the queue into the conversation exactly when its user message is pushed, inside `runTurnFor()`.
 
 Play (`playQueued(id)`): `queue.play(id)`. If it returns a message, `void this.sendText(message.text, message.selection)`. Because the queue is still held, `turnEnded()` returns `null` after that turn, and the loop ends.
 
@@ -144,7 +146,7 @@ Look (`styles.css`): like the user's message block (`.copilot-message.user`: ful
 
 ### 6. Rendering and focus
 
-The view re-renders the queue after `add`, `take`, `takeAll`, `play`, `turnStarted` and `turnEnded`. Adding scrolls to the bottom (`scrollToBottom()`, which follows only within 40 px, so a user reading higher up is not pulled down). Edit and Up focus the input. Escape keeps cancelling the turn only, and does not touch the queue.
+The view re-renders the queue after `add`, `take`, `takeAll`, `play`, `turnStarted` and `turnEnded`. Queueing a message and the queue becoming held (it was not held before that turn's ending) follow the end of the messages (Christoph, 2026-12-02, option A): the view measures whether the messages are near the bottom (`isNearBottom()`, within 40 px) **before** the queue redraws, and if they were, scrolls to the bottom after the redraw (`scrollToBottom(true)`). Measuring first matters because a queued block (about 70 px) is taller than the 40 px margin, so a check after the redraw would never follow (found in the 7.3 re-check). A user who has scrolled up is not pulled down. A turn that ends without making the queue held (an empty queue, a completed turn, or a queue that was already held) does not scroll for the queue. Edit and Up focus the input. Escape keeps cancelling the turn only, and does not touch the queue.
 
 ### 7. Reconnect, crash, closing the view
 
@@ -225,6 +227,7 @@ The queue is a behaviour of `chat-session` alone and constrains no other capabil
 - [A message queued in a new conversation during the earlier turn's unconfirmed cancel is held, although that conversation had no failed turn] → It is a short window (under 0.5 s in the dev vault, 10 s at most). The block shows Play, and nothing is lost.
 - [Moving the send body may break the turn tests] → Tests first: the turn-end and hold tests are written against `handleSendMessage()` as the entry point, which stays. The move keeps every line of the body.
 - [Queue lost on reload] → Known gap (new row). It matches today's behaviour for the input text.
+- [A message sent in the few ms while a finished turn is still saving (the button already reads Send) is queued during that turn, not sent directly] → Accepted (Christoph, 2026-12-02): it is held if that turn did not complete and sent if it did (D-c). The window is the duration of the save.
 
 ## Migration Plan
 
