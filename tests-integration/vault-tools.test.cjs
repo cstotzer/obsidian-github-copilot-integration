@@ -187,7 +187,7 @@ function startWorld(t) {
       }
       fs.writeFileSync(path.join(vaultRoot, 'Projects', 'EditTwice.md'), '# Tasks\n\nTODO one\nTODO two\n');
 
-      const settings = { vaultToolsEnabled: true, vaultToolsFolders: [] };
+      const settings = { vaultWriteToolsEnabled: true, vaultToolsFolders: [] };
       const vaultTools = new VaultTools({ port: folderVault(vaultRoot), log: quietLog, settings: () => settings });
       const toolRules = new ToolRuleRegistry();
       vaultTools.registerRules(toolRules);
@@ -198,7 +198,7 @@ function startWorld(t) {
       await runtime.start({ cliPath, env: cliEnvironment(), workingDirectory, logLevel: 'error' });
       const auth = await runtime.getAuthStatus();
       const status = await runtime.getStatus();
-      return { runtime, auth, status, vaultTools, vaultRoot, token };
+      return { runtime, auth, status, vaultTools, settings, vaultRoot, token };
     })();
   }
   return started.then((world) => {
@@ -218,19 +218,24 @@ test.after(async () => {
 });
 
 /**
- * A chat session as the chat creates it (chat-session; notes-explorer-agent): the vault tools,
- * the sub-agents and the hidden built-ins, and the system message for the setting. With
- * `vaultToolsOn: false` it gets what the chat gives with "Vault tools in chat" off (no tools,
- * no sub-agents, `explore` still hidden), without changing the shared settings.
+ * A chat session as the chat creates it (chat-session; notes-explorer-agent; vault-write-toggle):
+ * the vault tools, the sub-agents and the hidden built-ins, and the system message for the setting.
+ * With `writesOn: false` it gets what the chat gives with "Agents can change notes" off (the three
+ * read tools, the Notes Explorer, `explore` still hidden). The shared setting is set to `writesOn`
+ * only while the lists are taken and is on again afterwards, so the write cases' handlers run.
  * `raw` holds its SDK events, `events` its core events, `cards` its permission-request events.
  */
-async function openSession(world, answer, { vaultToolsOn = true } = {}) {
+async function openSession(world, answer, { writesOn = true } = {}) {
+  world.settings.vaultWriteToolsEnabled = writesOn;
+  const tools = world.vaultTools.tools();
+  const agents = world.vaultTools.agents();
+  world.settings.vaultWriteToolsEnabled = true;
   const session = await world.runtime.createSession({
     kind: 'chat',
     model: 'auto',
-    systemMessage: chatSystemMessage(vaultToolsOn),
-    tools: vaultToolsOn ? world.vaultTools.tools() : [],
-    agents: vaultToolsOn ? world.vaultTools.agents() : [],
+    systemMessage: chatSystemMessage(writesOn),
+    tools,
+    agents,
     hiddenBuiltinAgents: CHAT_HIDDEN_BUILTIN_AGENTS,
   });
   const raw = [];
@@ -266,6 +271,25 @@ test('chat: the five vault tools are offered, and their names clash with no buil
     t.diagnostic(`offered ${JSON.stringify(names.sort())}`);
     for (const name of [...VAULT_TOOLS, ...WRITE_TOOLS]) assert.ok(names.includes(name), `${name} is not offered`);
     assert.equal(names.filter((n) => n.startsWith('vault_')).length, 5, 'each vault tool once');
+    for (const builtin of FILE_BUILTINS) assert.ok(!names.includes(builtin), `the file built-in ${builtin} is offered`);
+  } finally {
+    await session.disconnect().catch(() => {});
+  }
+});
+
+test('chat: with note changes off, the three read tools are offered and no write tool', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
+  const world = await startWorld(t);
+  if (!world) return;
+  const { session } = await openSession(world, null, { writesOn: false });
+  try {
+    await turn(session, 'Reply with the single word: ready.');
+    const { tools } = await session.sdk.rpc.tools.getCurrentMetadata();
+    const names = tools.map((tool) => tool.name);
+    t.diagnostic(`writes off: offered ${JSON.stringify(names.sort())}`);
+    for (const name of VAULT_TOOLS) assert.ok(names.includes(name), `${name} is not offered`);
+    for (const name of WRITE_TOOLS) assert.ok(!names.includes(name), `${name} is offered with note changes off`);
+    for (const name of names.filter((n) => n.startsWith('vault_'))) assert.equal(names.filter((n) => n === name).length, 1, `${name} once`);
+    assert.equal(names.filter((n) => n.startsWith('vault_')).length, 3);
     for (const builtin of FILE_BUILTINS) assert.ok(!names.includes(builtin), `the file built-in ${builtin} is offered`);
   } finally {
     await session.disconnect().catch(() => {});
@@ -331,24 +355,20 @@ test('chat: a sub-agent started without a named type is the Notes Explorer and r
   }
 });
 
-test('chat: the agent list has the Notes Explorer with the three read tools and no explore; with vault tools off, neither', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
+test('chat: the agent list has the Notes Explorer with the three read tools and no explore, with note changes on and off', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
   const world = await startWorld(t);
   if (!world) return;
-  for (const vaultToolsOn of [true, false]) {
-    const { session } = await openSession(world, null, { vaultToolsOn });
+  for (const writesOn of [true, false]) {
+    const { session } = await openSession(world, null, { writesOn });
     try {
       const { agents } = await session.sdk.rpc.agent.list({ includeBuiltInAgents: true });
       const names = agents.map((a) => a.name);
-      t.diagnostic(`vault tools ${vaultToolsOn ? 'on' : 'off'}: agents ${JSON.stringify(names)}`);
+      t.diagnostic(`note changes ${writesOn ? 'on' : 'off'}: agents ${JSON.stringify(names)}`);
       assert.ok(!names.includes('explore'), 'explore is listed');
       const explorer = agents.find((a) => a.name === 'notes-explorer');
-      if (vaultToolsOn) {
-        assert.ok(explorer, 'the Notes Explorer is not listed');
-        assert.equal(explorer.displayName, 'Notes Explorer');
-        assert.deepEqual([...(explorer.tools ?? [])].sort(), [...VAULT_TOOLS].sort());
-      } else {
-        assert.equal(explorer, undefined, 'the Notes Explorer is listed with vault tools off');
-      }
+      assert.ok(explorer, 'the Notes Explorer is not listed');
+      assert.equal(explorer.displayName, 'Notes Explorer');
+      assert.deepEqual([...(explorer.tools ?? [])].sort(), [...VAULT_TOOLS].sort());
     } finally {
       await session.disconnect().catch(() => {});
     }
