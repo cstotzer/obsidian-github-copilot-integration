@@ -7,7 +7,7 @@ Known gaps this change fixes (register kept outside this repo; updated after the
 
 ## 1. Tests first for the touched baseline (green on today's code)
 
-- [ ] 1.1 Pin today's behaviour before changing it: in `tests/chat-turns.test.cjs` give `createChat` an optional recording status-line fake (`start`, `setIntent`, `stop`, `showIdle`) and add a test that a turn ending in the current conversation stops the status line with that conversation's model and the context use from its `context` event ("Idle after a turn"); in `tests/chat-session-manager.test.cjs` add a test that a turn with a broker `tool-ending` `denied-policy` before the CLI's `denied` end logs "1 tool call, 1 denied" ("A turn at level info"). Verify: `npm test` passes on unchanged code.
+- [x] 1.1 Pin today's behaviour before changing it: in `tests/chat-turns.test.cjs` give `createChat` an optional recording status-line fake (`start`, `setIntent`, `stop`, `showIdle`) and add a test that a turn ending in the current conversation stops the status line with that conversation's model and the context use from its `context` event ("Idle after a turn"); in `tests/chat-session-manager.test.cjs` add a test that a turn with a broker `tool-ending` `denied-policy` before the CLI's `denied` end logs "1 tool call, 1 denied" ("A turn at level info"). Verify: `npm test` passes on unchanged code.
 
 ## 2. Status line at the turn end (Decision 1)
 

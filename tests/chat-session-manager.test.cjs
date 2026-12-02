@@ -64,6 +64,28 @@ test('log: a turn with a denied call logs its start and end at info with duratio
   }
 });
 
+/** Plays a fixture, sending `before(toolCallId)` events just before each CLI tool end (as a live session sends the broker's). */
+function playWith(session, name, before) {
+  for (const e of require(`./fixtures/turn-events/${name}.json`).events) {
+    if (e.type === 'tool.execution_complete') for (const extra of before(e.data.toolCallId)) session.emitEvent(extra);
+    session.emitEvent(mapSessionEvent(e) ?? { type: 'activity', at: 0 });
+  }
+}
+
+const policyDenial = (toolCallId) => ({ type: 'tool-ending', toolCallId, kind: 'read', ending: 'denied-policy', reason: 'not allowed: excluded tool', reasonCode: 'excluded', detail: 'Not allowed.', at: 0 });
+
+// turn-end-fixes task 1.1: baseline for "Chat turns are logged without their
+// content", scenario "A turn at level info", as a live session sends it.
+test('log: a policy denial (broker tool-ending before the CLI\'s denied end) logs "1 tool call, 1 denied"', async () => {
+  const { manager, sessions, entries } = setup();
+  const turn = manager.sendMessage(thread(), 'p', () => {});
+  await flush();
+  playWith(sessions[0], 'denied-tool', (id) => [policyDenial(id)]);
+  await turn;
+  const end = entries.find((e) => e.level === 'info' && e.source === 'chat-session' && e.text.startsWith('Turn ended'));
+  assert.match(end.text, /, 1 tool call, 1 denied(,|$)/);
+});
+
 test('log: event counts at turn end and tool start and end at debug', async () => {
   const { manager, sessions, entries } = setup();
   const turn = manager.sendMessage(thread(), 'p', () => {});
