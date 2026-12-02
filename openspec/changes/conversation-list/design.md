@@ -33,7 +33,7 @@ Alternative: a panel inside the chat view that replaces the transcript while it 
 2. else the first user message's first non-blank line, trimmed, runs of whitespace collapsed, cut to 60 characters at a word boundary when one is within the last 15 characters, with "…" appended when cut;
 3. else "New conversation".
 
-The text stays as typed (`[[links]]` included); no Markdown stripping. `isChatThread()` accepts `title` only as a string; `readThread()` drops a non-string `title`. Deriving instead of storing at first send keeps old conversations and new ones on one rule and keeps the file as the one truth for the given name.
+The text stays as typed (`[[links]]` included); no Markdown stripping. `isChatThread()` is unchanged; `readThread()` drops a `title` that is not a string, so such a conversation still loads. Deriving instead of storing at first send keeps old conversations and new ones on one rule and keeps the file as the one truth for the given name.
 
 Alternative: store the derived title at the first send. Old conversations would still need derivation, and a later rule change would leave stale stored titles.
 
@@ -72,7 +72,7 @@ Queue take-back trigger: `TakeBackTrigger` (`src/core/chat/queue.ts`, today `'up
 
 ### 8. Toolbar: moved out of `chatView.ts`
 
-New `src/ui/chat/toolbar.ts`: `ChatToolbar` builds New conversation (`plus`), History (`history`), the title button (text, ellipsis on overflow, `aria-label` "Rename conversation", tooltip with the full title), the verbose toggle and the context indicator, in that order, and exposes `setTitle(text)`. The view passes callbacks. Moving it keeps `chatView.ts` from growing (AGENTS.md: move touched code into the target structure). The title updates on open, New conversation, switch, rename and when a message is sent (the first prompt creates the derived title).
+New `src/ui/chat/toolbar.ts`: `ChatToolbar` builds New conversation (`plus`), History (`history`), the title button (text, ellipsis on overflow, `aria-label` "Rename conversation: <title>", which Obsidian shows as the tooltip, so a title cut by the ellipsis stays readable), the verbose toggle and the context indicator, in that order, and exposes `setTitle(text)`. The view passes callbacks. Moving it keeps `chatView.ts` from growing (AGENTS.md: move touched code into the target structure). The title updates on open, New conversation, switch, rename and when a message is sent (the first prompt creates the derived title).
 
 ### 9. Commands
 
@@ -90,7 +90,7 @@ New `src/ui/chat/toolbar.ts`: `ChatToolbar` builds New conversation (`plus`), Hi
 
 ### 11. Libraries
 
-None new. Obsidian's `SuggestModal`, `Modal`, `setIcon`, `setTooltip` and the built-in `Intl.RelativeTimeFormat` and `toLocaleDateString` (relative last activity within 7 days, else day and month, with the year when it is another one). Considered: `prepareFuzzySearch` (Decision 4, not used); Obsidian's bundled `moment` (its typing is not callable under this tsconfig, and `Intl` does the same without it).
+None new. Obsidian's `SuggestModal`, `Modal`, `Setting`, `setIcon` and the built-in `Intl.RelativeTimeFormat` and `toLocaleDateString` (relative last activity within 7 days, else day and month, with the year when it is another one). Considered: `prepareFuzzySearch` (Decision 4, not used); Obsidian's bundled `moment` (its typing is not callable under this tsconfig, and `Intl` does the same without it).
 
 ### 12. No ADR
 

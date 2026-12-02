@@ -47,3 +47,11 @@ Known gaps (register kept outside this repo): F14 partly fixed further (list, sw
 - f. Pass. A second chat view (split): switching the first left the second on its conversation; the second leaf was closed afterwards.
 - g. Pass. Log file: "Switched conversation" `{"id":…,"messages":4}`, "Renamed conversation" `{"id":…,"named":true|false}`; no title text in the log.
 - (human) The look of the history picker and the rename dialog: `obsidian dev:screenshot` returned stale frames (the old toolbar after the reload, no modal while one was open in the DOM), so the visual layout of rows, the "Current" label and the dialog was checked through the DOM only.
+
+### Verify (openspec-verify-change), 2026-12-02 21:05 CET
+
+- Completeness: 13/13 tasks; 4 ADDED conversation-history and 1 ADDED chat-session requirements, each with code and tests (`tests/conversation-titles.test.cjs`, `tests/conversation-format.test.cjs`, `tests/conversation-store.test.cjs`, `tests/conversation-list-ui.test.cjs`, `tests/chat-turns.test.cjs`, `tests/plugin-load.test.cjs`) and the manual checks above. 1474 tests, lint, typecheck and `build:release` pass.
+- Critical: none.
+- Warnings (2, fixed in design.md): Decision 2 said `isChatThread()` accepts `title` only as a string, while the code leaves it unchanged and `readThread()` drops a non-string title; Decision 11 listed `setTooltip`, which is not used (the title's tooltip is its `aria-label`).
+- Suggestions (kept, no change): `show()` also refreshes the note-context indicator, so New conversation now updates it too (before it kept the previous conversation's attached note until the next file change); a second chat view showing the same conversation does not refresh its title when the first prompt is sent in the other view (F2 rest, unchanged).
+- Re-run after the fixes: no criticals, no warnings.
