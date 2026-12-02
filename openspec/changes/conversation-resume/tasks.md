@@ -58,7 +58,8 @@ Known gaps (register kept outside this repo):
 
 ## 5. Integration tests against the installed CLI
 
-- [ ] 5.1 Add `tests-integration/session-resume.test.cjs` (opt-in, `npm run test:integration`). It covers these cases:
+- [x] 5.1 Add `tests-integration/session-resume.test.cjs` (opt-in, `npm run test:integration`). It covers these cases:
+  - Result 2026-12-02, CLI 1.0.117 (protocol 4), macOS, `node --test tests-integration/session-resume.test.cjs`: 5/5 passed in 27 s. Same CLI and a new CLI process both answered "Heron". Resume with `claude-sonnet-5.5` and the read-write system message was accepted; the usage events name that model. An unknown id rejects with "Request session.resume failed with message: Failed to load session events: Session not found: <id>". No earlier reply was replayed into the first turn after the resume. The test deletes its session afterwards.
   - **A resumed session keeps the earlier turns.** Tell the agent a word, disconnect, resume by id on the same client and on a new client, ask for the word.
   - **Resume with another model and another system message.** It succeeds and runs with the new model. If the CLI rejects it, record that and make sure the fallback covers it.
   - **Resume of an unknown id rejects.** Record the error text.
