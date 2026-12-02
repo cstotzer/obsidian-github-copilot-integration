@@ -1509,6 +1509,27 @@ test('status line: a turn ending in the current conversation stops with its mode
   assert.deepEqual(stop, ['stop', t.model, { currentTokens: 5120, tokenLimit: 128000 }]);
 });
 
+// turn-end-fixes task 2.1: requirement "The idle status line describes the
+// conversation on screen", scenario "A new conversation while a turn runs".
+test('status line: a turn that ends after a new conversation was started stops with the new conversation\'s model and no context use', async () => {
+  const { chat, thread: t } = createChat({ statusLine: true });
+  chat.modelSelect = null;
+  chat.messagesContainer = { empty() {}, appendChild() {} };
+  chat.defaultChatModel = () => 'new-model';
+  chat.sessionManager.denyOpenPermissions = () => {};
+  chat.sessionManager.closeSession = async () => {};
+  chat.sessionManager.todos = () => [];
+  const pending = chat.send('one');
+  await flush();
+  chat.turns[0].onEvent({ type: 'context', currentTokens: 5120, tokenLimit: 128000, at: 0 });
+  chat.createNewThread();
+  assert.notEqual(chat.currentThreadId, t.id);
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+  assert.deepEqual(chat.statusLine.stops.at(-1), ['stop', 'new-model', undefined]);
+  assert.deepEqual(chat.contextUse.get(t.id), { currentTokens: 5120, tokenLimit: 128000 }, 'the earlier conversation keeps its context use');
+});
+
 test('starting another conversation while idle closes the old session', async () => {
   const { chat, thread: t } = createChat();
   const order = [];

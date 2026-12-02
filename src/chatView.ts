@@ -898,7 +898,8 @@ export class CopilotChatView extends ItemView {
     assistantMessage.streaming = false;
     this.renderReply(assistantMessage.id, transcript.tree());
     this.updateMessageContent(assistantMessage.id, assistantMessage.content, false);
-    this.statusLine?.stop(this.modelName(currentThread.model), this.contextUse.get(currentThread.id));
+    // The idle state of the conversation on screen, which may no longer be this turn's (turn-end-fixes, Decision 1).
+    this.statusLine?.stop(...this.idleStatus());
     currentThread.updated = Date.now();
     await this.saveConversation(currentThread.id);
     return turnEnding(result, notConnected);
@@ -1086,10 +1087,15 @@ export class CopilotChatView extends ItemView {
     return this.plugin.availableModels?.find((m) => m.id === modelId)?.name ?? modelId;
   }
 
+  /** The current conversation's model name and context use, for the idle status line. */
+  private idleStatus(): [model: string, context: ContextUse | undefined] {
+    const thread = this.getCurrentThread();
+    return [thread ? this.modelName(thread.model) : '', thread ? this.contextUse.get(thread.id) : undefined];
+  }
+
   /** The status line while idle: the current conversation's model and context use. */
   private updateIdleStatus(): void {
-    const thread = this.getCurrentThread();
-    this.statusLine?.showIdle(thread ? this.modelName(thread.model) : '', thread ? this.contextUse.get(thread.id) : undefined);
+    this.statusLine?.showIdle(...this.idleStatus());
   }
 }
 

@@ -11,7 +11,7 @@ Known gaps this change fixes (register kept outside this repo; updated after the
 
 ## 2. Status line at the turn end (Decision 1)
 
-- [ ] 2.1 Write the failing test first in `tests/chat-turns.test.cjs`: a turn reports a `context` event, the user starts a new conversation (`createNewThread()`), then the turn ends; the last `stop()` gets the new conversation's model and no context use, and the view's `contextUse` still holds the earlier conversation's value ("A new conversation while a turn runs"). Then change `runTurnFor()` in `src/chatView.ts` to stop the status line with the current conversation's idle values through one helper shared with `updateIdleStatus()`. Verify: the new test fails before and passes after; `npm test` and `npm run build:release` pass.
+- [x] 2.1 Write the failing test first in `tests/chat-turns.test.cjs`: a turn reports a `context` event, the user starts a new conversation (`createNewThread()`), then the turn ends; the last `stop()` gets the new conversation's model and no context use, and the view's `contextUse` still holds the earlier conversation's value ("A new conversation while a turn runs"). Then change `runTurnFor()` in `src/chatView.ts` to stop the status line with the current conversation's idle values through one helper shared with `updateIdleStatus()`. Verify: the new test fails before and passes after; `npm test` and `npm run build:release` pass.
 
 ## 3. Turn counts from the known endings (Decisions 2 and 3)
 
