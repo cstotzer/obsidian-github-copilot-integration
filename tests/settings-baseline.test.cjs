@@ -409,7 +409,7 @@ async function shownMessages(plugin) {
 
 test('plugin-settings: Saving plugin options keeps saved conversations: they are unchanged and still there after a restart', async () => {
   const messages = [message('1', 'user', 'hi'), message('2', 'assistant', 'hello')];
-  const { plugin, file } = await loadPlugin({ settingsVersion: 4, chatSettings: { threads: [conversation('t1', messages), conversation('t2')], currentThreadId: 't1', autoIncludeContext: true } });
+  const { plugin, file } = await loadPlugin({ settingsVersion: 4, chatSettings: { threads: [conversation('t1', messages), conversation('t2', [message('3', 'user', 'other')])], currentThreadId: 't1', autoIncludeContext: true } });
   const control = await settingsTab(plugin);
   await control('toggle', 'Use custom CLI path').handler(true);
   await settle();

@@ -29,6 +29,7 @@ import type { ConversationStorage } from './core/ports/conversation-storage';
 import type { SettingsStorage } from './core/ports/settings-storage';
 import { ConversationStore, type ConversationLoadReport } from './core/conversation-history/store';
 import { openStores } from './core/conversation-history/open';
+import { SessionCleanup } from './core/conversation-history/session-cleanup';
 import { InMemoryConversationStorage, ObsidianConversationStorage } from './adapters/obsidian/conversation-storage';
 import { CLI_ENVIRONMENT_SECRET_ID, runtimeSection, type RuntimeSettings } from './core/runtime/settings';
 import { SettingsStore, type SettingsIssue } from './core/settings/store';
@@ -160,6 +161,8 @@ export default class CopilotPlugin extends Plugin {
   private stopWatchingSecrets: (() => void) | null = null;
   /** The Copilot runtime (runtime-connection); null before onload() and after onunload(). */
   runtime: RuntimeManager<CopilotSession> | null = null;
+  /** Deletes the Copilot sessions of deleted conversations (conversation-delete, ADR 0027). */
+  sessionCleanup: SessionCleanup | null = null;
   /** Rules for the plugin's own tools (tool-permissions); vault-tools and semantic-context register theirs. */
   readonly toolRules = new ToolRuleRegistry();
   /** The vault tools of chat sessions (vault-tools); null before onload(). */
@@ -272,6 +275,14 @@ export default class CopilotPlugin extends Plugin {
       name: 'Rename current conversation',
       callback: () => {
         void this.withChatView((view) => view.openRename());
+      },
+    });
+    // conversation-delete (design.md Decision 5); no default hotkey.
+    this.addCommand({
+      id: 'delete-current-conversation',
+      name: 'Delete current conversation',
+      callback: () => {
+        void this.withChatView((view) => void view.deleteCurrent());
       },
     });
 
@@ -436,6 +447,8 @@ export default class CopilotPlugin extends Plugin {
         return;
       case 'ready':
         void this.loadCatalogAfterStart();
+        // Sessions of conversations deleted while Copilot was not running (conversation-delete, ADR 0027).
+        void this.sessionCleanup?.run();
         return;
     }
   }
@@ -499,6 +512,28 @@ export default class CopilotPlugin extends Plugin {
       view = this.getChatViews()[0];
     }
     if (view) act(view);
+  }
+
+  /**
+   * Deletes conversation `id` after the user confirmed (conversation-delete,
+   * design.md Decision 4): every chat view leaves it and closes its session
+   * first, then the store deletes it and its sessions are deleted. Resolves
+   * false when it was not deleted; never rejects.
+   */
+  async deleteConversation(id: string): Promise<boolean> {
+    const views = this.getChatViews();
+    await Promise.all(views.map((view) => view.conversationDeleting(id)));
+    let deleted: boolean;
+    try {
+      deleted = await this.conversations.delete(id);
+    } catch (error) {
+      this.logger.forSource('conversation-history').error('Could not delete the conversation', { id }, error);
+      new Notice('Copilot Agents could not delete the conversation. See the log.', 10000);
+      return false;
+    }
+    for (const view of views) view.refreshTitle();
+    void this.sessionCleanup?.run();
+    return deleted;
   }
 
   /** Every chat view shows its conversation's current title (after a rename). */
@@ -857,6 +892,7 @@ export default class CopilotPlugin extends Plugin {
     });
     this.settingsStore = opened.settings;
     this.conversations = opened.conversations;
+    this.sessionCleanup = new SessionCleanup(this.conversations, () => this.runtime, conversationLog);
     this.chatData = chatDataOn(this);
     this.conversationSaveFailed = false;
     if (this.settingsStore.issue) this.reportSettingsIssue(this.settingsStore.issue);

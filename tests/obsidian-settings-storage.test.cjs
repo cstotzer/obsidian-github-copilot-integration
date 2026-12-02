@@ -21,6 +21,10 @@ function pluginWith(files, options = {}) {
             calls.push(['read', path]);
             return files[path];
           },
+          remove: async (path) => {
+            calls.push(['remove', path]);
+            delete files[path];
+          },
         },
       },
     },
@@ -62,4 +66,15 @@ test('save goes through the plugin\'s saveData', async () => {
   const { plugin, calls } = pluginWith({});
   await new ObsidianSettingsStorage(plugin).save({ b: 2 });
   assert.deepEqual(calls, [['save', true, { b: 2 }]]);
+});
+
+test('removeBackup removes the backup beside data.json; false when there is none or no plugin folder (conversation-delete)', async () => {
+  const files = { [`${DIR}/data.json`]: '{}', [`${DIR}/data.json.bak-v4`]: 'old' };
+  const { plugin, calls } = pluginWith(files);
+  const storage = new ObsidianSettingsStorage(plugin);
+  assert.equal(await storage.removeBackup('data.json.bak-v4'), true);
+  assert.deepEqual(calls, [['remove', `${DIR}/data.json.bak-v4`]]);
+  assert.ok(`${DIR}/data.json` in files, 'data.json stays');
+  assert.equal(await storage.removeBackup('data.json.bak-v4'), false);
+  assert.equal(await new ObsidianSettingsStorage(pluginWith({}, { dir: undefined }).plugin).removeBackup('data.json.bak-v4'), false);
 });

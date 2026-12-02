@@ -44,6 +44,10 @@ class CopilotClient {
     if (CopilotClient.sessionError) throw CopilotClient.sessionError;
     return { id, config };
   }
+  async deleteSession(id) {
+    this.calls.push(`deleteSession ${id}`);
+    if (CopilotClient.deleteError) throw CopilotClient.deleteError;
+  }
   async listModels() {
     return [
       { id: 'auto', name: 'Auto' },
@@ -57,6 +61,8 @@ CopilotClient.nextChild = null;
 CopilotClient.holdStart = null;
 /** When set, createSession and resumeSession reject with it (github-mcp-asks, task 1.2). */
 CopilotClient.sessionError = null;
+/** When set, deleteSession rejects with it (conversation-delete). */
+CopilotClient.deleteError = null;
 
 const { EventEmitter } = require('node:events');
 /** A spawned child as Node's ChildProcess shows it: pid, spawnfile, exitCode, signalCode and the exit event. */
@@ -928,4 +934,23 @@ test('sub-agents: resumeSession maps them the same way', async () => {
   assert.deepEqual(resumed.sdk.config.agents.excludedBuiltinAgents, ['explore']);
   const action = await runtime.resumeSession('s-4', { kind: 'action', model: 'auto', systemMessage: 'sys', agents: [probeAgent()], hiddenBuiltinAgents: ['explore'] });
   assert.ok(!('agents' in action.sdk.config));
+});
+
+test('deleteSession (conversation-delete, Decision 3): deleted; the CLI\'s "Session not found" is gone; other errors reject', async () => {
+  clients.length = 0;
+  const { runtime } = runtimeOn('darwin');
+  await runtime.start(launch);
+  try {
+    assert.equal(await runtime.deleteSession('s-1'), 'deleted');
+    assert.ok(clients[0].calls.includes('deleteSession s-1'));
+    CopilotClient.deleteError = new Error('Request session.delete failed with message: Session not found: s-2');
+    assert.equal(await runtime.deleteSession('s-2'), 'gone');
+    // CLI 1.0.117's actual answer (tests-integration/session-delete.test.cjs).
+    CopilotClient.deleteError = new Error('Request session.delete failed with message: Session file not found for s-4');
+    assert.equal(await runtime.deleteSession('s-4'), 'gone');
+    CopilotClient.deleteError = new Error('connection closed');
+    await assert.rejects(runtime.deleteSession('s-3'), /connection closed/);
+  } finally {
+    CopilotClient.deleteError = null;
+  }
 });

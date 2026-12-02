@@ -1061,3 +1061,41 @@ test('resumeSession failing while ready: signed out → RuntimeNotRunning; signe
   await assert.rejects(other.manager.resumeSession('s-1', { model: 'auto', systemMessage: '' }), /Session not found/);
   assert.equal(other.manager.state.status, 'ready');
 });
+
+// ── conversation-delete: deleteSession (design.md Decision 3) ──
+
+test('deleteSession waits while Copilot is starting, then answers the runtime\'s result', async () => {
+  const { manager, world } = setup();
+  world.holdStart = true;
+  void manager.start();
+  await flush();
+  let result = null;
+  const pending = manager.deleteSession('s-1').then((r) => { result = r; });
+  await flush();
+  assert.equal(result, null, 'still waiting');
+  world.created[0].startGate.resolve();
+  await pending;
+  assert.equal(result, 'deleted');
+  assert.deepEqual(world.deleted, ['s-1']);
+  world.deleteSessionResult = 'gone';
+  assert.equal(await manager.deleteSession('s-2'), 'gone');
+});
+
+test('deleteSession: not running throws RuntimeNotRunning; signed out → RuntimeNotRunning; other errors pass on', async () => {
+  const missing = setup();
+  missing.world.plans.push({ kind: 'missing', reason: 'not found' });
+  await missing.manager.start();
+  await assert.rejects(missing.manager.deleteSession('s-1'), (e) => e.name === 'RuntimeNotRunning');
+
+  const out = setup();
+  await out.manager.start();
+  out.world.deleteSessionError = new Error('boom');
+  out.world.auth = { signedIn: false, kind: null };
+  await assert.rejects(out.manager.deleteSession('s-1'), (e) => e.name === 'RuntimeNotRunning');
+
+  const other = setup();
+  await other.manager.start();
+  other.world.deleteSessionError = new Error('boom');
+  await assert.rejects(other.manager.deleteSession('s-1'), /boom/);
+  assert.equal(other.manager.state.status, 'ready');
+});

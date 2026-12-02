@@ -425,3 +425,97 @@ test('rename: a conversation saved by a newer version, or an unknown id, is not 
   assert.ok(!storage.written.includes('1'));
   assert.deepEqual(lines(entries, 'Renamed conversation'), []);
 });
+
+// ── Delete (conversation-delete, design.md Decisions 2 and 6) ─────────────────
+
+test('delete: removes the conversation from memory and disk, adds its sessions to the list to delete, writes the list, logs', async () => {
+  const a = thread('1', { sessionIds: ['s-1', 's-2'] });
+  const b = thread('2');
+  const storage = memoryConversationStorage({ files: { 1: file(a), 2: file(b) }, index: indexOf([a, b], '2') });
+  const { store, entries } = await open(storage);
+  storage.calls.length = 0;
+  assert.equal(await store.delete('1'), true);
+  assert.deepEqual(ids(store), ['2']);
+  assert.equal(storage.files.has('1'), false, 'the file is gone');
+  assert.deepEqual(storage.calls.map(([m, id]) => id ? `${m} ${id}` : m), ['removeConversation 1', 'writeIndex']);
+  const index = JSON.parse(storage.index);
+  assert.deepEqual(index.conversations.map((c) => c.id), ['2']);
+  assert.deepEqual(index.sessionsToDelete, [{ id: 's-1', attempts: 0 }, { id: 's-2', attempts: 0 }]);
+  assert.deepEqual(store.pendingSessions(), [{ id: 's-1', attempts: 0 }, { id: 's-2', attempts: 0 }]);
+  const line = lines(entries, 'Conversation deleted');
+  assert.equal(line.length, 1);
+  assert.equal(line[0].level, 'info');
+  assert.match(line[0].text, /"id":"1"/);
+  assert.match(line[0].text, /"sessions":2/);
+  assert.ok(!JSON.stringify(line).includes('text of 1'), 'no message text');
+});
+
+test('delete: an unknown id resolves false and writes nothing', async () => {
+  const storage = memoryConversationStorage({ files: { 1: file(thread('1')) }, index: indexOf([thread('1')], '1') });
+  const { store } = await open(storage);
+  storage.calls.length = 0;
+  assert.equal(await store.delete('nope'), false);
+  assert.deepEqual(storage.calls, []);
+});
+
+test('delete: a waiting write of that conversation is dropped, so the file is never written again', async () => {
+  const a = thread('1');
+  const storage = memoryConversationStorage({ files: { 1: file(a), 2: file(thread('2')) }, index: indexOf([a, thread('2')], '2') });
+  const { store } = await open(storage);
+  storage.calls.length = 0;
+  const release = storage.hold();
+  const running = store.save('2'); // runs first and waits at the gate
+  await new Promise((r) => setImmediate(r));
+  const waiting = store.save('1');
+  const deleted = store.delete('1');
+  release();
+  await Promise.all([running, waiting, deleted]);
+  assert.equal(storage.written.includes('1'), false, 'the waiting write became the removal');
+  assert.equal(storage.files.has('1'), false);
+});
+
+test('delete: the current conversation clears the current id; sessions already listed are not added twice', async () => {
+  const a = thread('1', { sessionIds: ['s-1'] });
+  const storage = memoryConversationStorage({ files: { 1: file(a) }, index: serializeIndex({ threads: [a], currentThreadId: '1' }, [{ id: 's-1', attempts: 1 }]) });
+  const { store } = await open(storage);
+  await store.delete('1');
+  assert.equal(store.data.currentThreadId, null);
+  assert.deepEqual(store.pendingSessions(), [{ id: 's-1', attempts: 1 }]);
+});
+
+test('pending sessions: read at load; sessionDeleted removes one; sessionDeleteFailed counts and drops at the limit', async () => {
+  const a = thread('1');
+  const storage = memoryConversationStorage({ files: { 1: file(a) }, index: serializeIndex({ threads: [a], currentThreadId: '1' }, [{ id: 's-1', attempts: 0 }, { id: 's-2', attempts: 1 }]) });
+  const { store } = await open(storage);
+  assert.deepEqual(store.pendingSessions().map((p) => p.id), ['s-1', 's-2']);
+  store.sessionDeleted('s-1');
+  assert.equal(store.sessionDeleteFailed('s-2', 3), 2);
+  assert.deepEqual(store.pendingSessions(), [{ id: 's-2', attempts: 2 }]);
+  assert.equal(store.sessionDeleteFailed('s-2', 3), 3);
+  assert.deepEqual(store.pendingSessions(), [], 'dropped at the limit');
+  await store.saveIndex();
+  assert.equal('sessionsToDelete' in JSON.parse(storage.index), false);
+});
+
+test('empty conversations: removed at load except the current one and newer-version ones; the list is written; debug count', async () => {
+  const full = thread('1');
+  const empty = (id) => thread(id, { messages: [] });
+  const newer = JSON.stringify({ ...JSON.parse(file(empty('4'))), formatVersion: 99 });
+  const storage = memoryConversationStorage({ files: { 1: file(full), 2: file(empty('2')), 3: file(empty('3')), 4: newer }, index: indexOf([full, empty('2'), empty('3')], '3') });
+  const { store, entries } = await open(storage);
+  assert.deepEqual(ids(store).sort(), ['1', '3', '4']);
+  assert.equal(storage.files.has('2'), false);
+  assert.ok(storage.files.has('3') && storage.files.has('4'));
+  assert.deepEqual(JSON.parse(storage.index).conversations.map((c) => c.id).sort(), ['1', '3', '4']);
+  const line = lines(entries, 'Empty conversations removed');
+  assert.equal(line.length, 1);
+  assert.equal(line[0].level, 'debug');
+  assert.match(line[0].text, /"count":1/);
+});
+
+test('empty conversations: kept while the legacy move runs', async () => {
+  const storage = memoryConversationStorage({ files: { 2: file(thread('2', { messages: [] })) } });
+  const { store } = await open(storage, { legacy: { threads: [thread('1')], currentThreadId: '1' } });
+  assert.deepEqual(ids(store).sort(), ['1', '2']);
+  assert.ok(storage.files.has('2'));
+});

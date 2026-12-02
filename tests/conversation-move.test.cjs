@@ -43,6 +43,12 @@ function settingsFile(initial) {
       if (file.failBackup) throw file.failBackup;
       if (!file.backups.has(name)) file.backups.set(name, JSON.stringify(file.data));
     },
+    failRemoveBackup: null,
+    async removeBackup(name) {
+      await tick();
+      if (file.failRemoveBackup) throw file.failRemoveBackup;
+      return file.backups.delete(name);
+    },
   };
   return file;
 }
@@ -328,4 +334,50 @@ test('version 3 data is migrated to 4 in memory and moved', async () => {
   assert.equal(file.data.vaultWriteToolsEnabled, true);
   assert.equal('vaultToolsEnabled' in file.data, false);
   assert.deepEqual(ids(result.conversations), ['1']);
+});
+
+// ── conversation-delete: the backup goes once the move is done (design.md Decision 7) ──
+
+test('backup: kept on the load that commits the move; removed on the next load, with one info line', async () => {
+  const file = settingsFile(v4());
+  const folder = memoryConversationStorage();
+  const first = await open(file, folder);
+  assert.equal(first.move, 'committed');
+  assert.ok(file.backups.has(BACKUP_NAME), 'kept on the load that moved');
+  const second = await open(file, folder);
+  assert.equal(file.backups.has(BACKUP_NAME), false, 'removed once data.json is at version 5');
+  const line = lines(second.entries, 'Removed the backup of the plugin data');
+  assert.equal(line.length, 1);
+  assert.equal(line[0].level, 'info');
+  assert.deepEqual(second.conversations.data.threads.map((t) => t.id).sort(), ['1', '2', '3'], 'the conversations still show');
+  const third = await open(file, folder);
+  assert.equal(lines(third.entries, 'Removed the backup').length, 0, 'no line when there is no backup');
+});
+
+test('backup: kept when data.json cannot be read, and when the move failed', async () => {
+  const unreadable = settingsFile({ settingsVersion: 5 });
+  unreadable.backups.set(BACKUP_NAME, 'old');
+  unreadable.failLoad = new Error('EACCES');
+  await open(unreadable, memoryConversationStorage());
+  assert.ok(unreadable.backups.has(BACKUP_NAME));
+
+  const failed = settingsFile(v4());
+  const folder = memoryConversationStorage();
+  folder.fail('writeConversation', { id: '2' });
+  const result = await open(failed, folder);
+  assert.equal(result.move, 'failed');
+  assert.ok(failed.backups.has(BACKUP_NAME));
+});
+
+test('backup: a failed removal warns, and the next load tries again', async () => {
+  const file = settingsFile({ settingsVersion: 5 });
+  file.backups.set(BACKUP_NAME, 'old');
+  file.failRemoveBackup = new Error('EBUSY');
+  const first = await open(file, memoryConversationStorage());
+  const warn = lines(first.entries, 'Could not remove the backup of the plugin data');
+  assert.equal(warn.length, 1);
+  assert.equal(warn[0].level, 'warn');
+  file.failRemoveBackup = null;
+  await open(file, memoryConversationStorage());
+  assert.equal(file.backups.has(BACKUP_NAME), false);
 });

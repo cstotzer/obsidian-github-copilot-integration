@@ -33,3 +33,4 @@ Decisions that span more than one capability or constrain future changes. Per-ch
 | [0024](0024-agents-skills-and-instructions-reach-the-cli-as-data.md) | Agents, skills and instructions reach the CLI as data, never as vault paths | Accepted |
 | [0025](0025-conversations-are-stored-outside-the-plugin-data-file.md) | Conversations are stored outside the plugin data file | Accepted |
 | [0026](0026-a-conversation-resumes-its-last-copilot-session.md) | A conversation resumes its last Copilot session | Proposed |
+| [0027](0027-a-deleted-conversations-sessions-are-deleted-now-or-at-the-next-start.md) | A deleted conversation's Copilot sessions are deleted, now or at the next start | Proposed |

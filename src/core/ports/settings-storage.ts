@@ -12,4 +12,9 @@ export interface SettingsStorage {
    * one is the true state before the change. Rejects when the copy fails.
    */
   backup(name: string): Promise<void>;
+  /**
+   * Removes the backup `name` (conversation-delete, design.md Decision 7).
+   * Resolves true when a file was removed, false when there was none.
+   */
+  removeBackup(name: string): Promise<boolean>;
 }

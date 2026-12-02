@@ -97,7 +97,7 @@ test('the fixed commands, besides one per action, none with a default hotkey (ba
   await plugin.onload();
   const actionIds = new Set(plugin.settingsStore.get('actions').actions.map((a) => 'copilot-' + a.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')));
   assert.deepEqual(registered.commands.filter((id) => !actionIds.has(id)),
-    ['open-copilot-chat', 'toggle-copilot-chat', 'toggle-verbose-transcript', 'open-conversation-history', 'rename-current-conversation', 'copilot-action-palette', 'copilot-inline-edit', 'undo-last-agent-edit']);
+    ['open-copilot-chat', 'toggle-copilot-chat', 'toggle-verbose-transcript', 'open-conversation-history', 'rename-current-conversation', 'delete-current-conversation', 'copilot-action-palette', 'copilot-inline-edit', 'undo-last-agent-edit']);
   assert.ok(registered.commandObjects.every((c) => c.hotkeys === undefined));
   gate.resolve();
   await settle();

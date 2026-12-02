@@ -44,4 +44,15 @@ export class ObsidianSettingsStorage implements SettingsStorage {
     if (!(await adapter.exists(source))) throw new Error('No plugin data file to back up');
     await adapter.write(target, await adapter.read(source));
   }
+
+  /** Removes `<plugin folder>/<name>`; false when there is none (conversation-delete, Decision 7). */
+  async removeBackup(name: string): Promise<boolean> {
+    const dir = this.plugin.manifest?.dir;
+    const adapter = this.plugin.app?.vault?.adapter;
+    if (!dir || !adapter) return false;
+    const target = `${dir}/${name}`;
+    if (!(await adapter.exists(target))) return false;
+    await adapter.remove(target);
+    return true;
+  }
 }

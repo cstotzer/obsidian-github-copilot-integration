@@ -85,6 +85,11 @@ function fakeRuntimeWorld() {
         runtime.sessions.push(session);
         return session;
       },
+      async deleteSession(sessionId) {
+        (world.deleted ??= []).push(sessionId);
+        if (world.deleteSessionError) throw world.deleteSessionError;
+        return world.deleteSessionResult ?? 'deleted';
+      },
       async listModels() {
         if (world.listModelsError) throw world.listModelsError;
         return world.models;

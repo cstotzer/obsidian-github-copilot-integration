@@ -59,6 +59,8 @@ export async function openStores<V extends { [K in keyof V]: object }>(options: 
     // Unreadable, newer, empty, or nothing to move: the settings open at the current version.
     const settings = new SettingsStore(settingsStorage, sections, loaded, settingsOptions);
     const { store, report } = await ConversationStore.open(conversationStorage, log);
+    // The move finished on an earlier load: the backup is no longer needed (conversation-delete, Decision 7).
+    if (raw && version > LEGACY_VERSION) await removeOldBackup(settingsStorage, log);
     return { settings, conversations: store, report, move: 'none' };
   }
 
@@ -94,5 +96,14 @@ export async function openStores<V extends { [K in keyof V]: object }>(options: 
     log.error('Conversation move failed; using the conversations in the data file', { step: failure.step }, failure.cause);
     const held = failure.step === 'commit' && settings.issue === null;
     return { settings, conversations: store, report, move: held ? 'held' : 'failed' };
+  }
+}
+
+/** Removes data.json.bak-v4 when it is there; a failure is logged and tried again at the next load. */
+async function removeOldBackup(settingsStorage: SettingsStorage, log: Log): Promise<void> {
+  try {
+    if (await settingsStorage.removeBackup(BACKUP_NAME)) log.info('Removed the backup of the plugin data', { file: BACKUP_NAME });
+  } catch (error) {
+    log.warn('Could not remove the backup of the plugin data', { file: BACKUP_NAME }, error);
   }
 }

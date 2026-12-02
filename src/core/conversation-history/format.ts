@@ -23,10 +23,18 @@ export type ParsedConversation =
   | { thread: ChatThread; newer?: true }
   | { skip: Exclude<SkipReason, 'unreadable'>; bytes?: number };
 
-/** What the store needs from index.json: the current id and the listed ids, in order. */
+/** A Copilot session of a deleted conversation that is still to be deleted (conversation-delete, ADR 0027). */
+export interface PendingSession {
+  id: string;
+  /** Failed delete attempts so far (not counting "Copilot is not running"). */
+  attempts: number;
+}
+
+/** What the store needs from index.json: the current id, the listed ids in order, and the sessions still to delete (when any). */
 export interface IndexContent {
   currentId: string | null;
   ids: string[];
+  sessionsToDelete?: PendingSession[];
 }
 
 export type ParsedIndex =
@@ -146,7 +154,7 @@ export function serializeConversation(thread: ChatThread): string {
 }
 
 /** index.json's text for the conversations in memory: metadata and each title (conversation-list), no other message text. */
-export function serializeIndex(data: ConversationData): string {
+export function serializeIndex(data: ConversationData, sessionsToDelete: readonly PendingSession[] = []): string {
   return JSON.stringify({
     formatVersion: INDEX_FORMAT,
     currentId: data.currentThreadId,
@@ -158,6 +166,8 @@ export function serializeIndex(data: ConversationData): string {
       updated: thread.updated,
       messageCount: thread.messages.length,
     })),
+    // Only when some are waiting: older versions ignore the field (ADR 0027).
+    ...(sessionsToDelete.length > 0 ? { sessionsToDelete: sessionsToDelete.map(({ id, attempts }) => ({ id, attempts })) } : {}),
   }, null, 2);
 }
 
@@ -176,5 +186,20 @@ export function parseIndex(text: string): ParsedIndex {
   const ids = value.conversations
     .filter((entry): entry is { id: string } => isRecord(entry) && typeof entry.id === 'string')
     .map((entry) => entry.id);
-  return { index: { currentId, ids }, newer: false };
+  const pending = readPendingSessions(value.sessionsToDelete);
+  return { index: { currentId, ids, ...(pending.length > 0 ? { sessionsToDelete: pending } : {}) }, newer: false };
+}
+
+/** The sessions still to delete; malformed entries and repeated ids are dropped. */
+function readPendingSessions(value: unknown): PendingSession[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: PendingSession[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry) || typeof entry.id !== 'string' || entry.id === '' || seen.has(entry.id)) continue;
+    const attempts = typeof entry.attempts === 'number' && Number.isInteger(entry.attempts) && entry.attempts >= 0 ? entry.attempts : 0;
+    seen.add(entry.id);
+    out.push({ id: entry.id, attempts });
+  }
+  return out;
 }

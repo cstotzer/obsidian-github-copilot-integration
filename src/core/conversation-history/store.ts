@@ -7,7 +7,7 @@ import type { ChatThread, ConversationData } from '../chat/types';
 import type { Log } from '../diagnostics/logger';
 import type { ConversationStorage } from '../ports/conversation-storage';
 import { TITLE_NAME_MAX, byRecency, summarize, type ConversationSummary } from './titles';
-import { isFileId, parseConversation, parseIndex, serializeConversation, serializeIndex, type IndexContent, type SkipReason } from './format';
+import { isFileId, parseConversation, parseIndex, serializeConversation, serializeIndex, type IndexContent, type PendingSession, type SkipReason } from './format';
 
 /** What loading found that the user should be told about (main.ts shows one notice each). */
 export interface ConversationLoadReport {
@@ -36,11 +36,13 @@ export interface ConversationOpenDetails {
 
 type IndexReadState = 'ok' | 'missing' | 'unreadable' | 'not-json' | 'invalid';
 
-/** One write waiting in the queue: a conversation file (`text` taken when asked for) or the list. */
+/** One job waiting in the queue: write a conversation file (`text` taken when asked for), remove one, or write the list. */
 interface Job {
   key: string;
   id: string | null;
   text: string;
+  /** Removes the conversation's file instead of writing it (conversation-delete, design.md Decision 2). */
+  remove?: boolean;
   promise: Promise<void>;
   resolve: () => void;
   reject: (error: unknown) => void;
@@ -57,6 +59,8 @@ export class ConversationStore {
   private indexWritable: boolean;
   private readonly pending: Job[] = [];
   private draining: Promise<void> | null = null;
+  /** Copilot sessions of deleted conversations still to be deleted, saved in the list (ADR 0027). */
+  private sessionsToDelete: PendingSession[];
 
   private constructor(
     private readonly storage: ConversationStorage,
@@ -64,10 +68,12 @@ export class ConversationStore {
     data: ConversationData,
     readOnly: Set<string>,
     indexWritable: boolean,
+    sessionsToDelete: PendingSession[] = [],
   ) {
     this.data = data;
     this.readOnly = readOnly;
     this.indexWritable = indexWritable;
+    this.sessionsToDelete = sessionsToDelete;
   }
 
   /**
@@ -170,7 +176,24 @@ export class ConversationStore {
       }
     }
 
-    const store = new ConversationStore(storage, log, { threads, currentThreadId }, readOnly, indexWritable);
+    // Empty conversations other than the current one are removed (conversation-delete, Decision 6); not while the move runs.
+    const sessionsToDelete = [...(index.sessionsToDelete ?? [])];
+    let emptiesRemoved = 0;
+    if (!options.legacy) {
+      for (const empty of threads.filter((t) => t.messages.length === 0 && t.id !== currentThreadId && !readOnly.has(t.id))) {
+        threads.splice(threads.indexOf(empty), 1);
+        for (const id of empty.sessionIds ?? []) if (!sessionsToDelete.some((p) => p.id === id)) sessionsToDelete.push({ id, attempts: 0 });
+        try {
+          await storage.removeConversation(empty.id);
+        } catch (error) {
+          log.warn('Could not remove an empty conversation', { id: empty.id }, error);
+        }
+        emptiesRemoved++;
+      }
+      if (emptiesRemoved > 0) log.debug('Empty conversations removed', { count: emptiesRemoved });
+    }
+
+    const store = new ConversationStore(storage, log, { threads, currentThreadId }, readOnly, indexWritable, sessionsToDelete);
     const rebuilt = state !== 'ok' && (threads.length > 0 || indexText !== null);
     // A folder without files and without a list is new (first save, or the move), not lost.
     if (rebuilt && (fileIds.length > 0 || indexText !== null || state === 'unreadable')) {
@@ -180,7 +203,7 @@ export class ConversationStore {
       log.debug('Conversation list rebuilt', { conversations: threads.length, dropped, added, current: currentThreadId });
     }
     // With legacy conversations the move writes the list once they are in the folder (Decision 7).
-    if (!options.legacy && (rebuilt || dropped.length > 0 || added.length > 0 || (state === 'ok' && currentThreadId !== index.currentId))) {
+    if (!options.legacy && (rebuilt || dropped.length > 0 || added.length > 0 || emptiesRemoved > 0 || (state === 'ok' && currentThreadId !== index.currentId))) {
       // Derived data: writing it on load is safe (Decision 6).
       store.saveIndex().catch((error: unknown) => log.error('Could not save the conversation list', error));
     }
@@ -222,6 +245,48 @@ export class ConversationStore {
   }
 
   /**
+   * Deletes conversation `id` (conversation-delete, design.md Decision 2): it
+   * leaves the in-memory list at once, its file is removed after any write of
+   * it already queued (a waiting write is dropped), its Copilot sessions join
+   * the sessions still to delete, and the list is written. The caller sets the
+   * current id first. Resolves false for an unknown id; rejects when the file
+   * or the list cannot be written.
+   */
+  async delete(id: string): Promise<boolean> {
+    const index = this.data.threads.findIndex((t) => t.id === id);
+    if (index === -1) return false;
+    const [thread] = this.data.threads.splice(index, 1);
+    const sessions = thread.sessionIds ?? [];
+    for (const session of sessions) {
+      if (!this.sessionsToDelete.some((p) => p.id === session)) this.sessionsToDelete.push({ id: session, attempts: 0 });
+    }
+    this.readOnly.delete(id);
+    if (this.data.currentThreadId === id) this.data.currentThreadId = null;
+    this.log.info('Conversation deleted', { id, sessions: sessions.length });
+    await Promise.all([this.enqueue(`conversation:${id}`, id, '', true), this.saveIndex()]);
+    return true;
+  }
+
+  /** The Copilot sessions still to delete, in the order they were added (ADR 0027). */
+  pendingSessions(): readonly PendingSession[] {
+    return this.sessionsToDelete.map((p) => ({ ...p }));
+  }
+
+  /** Session `id` was deleted, or the CLI no longer has it: it leaves the list (saved with the next list write). */
+  sessionDeleted(id: string): void {
+    this.sessionsToDelete = this.sessionsToDelete.filter((p) => p.id !== id);
+  }
+
+  /** A delete of session `id` failed: counts the attempt and returns the count; at `limit` the id leaves the list. */
+  sessionDeleteFailed(id: string, limit: number): number {
+    const entry = this.sessionsToDelete.find((p) => p.id === id);
+    if (!entry) return 0;
+    entry.attempts++;
+    if (entry.attempts >= limit) this.sessionDeleted(id);
+    return entry.attempts;
+  }
+
+  /**
    * The conversations the history lists (conversation-list, Decisions 4 and 5):
    * those with messages, most recent activity first. Shaped like the index's
    * entries, so a later on-demand load can serve it from index.json alone.
@@ -254,17 +319,18 @@ export class ConversationStore {
     return this.draining ?? Promise.resolve();
   }
 
-  /** Queues a write; a waiting write of the same file takes the newer text instead (coalescing). */
-  private enqueue(key: string, id: string | null, text: string): Promise<void> {
+  /** Queues a write or removal; a waiting job of the same file takes the newer text or becomes the removal instead (coalescing). */
+  private enqueue(key: string, id: string | null, text: string, remove = false): Promise<void> {
     const waiting = this.pending.find((job) => job.key === key);
     if (waiting) {
       waiting.text = text;
+      waiting.remove = remove;
       return waiting.promise;
     }
     let resolve!: () => void;
     let reject!: (error: unknown) => void;
     const promise = new Promise<void>((res, rej) => { resolve = res; reject = rej; });
-    this.pending.push({ key, id, text, promise, resolve, reject });
+    this.pending.push({ key, id, text, remove, promise, resolve, reject });
     this.draining ??= this.drain();
     return promise;
   }
@@ -285,8 +351,11 @@ export class ConversationStore {
 
   private async run(job: Job): Promise<void> {
     const started = Date.now();
-    if (job.id === null) {
-      const text = serializeIndex(this.data);
+    if (job.id !== null && job.remove) {
+      await this.storage.removeConversation(job.id);
+      this.log.debug('Conversation file removed', { id: job.id, durationMs: Date.now() - started });
+    } else if (job.id === null) {
+      const text = serializeIndex(this.data, this.sessionsToDelete);
       await this.storage.writeIndex(text);
       this.log.debug('Conversation list written', { conversations: this.data.threads.length, bytes: byteLength(text), durationMs: Date.now() - started });
     } else {
