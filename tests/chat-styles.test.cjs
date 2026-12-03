@@ -93,6 +93,13 @@ test('chat styles: Edit is hidden while a turn runs (copilot-turn-running on the
   assert.ok(hidden.some(({ body }) => /display:\s*none/.test(body)));
 });
 
+// message-regenerate (task 4.1): no reply offers Regenerate while a turn runs, by the same class.
+test('chat styles: Regenerate is hidden while a turn runs (copilot-turn-running on the container)', () => {
+  const hidden = rules(css).filter(({ selector }) => selector.split(',').some((s) => /\.copilot-turn-running\s+\.copilot-message-regenerate\b/.test(s)));
+  assert.ok(hidden.length > 0, 'no rule hides .copilot-message-regenerate under .copilot-turn-running');
+  assert.ok(hidden.some(({ body }) => /display:\s*none/.test(body)));
+});
+
 // fix/transcript-selectable: Obsidian sets user-select: none on the workspace; the transcript lifts it so text can be selected and copied.
 test('chat styles: the transcript re-enables text selection (user-select: text)', () => {
   const rule = rules(css).find(({ selector }) => selector === '.copilot-chat-messages');

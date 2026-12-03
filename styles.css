@@ -561,6 +561,11 @@
   display: none;
 }
 
+/* The same for Regenerate on the last reply (message-regenerate, design.md Decision 1). */
+.copilot-turn-running .copilot-message-regenerate {
+  display: none;
+}
+
 /* Queued messages (chat-queue, design.md Decision 5): last in the column, like the
    user's message but muted; a held block has a solid border and the label "Held". */
 .copilot-queue {

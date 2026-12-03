@@ -27,11 +27,12 @@ function context(extra = {}) {
 }
 
 function view(message, ctx = context(), View = MessageView) {
-  const calls = { copy: [], insert: [], edit: [] };
+  const calls = { copy: [], insert: [], edit: [], regenerate: [] };
   const v = new View(message, ctx, {
     copy: (text) => calls.copy.push(text),
     insert: (text) => calls.insert.push(text),
     edit: (m) => calls.edit.push(m),
+    regenerate: (m) => calls.regenerate.push(m),
   });
   return { v, el: v.el, calls };
 }
@@ -52,7 +53,7 @@ test('message view: a finished reply has icon buttons Copy and Insert into note,
   }
   buttons[0].click();
   buttons[1].click();
-  assert.deepEqual(calls, { copy: ['Hello'], insert: ['Hello'], edit: [] });
+  assert.deepEqual(calls, { copy: ['Hello'], insert: ['Hello'], edit: [], regenerate: [] });
 });
 
 test('message view: a streaming reply has no Copy or Insert; finish() adds them', () => {
@@ -90,7 +91,7 @@ test('message view: Copy on a user message copies the typed text; there is no In
   assert.equal(buttons[0].icon, 'copy');
   assert.ok(buttons[0].classes.has('clickable-icon'));
   buttons[0].click();
-  assert.deepEqual(calls, { copy: ['Use **bold** here'], insert: [], edit: [] });
+  assert.deepEqual(calls, { copy: ['Use **bold** here'], insert: [], edit: [], regenerate: [] });
 });
 
 // message-edit (task 5.1, design.md Decision 9): an Edit icon after Copy on every user message.
@@ -226,4 +227,55 @@ test('user prompt in a transcript (UserView): rendered as Markdown; update() ren
   await flush();
   assert.deepEqual(calls, ['Do [[Plan]] *now*', 'Then [[Ideas]]']);
   assert.deepEqual(links(el).map(linkInfo), [['Ideas', 'Ideas', true]]);
+});
+
+// message-regenerate (task 4.1, design.md Decision 1): a Regenerate icon on the last reply.
+test('message view: setRegenerate(true) adds Regenerate (refresh-cw) after Copy and Insert; a click regenerates that reply', () => {
+  const message = reply();
+  const { v, el, calls } = view(message);
+  assert.equal(el.findAll('copilot-message-regenerate').length, 0, 'not offered by default');
+  v.setRegenerate(true);
+  const buttons = el.findAll('copilot-message-action-btn');
+  assert.deepEqual(buttons.map((b) => b.attributes['aria-label']), ['Copy', 'Insert into note', 'Regenerate']);
+  const regenerate = buttons[2];
+  assert.equal(regenerate.icon, 'refresh-cw');
+  assert.ok(regenerate.classes.has('copilot-message-regenerate'));
+  assert.ok(regenerate.classes.has('clickable-icon'));
+  regenerate.click();
+  assert.deepEqual(calls.regenerate, [message]);
+  assert.deepEqual(calls.copy, []);
+});
+
+test('message view: setRegenerate twice adds one icon; setRegenerate(false) removes it again, and a user message never offers it', () => {
+  const { v, el } = view(reply());
+  v.setRegenerate(true);
+  v.setRegenerate(true);
+  assert.equal(el.findAll('copilot-message-regenerate').length, 1);
+  v.setRegenerate(false);
+  assert.equal(el.findAll('copilot-message-regenerate').length, 0);
+  assert.deepEqual(el.findAll('copilot-message-action-btn').map((b) => b.attributes['aria-label']), ['Copy', 'Insert into note']);
+  const user = view({ id: 'u', role: 'user', content: 'hi', timestamp: 0 });
+  user.v.setRegenerate(true);
+  assert.equal(user.el.findAll('copilot-message-regenerate').length, 0);
+});
+
+test('message view: a reply without text offers Regenerate as its only icon, and none again when it is taken away', () => {
+  const { v, el } = view(reply({ content: '', items: [{ kind: 'notice', id: 'n', notice: 'cancelled', text: 'Cancelled', at: 0 }] }));
+  v.setRegenerate(true);
+  assert.deepEqual(el.findAll('copilot-message-action-btn').map((b) => b.attributes['aria-label']), ['Regenerate']);
+  assert.ok(el.find('copilot-message-actions'));
+  v.setRegenerate(false);
+  assert.equal(el.findAll('copilot-message-action-btn').length, 0);
+  assert.equal(el.find('copilot-message-actions'), null);
+});
+
+test('message view: a streaming reply never offers Regenerate; after finish() the view asks again', () => {
+  const { v, el } = view(reply({ content: '', streaming: true }));
+  v.setRegenerate(true);
+  assert.equal(el.findAll('copilot-message-regenerate').length, 0);
+  v.finish(reply());
+  v.setRegenerate(true);
+  assert.equal(el.findAll('copilot-message-regenerate').length, 1);
+  v.finish(reply());
+  assert.equal(el.findAll('copilot-message-regenerate').length, 0, 'finish rebuilds the icons without it');
 });
