@@ -1,0 +1,34 @@
+import type { ChatData } from '../../core/chat/types';
+import type { ChatSessionSettings } from '../../core/chat-session/settings';
+import type { ConversationStore } from '../../core/conversation-history/store';
+import type { Log } from '../../core/diagnostics/logger';
+import type { ActiveNotePort } from '../../core/ports/active-note';
+import type { CatalogModel } from '../../core/ports/copilot-runtime';
+import type { CopilotSession } from '../../core/ports/copilot-session';
+import type { RuntimeManager } from '../../core/runtime/manager';
+import type { VaultTools } from '../../core/vault-tools/service';
+
+/**
+ * What the chat view needs from the plugin, and no more. `main.ts` builds it from
+ * closures over the plugin (`chatViewHost()`), so everything that can change after
+ * the view exists is read per call, as the view read the plugin's members before.
+ */
+export interface ChatViewHost {
+  chatData(): ChatData;
+  conversations(): Pick<ConversationStore, 'save' | 'saveIndex' | 'rename' | 'summaries' | 'recordSession'>;
+  runtime(): RuntimeManager<CopilotSession> | null;
+  activeNote(): ActiveNotePort;
+  models(): readonly CatalogModel[];
+  vaultTools(): Pick<VaultTools, 'tools' | 'agents' | 'writesEnabled' | 'undoNotes' | 'journal'> | null;
+  /** The logger of one source (`logger.forSource(source)`). */
+  log(source: string): Log;
+  /** The chat session settings, read per call (`settingsStore.get('chatSession')`). */
+  chatSession(): ChatSessionSettings;
+  /** Calls `listener` when the vault tool settings change; returns the unsubscribe function. */
+  onVaultToolsChange(listener: () => void): () => void;
+  canReadNote(path: string): boolean;
+  deleteConversation(id: string): Promise<boolean>;
+  messagesRemoved(id: string, options: { reset: boolean }): void;
+  refreshChatTitles(): void;
+  reportConversationSaveFailure(): void;
+}

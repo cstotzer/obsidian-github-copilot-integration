@@ -1,0 +1,51 @@
+// A ChatViewHost (src/ui/chat/chat-view-host.ts) for tests that build a chat view
+// without a plugin. `fakeChatHost(values)` takes the backing values under the names
+// the plugin's members had before the host existed (runtime, logger, activeNote,
+// canReadNote, availableModels, vaultTools, conversations, chatData, settingsStore,
+// messagesRemoved, refreshChatTitles, deleteConversation,
+// reportConversationSaveFailure). Every function reads `host.values` per call, so a
+// test changes what the view sees with `chat.host.values.X = v`, as it changed
+// `chat.plugin.X = v` before.
+const { recordingLogger } = require('./recording-log.cjs');
+const { storeWith } = require('./settings-store.cjs');
+
+function fakeChatHost(values = {}) {
+  const backing = {
+    runtime: null,
+    logger: null,
+    activeNote: null,
+    canReadNote: () => true,
+    availableModels: [],
+    vaultTools: null,
+    conversations: {},
+    chatData: { threads: [], currentThreadId: null, autoIncludeContext: false },
+    settingsStore: null,
+    messagesRemoved: () => {},
+    refreshChatTitles: () => {},
+    deleteConversation: async () => true,
+    reportConversationSaveFailure: () => {},
+    ...values,
+  };
+  // Lazy defaults: built on first use, so a test that passes its own never pays for them.
+  const logger = () => (backing.logger ??= recordingLogger().logger);
+  const settings = () => (backing.settingsStore ??= storeWith({}));
+  return {
+    values: backing,
+    chatData: () => backing.chatData,
+    conversations: () => backing.conversations,
+    runtime: () => backing.runtime,
+    activeNote: () => backing.activeNote,
+    models: () => backing.availableModels ?? [],
+    vaultTools: () => backing.vaultTools,
+    log: (source) => logger().forSource(source),
+    chatSession: () => settings().get('chatSession'),
+    onVaultToolsChange: (listener) => settings().subscribe('vaultTools', () => listener()),
+    canReadNote: (path) => backing.canReadNote(path),
+    deleteConversation: (id) => backing.deleteConversation(id),
+    messagesRemoved: (id, options) => backing.messagesRemoved(id, options),
+    refreshChatTitles: () => backing.refreshChatTitles(),
+    reportConversationSaveFailure: () => backing.reportConversationSaveFailure(),
+  };
+}
+
+module.exports = { fakeChatHost };
