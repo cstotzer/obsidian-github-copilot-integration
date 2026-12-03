@@ -287,7 +287,7 @@ const labelOf = (extra = {}) => ({ kind: 'note', name: 'Plan', path: 'Projects/P
 const lineOf = (el) => el.find('copilot-message-context');
 const chipsIn = (el) => el.findAll('copilot-message-context-label');
 
-test('message view: a user message with two labels shows them on one line under its text, above the footer', () => {
+test('message view: a user message with two labels shows them on the footer line, before the time', () => {
   const { el } = view(userMessage({ context: [labelOf(), labelOf({ kind: 'selection', name: 'Ideas', path: 'Ideas.md', lines: [10, 14] })] }));
   const line = lineOf(el);
   assert.ok(line, 'the label line');
@@ -297,9 +297,10 @@ test('message view: a user message with two labels shows them on one line under 
   assert.equal(chips[1].findAll('internal-link')[0].textContent, 'Ideas · lines 10-14');
   assert.ok(chips[1].classes.has('is-selection'));
   assert.deepEqual(chips.map((c) => c.find('copilot-message-context-icon').icon), ['file-text', 'text-select']);
-  const kids = el.children.map((c) => c.className);
-  assert.ok(kids.indexOf('copilot-message-context') < kids.indexOf('copilot-message-footer'), 'above the footer');
-  assert.ok(kids.indexOf('copilot-message-prompt copilot-message-content markdown-rendered') < kids.indexOf('copilot-message-context'), 'under the text');
+  const footer = el.find('copilot-message-footer');
+  const kids = footer.children.map((c) => c.className);
+  assert.equal(kids[0], 'copilot-message-context', 'first in the footer');
+  assert.ok(kids.indexOf('copilot-message-context') < kids.indexOf('copilot-message-time'), 'before the time');
 });
 
 test('message view: a label is a note link to its path, so a click opens the note', () => {

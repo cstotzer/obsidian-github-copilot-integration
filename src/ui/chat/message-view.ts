@@ -37,7 +37,7 @@ export class MessageView {
   private starting: HTMLElement | null = null;
   private actionsEl: HTMLElement | null = null;
   private regenerateBtn: HTMLElement | null = null;
-  /** The labels of the context a user message carried, under its text (vault-context). */
+  /** The labels of the context a user message carried, on the footer line, left of the time (vault-context). */
   private contextLine: ContextLabelLine | null = null;
 
   constructor(
@@ -84,7 +84,7 @@ export class MessageView {
     this.contextLine = null;
     if (this.message.role !== 'user' || !labels || labels.length === 0) return;
     this.contextLine = new ContextLabelLine(labels, this.ctx);
-    this.el.insertBefore(this.contextLine.el, this.footer);
+    this.footer.insertBefore(this.contextLine.el, this.footer.firstChild);
     this.contextLine.layout();
   }
 
@@ -157,7 +157,7 @@ export class MessageView {
 
   private createActions(): HTMLElement {
     const actionsEl = createDiv({ cls: 'copilot-message-actions' });
-    this.footer.insertBefore(actionsEl, this.footer.firstChild);
+    this.footer.insertBefore(actionsEl, this.contextLine ? this.contextLine.el.nextSibling : this.footer.firstChild);
     this.actionsEl = actionsEl;
     return actionsEl;
   }
