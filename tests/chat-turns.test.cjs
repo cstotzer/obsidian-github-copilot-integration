@@ -95,7 +95,6 @@ mocks['../../core/chat-session/session-manager'] = { ChatSessionManager, chatSys
 const { CopilotChatView } = loadSource('ui/chat/chat-view.ts', mocks);
 const { ChatQueue } = loadSource('core/chat/queue.ts', mocks);
 const { SentNotes } = loadSource('core/vault-context/sent-notes.ts', mocks);
-const { PromptHistory, PromptWalk } = loadSource('core/chat/prompt-history.ts', mocks);
 mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
 mocks['./chat-view'] = mocks['./ui/chat/chat-view'];
 const Plugin = loadSource('main.ts', mocks).default;
@@ -206,9 +205,6 @@ function createChat({ threads = [], statusLine = false } = {}) {
   const chat = new CopilotChatView({}, host);
   const t = thread();
   chat.settings = { threads: [...threads, t], currentThreadId: t.id, defaultChatModel: 'auto', autoIncludeContext: false };
-  // What onOpen() builds (prompt-recall); openChat() rebuilds them from the saved threads.
-  chat.promptHistory = PromptHistory.fromThreads([]);
-  chat.promptWalk = new PromptWalk(chat.promptHistory);
   chat.run.setCurrentThread(t.id);
   chat.messagesContainer = { classes: new Set(), toggleClass(cls, on) { if (on) this.classes.add(cls); else this.classes.delete(cls); }, appendChild() {} };
   chat.input = fakeChatInput();
@@ -238,7 +234,7 @@ function createChat({ threads = [], statusLine = false } = {}) {
     renders: [],
     render(items, state) { this.renders.push({ texts: items.map((m) => m.text), ...state }); },
     get last() { return this.renders.at(-1); },
-    edit: (id) => chat.editQueued(id),
+    edit: (id) => chat.prompt.editQueued(id),
     play: (id) => chat.playQueued(id),
   };
   // The message view fake records what the label line shows (vault-context): `labelCalls` holds each setContext(labels).
@@ -1757,7 +1753,7 @@ test('approval cards: the chat input is busy only while it is focused and holds 
 test('input keys: Enter sends the typed text and clears the input', async () => {
   const { chat, thread: t } = createChat();
   chat.input.text = 'Hello';
-  chat.onInputKey('Enter');
+  chat.prompt.onKey('Enter');
   await flush();
   assert.equal(chat.turns.length, 1);
   assert.equal(chat.input.text, '');
@@ -1769,7 +1765,7 @@ test('input keys: Enter sends the typed text and clears the input', async () => 
 test('input keys: Enter on whitespace sends and queues nothing', async () => {
   const { chat } = createChat();
   chat.input.text = '  \n ';
-  chat.onInputKey('Enter');
+  chat.prompt.onKey('Enter');
   await flush();
   assert.equal(chat.turns.length, 0);
   assert.deepEqual(chat.queue.items, []);
@@ -1780,11 +1776,11 @@ test('input keys: Enter while a turn runs queues; Escape stops the running turn'
   const pending = chat.send('one');
   await flush();
   chat.input.text = 'Next';
-  chat.onInputKey('Enter');
+  chat.prompt.onKey('Enter');
   await flush();
   assert.deepEqual(chat.queue.items.map((m) => m.text), ['Next']);
   assert.equal(chat.turns.length, 1);
-  chat.onInputKey('Escape');
+  chat.prompt.onKey('Escape');
   assert.equal(chat.turns[0].signal.aborted, true);
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
@@ -2080,7 +2076,7 @@ test('queue: Up on the first line takes back every queued message before the typ
   const { chat, pending } = await queuedChat();
   chat.input.text = 'Typed';
   chat.input.selectionStart = chat.input.selectionEnd = 0;
-  assert.equal(chat.onInputKey('ArrowUp'), true);
+  assert.equal(chat.prompt.onKey('ArrowUp'), true);
   assert.equal(chat.input.text, 'First\n\nSecond\n\nTyped');
   assert.equal(chat.input.selectionStart, chat.input.text.length);
   assert.equal(chat.input.selectionEnd, chat.input.text.length);
@@ -2105,7 +2101,7 @@ test('queue: Up on a middle line or with a selection keeps its normal behaviour 
     input.text = value;
     input.selectionStart = start;
     input.selectionEnd = end;
-    assert.equal(chat.onInputKey('ArrowUp'), false, name);
+    assert.equal(chat.prompt.onKey('ArrowUp'), false, name);
     assert.equal(input.text, value, name);
     assert.equal(chat.queue.items.length, 2, name);
   }
@@ -2117,7 +2113,7 @@ test('queue: Up on a middle line or with a selection keeps its normal behaviour 
 test('queue: Edit on the second of two moves only it into the input', async () => {
   logged.length = 0;
   const { chat, pending } = await queuedChat();
-  chat.editQueued(chat.queue.items[1].id);
+  chat.prompt.editQueued(chat.queue.items[1].id);
   assert.equal(chat.input.text, 'Second');
   assert.deepEqual(chat.queue.items.map((m) => m.text), ['First']);
   assert.deepEqual(chat.queueView.last, { texts: ['First'], held: false, turnRunning: true });
@@ -2134,7 +2130,7 @@ test('queue: a take-back restores the first taken-back selection when the input 
     const { chat, pending } = await queuedChat({ selection: plan });
     assert.equal(chat.context.selection, null);
     chat.input.text = '';
-    chat.onInputKey('ArrowUp');
+    chat.prompt.onKey('ArrowUp');
     assert.deepEqual(chat.context.selection, plan, 'the queued selection comes back');
     assert.equal(chat.chipRow.last.items.length, 1, 'the chip is shown');
     chat.handleAbort();
@@ -2145,7 +2141,7 @@ test('queue: a take-back restores the first taken-back selection when the input 
     const { chat, pending } = await queuedChat({ selection: plan });
     const own = { text: 'mine', sourceFile: 'Own', path: 'Own.md', fromLine: 1, toLine: 1 };
     chat.context.selection = own;
-    chat.editQueued(chat.queue.items[1].id);
+    chat.prompt.editQueued(chat.queue.items[1].id);
     assert.deepEqual(chat.context.selection, own, 'the input keeps its own selection');
     chat.handleAbort();
     chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
@@ -2159,11 +2155,11 @@ test('queue: take back, change and Enter queues the changed text; the old text i
   await flush();
   await chat.send('Frist');
   chat.input.selectionStart = chat.input.selectionEnd = 0;
-  chat.onInputKey('ArrowUp');
+  chat.prompt.onKey('ArrowUp');
   assert.equal(chat.input.text, 'Frist');
   assert.deepEqual(chat.queue.items, []);
   chat.input.text = 'First';
-  chat.onInputKey('Enter');
+  chat.prompt.onKey('Enter');
   await flush();
   assert.deepEqual(chat.queue.items.map((m) => m.text), ['First']);
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
@@ -2319,13 +2315,13 @@ function setInput(chat, value, start = value.length, end = start) {
 /** Presses a key in the input; returns the event. */
 function press(chat, k) {
   const event = key(k);
-  event.prevented = chat.onInputKey(k) ? 1 : 0;
+  event.prevented = chat.prompt.onKey(k) ? 1 : 0;
   return event;
 }
 
 test('recall: on open the history holds the saved prompts; Up in the empty input recalls the newest (recall after a restart)', async () => {
   const { chat } = await openChat([savedThread('a', ['Older']), savedThread('b', ['Summarize this note'], 2000)]);
-  assert.deepEqual(chat.promptHistory.entries, ['Summarize this note', 'Older']);
+  assert.deepEqual(chat.prompt.history.entries, ['Summarize this note', 'Older']);
   setInput(chat, '', 0);
   const event = press(chat, 'ArrowUp');
   assert.equal(event.prevented, 1);
@@ -2339,7 +2335,7 @@ test('recall: a sent message is recorded once, for typed, queued and played mess
   const pending = chat.send('typed');
   await flush();
   await chat.send('queued');
-  assert.deepEqual(chat.promptHistory.entries, ['typed', 'Saved'], 'a queued message is recorded when it is sent, not when it is queued');
+  assert.deepEqual(chat.prompt.history.entries, ['typed', 'Saved'], 'a queued message is recorded when it is sent, not when it is queued');
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
   await settle();
   assert.equal(chat.turns[1].prompt, 'queued');
@@ -2350,12 +2346,12 @@ test('recall: a sent message is recorded once, for typed, queued and played mess
   await pending;
   await settle();
   assert.equal(chat.queue.held, true);
-  assert.deepEqual(chat.promptHistory.entries, ['queued', 'typed', 'Saved']);
+  assert.deepEqual(chat.prompt.history.entries, ['queued', 'typed', 'Saved']);
   chat.playQueued(chat.queue.items[0].id);
   await settle();
   chat.turns[2].finish({ status: 'completed', text: 'ok' });
   await settle();
-  assert.deepEqual(chat.promptHistory.entries, ['played', 'queued', 'typed', 'Saved']);
+  assert.deepEqual(chat.prompt.history.entries, ['played', 'queued', 'typed', 'Saved']);
 });
 
 test('recall: Up on the first line recalls; Down past the newest restores the draft; Up after the oldest swallows the key and keeps the text', async () => {
@@ -2403,7 +2399,7 @@ test('recall: Up on a middle line or with a selection keeps its normal behaviour
     const event = press(chat, k);
     assert.equal(event.prevented, 0, name);
     assert.equal(chat.input.text, value, name);
-    chat.promptWalk.end();
+    chat.prompt.walk.end();
   }
 });
 
@@ -2413,7 +2409,7 @@ test('recall: an input event during a walk makes the edited text the draft (edit
   press(chat, 'ArrowUp');
   assert.equal(chat.input.text, 'Summarize this note');
   setInput(chat, 'Summarize this note in German');
-  chat.onInput();
+  chat.prompt.onEdit();
   const down = press(chat, 'ArrowDown');
   assert.equal(down.prevented, 0);
   assert.equal(chat.input.text, 'Summarize this note in German', 'Down keeps the edited text');
@@ -2447,15 +2443,15 @@ test('recall: sending, queuing and a new conversation end the walk', async () =>
   setInput(chat, '', 0);
   press(chat, 'ArrowUp');
   press(chat, 'ArrowUp');
-  assert.equal(chat.promptWalk.active, true);
+  assert.equal(chat.prompt.walk.active, true);
   const pending = chat.send('Sent');
   await flush();
-  assert.equal(chat.promptWalk.active, false, 'send ends the walk');
+  assert.equal(chat.prompt.walk.active, false, 'send ends the walk');
   setInput(chat, '', 0);
   press(chat, 'ArrowUp');
   assert.equal(chat.input.text, 'Sent');
   await chat.send('Queued');
-  assert.equal(chat.promptWalk.active, false, 'queuing ends the walk');
+  assert.equal(chat.prompt.walk.active, false, 'queuing ends the walk');
   chat.handleAbort();
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
@@ -2471,9 +2467,9 @@ test('recall: sending, queuing and a new conversation end the walk', async () =>
   setInput(chat, '', 0);
   chat.queue.takeAll('edit');
   press(chat, 'ArrowUp');
-  assert.equal(chat.promptWalk.active, true);
+  assert.equal(chat.prompt.walk.active, true);
   chat.createNewThread();
-  assert.equal(chat.promptWalk.active, false, 'a new conversation ends the walk');
+  assert.equal(chat.prompt.walk.active, false, 'a new conversation ends the walk');
 });
 
 test('recall: one "Prompt history built" debug line per open with the entry count, none per key press, never a prompt text', async () => {
@@ -2485,7 +2481,7 @@ test('recall: one "Prompt history built" debug line per open with the entry coun
   press(chat, 'ArrowUp');
   press(chat, 'ArrowUp');
   press(chat, 'ArrowDown');
-  chat.onInput();
+  chat.prompt.onEdit();
   assert.equal(lines().length, 1, 'no line per key press');
   assert.ok(!logged.some((e) => e.text.includes('secret-')), 'no prompt text in the log');
 });
@@ -2785,7 +2781,7 @@ test('chat view: a Markdown prompt is saved, sent and recalled exactly as typed'
   assert.equal(t.messages[0].role, 'user');
   assert.equal(t.messages[0].content, 'Use **bold** here');
   assert.match(chat.turns[0].prompt, /Use \*\*bold\*\* here/);
-  assert.equal(chat.promptHistory.entries[0], 'Use **bold** here');
+  assert.equal(chat.prompt.history.entries[0], 'Use **bold** here');
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
   await pending;
 });
