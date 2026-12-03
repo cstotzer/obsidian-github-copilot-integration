@@ -67,12 +67,16 @@ export class ObsidianActiveNote implements ActiveNotePort {
   }
 }
 
-/** The editor's selection with 1-based lines; a selection that ends at the start of a line does not count that line. */
-function selectionOf(editor: Editor): NoteSelection | null {
-  const text = editor.getSelection();
-  if (text === '') return null;
+/** The lines the editor's selection covers, 1-based; a selection that ends at the start of a line does not count that line. */
+export function selectionLines(editor: Editor): { fromLine: number; toLine: number } {
   const from = editor.getCursor('from');
   const to = editor.getCursor('to');
   const toLine = to.ch === 0 && to.line > from.line ? to.line : to.line + 1;
-  return { text, fromLine: from.line + 1, toLine };
+  return { fromLine: from.line + 1, toLine };
+}
+
+function selectionOf(editor: Editor): NoteSelection | null {
+  const text = editor.getSelection();
+  if (text === '') return null;
+  return { text, ...selectionLines(editor) };
 }

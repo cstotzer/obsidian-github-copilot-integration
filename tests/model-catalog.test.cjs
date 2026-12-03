@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { useRecordingLogger } = require('./helpers/recording-log.cjs');
 const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
+const { activeNoteMocks } = require('./helpers/active-note-stub.cjs');
 const { storeWith } = require('./helpers/settings-store.cjs');
 const { attachRuntime, readyRuntime, settle } = require('./helpers/plugin-runtime.cjs');
 const { fakeLauncherDeps } = require('./helpers/fake-launcher.cjs');
@@ -41,6 +42,7 @@ const fsStub = {
 const diag = diagnosticsStubs();
 const mocks = {
   ...diag.mocks,
+  ...activeNoteMocks,
   // The write diff's CodeMirror view (vault-write-tools); renderer tests load the real one.
   './diff-view': { mountDiffView: () => ({ destroy() {} }) },
   obsidian: {

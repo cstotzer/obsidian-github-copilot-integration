@@ -325,18 +325,6 @@
   background: var(--background-primary);
 }
 
-.copilot-chat-context {
-  font-size: var(--font-ui-smaller);
-  color: var(--text-muted);
-  flex: 0 1 auto;
-  max-width: 35%;
-  min-width: 0;
-  text-align: right;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 /* The current conversation's title; click to rename (conversation-list). */
 .copilot-chat-toolbar .copilot-chat-title {
   flex: 1;
@@ -714,40 +702,6 @@
 }
 
 .copilot-context-remove svg {
-  width: var(--icon-xs);
-  height: var(--icon-xs);
-}
-
-.copilot-chat-selection-context {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: var(--size-4-1);
-  padding: var(--size-2-2) var(--size-4-2);
-  background: var(--background-secondary);
-  border-radius: var(--radius-m);
-  font-size: var(--font-ui-smaller);
-  color: var(--text-muted);
-}
-
-.copilot-chat-selection-context.is-hidden {
-  display: none;
-}
-
-.copilot-chat-selection-label {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* The chip's close button: a quiet icon button (clickable-icon). */
-.copilot-chat-selection-dismiss {
-  flex-shrink: 0;
-  padding: var(--size-2-1);
-}
-
-.copilot-chat-selection-dismiss svg {
   width: var(--icon-xs);
   height: var(--icon-xs);
 }

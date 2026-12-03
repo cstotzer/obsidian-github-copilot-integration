@@ -13,6 +13,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
+const { activeNoteMocks } = require('./helpers/active-note-stub.cjs');
 const { pluginDisk } = require('./helpers/plugin-disk.cjs');
 
 class Notice { constructor() {} }
@@ -20,6 +21,7 @@ class Notice { constructor() {} }
 const diag = diagnosticsStubs();
 const mocks = {
   ...diag.mocks,
+  ...activeNoteMocks,
   obsidian: {
     Plugin: class {}, Modal: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, SuggestModal: class {}, ItemView: class {}, Notice, Setting: class {},
   },

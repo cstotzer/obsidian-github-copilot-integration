@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { useRecordingLogger, recordingLogger } = require('./helpers/recording-log.cjs');
 const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
+const { activeNoteMocks } = require('./helpers/active-note-stub.cjs');
 const { storeWith } = require('./helpers/settings-store.cjs');
 
 const notices = [];
@@ -34,6 +35,7 @@ const fsStub = { existsSync: () => false, mkdirSync: () => {} };
 const diag = diagnosticsStubs();
 const mocks = {
   ...diag.mocks,
+  ...activeNoteMocks,
   obsidian: {
     Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, SuggestModal: class {}, ItemView: class {}, Notice,
   },

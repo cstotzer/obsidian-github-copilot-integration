@@ -27,7 +27,10 @@ import { ChatQueue, takeBackText, turnEnding, type QueuedMessage, type Selection
 import { caretOf, downAction, upAction } from './core/chat/input-keys';
 import { PromptHistory, PromptWalk, type WalkResult } from './core/chat/prompt-history';
 import { QueuedMessagesView } from './ui/chat/queued-messages';
-import { selectionLabel } from './ui/chat/selection-label';
+import { ContextChipRow } from './ui/chat/context-chips';
+import { previewContext } from './core/vault-context/context';
+import type { ContextSource, PinnedSelection } from './core/vault-context/items';
+import type { ActiveNoteSnapshot } from './core/ports/active-note';
 import { isRuntimeNotRunning } from './core/runtime/state';
 import { conversationTitle } from './core/conversation-history/titles';
 import { ChatToolbar } from './ui/chat/toolbar';
@@ -88,7 +91,14 @@ export class CopilotChatView extends ItemView {
   private userMessageResize: ResizeObserver | null = null;
   private abortController: AbortController | null = null;
   private pendingSelectionContext: SelectionContext | null = null;
-  private selectionContextChip: HTMLElement | null = null;
+  /** The chips above the input: the active note, a selection, the restore chip (vault-context). */
+  private chipRow: ContextChipRow | null = null;
+  /** The path of the active note whose chip the user removed; the removal lasts while that note stays active (vault-context, Decision 7). Not saved. */
+  private removedPath: string | null = null;
+  /** The active note the chips last saw, to tell when another note became active. */
+  private lastActivePath: string | null = null;
+  /** Stops listening to the active note's changes. */
+  private stopActiveNote: (() => void) | null = null;
   private modelSelect: HTMLSelectElement | null = null;
   /** Verbose transcript in this view (not saved). */
   private verbose = false;
@@ -225,22 +235,14 @@ export class CopilotChatView extends ItemView {
       this.renderMessages();
     }
 
-    // Listen for file changes to update context
-    this.registerEvent(
-      this.app.workspace.on('file-open', () => {
-        this.updateContextDisplay();
-      })
-    );
-
-    // Listen for file changes to update context
-    this.registerEvent(
-      this.app.workspace.on('editor-change', () => {
-        this.updateContextDisplay();
-      })
-    );
+    // The chips follow the active note and its selection (vault-context).
+    this.stopActiveNote = this.plugin.activeNote.onChange(() => this.refreshContextChips());
+    this.refreshContextChips();
   }
 
   async onClose(): Promise<void> {
+    this.stopActiveNote?.();
+    this.stopActiveNote = null;
     this.userMessageResize?.disconnect();
     this.userMessageResize = null;
     // Save this view's conversation and, while a turn runs, the turn's (conversation-store, Decision 1).
@@ -265,14 +267,13 @@ export class CopilotChatView extends ItemView {
     container.empty();
     container.addClass('copilot-chat-view');
 
-    // Toolbar: New conversation, History, the title, verbose, the note context (conversation-list, Decision 8)
+    // Toolbar: New conversation, History, the title, verbose (conversation-list, Decision 8)
     this.toolbar = new ChatToolbar(container.createDiv(), { setIcon }, {
       newConversation: () => this.createNewThread(),
       openHistory: () => this.openHistory(),
       rename: () => this.openRename(),
       toggleVerbose: () => this.toggleVerbose(),
     });
-    this.updateContextIndicator(this.toolbar.contextEl);
     this.refreshTitle();
 
     // Messages container
@@ -310,9 +311,17 @@ export class CopilotChatView extends ItemView {
     // Input container
     const inputContainer = container.createDiv({ cls: 'copilot-chat-input-container' });
 
-    // Selection context chip (hidden by default)
-    this.selectionContextChip = inputContainer.createDiv({
-      cls: 'copilot-chat-selection-context is-hidden',
+    // The context chips (vault-context): empty and hidden until there is one.
+    this.chipRow = new ContextChipRow(inputContainer.createDiv(), { setIcon }, {
+      removeActive: () => {
+        this.removedPath = this.lastActivePath;
+        this.refreshContextChips();
+      },
+      restoreActive: () => {
+        this.removedPath = null;
+        this.refreshContextChips();
+      },
+      removePinned: () => this.clearSelectionContext(),
     });
 
     // Input row (textarea + send button side by side)
@@ -348,8 +357,10 @@ export class CopilotChatView extends ItemView {
         void this.sessionManager.closeSession(currentThread.id);
         void this.saveConversation(currentThread.id);
         this.updateIdleStatus();
+        this.refreshContextChips();
       }
     });
+    this.refreshContextChips();
   }
 
   /**
@@ -411,7 +422,7 @@ export class CopilotChatView extends ItemView {
         const selection = messages.find((m) => m.selection)?.selection;
         if (selection) {
           this.pendingSelectionContext = selection;
-          this.showSelectionContextChip();
+          this.refreshContextChips();
         }
       }
       this.resizeInput();
@@ -439,6 +450,8 @@ export class CopilotChatView extends ItemView {
     }
     this.updateModelSelectValue();
     this.updateIdleStatus();
+    // A catalog that arrives later gives the budget of the conversation's model (vault-context).
+    this.refreshContextChips();
   }
 
   private updateModelSelectValue(): void {
@@ -472,48 +485,49 @@ export class CopilotChatView extends ItemView {
     await closing;
   }
 
-  private updateContextIndicator(container: HTMLElement): void {
-    container.empty();
-
-    const currentThread = this.getCurrentThread();
-    const parts: string[] = [];
-
-    if (currentThread?.contextFile) {
-      parts.push(`📄 ${currentThread.contextFile}`);
-    } else if (this.settings.autoIncludeContext) {
-      const activeFile = this.app.workspace.getActiveFile();
-      if (activeFile) {
-        parts.push(`📄 ${activeFile.basename}`);
-      }
-    }
-
-    if (parts.length > 0) {
-      container.setText(parts.join(' '));
+  /** The active note now; null when none is open or it cannot be read (the send logs that). */
+  private activeNoteNow(): ActiveNoteSnapshot | null {
+    try {
+      return this.plugin.activeNote.current();
+    } catch {
+      return null;
     }
   }
 
-  private updateContextDisplay(): void {
-    if (this.toolbar) this.updateContextIndicator(this.toolbar.contextEl);
+  /**
+   * Tells when another note became active: the removal of the chip ends then, and with
+   * "autoIncludeContext" off every newly active note starts removed (vault-context, Decision 7).
+   */
+  private trackActiveNote(note: ActiveNoteSnapshot | null): void {
+    const path = note?.path ?? null;
+    if (path === this.lastActivePath) return;
+    this.lastActivePath = path;
+    this.removedPath = path !== null && !this.settings.autoIncludeContext ? path : null;
   }
 
-  private toggleContextAttachment(): void {
-    const currentThread = this.getCurrentThread();
-    const activeFile = this.app.workspace.getActiveFile();
+  /** What the view hands core: the active note, its removal and the pinned selection. */
+  private contextSource(note: ActiveNoteSnapshot | null, pinned: SelectionContext | null): ContextSource {
+    return {
+      activeNote: note,
+      activeRemoved: note !== null && this.removedPath === note.path,
+      pinned: pinned ? pinnedOf(pinned) : null,
+    };
+  }
 
-    if (!currentThread) return;
+  /** The prompt limit of the shown conversation's model, when the catalog has it. */
+  private maxPromptTokens(): number | undefined {
+    const model = this.getCurrentThread()?.model;
+    return this.plugin.availableModels?.find((m) => m.id === model)?.maxPromptTokens;
+  }
 
-    if (currentThread.contextFile) {
-      // Remove context
-      currentThread.contextFile = undefined;
-      new Notice('Document context removed');
-    } else if (activeFile) {
-      // Add context
-      currentThread.contextFile = activeFile.basename;
-      new Notice(`Attached: ${activeFile.basename}`);
-    }
-
-    void this.saveConversation(currentThread.id);
-    if (this.toolbar) this.updateContextIndicator(this.toolbar.contextEl);
+  /** Redraws the chips from the active note, the pinned selection and the shown conversation's model. */
+  private refreshContextChips(): void {
+    if (!this.chipRow) return;
+    const note = this.activeNoteNow();
+    this.trackActiveNote(note);
+    const source = this.contextSource(note, this.pendingSelectionContext);
+    const items = previewContext(source, this.maxPromptTokens(), (path) => this.plugin.canReadNote(path));
+    this.chipRow.render({ items, removedActive: source.activeRemoved && note ? note.name : null });
   }
 
   /** "Default chat model" (chat-session), read when needed so a change applies to the next conversation. */
@@ -627,7 +641,7 @@ export class CopilotChatView extends ItemView {
     this.updateModelSelectValue();
     this.todoList?.render(this.sessionManager.todos(thread.id));
     this.updateIdleStatus();
-    this.updateContextDisplay();
+    this.refreshContextChips();
     this.refreshTitle();
   }
 
@@ -1282,37 +1296,17 @@ export class CopilotChatView extends ItemView {
     });
   }
 
-  public setContextAndFocus(selectedText: string, sourceFile: string): void {
-    if (!this.inputElement || !this.selectionContextChip) return;
+  public setContextAndFocus(selection: SelectionContext): void {
+    if (!this.inputElement) return;
 
-    this.pendingSelectionContext = { text: selectedText, sourceFile };
-    this.showSelectionContextChip();
+    this.pendingSelectionContext = selection;
+    this.refreshContextChips();
     this.inputElement.focus();
-  }
-
-  private showSelectionContextChip(): void {
-    if (!this.selectionContextChip || !this.pendingSelectionContext) return;
-
-    this.selectionContextChip.empty();
-    this.selectionContextChip.removeClass('is-hidden');
-
-    const label = this.selectionContextChip.createSpan({ cls: 'copilot-chat-selection-label' });
-    label.setText(selectionLabel(this.pendingSelectionContext));
-
-    const dismissBtn = this.selectionContextChip.createEl('button', {
-      cls: 'clickable-icon copilot-chat-selection-dismiss',
-      attr: { 'aria-label': 'Remove selection' },
-    });
-    setIcon(dismissBtn, 'x');
-    dismissBtn.addEventListener('click', () => this.clearSelectionContext());
   }
 
   private clearSelectionContext(): void {
     this.pendingSelectionContext = null;
-    if (this.selectionContextChip) {
-      this.selectionContextChip.addClass('is-hidden');
-      this.selectionContextChip.empty();
-    }
+    this.refreshContextChips();
   }
 
   /** Takes the plugin's shared chat data; this view starts on the saved current conversation. */
@@ -1369,6 +1363,11 @@ export class CopilotChatView extends ItemView {
   private updateIdleStatus(): void {
     this.statusLine?.showIdle(...this.idleStatus());
   }
+}
+
+/** The selection chip's selection as core's pinned item. */
+function pinnedOf(selection: SelectionContext): PinnedSelection {
+  return { text: selection.text, name: selection.sourceFile, path: selection.path, fromLine: selection.fromLine, toLine: selection.toLine };
 }
 
 export { VIEW_TYPE_COPILOT_CHAT };

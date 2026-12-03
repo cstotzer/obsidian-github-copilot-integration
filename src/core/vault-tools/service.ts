@@ -11,13 +11,14 @@ import type { Log } from '../diagnostics/logger';
 import type { ToolRule } from '../permissions/types';
 import type { AgentDefinition, PluginTool } from '../ports/copilot-runtime';
 import type { VaultPort } from '../ports/vault';
-import type { VaultToolContext } from './context';
+import { scopeOf, type VaultToolContext } from './context';
 import { UndoJournal } from './journal';
 import { UndoNotes } from './undo-notes';
 import { PendingWrites } from './pending';
 import { NOTES_EXPLORER } from './notes-explorer';
 import { LIST_FOLDER, READ_NOTE, listFolderTool, readNoteTool } from './read-tools';
 import { SEARCH_NOTES, searchNotesTool } from './search';
+import { checkPath } from './scope';
 import type { VaultToolsSettings } from './settings';
 import { createNoteTool, editNoteTool, writeRules } from './write-tools';
 
@@ -83,6 +84,11 @@ export class VaultTools {
   /** "Agents can change notes", read live. */
   get writesEnabled(): boolean {
     return this.options.settings().vaultWriteToolsEnabled;
+  }
+
+  /** Whether the read tool may read the note at `path` now (the scope check of vault_read_note, without a log line): a context reference needs it (vault-context). */
+  canReadNote(path: string): boolean {
+    return checkPath(path, 'note', scopeOf(this.ctx)).ok;
   }
 
   /** The tools for a new chat session: the three read tools, and the two write tools while note changes are on. */

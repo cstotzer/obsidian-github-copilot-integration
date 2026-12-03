@@ -1,7 +1,6 @@
 // The chat toolbar (conversation-list, design.md Decision 8): New
 // conversation, History, the current conversation's title (click to rename),
-// the verbose toggle and the note-context indicator. The chat view owns what
-// the buttons do and what the indicator shows.
+// and the verbose toggle. The chat view owns what the buttons do.
 
 import type { RenderContext } from './context';
 
@@ -13,8 +12,6 @@ export interface ToolbarActions {
 }
 
 export class ChatToolbar {
-  /** The note-context indicator; the chat view fills it. */
-  readonly contextEl: HTMLElement;
   private readonly titleEl: HTMLElement;
 
   constructor(readonly el: HTMLElement, ctx: Pick<RenderContext, 'setIcon'>, actions: ToolbarActions) {
@@ -34,8 +31,6 @@ export class ChatToolbar {
     const verboseButton = el.createEl('button', { cls: 'clickable-icon copilot-chat-verbose', attr: { 'aria-label': 'Toggle verbose transcript' } });
     ctx.setIcon(verboseButton, 'list-tree');
     verboseButton.addEventListener('click', () => actions.toggleVerbose());
-
-    this.contextEl = el.createDiv({ cls: 'copilot-chat-context' });
   }
 
   get title(): string {

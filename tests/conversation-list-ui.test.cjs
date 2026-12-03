@@ -33,17 +33,18 @@ function toolbar() {
   return { bar, el, calls };
 }
 
-test('toolbar: New, History, the title, verbose and the context indicator, in that order, with names', () => {
-  const { el } = toolbar();
+test('toolbar: New, History, the title and verbose, in that order, with names; no note name (vault-context)', () => {
+  const { bar, el } = toolbar();
   assert.ok(el.classes.has('copilot-chat-toolbar'));
-  const [newButton, history, title, verbose, context] = el.children;
+  const [newButton, history, title, verbose, ...rest] = el.children;
   assert.equal(newButton.attributes['aria-label'], 'New conversation');
   assert.equal(newButton.icon, 'plus');
   assert.equal(history.attributes['aria-label'], 'Conversation history');
   assert.equal(history.icon, 'history');
   assert.ok(title.classes.has('copilot-chat-title'));
   assert.equal(verbose.attributes['aria-label'], 'Toggle verbose transcript');
-  assert.ok(context.classes.has('copilot-chat-context'));
+  assert.equal(rest.length, 0, 'the toolbar shows no note name; the chips above the input do');
+  assert.equal(bar.contextEl, undefined);
 });
 
 test('toolbar: each button calls its action; the title button renames', () => {

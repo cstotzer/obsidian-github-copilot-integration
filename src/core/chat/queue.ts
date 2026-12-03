@@ -8,7 +8,12 @@ import type { TurnResult } from '../turn/run-turn';
 /** A selection from a note, attached to the chat input as a chip. */
 export interface SelectionContext {
   text: string;
+  /** The source note's file name. */
   sourceFile: string;
+  /** The source note's vault path and the lines the selection covered, 1-based (vault-context). */
+  path: string;
+  fromLine: number;
+  toLine: number;
 }
 
 export interface QueuedMessage {

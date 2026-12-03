@@ -316,3 +316,18 @@ test('log: no message has items, no info line; no line holds a name, path, text,
     for (const word of ['Diary', 'Private', 'SECRET', 'Journal', 'PROMPT']) assert.ok(!text.includes(word), `${word} in: ${text}`);
   }
 });
+
+// ── the scope behind a reference ──
+
+test('vault tools: canReadNote follows "Allowed folders" and Markdown only', () => {
+  const { VaultTools } = loadSource('core/vault-tools/service.ts');
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const quiet = { error() {}, warn() {}, info() {}, debug() {} };
+  const settings = { vaultWriteToolsEnabled: false, vaultToolsFolders: [] };
+  const tools = new VaultTools({ port: fakeVault(), log: quiet, settings: () => settings });
+  assert.equal(tools.canReadNote('Journal/2026.md'), true, 'no allowed folders: the whole vault');
+  assert.equal(tools.canReadNote('Board.canvas'), false, 'not Markdown');
+  settings.vaultToolsFolders = ['Projects'];
+  assert.equal(tools.canReadNote('Projects/Plan.md'), true);
+  assert.equal(tools.canReadNote('Journal/2026.md'), false, 'outside the allowed folders; read live');
+});
