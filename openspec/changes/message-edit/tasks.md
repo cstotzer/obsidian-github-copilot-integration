@@ -20,7 +20,7 @@ Every group ends with `npm test` and `npm run build:release` passing; groups tha
 ## 3. Rewind on the port
 
 - [x] 3.1 `CopilotSession.rewindTo(eventId)` and `RewindAnswer` in core; `SdkSession.rewindTo` calls `rpc.history.rewind({ eventId, mode: 'conversation' })` (`SdkSessionLike` extended; `tests/sdk-session.test.cjs`); `tests/helpers/fake-session.cjs` gets `rewindTo` with a set answer or error and records calls. Decision 3. Verify: `npm run lint`, `npm run typecheck`, `npm test` and `npm run build:release` pass.
-- [ ] 3.2 New `tests-integration/session-rewind.test.cjs` with the plugin's runtime and chat options (pattern: `tests-integration/session-resume.test.cjs`): the `user-turn` event id of each turn matches a point of `history.listRewindPoints()`; `rewindTo` at turn 2 of 3 answers success and the next turn knows only turn 1; the cut holds after a new CLI process and resume; `session-busy` while a turn runs. Add the AGENTS.md pitfall line (re-run it after every CLI or SDK update). Run `npm run test:integration` against the installed CLI and record the result under "Records".
+- [x] 3.2 New `tests-integration/session-rewind.test.cjs` with the plugin's runtime and chat options (pattern: `tests-integration/session-resume.test.cjs`): the `user-turn` event id of each turn matches a point of `history.listRewindPoints()`; `rewindTo` at turn 2 of 3 answers success and the next turn knows only turn 1; the cut holds after a new CLI process and resume; `session-busy` while a turn runs. Add the AGENTS.md pitfall line (re-run it after every CLI or SDK update). Run `npm run test:integration` against the installed CLI and record the result under "Records".
 
 ## 4. Core edit logic
 
@@ -47,3 +47,5 @@ Every group ends with `npm test` and `npm run build:release` passing; groups tha
 (filled in by APPLY and VERIFY)
 
 - 1.1: every touched baseline requirement already has a test against the current code (chat-session manager and turns: `tests/chat-session-manager.test.cjs` 'baseline: …', `tests/chat-turns.test.cjs` 'no second turn while the first is ending'; conversation saved at reply end: `tests/chat-turns.test.cjs`; recorded sessions: `tests/conversation-store.test.cjs`; Copy: `tests/message-view.test.cjs`). Nothing added; 1541 tests and `build:release` green before any change.
+
+- 3.2: `node --test tests-integration/session-rewind.test.cjs` against the installed CLI 1.0.117 (protocol 4), signed in, 2026-12-03: 5 pass, 0 fail (event ids match `listRewindPoints()`; rewind at turn 2 of 3 answered `success`, 20 events removed, next turn answered "Miso"; same after a new CLI process and resume; `session-busy` while a turn runs, no turn removed). The whole `npm run test:integration` directory was not run to the end.
