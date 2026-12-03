@@ -30,11 +30,11 @@ Every group ends with `npm test` and `npm run build:release` passing; groups tha
 
 ## 5. The "earlier turns" divider label
 
-- [ ] 5.1 `styles.css`: `--copilot-divider-label` on `.copilot-transcript-divider.is-not-resumed` (`var(--color-orange, var(--text-warning, var(--text-muted)))`, full strength) and the label rule using it; `tests/chat-styles.test.cjs` (red first): the not-resumed label rule takes its colour from `--copilot-divider-label` built on `--color-orange`/`--text-warning`, no colour literal, no red or green, the "Resumed" label stays muted. Decision 10. Verify: `npm test` and `npm run build:release` pass.
+- [x] 5.1 `styles.css`: `--copilot-divider-label` on `.copilot-transcript-divider.is-not-resumed` (`var(--color-orange, var(--text-warning, var(--text-muted)))`, full strength) and the label rule using it; `tests/chat-styles.test.cjs` (red first): the not-resumed label rule takes its colour from `--copilot-divider-label` built on `--color-orange`/`--text-warning`, no colour literal, no red or green, the "Resumed" label stays muted. Decision 10. Verify: `npm test` and `npm run build:release` pass.
 
 ## 6. Docs
 
-- [ ] 6.1 Update `docs/architecture.md`: `src/core/chat-session/message-regenerate.ts`, `src/ui/chat/message-regenerate.ts`, `forgetFrom` shared by Edit and Regenerate, the `sendOrQueue` helper and the regenerate busy state in the chat view. AGENTS.md unchanged (the `session-rewind.test.cjs` pitfall already guards the rewind Regenerate uses). Verify: `npm test` and `npm run build:release` pass.
+- [x] 6.1 Update `docs/architecture.md`: `src/core/chat-session/message-regenerate.ts`, `src/ui/chat/message-regenerate.ts`, `forgetFrom` shared by Edit and Regenerate, the `sendOrQueue` helper and the regenerate busy state in the chat view. AGENTS.md unchanged (the `session-rewind.test.cjs` pitfall already guards the rewind Regenerate uses). Verify: `npm test` and `npm run build:release` pass.
 
 ## 7. Checks in Obsidian (run in VERIFY)
 

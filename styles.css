@@ -1053,6 +1053,12 @@
 .copilot-transcript-divider.is-not-resumed {
   --copilot-divider-line: color-mix(in srgb, var(--color-orange, var(--text-warning, var(--text-muted))) 45%, transparent);
   --copilot-divider-glyph: color-mix(in srgb, var(--color-orange, var(--text-warning, var(--text-muted))) 80%, transparent);
+  /* Full strength: the label is small text and must stay readable in light and dark themes (message-regenerate, Decision 10). */
+  --copilot-divider-label: var(--color-orange, var(--text-warning, var(--text-muted)));
+}
+
+.copilot-transcript-divider.is-not-resumed .copilot-transcript-divider-label {
+  color: var(--copilot-divider-label);
 }
 
 .copilot-transcript-divider-line {
