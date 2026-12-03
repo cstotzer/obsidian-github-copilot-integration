@@ -1,4 +1,4 @@
-import { ItemView, WorkspaceLeaf, MarkdownRenderer, Notice, MarkdownView, setIcon, Keymap, Platform, getLinkpath } from 'obsidian';
+import { ItemView, WorkspaceLeaf, MarkdownRenderer, Notice, setIcon } from 'obsidian';
 import type { ChatViewHost } from './chat-view-host';
 import { CHAT_SYSTEM_MESSAGE, ChatSessionManager, chatSystemMessage } from '../../core/chat-session/session-manager';
 import { ChatRunState, type RunChange } from '../../core/chat/run-state';
@@ -9,11 +9,11 @@ import type { TodoItem } from '../../core/ports/copilot-session';
 import type { TranscriptItem } from '../../core/chat/transcript/items';
 import { finishReply, newTurnMessages, turnErrorResult } from '../../core/chat/turn-messages';
 import { ReplyTranscript } from '../../core/chat/transcript/reply-transcript';
-import { browserTimers, type NoteResolver, type RenderContext, type UndoHost } from './context';
+import { browserTimers, type RenderContext, type UndoHost } from './context';
 import { undoHostFor } from './undo-host';
 import { mountChatInput, type ChatInput } from './chat-input';
-import { vaultPathCandidates, type NoteLinkKind } from '../../core/chat/note-links';
 import { MessageView } from './message-view';
+import { NoteActions } from './note-actions';
 import { editMessage } from './message-edit';
 import { regenerateReply } from './message-regenerate';
 import { regenerableReplyId } from '../../core/chat-session/message-regenerate';
@@ -102,6 +102,8 @@ export class CopilotChatView extends ItemView {
   /** The prompts Up and Down recall (prompt-recall); rebuilt from the saved conversations in onOpen(). */
   private promptHistory: PromptHistory;
   private promptWalk: PromptWalk;
+  /** Note links and Insert (note-actions.ts). */
+  readonly notes: NoteActions;
 
   constructor(leaf: WorkspaceLeaf, host: ChatViewHost) {
     super(leaf);
@@ -127,6 +129,7 @@ export class CopilotChatView extends ItemView {
     this.queue = new ChatQueue(host.log('chat-session'));
     this.promptHistory = PromptHistory.fromThreads([]);
     this.promptWalk = new PromptWalk(this.promptHistory);
+    this.notes = new NoteActions(host, { app: () => this.app, hoverParent: this, hoverSource: VIEW_TYPE_COPILOT_CHAT });
     this.run.onChange((change) => this.renderRunState(change));
   }
 
@@ -155,7 +158,7 @@ export class CopilotChatView extends ItemView {
           },
           log: this.host.log('tool-permissions'),
         },
-        notes: this.noteResolver(),
+        notes: this.notes.resolver(),
         undo: this.undoHost(),
       };
     }
@@ -167,26 +170,6 @@ export class CopilotChatView extends ItemView {
     const journal = this.host.vaultTools()?.journal;
     if (!journal) return undefined;
     return undoHostFor(journal, (text) => { new Notice(text); });
-  }
-
-  /**
-   * Finds notes from the vault root (note-links, design.md Decision 2): link
-   * text through the metadata cache, tool paths through the vault's files.
-   * Reads `this.app` on each call, so it follows renames and deletions.
-   */
-  private noteResolver(): NoteResolver {
-    return {
-      resolveNote: (linktext) => this.app.metadataCache.getFirstLinkpathDest(getLinkpath(linktext), '')?.path ?? null,
-      vaultPathOf: (path) => {
-        const adapter = this.app.vault.adapter as { getBasePath?: () => string };
-        const basePath = typeof adapter.getBasePath === 'function' ? adapter.getBasePath() : null;
-        for (const candidate of vaultPathCandidates(path, basePath, Platform.isWin ? 'win32' : 'other')) {
-          const file = this.app.vault.getFileByPath(candidate);
-          if (file) return file.path;
-        }
-        return null;
-      },
-    };
   }
 
   getViewType(): string {
@@ -271,11 +254,11 @@ export class CopilotChatView extends ItemView {
     // Messages container
     this.messagesContainer = container.createDiv({ cls: 'copilot-chat-messages' });
     // MarkdownRenderer draws [[links]] as a.internal-link; a custom view opens them itself (note-links, design.md Decision 5).
-    this.registerDomEvent(this.messagesContainer, 'click', (event) => this.openNoteLink(event));
+    this.registerDomEvent(this.messagesContainer, 'click', (event) => this.notes.open(event));
     this.registerDomEvent(this.messagesContainer, 'auxclick', (event) => {
-      if (event.button === 1) this.openNoteLink(event);
+      if (event.button === 1) this.notes.open(event);
     });
-    this.registerDomEvent(this.messagesContainer, 'mouseover', (event) => this.previewNoteLink(event));
+    this.registerDomEvent(this.messagesContainer, 'mouseover', (event) => this.notes.preview(event));
     // A user who scrolls away is not pulled back when a user message grows (user-message-markdown, Decision 7).
     const messagesEl = this.messagesContainer;
     // Only a move up, away from the end, unpins: growth and scroll anchoring never move up.
@@ -735,7 +718,7 @@ export class CopilotChatView extends ItemView {
           new Notice('Copied to clipboard');
         });
       },
-      insert: (text) => this.insertIntoDocument(text),
+      insert: (text) => this.notes.insert(text),
       edit: (message) => void this.editSentMessage(message),
       regenerate: (message) => void this.regenerateLastReply(message),
     });
@@ -833,39 +816,6 @@ export class CopilotChatView extends ItemView {
   }
 
   /**
-   * The note Insert writes into: the active one; while the chat has focus, the
-   * note last active in the main area; else any loaded note. A tab Obsidian
-   * has not loaded yet (a deferred view) has no editor and is skipped.
-   */
-  private insertTarget(): MarkdownView | null {
-    const workspace = this.app.workspace;
-    const active = workspace.getActiveViewOfType(MarkdownView);
-    if (active) return active;
-    const recent = workspace.getMostRecentLeaf(workspace.rootSplit)?.view;
-    if (recent instanceof MarkdownView) return recent;
-    for (const leaf of workspace.getLeavesOfType('markdown')) {
-      if (leaf.view instanceof MarkdownView) return leaf.view;
-    }
-    return null;
-  }
-
-  private insertIntoDocument(content: string): void {
-    const markdownView = this.insertTarget();
-    if (!markdownView) {
-      new Notice('No document open. Please open a markdown file.');
-      return;
-    }
-
-    const editor = markdownView.editor;
-    const cursor = editor.getCursor();
-
-    // Insert content at cursor position
-    editor.replaceRange('\n' + content + '\n', cursor);
-
-    new Notice('Content inserted into document');
-  }
-
-  /**
    * While a reply waits or streams: shows `content` as its status line
    * ("Copilot is starting…"; empty clears it). When it is final
    * (`isStreaming` false): ends the streaming look and adds Copy and Insert
@@ -879,64 +829,6 @@ export class CopilotChatView extends ItemView {
     else view.finish(this.getCurrentThread()?.messages.find((m) => m.id === messageId));
 
     this.scrollToBottom();
-  }
-
-  /**
-   * The note link an event happened on (note-links, design.md Decision 5): a
-   * link first (a link inside an embed wins), else an embed. A link with
-   * `data-tool-path` is a tool row's path.
-   */
-  private noteLinkOf(event: MouseEvent): { el: HTMLElement; linktext: string; kind: NoteLinkKind } | null {
-    const target = event.target as HTMLElement | null;
-    const link = target?.closest?.('a.internal-link') as HTMLElement | null;
-    if (link) {
-      const linktext = link.getAttribute('data-href') ?? link.getAttribute('href');
-      return linktext ? { el: link, linktext, kind: link.hasAttribute('data-tool-path') ? 'tool-path' : 'wikilink' } : null;
-    }
-    const embed = target?.closest?.('.internal-embed[src]') as HTMLElement | null;
-    const src = embed?.getAttribute('src');
-    return embed && src ? { el: embed, linktext: src, kind: 'embed' } : null;
-  }
-
-  /**
-   * Opens a clicked note link from the vault root, as reading view does: a
-   * missing note is created by `openLinkText`. Ctrl/Cmd or a middle click
-   * opens a new tab. A tool path opens only an existing file; when it is gone
-   * a notice says so.
-   */
-  private openNoteLink(event: MouseEvent): void {
-    const link = this.noteLinkOf(event);
-    if (!link) return;
-    event.preventDefault();
-    let linktext = link.linktext;
-    if (link.kind === 'tool-path') {
-      const path = this.renderContext().notes?.vaultPathOf(link.linktext);
-      if (!path) {
-        new Notice(`File not found: ${link.linktext}`);
-        this.log.debug('Tool path not found', { path: link.linktext });
-        return;
-      }
-      linktext = path;
-    }
-    const newTab = Keymap.isModEvent(event);
-    this.log.debug('Note link opened', { kind: link.kind, newTab: !!newTab, linktext });
-    this.app.workspace.openLinkText(linktext, '', newTab).catch((error: unknown) => {
-      this.log.error('Could not open note', { linktext }, error);
-    });
-  }
-
-  /** Page preview for a hovered note link, from the vault root (the 'Page preview' core plugin decides whether to show it). */
-  private previewNoteLink(event: MouseEvent): void {
-    const link = this.noteLinkOf(event);
-    if (!link) return;
-    this.app.workspace.trigger('hover-link', {
-      event,
-      source: VIEW_TYPE_COPILOT_CHAT,
-      hoverParent: this,
-      targetEl: link.el,
-      linktext: link.linktext,
-      sourcePath: '',
-    });
   }
 
   /** Shows a reply's current items in its transcript view. */

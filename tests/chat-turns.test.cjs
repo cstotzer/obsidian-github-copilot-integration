@@ -499,7 +499,7 @@ test('chat view: Insert from the focused chat goes to the last active note, not 
     getMostRecentLeaf: () => ({ view: note }),
     getLeavesOfType: () => [deferred, { view: note }],
   } };
-  chat.insertIntoDocument('text');
+  chat.notes.insert('text');
   assert.deepEqual(inserted, [{ text: '\ntext\n', at: { line: 1, ch: 0 } }]);
 });
 
@@ -514,7 +514,7 @@ test('chat view: Insert skips tabs that are not loaded when no note was active l
     getMostRecentLeaf: () => null,
     getLeavesOfType: () => [{ view: {} }, { view: note }],
   } };
-  chat.insertIntoDocument('text');
+  chat.notes.insert('text');
   assert.deepEqual(inserted, ['\ntext\n']);
 });
 
@@ -522,7 +522,7 @@ test('chat view: Insert without an open note inserts nothing and says so', () =>
   notices.length = 0;
   const { chat } = createChat();
   chat.app = { workspace: { getActiveViewOfType: () => null, getMostRecentLeaf: () => null, getLeavesOfType: () => [] } };
-  chat.insertIntoDocument('text');
+  chat.notes.insert('text');
   assert.ok(notices.some((n) => /no document open/i.test(n)));
 });
 
@@ -1374,14 +1374,14 @@ test('chat view: a clicked note link opens from the vault root; Cmd/Ctrl or a mi
   const external = p.createEl('a', { cls: 'external-link', text: 'Obsidian', attr: { href: 'https://obsidian.md' } });
   let prevented = 0;
   const click = (target, extra = {}) => ({ target, button: 0, preventDefault: () => { prevented++; }, ...extra });
-  chat.openNoteLink(click(inner));
-  chat.openNoteLink(click(link, { metaKey: true }));
-  chat.openNoteLink(click(link, { button: 1 }));
-  chat.openNoteLink(click(missing));
-  chat.openNoteLink(click(embed));
-  chat.openNoteLink(click(embedText));
-  chat.openNoteLink(click(elsewhere));
-  chat.openNoteLink(click(external));
+  chat.notes.open(click(inner));
+  chat.notes.open(click(link, { metaKey: true }));
+  chat.notes.open(click(link, { button: 1 }));
+  chat.notes.open(click(missing));
+  chat.notes.open(click(embed));
+  chat.notes.open(click(embedText));
+  chat.notes.open(click(elsewhere));
+  chat.notes.open(click(external));
   assert.deepEqual(opened, [
     ['Meeting notes#Agenda', '', false],
     ['Meeting notes#Agenda', '', 'tab'],
@@ -1399,10 +1399,10 @@ test('chat view: a clicked note link opens from the vault root; Cmd/Ctrl or a mi
   assert.match(debug[4].text, /"kind":"embed","newTab":false,"linktext":"Plan"/);
 
   const hover = click(link);
-  chat.previewNoteLink(hover);
-  chat.previewNoteLink(click(embedText));
-  chat.previewNoteLink(click(elsewhere));
-  chat.previewNoteLink(click(external));
+  chat.notes.preview(hover);
+  chat.notes.preview(click(embedText));
+  chat.notes.preview(click(elsewhere));
+  chat.notes.preview(click(external));
   assert.equal(triggered.length, 2);
   const [name, info] = triggered[0];
   assert.equal(name, 'hover-link');
@@ -1415,7 +1415,7 @@ test('chat view: a tool-path link opens its vault file; when the file is gone a 
   const { chat, files, opened } = linkChat(['Projects/Plan.md']);
   const link = new FakeElement('p').createEl('a', { cls: 'internal-link', text: '…/Projects/Plan.md', attr: { 'data-href': 'Projects/Plan.md', 'data-tool-path': '' } });
   logged.length = 0;
-  chat.openNoteLink({ target: link, button: 0, metaKey: true, preventDefault() {} });
+  chat.notes.open({ target: link, button: 0, metaKey: true, preventDefault() {} });
   assert.deepEqual(opened, [['Projects/Plan.md', '', 'tab']]);
   assert.match(logged.find((e) => e.text.startsWith('Note link opened')).text, /"kind":"tool-path","newTab":true,"linktext":"Projects\/Plan.md"/);
 
@@ -1423,7 +1423,7 @@ test('chat view: a tool-path link opens its vault file; when the file is gone a 
   notices.length = 0;
   logged.length = 0;
   let prevented = 0;
-  chat.openNoteLink({ target: link, button: 0, preventDefault: () => { prevented++; } });
+  chat.notes.open({ target: link, button: 0, preventDefault: () => { prevented++; } });
   assert.equal(opened.length, 1, 'nothing more opened, so nothing created');
   assert.equal(prevented, 1);
   assert.deepEqual(notices, ['File not found: Projects/Plan.md']);
@@ -1439,7 +1439,7 @@ test('chat view: openLinkText rejecting logs "Could not open note" at error with
   chat.app.workspace.openLinkText = async () => { throw new Error('nope'); };
   const link = new FakeElement('p').createEl('a', { cls: 'internal-link', text: 'Plan', attr: { 'data-href': 'Plan' } });
   logged.length = 0;
-  chat.openNoteLink({ target: link, button: 0, preventDefault() {} });
+  chat.notes.open({ target: link, button: 0, preventDefault() {} });
   await flush();
   const errors = logged.filter((e) => e.level === 'error');
   assert.equal(errors.length, 1);
@@ -1467,8 +1467,8 @@ test('chat view: a link in the user\'s message is found as a reply link is: same
     const replyLink = reply.createEl('a', { cls: 'internal-link', text: 'the plan', attr: { 'data-href': 'Plan#Agenda', href: 'Plan#Agenda', target: '_blank', rel: 'noopener nofollow' } });
     for (const el of [userLink, replyLink]) {
       assert.equal(el.closest('a.internal-link'), el);
-      chat.openNoteLink({ target: el, button: 0, preventDefault() {} });
-      chat.previewNoteLink({ target: el });
+      chat.notes.open({ target: el, button: 0, preventDefault() {} });
+      chat.notes.preview({ target: el });
     }
     assert.deepEqual(opened, [['Plan#Agenda', '', false], ['Plan#Agenda', '', false]]);
     const infos = triggered.map(([, info]) => [info.linktext, info.hoverParent, info.sourcePath]);
