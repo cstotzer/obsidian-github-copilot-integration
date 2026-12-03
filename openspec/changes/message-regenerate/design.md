@@ -15,7 +15,7 @@ A turn is sent through `sendText` → `runTurnFor` (`src/chatView.ts:933`, `:972
 
 Architecture (ADR 0011): decisions in `src/core/chat-session/` (pure, no Obsidian), the flow and icon in `src/ui/chat/`, wiring only in `src/chatView.ts`. No port is added; the change uses `CopilotSession.rewindTo` through `ChatSessionManager.rewind` and the existing `ConversationStore`.
 
-**Status of decisions.** Decisions 1 (the icon on the last reply), 2 (rewind + resend, no dialog for a normal regenerate, input untouched), 3 (failures as in Edit) and 4's reset behaviour follow the rewind plan Christoph accepted on 2026-12-03 (`drafts/rewind-edit-resend.md`, split row 2). Decision 10 (the divider label in orange) was accepted by Christoph on 2026-12-03 ("include, orange"). Q1, Q3, Q4, Q5, Q6 and Decision 7 were accepted by Christoph on 2026-12-03 (gate P, 10:07Z: "all picks, drop the picker command, go"). The command "Edit an earlier message…" and its picker (formerly Decision 8, with Q2 about Esc Esc) were dropped from this change by the same answer and are left for the later change `message-edit-picker`. Still **Proposed**: the notice texts of Decision 3, the dialog texts of Decision 4, prompt recall recording the resent text (Decision 2), the full-strength label colour (Decision 10) and the logging of Decision 9.
+**Status of decisions.** Decisions 1 (the icon on the last reply), 2 (rewind + resend, no dialog for a normal regenerate, input untouched), 3 (failures as in Edit) and 4's reset behaviour follow the rewind plan Christoph accepted on 2026-12-03 (`drafts/rewind-edit-resend.md`, split row 2). Decision 10 (the divider label in orange) was accepted by Christoph on 2026-12-03 ("include, orange"). Q1, Q3, Q4, Q5, Q6 and Decision 7 were accepted by Christoph on 2026-12-03 (gate P, 10:07Z: "all picks, drop the picker command, go"). The command "Edit an earlier message…" and its picker (formerly Decision 8, with Q2 about Esc Esc) were dropped from this change by the same answer and are left for the later change `message-edit-picker`. The notice texts of Decision 3, the dialog texts of Decision 4, prompt recall recording the resent text (Decision 2), the full-strength label colour (Decision 10) and the logging of Decision 9 were accepted by Christoph on 2026-12-03 (gate P round 2, 10:14Z: "update G1"), as was the held queue after a regenerate that ends without a send (Decision 7, G1). No decision is still Proposed.
 
 ## Goals / Non-Goals
 
@@ -45,16 +45,18 @@ New `src/ui/chat/message-regenerate.ts`, `regenerateReply(deps, thread, replyId)
 4. The shared step `forgetFrom(deps, thread, plan.edit)` (Decision 5): rewind or reset, drop, save at once.
 5. Log (Decision 9), `deps.messagesRemoved(thread.id, { reset })`, then `deps.send(text)`, then `deps.busy(false)` (Decision 7).
 
-The input, a draft in it and the selection chip are not touched (accepted pick). `deps.send(text)` is the chat view's `sendText(text, null)`, called directly and not awaited by the flow: model, queue handling after the turn, prompt recall and title are as for any send. It does **not** go through the busy/queue check (Decision 7), so the regenerate's own resend starts its turn and is never queued behind itself. Prompt recall records the resent text again, as for any send (Proposed; recall de-duplicates nothing today either).
+The input, a draft in it and the selection chip are not touched (accepted pick). `deps.send(text)` is the chat view's `sendText(text, null)`, called directly and not awaited by the flow: model, queue handling after the turn, prompt recall and title are as for any send. It does **not** go through the busy/queue check (Decision 7), so the regenerate's own resend starts its turn and is never queued behind itself. Prompt recall records the resent text again, as for any send (accepted by Christoph on 2026-12-03; recall de-duplicates nothing today either).
 
 **`sendOrQueue` is new.** Today the queue-or-send choice sits inline in `handleSendMessage` (`src/chatView.ts:893`), which also reads and clears the input and the selection chip. That choice moves into a new private helper `sendOrQueue(text, selection)` extracted from `handleSendMessage`: it queues (`queue.add`) when a turn runs **or a regenerate is busy**, else calls `sendText`. `handleSendMessage` keeps reading and clearing the input and calls it. The regenerate does not use it.
 
-### 3. Failures as in Edit (accepted pick; texts Proposed)
+### 3. Failures as in Edit (accepted pick; texts accepted by Christoph on 2026-12-03)
 
 `forgetFrom` returns null and the flow stops, sending nothing, when:
 - the rewind outcome is `failed` (including `session-busy` and `turn-running`): notice "Could not regenerate this reply: Copilot did not rewind the conversation";
 - the rewind rejects with `RuntimeNotRunning`: the error's message, as a send shows it;
 - the rewind rejects otherwise: warn "Rewind failed" (as Edit) and the same notice.
+
+A message typed while the rewind ran is then held in the queue (Decision 7).
 
 ### 4. Replies Copilot cannot rewind to (accepted behaviour; Q1 accepted by Christoph on 2026-12-03)
 
@@ -62,7 +64,7 @@ When `plan.edit.mode` is `reset` (`no-record`; `older-session`, which includes a
 
 **Q1 (accepted by Christoph on 2026-12-03): ask when the reset loses earlier turns, else not.** `ask = mode.kind === 'reset' && edit.index > 0`. A normal regenerate loses one reply, which the user is replacing anyway; a reset makes Copilot forget the whole conversation, which the user cannot see from the icon. When the reply's message is the conversation's first, the reset loses nothing beyond the reply, so no dialog. Alternatives: (a) never ask, as for a normal regenerate. Rejected: a silent loss of all context is the kind of surprise ADR 0014's warning style exists for. (b) Always ask on a reset. Rejected: a dialog that guards nothing.
 
-Dialog (`confirmDialog`, warning style, ADR 0014): title "Regenerate reply"; body "Regenerate this reply? Copilot cannot go back to just before this message, so its memory of this conversation is reset. The reply is removed and the message is sent again. This cannot be undone."; confirm "Reset and regenerate"; cancel "Cancel". Core `regenerateDialogText()` holds the texts.
+Dialog (`confirmDialog`, warning style, ADR 0014; texts accepted by Christoph on 2026-12-03): title "Regenerate reply"; body "Regenerate this reply? Copilot cannot go back to just before this message, so its memory of this conversation is reset. The reply is removed and the message is sent again. This cannot be undone."; confirm "Reset and regenerate"; cancel "Cancel". Core `regenerateDialogText()` holds the texts.
 
 **A session that can no longer be resumed** (rewind answers `not-resumable`): continues as a reset without asking (accepted by Christoph on 2026-12-03, with Q1), as message-edit Decision 5 accepted for Edit: this is known only after the rewind was tried, Copilot no longer has those turns anyway, so the reset loses nothing the user still had, and the new reply shows the divider. The spec states it as its own requirement ("A regenerate whose session can no longer be resumed continues as a reset"), apart from the record-based reset that asks first.
 
@@ -82,17 +84,21 @@ Between the click and the resend the rewind awaits the CLI. A message the user s
 
 **How the resend gets past the busy state.** The flow calls `deps.send(text)` (`sendText(text, null)`, which bypasses `sendOrQueue`'s check) **before** `deps.busy(false)`, in the same synchronous run: `sendText` → `runTurnFor` calls `setTurnRunning(true)` and `queue.turnStarted()` before its first `await`, so by the time `busy(false)` runs, `queue.turnRunning` is already true and there is no tick in which a typed message could slip past the queue. The flow does not await the turn. On every early return (no plan, Cancel, failed rewind, not running) `busy(false)` runs without a send. This keeps chat-session "Chat turns do not overlap".
 
+**A regenerate that ends without a send holds the queue (G1, accepted by Christoph on 2026-12-03, gate P round 2, 10:14Z: "update G1").** Text typed in the busy window is `queue.add`ed while `queue.turnRunning` is false. When the regenerate then ends without a send (failed rewind including `session-busy`, `RuntimeNotRunning`, any other rejection), that text would sit in the queue neither held nor behind a running turn: never sent automatically, and without Play (Play needs held). So it ends as after any turn that does not complete: a non-empty queue becomes **held**, each held message shows Play, and nothing is sent automatically. When the regenerate does send, nothing changes: the queued text is sent after the regenerated turn completes.
+
+How: core `ChatQueue` (`src/core/chat/queue.ts`) gains `hold(reason)`: when the queue is non-empty, not held and no turn runs, it becomes held and logs the existing info "Queue held" with `{ count, reason }`; otherwise it does nothing. The chat view's `busy(false)` handler calls `queue.hold('regenerate-failed')` when, after `busy(false)`, `queue.turnRunning` is false, then re-renders the queue. Because a resend sets `turnRunning` before `busy(false)` (above), this check is true exactly when the regenerate ended without a send. A queue that was already held before the click stays held unchanged (chat-controls "Queued messages stay"); a Cancel in the reset dialog cannot leave typed text behind (the dialog is modal, and `busy(true)` comes after it), and `hold` on an empty queue does nothing. Alternative: send the queued text at once when the regenerate fails. Rejected: no other non-completed ending sends queued messages; the user decides with Play.
+
 ### 8. (Dropped) The command "Edit an earlier message…"
 
 Dropped from this change by Christoph on 2026-12-03 ("drop the picker command"), with Q2 (Esc Esc). The command, its picker (`SuggestModal`), `editableMessages`/`filterEditable` and the Esc Esc idea are left for the later change `message-edit-picker`. The number is kept so the other decisions keep theirs.
 
-### 9. Logging (Proposed)
+### 9. Logging (accepted by Christoph on 2026-12-03)
 
-The flow logs through `deps.log` (the chat view's `chat-session` log, as Edit): info "Reply regenerated" after the drop and save of a rewind; info "Rewind not possible; session reset" (with reason, messages dropped) on a reset, the same line Edit logs. `ChatSessionManager.rewind` keeps its warn "Rewind failed", warn "Rewind cleanup failed" and warn "Session could not be resumed for a rewind". "Conversation rewound" is Edit's line and is not logged for a regenerate.
+The flow logs through `deps.log` (the chat view's `chat-session` log, as Edit): info "Reply regenerated" after the drop and save of a rewind; info "Rewind not possible; session reset" (with reason, messages dropped) on a reset, the same line Edit logs. `ChatSessionManager.rewind` keeps its warn "Rewind failed", warn "Rewind cleanup failed" and warn "Session could not be resumed for a rewind". "Conversation rewound" is Edit's line and is not logged for a regenerate. A regenerate that ends without a send while messages are queued logs the existing queue line info "Queue held" from `ChatQueue.hold` with reason `regenerate-failed` (Decision 7); no new line.
 
 ### 10. The "earlier turns" divider label (accepted by Christoph on 2026-12-03: include, orange)
 
-Christoph, 2026-12-03 09:52Z: "include, orange". `styles.css` (`.copilot-transcript-divider.is-not-resumed`, `:1048`) gains `--copilot-divider-label: var(--color-orange, var(--text-warning, var(--text-muted)));` and a rule `.copilot-transcript-divider.is-not-resumed .copilot-transcript-divider-label { color: var(--copilot-divider-label); }`. Full strength, not mixed with transparent (Proposed): the label is small text and must stay readable in light and dark themes; the line (45%) and glyph (80%) stay as they are. No colour literal, no red. The "Resumed" divider is unchanged.
+Christoph, 2026-12-03 09:52Z: "include, orange". `styles.css` (`.copilot-transcript-divider.is-not-resumed`, `:1048`) gains `--copilot-divider-label: var(--color-orange, var(--text-warning, var(--text-muted)));` and a rule `.copilot-transcript-divider.is-not-resumed .copilot-transcript-divider-label { color: var(--copilot-divider-label); }`. Full strength, not mixed with transparent (accepted by Christoph on 2026-12-03): the label is small text and must stay readable in light and dark themes; the line (45%) and glyph (80%) stay as they are. No colour literal, no red. The "Resumed" divider is unchanged.
 
 ### Libraries considered
 
@@ -109,8 +115,9 @@ All from source `chat-session`; no prompt, reply or message text in any of them.
 | warn | Rewind failed | conversation id, session id, reason or error | `ChatSessionManager.rewind`; the flow for an unexpected rejection | reused |
 | warn | Rewind cleanup failed | conversation id, session id, outcome, error | `ChatSessionManager.rewind` | reused |
 | warn | Session could not be resumed for a rewind | conversation id, session id, error | `ChatSessionManager.rewind` | reused |
+| info | Queue held | count, reason `regenerate-failed` | `ChatQueue.hold` (`src/core/chat/queue.ts`), called by the chat view when a regenerate ends without a send and messages are queued | reused (new reason) |
 
-Each gets a regenerate case with the recording Log in `tests/message-regenerate.test.cjs` (the reused manager lines are already tested in `tests/chat-session-manager.test.cjs`; the regenerate cases check that the flow produces them and adds no text).
+Each gets a regenerate case with the recording Log in `tests/message-regenerate.test.cjs` (the reused manager lines are already tested in `tests/chat-session-manager.test.cjs`; the regenerate cases check that the flow produces them and adds no text). "Queue held" with reason `regenerate-failed` gets a `hold` case in `tests/chat-queue.test.cjs` and a chat-view case in `tests/chat-turns.test.cjs`.
 
 ## Evidence
 
@@ -120,7 +127,7 @@ Line numbers are today's on `release/1.5` at 73ec5fa.
 | --- | --- | --- |
 | chat-controls: The last reply offers Regenerate | `src/core/chat-session/message-regenerate.ts` (`regenerableReplyId`); `src/ui/chat/message-view.ts:101` (`setRegenerate`); `src/chatView.ts:689` (`renderMessages`), turn end, `:755`; `styles.css:560` | `tests/message-regenerate.test.cjs`, `tests/message-view.test.cjs`, `tests/chat-turns.test.cjs`, `tests/chat-styles.test.cjs` |
 | chat-controls: Regenerate replaces the last reply with a new one | `message-regenerate.ts` (`planRegenerate`); `src/ui/chat/message-regenerate.ts`; `src/ui/chat/message-edit.ts:56` (`forgetFrom`); `src/chatView.ts:893` (`handleSendMessage`; new helper `sendOrQueue` extracted from it, busy state; the resend calls `sendText` directly, `:933`) | `tests/message-regenerate.test.cjs`, `tests/chat-turns.test.cjs`; integration `session-rewind` (rewind then a new turn) |
-| chat-controls: A regenerate Copilot does not confirm changes nothing | `src/ui/chat/message-regenerate.ts`, `forgetFrom` | `tests/message-regenerate.test.cjs`, `tests/chat-turns.test.cjs` |
+| chat-controls: A regenerate Copilot does not confirm changes nothing | `src/ui/chat/message-regenerate.ts`, `forgetFrom`; `src/core/chat/queue.ts` (`hold`), the chat view's `busy(false)` handler (held queue after no send) | `tests/message-regenerate.test.cjs`, `tests/chat-queue.test.cjs`, `tests/chat-turns.test.cjs` |
 | chat-controls: Regenerating a reply Copilot cannot rewind to resets … | `message-regenerate.ts` (`ask`, `regenerateDialogText`), `forgetFrom` | `tests/message-regenerate.test.cjs`, `tests/chat-turns.test.cjs` |
 | chat-controls: A regenerate whose session can no longer be resumed continues as a reset | `forgetFrom` (`not-resumable` → reset, no dialog) | `tests/message-regenerate.test.cjs`, `tests/message-edit.test.cjs` (`forgetFrom` cases) |
 | chat-session: A resumed session is marked in the reply ("earlier turns" label) | `styles.css:1048` | `tests/chat-styles.test.cjs` |

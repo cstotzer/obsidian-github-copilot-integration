@@ -53,7 +53,7 @@ Clicking Regenerate SHALL have Copilot forget the reply and its user message, th
 - **THEN** the held message stays held
 
 ### Requirement: A regenerate Copilot does not confirm changes nothing
-When Copilot does not confirm that it forgot the turn, the plugin SHALL remove no message, SHALL send nothing, and SHALL show a notice that the reply could not be regenerated because Copilot did not rewind the conversation. When Copilot is not running, the notice SHALL say so, as a message sent then would.
+When Copilot does not confirm that it forgot the turn, the plugin SHALL remove no message, SHALL send nothing, and SHALL show a notice that the reply could not be regenerated because Copilot did not rewind the conversation. When Copilot is not running, the notice SHALL say so, as a message sent then would. A message the user sent while the regenerate waited for Copilot SHALL then be held in the queue, as after a turn that does not complete, and SHALL NOT be sent automatically.
 
 #### Scenario: Copilot is busy
 - **GIVEN** the conversation's session is busy with a turn started in another chat view
@@ -64,6 +64,11 @@ When Copilot does not confirm that it forgot the turn, the plugin SHALL remove n
 - **GIVEN** Copilot is stopped
 - **WHEN** the user clicks Regenerate on a reply sent in the current session
 - **THEN** the conversation keeps all its messages, and a notice says that Copilot is not running
+
+#### Scenario: A message sent while the rewind ran
+- **GIVEN** the user clicked Regenerate on the last reply and sent a message while Copilot was rewinding
+- **WHEN** Copilot does not confirm the rewind
+- **THEN** the message is held in the queue with Play, and nothing is sent
 
 ### Requirement: Regenerating a reply Copilot cannot rewind to resets Copilot's memory
 When Copilot cannot rewind to the reply's user message by what the message records (sent before editing existed, in an earlier session, or in a session whose memory was already reset), Regenerate SHALL still be offered and SHALL resend the message in a new session. When earlier messages exist, it SHALL first ask in a dialog that says Copilot's memory of this conversation is reset, with a warning-style confirm button; Cancel SHALL change nothing.
