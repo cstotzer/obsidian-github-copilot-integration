@@ -1,7 +1,8 @@
 // One message of the chat (chat-transcript-layout, design.md Decision 4): the
 // user's prompt, or a reply with its transcript, its footer (time and, in
 // verbose, duration and tokens) and Copy and Insert once it is complete. The
-// user's prompt is rendered as Markdown and offers Copy of the typed text.
+// user's prompt is rendered as Markdown and offers Copy of the typed text and,
+// after it, Edit (message-edit).
 
 import type { ChatMessage } from '../../core/chat/types';
 import type { TranscriptItem } from '../../core/chat/transcript/items';
@@ -10,10 +11,12 @@ import { formatReplyMeta, formatTime } from './format';
 import { TranscriptView } from './transcript-view';
 import { renderUserMessage } from './user-markdown';
 
-/** What Copy and Insert do with a reply's text; the chat view supplies them. */
+/** What Copy, Insert and Edit do; the chat view supplies them. */
 export interface MessageActions {
   copy(text: string): void;
   insert(text: string): void;
+  /** Edit on a user message (message-edit): the chat view asks, rewinds and returns the text to the input. */
+  edit(message: ChatMessage): void;
 }
 
 /** A reply's items to show: its saved timeline, or its text for a reply without one. */
@@ -59,7 +62,7 @@ export class MessageView {
       this.meta = this.footer.createSpan({ cls: 'copilot-message-meta', text: formatReplyMeta(message.turn) });
       if (!message.streaming && message.content) this.addActions();
     } else {
-      // Copy gives the text as typed, not as rendered (user-message-markdown, Decision 4).
+      // Copy gives the text as typed, not as rendered (user-message-markdown, Decision 4); Edit follows it (message-edit).
       this.addActions(false);
     }
   }
@@ -94,17 +97,19 @@ export class MessageView {
     this.transcript?.destroy();
   }
 
-  /** Copy and, on a reply, Insert as quiet icon buttons, first in the footer (design.md Decision 3). */
+  /** Copy and, on a reply, Insert, on a user message Edit, as quiet icon buttons, first in the footer (design.md Decision 3). */
   private addActions(insert = true): void {
     const actionsEl = createDiv({ cls: 'copilot-message-actions' });
     this.footer.insertBefore(actionsEl, this.footer.firstChild);
     this.actionsEl = actionsEl;
     this.iconButton(actionsEl, 'copy', 'Copy', () => this.actions.copy(this.message.content));
     if (insert) this.iconButton(actionsEl, 'file-input', 'Insert into note', () => this.actions.insert(this.message.content));
+    // Hidden while a turn runs by the messages container's `copilot-turn-running` class (message-edit, Decision 9).
+    if (this.message.role === 'user') this.iconButton(actionsEl, 'pencil', 'Edit', () => this.actions.edit(this.message), 'copilot-message-edit');
   }
 
-  private iconButton(parent: HTMLElement, icon: string, label: string, onClick: () => void): void {
-    const btn = parent.createEl('button', { cls: 'clickable-icon copilot-message-action-btn', attr: { 'aria-label': label } });
+  private iconButton(parent: HTMLElement, icon: string, label: string, onClick: () => void, extraCls = ''): void {
+    const btn = parent.createEl('button', { cls: `clickable-icon copilot-message-action-btn${extraCls ? ` ${extraCls}` : ''}`, attr: { 'aria-label': label } });
     this.ctx.setIcon(btn, icon);
     btn.addEventListener('click', onClick);
   }

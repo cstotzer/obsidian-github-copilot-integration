@@ -15,12 +15,12 @@ import type { Log } from '../../core/diagnostics/logger';
 import type { PermissionBroker, PermissionCovered, PermissionEnded, PermissionOpened, PermissionResolved } from '../../core/permissions/broker';
 import { toCardData } from '../../core/permissions/card';
 import type { DenyOpenReason, PermissionAnswer } from '../../core/permissions/types';
-import { TodosUnavailable, type CopilotSession, type TodoItem } from '../../core/ports/copilot-session';
+import { TodosUnavailable, type CopilotSession, type RewindAnswer, type TodoItem } from '../../core/ports/copilot-session';
 import type { TurnEvent, TurnEventBody } from '../../core/turn/events';
 import type { EndingsSink, PluginToolEnding } from './plugin-tools';
 
 /** An SDK event as it arrives: the CLI also sends types outside the SDK's union (`model.*`). */
-type IncomingEvent = SessionEvent | { type: string; data?: unknown; agentId?: string; timestamp?: string };
+type IncomingEvent = SessionEvent | { type: string; data?: unknown; agentId?: string; timestamp?: string; id?: string };
 
 type Data = Record<string, unknown>;
 
@@ -155,6 +155,13 @@ export function mapSessionEvent(event: IncomingEvent, now: () => number = Date.n
       ...optional('description', str(data.agentDescription)),
     };
   }
+  // The main agent's user.message is where the turn's prompt sits in the session's history (message-edit, Decision 2).
+  // A sub-agent's stays unmapped; so does one without an id.
+  if (event.type === 'user.message') {
+    const eventId = str((event as { id?: unknown }).id);
+    if (agentId || !eventId) return null;
+    return { at, type: 'user-turn', eventId };
+  }
   // A sub-agent's end event also carries its own id; it updates the block where the task call is.
   const body = mapBody(event.type, data, agentId !== undefined && !event.type.startsWith('subagent.'));
   if (!body) return null;
@@ -164,7 +171,11 @@ export function mapSessionEvent(event: IncomingEvent, now: () => number = Date.n
 
 /** The SDK session behind the port, as far as SdkSession uses it. */
 export type SdkSessionLike = Pick<SdkCopilotSession, 'sessionId' | 'send' | 'on' | 'abort' | 'disconnect'> & {
-  rpc: { plan: { readSqlTodosWithDependencies(): Promise<unknown> } };
+  rpc: {
+    plan: { readSqlTodosWithDependencies(): Promise<unknown> };
+    /** Experimental (message-edit): conversation mode only. */
+    history: { rewind(params: { eventId: string; mode: 'conversation' }): Promise<unknown> };
+  };
 };
 
 const TODO_STATUSES = new Set(['pending', 'in_progress', 'done']);
@@ -311,6 +322,16 @@ export class SdkSession implements CopilotSession {
 
   disconnect(): Promise<void> {
     return this.sdk.disconnect();
+  }
+
+  /** The experimental rewind in conversation mode; an answer in a shape the plugin does not know has outcome "unknown". */
+  async rewindTo(eventId: string): Promise<RewindAnswer> {
+    const answer = obj(await this.sdk.rpc.history.rewind({ eventId, mode: 'conversation' }));
+    return {
+      outcome: str(answer.outcome) ?? 'unknown',
+      ...optional('eventsRemoved', num(answer.eventsRemoved)),
+      ...optional('error', str(answer.error)),
+    };
   }
 
   async readTodos(): Promise<TodoItem[]> {

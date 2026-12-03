@@ -1083,3 +1083,232 @@ test('log: "Session resumed" at info with ids and model; the failed resume at wa
   assert.doesNotMatch(createdLine.text, /resumed/);
   for (const e of entries) assert.ok(!e.text.includes('SECRET PROMPT'));
 });
+
+// ── message-edit (task 2.2): the user-turn event gets its session id and a debug line ──
+
+test('user-turn: the manager adds the session\'s id and passes the event on; debug "User turn recorded" holds the event id only', async () => {
+  const { manager, sessions, entries } = setup();
+  const events = [];
+  const turn = manager.sendMessage(thread('a'), 'SECRET PROMPT TEXT', (e) => events.push(e));
+  await flush();
+  sessions[0].emit('user.message', {}, { id: 'evt-9' });
+  sessions[0].emitEvent({ type: 'idle', at: 0 });
+  await turn;
+  const userTurn = events.find((e) => e.type === 'user-turn');
+  assert.equal(userTurn.eventId, 'evt-9');
+  assert.equal(userTurn.sessionId, sessions[0].id);
+  const line = entries.find((e) => e.level === 'debug' && e.source === 'chat-session' && e.text.startsWith('User turn recorded'));
+  assert.ok(line, 'debug line');
+  assert.match(line.text, /evt-9/);
+  for (const e of entries) assert.ok(!e.text.includes('SECRET PROMPT TEXT'));
+});
+
+test('user-turn: a resumed session\'s id is the one passed on', async () => {
+  const { manager, sessions } = setup();
+  const events = [];
+  const turn = manager.sendMessage(recorded('a', ['s-old']), 'x', (e) => events.push(e));
+  await flush();
+  sessions[0].emit('user.message', {}, { id: 'evt-1' });
+  sessions[0].emitEvent({ type: 'idle', at: 0 });
+  await turn;
+  assert.equal(events.find((e) => e.type === 'user-turn').sessionId, 's-old');
+});
+
+// ── message-edit (task 4.2): rewind(thread, eventId) ──
+
+const warnsOf = (entries, start) => entries.filter((e) => e.level === 'warn' && e.source === 'chat-session' && e.text.startsWith(start));
+
+test('rewind: on the open session it rewinds to the event, counts as activity, creates and resumes nothing', async () => {
+  const { manager, sessions, runtime } = setup();
+  let activity = 0;
+  runtime.beginActivity = () => { activity++; return () => { activity--; }; };
+  const t = thread('a');
+  await sendAndIdle(manager, sessions, t, 'one');
+  sessions[0].rewindAnswer = { outcome: 'success', eventsRemoved: 9 };
+  const pending = manager.rewind(t, 'evt-2');
+  assert.equal(activity, 1, 'a settings restart waits for the rewind');
+  assert.deepEqual(await pending, { kind: 'rewound', eventsRemoved: 9 });
+  assert.equal(activity, 0);
+  assert.deepEqual(sessions[0].rewinds, ['evt-2']);
+  assert.equal(runtime.created.length, 1);
+  assert.equal(runtime.resumed.length, 0);
+});
+
+test('rewind: without an open session it resumes the last recorded one with today\'s options, never creates, and keeps it for the next send without a divider', async () => {
+  const { manager, sessions, runtime } = setup();
+  const t = recorded('a', ['s-1', 's-2'], 'gpt');
+  assert.deepEqual(await manager.rewind(t, 'evt-1'), { kind: 'rewound', eventsRemoved: 2 });
+  assert.deepEqual(runtime.resumed.map(([id]) => id), ['s-2']);
+  assert.equal(runtime.resumed[0][1].model, 'gpt');
+  assert.equal(runtime.created.length, 0);
+  assert.equal(manager.hasSession('a'), true);
+  assert.deepEqual(sessions[0].rewinds, ['evt-1']);
+
+  const events = [];
+  const { session } = await sendAndIdle(manager, sessions, t, 'next', events);
+  assert.equal(session, sessions[0], 'the same session');
+  assert.equal(runtime.resumed.length, 1);
+  assert.equal(runtime.created.length, 0);
+  assert.equal(events.some((e) => e.type === 'session-resumed' || e.type === 'session-not-resumed'), false, 'no divider');
+});
+
+test('rewind: a conversation without a recorded session is not resumable, and nothing is created', async () => {
+  const { manager, runtime } = setup();
+  assert.deepEqual(await manager.rewind(thread('a'), 'evt-1'), { kind: 'not-resumable' });
+  assert.equal(runtime.created.length, 0);
+  assert.equal(runtime.resumed.length, 0);
+});
+
+test('rewind: a resume the CLI rejects is not-resumable with a warn that names the session; no create, no "starting a new one" line', async () => {
+  const { manager, runtime, entries } = setup();
+  runtime.resumeError = new Error('Session not found: s-old');
+  assert.deepEqual(await manager.rewind(recorded('a', ['s-old']), 'evt-1'), { kind: 'not-resumable' });
+  assert.equal(runtime.created.length, 0);
+  const warn = warnsOf(entries, 'Session could not be resumed for a rewind');
+  assert.equal(warn.length, 1);
+  assert.match(warn[0].text, /"conversation":"a"/);
+  assert.match(warn[0].text, /"session":"s-old"/);
+  assert.match(warn[0].text, /Session not found: s-old/);
+  assert.equal(warnsOf(entries, 'Session could not be resumed; starting a new one').length, 0);
+});
+
+test('rewind: RuntimeNotRunning and AbortError from the resume pass on', async () => {
+  const { RuntimeNotRunning } = loadSource('core/runtime/state.ts');
+  for (const error of [new RuntimeNotRunning({ status: 'stopped' }), Object.assign(new Error('aborted'), { name: 'AbortError' })]) {
+    const { manager, runtime } = setup();
+    runtime.resumeError = error;
+    await assert.rejects(manager.rewind(recorded(), 'evt-1'), (e) => e.name === error.name);
+  }
+  const { manager } = setup();
+  const stopped = new ChatSessionManager(() => null, recordingLogger().logger.forSource('chat-session'));
+  await assert.rejects(stopped.rewind(recorded(), 'evt-1'), (e) => e.name === 'RuntimeNotRunning');
+  assert.ok(manager);
+});
+
+test('rewind: while the manager runs a turn of the thread it fails with turn-running and does not call the session', async () => {
+  const { manager, sessions } = setup();
+  const t = thread('a');
+  const turn = manager.sendMessage(t, 'one', () => {});
+  await flush();
+  assert.deepEqual(await manager.rewind(t, 'evt-1'), { kind: 'failed', reason: 'turn-running' });
+  assert.deepEqual(sessions[0].rewinds, []);
+  // Another conversation is not affected.
+  assert.equal((await manager.rewind(recorded('b', ['s-b']), 'evt-b')).kind, 'rewound');
+  sessions[0].emitEvent({ type: 'idle', at: 0 });
+  await turn;
+  assert.equal((await manager.rewind(t, 'evt-1')).kind, 'rewound', 'after the turn ended');
+});
+
+test('rewind: session-busy, another outcome, no outcome and a rejection fail with a warn "Rewind failed" and no text', async () => {
+  const cases = [
+    [{ outcome: 'session-busy' }, 'session-busy', /"reason":"session-busy"/],
+    [{ outcome: 'truncation-failed', error: 'broken' }, 'truncation-failed', /broken/],
+    [{ outcome: '' }, 'unknown', /"reason":"unknown"/],
+    [new Error('Unhandled method session.history.rewind'), 'error', /Unhandled method/],
+  ];
+  for (const [answer, reason, pattern] of cases) {
+    const { manager, sessions, entries } = setup({ session: { rewind: answer } });
+    const t = thread('a');
+    t.messages.push({ id: 'm', role: 'user', content: 'SECRET MESSAGE TEXT', timestamp: 0 });
+    await sendAndIdle(manager, sessions, t, 'SECRET PROMPT');
+    const result = await manager.rewind(t, 'evt-1');
+    assert.deepEqual(result, { kind: 'failed', reason }, reason);
+    const warn = warnsOf(entries, 'Rewind failed');
+    assert.equal(warn.length, 1, reason);
+    assert.match(warn[0].text, /"conversation":"a"/);
+    assert.match(warn[0].text, new RegExp(`"session":"${sessions[0].id}"`));
+    assert.match(warn[0].text, pattern);
+    for (const e of entries) assert.ok(!e.text.includes('SECRET'), reason);
+  }
+});
+
+test('rewind: a cleanup outcome counts as rewound and logs a warn "Rewind cleanup failed" with outcome, session and error', async () => {
+  const { manager, sessions, entries } = setup({ session: { rewind: { outcome: 'checkpoint-cleanup-failed', eventsRemoved: 3, error: 'disk full' } } });
+  const t = thread('a');
+  await sendAndIdle(manager, sessions, t, 'one');
+  assert.deepEqual(await manager.rewind(t, 'evt-1'), { kind: 'rewound', eventsRemoved: 3, cleanupWarning: 'checkpoint-cleanup-failed' });
+  const warn = warnsOf(entries, 'Rewind cleanup failed');
+  assert.equal(warn.length, 1);
+  assert.match(warn[0].text, /checkpoint-cleanup-failed/);
+  assert.match(warn[0].text, /disk full/);
+  assert.match(warn[0].text, new RegExp(sessions[0].id));
+  assert.equal(warnsOf(entries, 'Rewind failed').length, 0);
+});
+
+// ── message-edit (task 4.3): reset, the next session is a new one ──
+
+/** A conversation with `count` messages (the turn's own user message and reply included, as the chat view adds them before sending). */
+const withMessages = (t, count) => ({ ...t, messages: Array.from({ length: count }, (_, i) => ({ id: `m${i}`, role: i % 2 ? 'assistant' : 'user', content: 'x', timestamp: 0 })) });
+
+test('resetSession: drops the open session like an unconfirmed cancel; the next message creates a new one, records it, and does not resume', async () => {
+  const created = [];
+  const { manager, sessions, runtime } = setup({ onSessionCreated: (...args) => created.push(args) });
+  const t = withMessages(recorded('a', ['s-old']), 4);
+  await sendAndIdle(manager, sessions, t, 'one');
+  assert.equal(runtime.resumed.length, 1);
+  manager.resetSession('a');
+  assert.equal(manager.hasSession('a'), false);
+  assert.equal(sessions[0].disconnected, true);
+  assert.equal(sessions[0].deniedOpen.at(-1), 'closed');
+
+  const { session } = await sendAndIdle(manager, sessions, t, 'two');
+  assert.equal(runtime.resumed.length, 1, 'not resumed');
+  assert.equal(runtime.created.length, 1);
+  assert.notEqual(session, sessions[0]);
+  assert.deepEqual(created, [['a', session.id]]);
+});
+
+test('resetSession: without an open session the next message still creates a new one', async () => {
+  const { manager, sessions, runtime } = setup();
+  manager.resetSession('a');
+  await sendAndIdle(manager, sessions, recorded('a', ['s-old']), 'one');
+  assert.equal(runtime.resumed.length, 0);
+  assert.equal(runtime.created.length, 1);
+});
+
+test('newSessionNext: the next message creates a new session instead of resuming, also in a manager that never saw the reset', async () => {
+  for (const name of ['same manager', 'fresh manager (restart or another view)']) {
+    const { manager, sessions, runtime } = setup();
+    const t = withMessages({ ...recorded('a', ['s-old']), newSessionNext: true }, 4);
+    await sendAndIdle(manager, sessions, t, 'one');
+    assert.equal(runtime.resumed.length, 0, name);
+    assert.equal(runtime.created.length, 1, name);
+  }
+});
+
+test('newSessionNext: once the new session is recorded and the flag cleared, the next message resumes it as usual', async () => {
+  const state = { ids: ['s-old'] };
+  const t = withMessages({ ...recorded('a', ['s-old']), newSessionNext: true }, 4);
+  const { manager, sessions, runtime } = setup({
+    onSessionCreated: (id, sessionId) => { t.sessionIds.push(sessionId); delete t.newSessionNext; state.ids = t.sessionIds; },
+  });
+  const { session } = await sendAndIdle(manager, sessions, t, 'one');
+  assert.deepEqual(t.sessionIds, ['s-old', session.id]);
+  await manager.closeSession('a');
+  await sendAndIdle(manager, sessions, t, 'two');
+  assert.deepEqual(runtime.resumed.map(([id]) => id), [session.id], 'the new session is resumed as usual');
+  assert.equal(runtime.created.length, 1);
+});
+
+test('newSessionNext: the reply starts with session-not-resumed only when messages precede the turn\'s own user message and reply', async () => {
+  const withEarlier = setup();
+  const events = [];
+  await sendAndIdle(withEarlier.manager, withEarlier.sessions, withMessages({ ...recorded('a', ['s-old']), newSessionNext: true }, 4), 'one', events);
+  assert.equal(events.filter((e) => e.type === 'session-not-resumed').length, 1);
+  assert.equal(events.some((e) => e.type === 'session-resumed'), false);
+
+  const alone = setup();
+  const aloneEvents = [];
+  await sendAndIdle(alone.manager, alone.sessions, withMessages({ ...recorded('a', ['s-old']), newSessionNext: true }, 2), 'one', aloneEvents);
+  assert.equal(aloneEvents.some((e) => e.type === 'session-not-resumed'), false, 'a reset of the only turn has no divider');
+  assert.equal(alone.runtime.created.length, 1);
+});
+
+test('newSessionNext: after the reset session is recorded, the following message shows no divider', async () => {
+  const t = withMessages({ ...recorded('a', ['s-old']), newSessionNext: true }, 4);
+  const { manager, sessions } = setup({ onSessionCreated: (id, sessionId) => { t.sessionIds.push(sessionId); delete t.newSessionNext; } });
+  await sendAndIdle(manager, sessions, t, 'one');
+  const events = [];
+  await sendAndIdle(manager, sessions, t, 'two', events);
+  assert.equal(events.some((e) => e.type === 'session-not-resumed' || e.type === 'session-resumed'), false);
+});

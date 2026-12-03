@@ -69,7 +69,7 @@ async function openChat(plugin) {
   chat.app = plugin.app;
   chat.registerEvent = () => {};
   chat.buildUI = () => {
-    chat.messagesContainer = { empty() { chat.rendered = []; }, appendChild(el) { chat.rendered.push(el); } };
+    chat.messagesContainer = { toggleClass() {}, empty() { chat.rendered = []; }, appendChild(el) { chat.rendered.push(el); } };
   };
   chat.rendered = [];
   chat.messageViews = new Map();

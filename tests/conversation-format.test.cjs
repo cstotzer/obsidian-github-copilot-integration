@@ -175,3 +175,35 @@ test('conversation-delete: malformed or repeated sessionsToDelete entries are dr
   assert.deepEqual(parseIndex(text).index.sessionsToDelete, [{ id: 'a', attempts: 1 }, { id: 'c', attempts: 0 }, { id: 'd', attempts: 0 }]);
   assert.equal('sessionsToDelete' in parseIndex(JSON.stringify({ formatVersion: 1, currentId: null, conversations: [], sessionsToDelete: 'x' })).index, false);
 });
+
+// message-edit (task 2.2, design.md Decision 2): the record of a message's place in Copilot's session.
+test('message-edit: a message\'s cli record and a conversation\'s newSessionNext round-trip; the format stays 1', () => {
+  const t = thread('1', {
+    sessionIds: ['s1'], newSessionNext: true,
+    messages: [message('m1', 'user', 'hi', { cli: { sessionId: 's1', eventId: 'e1' } })],
+  });
+  const text = serializeConversation(t);
+  assert.equal(JSON.parse(text).formatVersion, 1);
+  assert.deepEqual(parseConversation('1', text), { thread: t });
+});
+
+test('message-edit: a malformed cli record is dropped and the message still shows', () => {
+  for (const cli of [null, 'x', 3, {}, { sessionId: 's1' }, { eventId: 'e1' }, { sessionId: '', eventId: 'e1' }, { sessionId: 's1', eventId: '' }, { sessionId: 1, eventId: 'e1' }]) {
+    const read = readThread(thread('1', { messages: [message('m1', 'user', 'hi', { cli })] }));
+    assert.equal(read.messages.length, 1);
+    assert.equal('cli' in read.messages[0], false, JSON.stringify(cli));
+    assert.equal(read.messages[0].content, 'hi');
+  }
+});
+
+test('message-edit: a cli record with two non-empty strings is kept; unknown keys in it too', () => {
+  const read = readThread(thread('1', { messages: [message('m1', 'user', 'hi', { cli: { sessionId: 's1', eventId: 'e1', more: 1 } })] }));
+  assert.deepEqual(read.messages[0].cli, { sessionId: 's1', eventId: 'e1', more: 1 });
+});
+
+test('message-edit: newSessionNext is kept only as true', () => {
+  assert.equal(readThread(thread('1', { newSessionNext: true })).newSessionNext, true);
+  for (const value of [false, 'true', 1, null, {}]) {
+    assert.equal('newSessionNext' in readThread(thread('1', { newSessionNext: value })), false, String(value));
+  }
+});

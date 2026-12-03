@@ -27,10 +27,11 @@ function context(extra = {}) {
 }
 
 function view(message, ctx = context(), View = MessageView) {
-  const calls = { copy: [], insert: [] };
+  const calls = { copy: [], insert: [], edit: [] };
   const v = new View(message, ctx, {
     copy: (text) => calls.copy.push(text),
     insert: (text) => calls.insert.push(text),
+    edit: (m) => calls.edit.push(m),
   });
   return { v, el: v.el, calls };
 }
@@ -51,7 +52,7 @@ test('message view: a finished reply has icon buttons Copy and Insert into note,
   }
   buttons[0].click();
   buttons[1].click();
-  assert.deepEqual(calls, { copy: ['Hello'], insert: ['Hello'] });
+  assert.deepEqual(calls, { copy: ['Hello'], insert: ['Hello'], edit: [] });
 });
 
 test('message view: a streaming reply has no Copy or Insert; finish() adds them', () => {
@@ -85,11 +86,35 @@ test('message view: a user message has the rendered prompt, a footer with Copy a
 test('message view: Copy on a user message copies the typed text; there is no Insert', () => {
   const { el, calls } = view({ id: 'u', role: 'user', content: 'Use **bold** here', timestamp: 0 });
   const buttons = el.findAll('copilot-message-action-btn');
-  assert.deepEqual(buttons.map((b) => b.attributes['aria-label']), ['Copy']);
+  assert.deepEqual(buttons.map((b) => b.attributes['aria-label']), ['Copy', 'Edit']);
   assert.equal(buttons[0].icon, 'copy');
   assert.ok(buttons[0].classes.has('clickable-icon'));
   buttons[0].click();
-  assert.deepEqual(calls, { copy: ['Use **bold** here'], insert: [] });
+  assert.deepEqual(calls, { copy: ['Use **bold** here'], insert: [], edit: [] });
+});
+
+// message-edit (task 5.1, design.md Decision 9): an Edit icon after Copy on every user message.
+test('message view: a user message has an Edit icon (pencil, label "Edit") after Copy; a click edits that message', () => {
+  const message = { id: 'u', role: 'user', content: 'My cat is called Miso', timestamp: 0 };
+  const { el, calls } = view(message);
+  const buttons = el.findAll('copilot-message-action-btn');
+  assert.deepEqual(buttons.map((b) => b.attributes['aria-label']), ['Copy', 'Edit']);
+  const edit = buttons[1];
+  assert.equal(edit.icon, 'pencil');
+  assert.ok(edit.classes.has('copilot-message-edit'));
+  assert.ok(edit.classes.has('clickable-icon'));
+  assert.ok(!buttons[0].classes.has('copilot-message-edit'));
+  edit.click();
+  assert.deepEqual(calls.edit, [message]);
+  assert.deepEqual(calls.copy, []);
+});
+
+test('message view: a reply has no Edit icon, finished or not', () => {
+  const { el } = view(reply());
+  assert.equal(el.findAll('copilot-message-edit').length, 0);
+  const { v, el: streaming } = view(reply({ content: '', streaming: true }));
+  v.finish(reply());
+  assert.equal(streaming.findAll('copilot-message-edit').length, 0);
 });
 
 test('message view: a reply\'s footer holds the actions, the time and the meta, in that order', () => {

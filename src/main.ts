@@ -536,6 +536,14 @@ export default class CopilotPlugin extends Plugin {
     return deleted;
   }
 
+  /**
+   * An edit removed messages of conversation `id` (message-edit, design.md Decision 7): every chat view shows it
+   * without them, and on a reset drops its open session of it.
+   */
+  messagesRemoved(id: string, options: { reset: boolean }): void {
+    for (const view of this.getChatViews()) view.messagesRemoved(id, options);
+  }
+
   /** Every chat view shows its conversation's current title (after a rename). */
   refreshChatTitles(): void {
     for (const view of this.getChatViews()) view.refreshTitle();

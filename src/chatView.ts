@@ -18,6 +18,7 @@ import { browserTimers, type NoteResolver, type RenderContext, type UndoHost } f
 import { undoHostFor } from './ui/chat/undo-host';
 import { vaultPathCandidates, type NoteLinkKind } from './core/chat/note-links';
 import { MessageView } from './ui/chat/message-view';
+import { editMessage } from './ui/chat/message-edit';
 import { StatusLine, type ContextUse } from './ui/chat/status-line';
 import { TodoList } from './ui/chat/todo-list';
 import { ChatQueue, takeBackText, turnEnding, type QueuedMessage, type SelectionContext, type TurnEnding } from './core/chat/queue';
@@ -711,7 +712,52 @@ export class CopilotChatView extends ItemView {
         });
       },
       insert: (text) => this.insertIntoDocument(text),
+      edit: (message) => void this.editSentMessage(message),
     });
+  }
+
+  /** Edit on a user message (message-edit, Decision 9): the flow is in src/ui/chat/message-edit.ts. */
+  private async editSentMessage(message: ChatMessage): Promise<void> {
+    const thread = this.getCurrentThread();
+    if (!thread) return;
+    await editMessage({
+      confirm: (options) => confirmDialog(this.app, options),
+      hasDraft: () => (this.inputElement?.value.trim() ?? '') !== '',
+      turnRunning: () => this.queue.turnRunning,
+      rewind: (t, eventId) => this.sessionManager.rewind(t, eventId),
+      resetSession: (id) => this.sessionManager.resetSession(id),
+      save: (id) => this.saveConversation(id),
+      messagesRemoved: (id, options) => this.plugin.messagesRemoved(id, options),
+      setInput: (text) => this.putInInput(text),
+      notice: (text) => { new Notice(text); },
+      log: this.log,
+    }, thread, message.id);
+  }
+
+  /**
+   * Puts `text` into the input as typed, replacing what was there, with focus and the caret at the end
+   * (message-edit, Decision 8). The selection chip stays as it is.
+   */
+  private putInInput(text: string): void {
+    const input = this.inputElement;
+    if (!input) return;
+    this.promptWalk.end();
+    input.value = text;
+    this.resizeInput();
+    input.selectionStart = input.selectionEnd = input.value.length;
+    input.focus();
+  }
+
+  /**
+   * Messages of conversation `id` were removed by an edit (message-edit, Decision 7): this view shows it
+   * without them, and on a reset drops its open session of it. Only the editing view changes its input.
+   */
+  messagesRemoved(id: string, options: { reset: boolean }): void {
+    if (options.reset && this.sessionManager.hasSession(id)) this.sessionManager.resetSession(id);
+    if (this.currentThreadId !== id) return;
+    this.renderMessages();
+    this.refreshTitle();
+    this.todoList?.render(this.sessionManager.todos(id));
   }
 
   /** Adds a message to the end of the shown conversation. */
@@ -991,6 +1037,10 @@ export class CopilotChatView extends ItemView {
             sawOutput = true;
             this.updateMessageContent(assistantMessage.id, '');
           }
+          // Where the prompt sits in Copilot's session; the first one is the user's (message-edit, Decision 2).
+          if (event.type === 'user-turn' && !userMessage.cli && event.sessionId) {
+            userMessage.cli = { sessionId: event.sessionId, eventId: event.eventId };
+          }
           transcript.apply(event);
           if (event.type === 'context' && !event.agentId) {
             this.contextUse.set(currentThread.id, { currentTokens: event.currentTokens, tokenLimit: event.tokenLimit });
@@ -1078,6 +1128,8 @@ export class CopilotChatView extends ItemView {
       this.sendButton.disabled = false;
     }
     if (this.modelSelect) this.modelSelect.disabled = running;
+    // No user message offers Edit while a turn runs (message-edit, Decision 9).
+    this.messagesContainer?.toggleClass('copilot-turn-running', running);
   }
 
   /**

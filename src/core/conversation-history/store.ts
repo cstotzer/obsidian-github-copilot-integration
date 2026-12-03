@@ -240,6 +240,8 @@ export class ConversationStore {
     const sessionIds = (thread.sessionIds ??= []);
     if (sessionIds.includes(sessionId)) return Promise.resolve();
     sessionIds.push(sessionId);
+    // The new session after an edit that reset Copilot's memory has started (message-edit, Decision 6).
+    delete thread.newSessionNext;
     this.log.debug('Session recorded', { conversation: threadId, session: sessionId, sessions: sessionIds.length });
     return this.save(threadId);
   }

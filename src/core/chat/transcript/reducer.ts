@@ -437,6 +437,7 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
       draft.add({ kind: 'notice', id: draft.nextId('notice'), notice: 'resumed', text: RESUMED_TEXT, at: event.at }, ROOT);
       break;
     case 'activity':
+    case 'user-turn':
     case 'todos-changed':
     case 'error':
     case 'idle':
