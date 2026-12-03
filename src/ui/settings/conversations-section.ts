@@ -35,8 +35,9 @@ export const conversationsSettingsSection: SettingsTabSection = {
             dropdown.setValue(String(old));
             return;
           }
-          const lowering = days !== 0 && (old === 0 || days < old);
-          const count = lowering ? context.conversations.dueCount(days) : 0;
+          // Ask whenever the new value would delete something, also on a raise: a
+          // conversation can cross the higher limit while Obsidian runs (Decision 7).
+          const count = context.conversations.dueCount(days);
           if (count > 0) {
             const confirmed = await context.confirm({
               title: 'Delete old conversations',

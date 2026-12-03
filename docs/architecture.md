@@ -111,7 +111,7 @@ Session policy ([ADR 0009](adr/0009-deny-tools-and-own-working-directory.md), to
 - **`src/core/chat-session/settings.ts`** — Data section `chatSession` (`defaultChatModel`, "Default chat model") and its tab section info ("Chat", 200).
 - **`src/ui/settings/`** — The settings tab (ADR 0014):
   - `settings-tab.ts`: the shell, which renders the sections in order with their headings, holds the model catalog's loading state, and ends the sections' subscriptions on redraw and close (`onCleanup`).
-  - `conversations-section.ts` (conversation-retention): "Delete conversations after" in the "Conversations" section; lowering the limit so that conversations would be deleted asks first through the confirm dialog with the count (`context.conversations.dueCount`), then saves and calls `applyRetention()`; while the settings are read-only a change is undone and nothing runs.
+  - `conversations-section.ts` (conversation-retention): "Delete conversations after" in the "Conversations" section; a value that would delete conversations asks first (also on a raise, for one that crossed the higher limit while Obsidian ran) through the confirm dialog with the count (`context.conversations.dueCount`), then saves and calls `applyRetention()`; while the settings are read-only a change is undone and nothing runs.
   - `runtime-section.ts`, `chat-section.ts`, `vault-tools-section.ts`, `actions-section.ts`, `diagnostics-section.ts`: one module per capability. The vault tools section shows the ignored "Allowed folders" entries and, when every entry is ignored, a warning under the field (through the context's `checkFolders`).
   - `confirm-modal.ts`: the confirmation dialog for deleting or discarding.
   - `model-dropdown.ts`: the model dropdowns.

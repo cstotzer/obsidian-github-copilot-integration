@@ -830,6 +830,20 @@ test('no dialog when none are due, when raised, or when set to Never; the value 
   assert.equal(plugin.settingsStore.get('conversationHistory').conversationRetentionDays, 0);
 });
 
+test('raising with a conversation already due under the higher value asks first (it crossed the limit while Obsidian ran)', async () => {
+  const { plugin, disk } = await loadRetentionPlugin([agedThread('cur', 1), agedThread('crossed', 100), agedThread('young', 40)], 30);
+  const asked = [];
+  openTab(plugin, { confirm: async (options) => { asked.push(options); return false; } });
+  const control = retentionDropdown();
+  control.setValue('90');
+  await control.handler('90');
+  assert.equal(asked.length, 1);
+  assert.match(asked[0].message, /^Delete 1 conversation now\? They had no reply for more than 90 days\./);
+  assert.equal(control.value, '30');
+  assert.equal(disk.data.conversationRetentionDays, 30);
+  assert.equal(plugin.conversations.data.threads.length, 3);
+});
+
 test('while the settings are read-only: no dialog, nothing saved or deleted, the dropdown shows the stored value again', async () => {
   const { plugin } = await loadRetentionPlugin(threeOld(), 0);
   Object.defineProperty(plugin.settingsStore, 'issue', { value: { kind: 'newer-version', found: 99, supported: 5 }, configurable: true });
