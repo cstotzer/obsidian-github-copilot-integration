@@ -1,0 +1,22 @@
+{
+  "formatVersion": 1,
+  "id": "retention-fixture-3",
+  "model": "auto",
+  "created": 1751328000000,
+  "updated": 1751328060000,
+  "title": "Retention fixture 3 (July 2025)",
+  "messages": [
+    {
+      "id": "retention-fixture-3-u",
+      "role": "user",
+      "content": "Fixture question retention-fixture-3",
+      "timestamp": 1751328000000
+    },
+    {
+      "id": "retention-fixture-3-a",
+      "role": "assistant",
+      "content": "Fixture answer retention-fixture-3",
+      "timestamp": 1751328030000
+    }
+  ]
+}

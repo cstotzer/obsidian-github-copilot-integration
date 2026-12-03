@@ -1,0 +1,25 @@
+{
+  "formatVersion": 1,
+  "id": "retention-fixture-1",
+  "model": "auto",
+  "created": 1740787200000,
+  "updated": 1740787260000,
+  "title": "Retention fixture 1 (March 2025)",
+  "messages": [
+    {
+      "id": "retention-fixture-1-u",
+      "role": "user",
+      "content": "Fixture question retention-fixture-1",
+      "timestamp": 1740787200000
+    },
+    {
+      "id": "retention-fixture-1-a",
+      "role": "assistant",
+      "content": "Fixture answer retention-fixture-1",
+      "timestamp": 1740787230000
+    }
+  ],
+  "sessionIds": [
+    "00000000-0000-4000-8000-000000000001"
+  ]
+}
