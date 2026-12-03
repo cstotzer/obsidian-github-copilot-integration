@@ -103,6 +103,8 @@ const EXTERNALS = [
   'electron',
   '@codemirror/state',
   '@codemirror/view',
+  // history, keymaps and commands of the chat input (codemirror-input Decision 2)
+  '@codemirror/commands',
   '@codemirror/language',
   '@lezer/common',
   '@lezer/highlight',

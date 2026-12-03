@@ -14,7 +14,7 @@ Every group ends with `npm test` and `npm run build:release` passing. Run each c
 
 ## 2. Dependency and externals
 
-- [ ] 2.1 Add the dev dependency `@codemirror/commands` at exactly `6.11.2` (Decision 9) and add it to `EXTERNALS` in `build.js` (with the comment naming the chat input). In `tests/build-externals.test.cjs` (red, then green): the sorted list includes `@codemirror/commands`. Add `@codemirror/commands` to the Externals pitfall in `AGENTS.md`. Verify: `npm test`, `npm run lint` and `npm run build:release` pass.
+- [x] 2.1 Add the dev dependency `@codemirror/commands` at exactly `6.11.2` (Decision 9) and add it to `EXTERNALS` in `build.js` (with the comment naming the chat input). In `tests/build-externals.test.cjs` (red, then green): the sorted list includes `@codemirror/commands`. Add `@codemirror/commands` to the Externals pitfall in `AGENTS.md`. Verify: `npm test`, `npm run lint` and `npm run build:release` pass.
 
 ## 3. The input module (`src/ui/chat/chat-input.ts`)
 
