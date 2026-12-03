@@ -1722,6 +1722,64 @@ test('approval cards: the chat input is busy only while it is focused and holds 
   assert.equal(host.chatInputBusy(), false, 'focused but empty');
 });
 
+// ── codemirror-input 1.1/1.2: the input's keys and focus, against the current input (baseline) ──
+
+const baseKey = (k, extra = {}) => ({ key: k, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, isComposing: false, prevented: 0, preventDefault() { this.prevented++; }, ...extra });
+
+test('input keys: Enter sends the typed text and clears the input', async () => {
+  const { chat, thread: t } = createChat();
+  chat.inputElement.value = 'Hello';
+  chat.onInputKeydown(baseKey('Enter'));
+  await flush();
+  assert.equal(chat.turns.length, 1);
+  assert.equal(chat.inputElement.value, '');
+  assert.deepEqual(userTexts(t), ['Hello']);
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await flush();
+});
+
+test('input keys: Shift+Enter sends nothing and leaves the key to the input', async () => {
+  const { chat } = createChat();
+  chat.inputElement.value = 'Hello';
+  const event = baseKey('Enter', { shiftKey: true });
+  chat.onInputKeydown(event);
+  await flush();
+  assert.equal(chat.turns.length, 0);
+  assert.equal(event.prevented, 0);
+  assert.equal(chat.inputElement.value, 'Hello');
+});
+
+test('input keys: Enter on whitespace sends and queues nothing', async () => {
+  const { chat } = createChat();
+  chat.inputElement.value = '  \n ';
+  chat.onInputKeydown(baseKey('Enter'));
+  await flush();
+  assert.equal(chat.turns.length, 0);
+  assert.deepEqual(chat.queue.items, []);
+});
+
+test('input keys: Enter while a turn runs queues; Escape stops the running turn', async () => {
+  const { chat } = createChat();
+  const pending = chat.send('one');
+  await flush();
+  chat.inputElement.value = 'Next';
+  chat.onInputKeydown(baseKey('Enter'));
+  await flush();
+  assert.deepEqual(chat.queue.items.map((m) => m.text), ['Next']);
+  assert.equal(chat.turns.length, 1);
+  chat.onInputKeydown(baseKey('Escape'));
+  assert.equal(chat.turns[0].signal.aborted, true);
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+});
+
+test('input focus: setContextAndFocus focuses the input and sets the chip', () => {
+  const { chat } = createChat();
+  chat.setContextAndFocus({ text: 'sel', path: 'a.md', from: { line: 0, ch: 0 }, to: { line: 0, ch: 3 } });
+  assert.ok(chat.inputElement.focused > 0);
+  assert.ok(chat.pendingSelectionContext);
+});
+
 // ── vault-tools: the chat view passes the plugin's vault tools and system message (vault-read-tools, tasks 4.3 and 4.4) ──
 
 test('the chat view gives new sessions plugin.vaultTools.tools(), .agents() and the system message for its setting, read per call', () => {
