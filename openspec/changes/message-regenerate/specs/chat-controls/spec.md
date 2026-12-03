@@ -29,7 +29,7 @@ The conversation's last message, when it is a reply that has ended in any way, S
 - **THEN** that reply offers Regenerate
 
 ### Requirement: Regenerate replaces the last reply with a new one
-Clicking Regenerate SHALL have Copilot forget the reply and its user message, then remove both from the conversation in every chat view and send the same user message again as an ordinary send, with the current model and the note context a new message would get now. It SHALL NOT ask first unless Copilot's memory is reset, and SHALL NOT change the input or queued messages.
+Clicking Regenerate SHALL have Copilot forget the reply and its user message, then remove both from the conversation in every chat view and send the same user message again as an ordinary send with the current model. It SHALL NOT ask first unless Copilot's memory is reset, and SHALL NOT change the input or queued messages.
 
 #### Scenario: Regenerate the last reply
 - **GIVEN** a conversation of three turns whose first prompt said "My cat is called Miso"
@@ -66,7 +66,7 @@ When Copilot does not confirm that it forgot the turn, the plugin SHALL remove n
 - **THEN** the conversation keeps all its messages, and a notice says that Copilot is not running
 
 ### Requirement: Regenerating a reply Copilot cannot rewind to resets Copilot's memory
-When Copilot cannot rewind to the reply's user message (sent before editing existed, in an earlier session, or in a session that can no longer be resumed), Regenerate SHALL still be offered and SHALL resend the message in a new session. When earlier messages exist, it SHALL first ask in a dialog that says Copilot's memory of this conversation is reset, with a warning-style confirm button; Cancel SHALL change nothing.
+When Copilot cannot rewind to the reply's user message by what the message records (sent before editing existed, in an earlier session, or in a session whose memory was already reset), Regenerate SHALL still be offered and SHALL resend the message in a new session. When earlier messages exist, it SHALL first ask in a dialog that says Copilot's memory of this conversation is reset, with a warning-style confirm button; Cancel SHALL change nothing.
 
 #### Scenario: A reply from before editing existed
 - **GIVEN** a conversation saved before editing existed, with two turns
@@ -84,26 +84,10 @@ When Copilot cannot rewind to the reply's user message (sent before editing exis
 - **WHEN** the user clicks Cancel or presses Escape
 - **THEN** the conversation and Copilot's session are unchanged and nothing is sent
 
-### Requirement: The user picks an earlier message to edit from a list
-A command "Edit an earlier message…" SHALL open a list of the user messages of the conversation shown in the active chat view, newest first, each shown by its first line and its time, narrowed to the messages that contain every typed word, ignoring case. Choosing one SHALL edit it exactly as Edit on that message does, dialog included. When no chat view is open, when its conversation has no user message, or while a turn runs in it, the command SHALL show a notice that says why and open no list.
+### Requirement: A regenerate whose session can no longer be resumed continues as a reset
+When Copilot answers a regenerate's rewind that the message's session can no longer be resumed, the plugin SHALL continue without asking: it SHALL reset Copilot's memory of the conversation, remove the reply and its user message, and send the message again in a new session.
 
-#### Scenario: Pick the second of three messages
-- **GIVEN** a chat view shows a conversation with three turns
-- **WHEN** the user runs "Edit an earlier message…" and types "dog"
-- **THEN** the list shows only the user messages containing "dog", each with its first line and time
-- **AND** choosing the second message opens the Edit dialog for it
-
-#### Scenario: Newest first
-- **GIVEN** a conversation with three user messages
-- **WHEN** the user runs the command
-- **THEN** the list shows the third message first and the first message last
-
-#### Scenario: A conversation without messages
-- **GIVEN** the active chat view shows a new conversation with no messages
-- **WHEN** the user runs the command
-- **THEN** no list opens and a notice says the conversation has no message to edit
-
-#### Scenario: While a turn runs
-- **GIVEN** a reply is streaming in the active chat view
-- **WHEN** the user runs the command
-- **THEN** no list opens and a notice says a message can be edited once the reply has ended
+#### Scenario: The session is gone
+- **GIVEN** a conversation of two turns sent in the current session, whose session Copilot can no longer resume
+- **WHEN** the user clicks Regenerate on the second reply
+- **THEN** no dialog opens, the second prompt is sent again in a new session, and its reply starts with the divider "Copilot no longer has the earlier turns of this conversation"
