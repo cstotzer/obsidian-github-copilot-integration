@@ -38,6 +38,8 @@ class FakeInlineEditPopup {
   dismiss() { this.dismissed++; }
 }
 
+class FakeChatView {}
+
 const diag = diagnosticsStubs();
 const mocks = {
   ...diag.mocks,
@@ -52,7 +54,8 @@ const mocks = {
   './inline-edit-popup': { InlineEditPopup: FakeInlineEditPopup },
   './ui/editor/inline-diff-view': { inlineDiffField: {}, showInlineDiff: async (...args) => { editorStubs.diffs.push(args.slice(1)); return 'keep'; } },
   './core/chat-session/session-manager': {},
-  './chatView': { CopilotChatView: class {}, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
+  './ui/chat/chat-view': { CopilotChatView: FakeChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
+  './chat-view': { CopilotChatView: FakeChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
   fs: { existsSync: () => false, mkdirSync: () => {} },
 };
 // editor-actions.ts imports the editor modules by their own paths and main.ts by ui/editor/...; loadSource matches the specifier as written, so one stub sits under each.
@@ -138,8 +141,8 @@ test('"Open conversation history" and "Rename current conversation" act on the c
   const view = { openHistory: () => calls.push('history'), openRename: () => calls.push('rename') };
   let views = [];
   plugin.app.workspace.getActiveViewOfType = () => null;
-  plugin.getChatViews = () => views;
-  plugin.activateChatView = async () => { calls.push('open chat'); views = [view]; };
+  plugin.chatViews.list = () => views;
+  plugin.chatViews.activate = async () => { calls.push('open chat'); views = [view]; };
   const run = async (id) => { registered.commandObjects.find((c) => c.id === id).callback(); await settle(); };
   await run('open-conversation-history');
   await run('rename-current-conversation');
@@ -149,6 +152,120 @@ test('"Open conversation history" and "Rename current conversation" act on the c
   gate.resolve();
   await settle();
   await plugin.runtime.shutdown();
+});
+
+// ── chat-view-host group 1: the chat views' registry and the menu, through the entry points onload registers ──
+
+/** A fake workspace that tracks chat leaves: opening a right leaf adds one, detach removes it. */
+function chatWorkspace(plugin, { open = 0 } = {}) {
+  const calls = [];
+  const leaves = [];
+  const newLeaf = () => {
+    const leaf = { view: new FakeChatView(), detach() { calls.push('detach'); leaves.splice(leaves.indexOf(leaf), 1); } };
+    return leaf;
+  };
+  for (let i = 0; i < open; i++) leaves.push(newLeaf());
+  const workspace = plugin.app.workspace;
+  workspace.getLeavesOfType = (type) => (type === 'copilot-chat' ? [...leaves] : []);
+  workspace.getRightLeaf = (split) => {
+    calls.push(`getRightLeaf ${split}`);
+    return { setViewState: async (state) => { calls.push(`setViewState ${state.type} ${state.active}`); leaves.push(newLeaf()); } };
+  };
+  workspace.setActiveLeaf = (leaf, options) => { calls.push(['setActiveLeaf', leaves.indexOf(leaf), options]); };
+  return { calls, leaves };
+}
+
+async function loaded(options) {
+  const world = createPlugin();
+  const { plugin, registered } = world;
+  let ribbon = null;
+  plugin.addRibbonIcon = (icon, title, callback) => { ribbon = { icon, title, callback }; };
+  const handlers = {};
+  plugin.app.workspace.on = (name, callback) => { handlers[name] = callback; return {}; };
+  const chat = chatWorkspace(plugin, options);
+  await plugin.onload();
+  const command = (id) => registered.commandObjects.find((c) => c.id === id);
+  const finish = async () => { world.gate.resolve(); await settle(); await plugin.runtime.shutdown(); };
+  return { ...world, ...chat, ribbon, handlers, command, finish };
+}
+
+test('chat opens from the ribbon and "Open chat": a right leaf of type copilot-chat is opened and focused when none is open', async () => {
+  const world = await loaded();
+  assert.deepEqual([world.ribbon.icon, world.ribbon.title], ['message-square', 'Open Copilot Chat']);
+  world.ribbon.callback();
+  await settle();
+  assert.deepEqual(world.calls, ['getRightLeaf false', 'setViewState copilot-chat true', ['setActiveLeaf', 0, { focus: true }]]);
+  assert.equal(world.leaves.length, 1);
+
+  const second = await loaded();
+  second.command('open-copilot-chat').callback();
+  await settle();
+  assert.deepEqual(second.calls, ['getRightLeaf false', 'setViewState copilot-chat true', ['setActiveLeaf', 0, { focus: true }]]);
+  await world.finish();
+  await second.finish();
+});
+
+test('chat opens from the ribbon and "Open chat": an open chat is focused and no second one is opened', async () => {
+  const world = await loaded({ open: 1 });
+  world.ribbon.callback();
+  await settle();
+  world.command('open-copilot-chat').callback();
+  await settle();
+  assert.deepEqual(world.calls, [['setActiveLeaf', 0, { focus: true }], ['setActiveLeaf', 0, { focus: true }]]);
+  assert.equal(world.leaves.length, 1);
+  await world.finish();
+});
+
+test('"Toggle chat" detaches every chat leaf when some are open, and opens one when none is', async () => {
+  const world = await loaded({ open: 2 });
+  world.command('toggle-copilot-chat').callback();
+  await settle();
+  assert.deepEqual(world.calls, ['detach', 'detach']);
+  assert.equal(world.leaves.length, 0);
+  world.calls.length = 0;
+  world.command('toggle-copilot-chat').callback();
+  await settle();
+  assert.deepEqual(world.calls, ['getRightLeaf false', 'setViewState copilot-chat true', ['setActiveLeaf', 0, { focus: true }]]);
+  assert.equal(world.leaves.length, 1);
+  await world.finish();
+});
+
+test('the editor menu adds "Send to Copilot Chat" only with a selection; its click hands the chat view the text, the note and the lines', async () => {
+  const world = await loaded({ open: 1 });
+  const handed = [];
+  world.leaves[0].view.setContextAndFocus = (selection) => handed.push(selection);
+  const items = [];
+  const menu = { addItem: (build) => { const item = { title: null, icon: null, click: null, setTitle(t) { this.title = t; return this; }, setIcon(i) { this.icon = i; return this; }, onClick(f) { this.click = f; return this; } }; build(item); items.push(item); } };
+  const view = { file: { basename: 'Ideas', path: 'Notes/Ideas.md' } };
+
+  world.handlers['editor-menu'](menu, { getSelection: () => '' }, view);
+  assert.equal(items.length, 0, 'no selection: no item');
+  world.handlers['editor-menu'](menu, { getSelection: () => 'words' }, view);
+  assert.equal(items.length, 1);
+  assert.deepEqual([items[0].title, items[0].icon], ['Send to Copilot Chat', 'message-square']);
+  items[0].click();
+  await settle();
+  // selectionLines is the stubbed adapter function ('./adapters/obsidian/active-note'): { fromLine: 1, toLine: 1 }.
+  assert.deepEqual(handed, [{ text: 'words', sourceFile: 'Ideas', path: 'Notes/Ideas.md', fromLine: 1, toLine: 1 }]);
+  await world.finish();
+});
+
+test('refreshChatTitles refreshes the title of every chat view', async () => {
+  const world = await loaded({ open: 2 });
+  const refreshed = [];
+  world.leaves.forEach((leaf, i) => { leaf.view.refreshTitle = () => refreshed.push(i); });
+  world.plugin.refreshChatTitles();
+  assert.deepEqual(refreshed, [0, 1]);
+  await world.finish();
+});
+
+test('the runtime\'s beforeStop resets the sessions of every chat view', async () => {
+  const world = await loaded({ open: 2 });
+  const reset = [];
+  world.leaves.forEach((leaf, i) => { leaf.view.resetSessions = async () => { reset.push(i); }; });
+  await world.plugin.runtime.options.beforeStop();
+  assert.deepEqual(reset, [0, 1]);
+  await world.finish();
 });
 
 test('the CLI is looked for only after everything is registered', async () => {

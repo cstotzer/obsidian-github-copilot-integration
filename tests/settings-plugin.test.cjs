@@ -21,7 +21,7 @@ const existing = new Set();
 const diag = diagnosticsStubs();
 const { fakeChatInput, chatInputMock } = require('./helpers/fake-chat-input.cjs');
 const mocks = {
-  './ui/chat/chat-input': chatInputMock(),
+  './chat-input': chatInputMock(),
   ...diag.mocks,
   ...activeNoteMocks,
   obsidian: {
@@ -39,9 +39,12 @@ mocks['./spinner-plugin'] = mocks['./ui/editor/spinner-plugin'];
 mocks['./request-position-tracker'] = mocks['./ui/editor/request-position-tracker'];
 mocks['./inline-diff-view'] = mocks['./ui/editor/inline-diff-view'];
 mocks['./core/turn/run-turn'] = loadSource('core/turn/run-turn.ts', mocks);
-mocks['./core/chat-session/session-manager'] = loadSource('core/chat-session/session-manager.ts', mocks);
-const { CopilotChatView } = loadSource('chatView.ts', mocks);
-mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+mocks['../../core/turn/run-turn'] = mocks['./core/turn/run-turn'];
+mocks['../../core/turn/run-turn'] = mocks['./core/turn/run-turn'];
+mocks['../../core/chat-session/session-manager'] = loadSource('core/chat-session/session-manager.ts', mocks);
+const { CopilotChatView } = loadSource('ui/chat/chat-view.ts', mocks);
+mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+mocks['./chat-view'] = mocks['./ui/chat/chat-view'];
 const Plugin = loadSource('main.ts', mocks).default;
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -66,7 +69,7 @@ async function loadPlugin(initial, { loadError, disk } = {}) {
 
 /** A chat view of `plugin` with plain objects for its DOM and a controllable session manager. */
 async function openChat(plugin) {
-  const chat = new CopilotChatView({}, plugin);
+  const chat = new CopilotChatView({}, plugin.chatViewHost());
   chat.rendered = [];
   chat.messagesContainer = { toggleClass() {}, empty() { chat.rendered = []; }, appendChild(el) { chat.rendered.push(el); } };
   chat.messageViews = new Map();
@@ -357,7 +360,7 @@ test('closing a chat view saves its conversation and the running turn\'s, each o
 
 test('a new Copilot session of a conversation is recorded with it (onSessionCreated) and survives a restart', async () => {
   const { plugin, file } = await loadPlugin({ chatSettings: chatData({ threads: [conversation('a')], currentThreadId: 'a' }) });
-  const chat = new CopilotChatView({}, plugin);
+  const chat = new CopilotChatView({}, plugin.chatViewHost());
   chat.sessionManager.options.onSessionCreated('a', 'sess-1');
   chat.sessionManager.options.onSessionCreated('a', 'sess-2');
   await plugin.conversations.whenIdle();
@@ -368,7 +371,7 @@ test('a new Copilot session of a conversation is recorded with it (onSessionCrea
 test('a session that cannot be recorded is reported like a failed save', async () => {
   const { plugin, file } = await loadPlugin({ chatSettings: chatData({ threads: [conversation('a')], currentThreadId: 'a' }) });
   file.conversations.fail('writeConversation', { error: new Error('EROFS') });
-  const chat = new CopilotChatView({}, plugin);
+  const chat = new CopilotChatView({}, plugin.chatViewHost());
   chat.sessionManager.options.onSessionCreated('a', 'sess-1');
   await plugin.conversations.whenIdle();
   await settle();

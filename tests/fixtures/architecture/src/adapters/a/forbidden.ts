@@ -7,3 +7,4 @@ export { other as again } from '../b/thing';
 export * from '../../ui';
 const lazy = import('../b/thing');
 type B = import('../b/thing').Other;
+import { main } from '../../main';

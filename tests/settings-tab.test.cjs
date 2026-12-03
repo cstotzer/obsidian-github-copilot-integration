@@ -38,9 +38,12 @@ mocks['./spinner-plugin'] = mocks['./ui/editor/spinner-plugin'];
 mocks['./request-position-tracker'] = mocks['./ui/editor/request-position-tracker'];
 mocks['./inline-diff-view'] = mocks['./ui/editor/inline-diff-view'];
 mocks['./core/turn/run-turn'] = loadSource('core/turn/run-turn.ts', mocks);
-mocks['./core/chat-session/session-manager'] = loadSource('core/chat-session/session-manager.ts', mocks);
-const { CopilotChatView } = loadSource('chatView.ts', mocks);
-mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+mocks['../../core/turn/run-turn'] = mocks['./core/turn/run-turn'];
+mocks['../../core/turn/run-turn'] = mocks['./core/turn/run-turn'];
+mocks['../../core/chat-session/session-manager'] = loadSource('core/chat-session/session-manager.ts', mocks);
+const { CopilotChatView } = loadSource('ui/chat/chat-view.ts', mocks);
+mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+mocks['./chat-view'] = mocks['./ui/chat/chat-view'];
 const Plugin = loadSource('main.ts', mocks).default;
 const { BUILT_IN_ACTIONS } = loadSource('core/actions/actions.ts');
 const { CopilotSettingTab } = loadSource('ui/settings/settings-tab.ts', mocks);
@@ -239,7 +242,7 @@ test('changing Default chat model applies to the next new conversation; the acti
   assert.equal(file.data.defaultChatModel, 'gpt-x');
   assert.equal(plugin.settingsStore.get('actions').defaultModel, 'auto', 'the action model is unchanged');
 
-  const chat = new CopilotChatView({}, plugin);
+  const chat = new CopilotChatView({}, plugin.chatViewHost());
   Object.assign(chat, {
     messagesContainer: { toggleClass() {}, empty() {}, appendChild() {} }, messageViews: new Map(), modelSelect: null,
   });
@@ -761,7 +764,7 @@ async function loadRetentionPlugin(threads, days) {
   plugin.app = { workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
   plugin.availableModels = [];
   plugin.runtime = stubRuntime({});
-  plugin.getChatViews = () => [];
+  plugin.chatViews.list = () => [];
   await plugin.loadSettings(disk.ports);
   await plugin.conversations.whenIdle();
   return { plugin, disk };

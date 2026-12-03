@@ -75,9 +75,10 @@ mocks['../../core/turn/run-turn'] = mocks['./core/turn/run-turn'];
 const { TOOL_DENIED_FEEDBACK } = loadSource('core/permissions/feedback.ts');
 const CHAT_TOOLS = ['builtin:web_fetch', 'builtin:task', 'builtin:read_agent', 'builtin:list_agents', 'builtin:write_agent', 'builtin:sql', 'mcp:*', 'custom:*'];
 const { ChatSessionManager } = loadSource('core/chat-session/session-manager.ts', mocks);
-mocks['./core/chat-session/session-manager'] = { ChatSessionManager };
-const { CopilotChatView } = loadSource('chatView.ts', mocks);
-mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+mocks['../../core/chat-session/session-manager'] = { ChatSessionManager };
+const { CopilotChatView } = loadSource('ui/chat/chat-view.ts', mocks);
+mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+mocks['./chat-view'] = mocks['./ui/chat/chat-view'];
 const Plugin = loadSource('main.ts', mocks).default;
 
 function createPlugin() {
@@ -87,7 +88,7 @@ function createPlugin() {
   plugin.runtime = null;
   plugin.availableModels = [];
   const chat = Object.create(CopilotChatView.prototype);
-  chat.plugin = plugin;
+  chat.host = plugin.chatViewHost();
   chat.settings = { currentThreadId: null, threads: [], defaultChatModel: 'auto' };
   chat.modelSelect = {
     options: [],

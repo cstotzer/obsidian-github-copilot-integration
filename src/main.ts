@@ -1,4 +1,4 @@
-import { Editor, FileSystemAdapter, MarkdownView, Menu, Plugin, Notice, type EventRef } from 'obsidian';
+import { Editor, FileSystemAdapter, Plugin, Notice } from 'obsidian';
 import type { CopilotSession } from './core/ports/copilot-session';
 import { existsSync } from 'fs';
 import { homedir } from 'os';
@@ -6,7 +6,10 @@ import { dirname } from 'path';
 import { spinnerPlugin } from './ui/editor/spinner-plugin';
 import { RuntimeLost } from './core/turn/run-turn';
 import { requestPositionTracker } from './ui/editor/request-position-tracker';
-import { CopilotChatView, VIEW_TYPE_COPILOT_CHAT } from './chatView';
+import { CopilotChatView, VIEW_TYPE_COPILOT_CHAT } from './ui/chat/chat-view';
+import { ChatViews } from './ui/chat/chat-views';
+import { sendSelectionMenu, type WorkspaceWithEditorMenu } from './ui/chat/send-selection';
+import type { ChatViewHost } from './ui/chat/chat-view-host';
 import { EditorActions } from './ui/editor/editor-actions';
 import type { CopilotAction } from './core/actions/actions';
 import { actionCommandId } from './core/actions/run';
@@ -59,15 +62,6 @@ import { ToolRuleRegistry } from './core/permissions/rules';
 import { ObsidianSecretStore } from './adapters/obsidian/secret-store';
 import type { SecretStore } from './core/ports/environment';
 import { parseEnvironmentLines } from './core/runtime/environment';
-
-// ── Utilities ──────────────────────────────────────────────────────────────────
-
-type WorkspaceWithEditorMenu = {
-  on(
-    name: 'editor-menu',
-    callback: (menu: Menu, editor: Editor, view: MarkdownView) => void,
-  ): EventRef;
-};
 
 // ── Settings ───────────────────────────────────────────────────────────────────
 
@@ -143,6 +137,7 @@ export default class CopilotPlugin extends Plugin {
   private obsidianActiveNote?: ObsidianActiveNote;
   availableModels: CatalogModel[] = [];
   private editorActionsInstance?: EditorActions;
+  private chatViewsInstance?: ChatViews;
   private diagnosticsConsole?: ConsoleSink;
   private diagnosticsLogger?: Logger;
   /** Applies the log settings live; null before onload() and after onunload(). */
@@ -184,6 +179,36 @@ export default class CopilotPlugin extends Plugin {
     }));
   }
 
+  /** The open chat views: finding, opening and the fan-outs over all of them. Built on first use. */
+  get chatViews(): ChatViews {
+    return (this.chatViewsInstance ??= new ChatViews({
+      workspace: () => this.app.workspace,
+      deleteStored: (id) => this.conversations.delete(id),
+      cleanUpSessions: () => { void this.sessionCleanup?.run(); },
+      conversationLog: () => this.logger.forSource('conversation-history'),
+    }));
+  }
+
+  /** What the chat view needs from the plugin: closures read per call, so the view sees later changes (ChatViewHost). */
+  chatViewHost(): ChatViewHost {
+    return {
+      chatData: () => this.chatData,
+      conversations: () => this.conversations,
+      runtime: () => this.runtime,
+      activeNote: () => this.activeNote,
+      models: () => this.availableModels,
+      vaultTools: () => this.vaultTools,
+      log: (source) => this.logger.forSource(source),
+      chatSession: () => this.settingsStore.get('chatSession'),
+      onVaultToolsChange: (listener) => this.settingsStore.subscribe('vaultTools', () => listener()),
+      canReadNote: (path) => this.canReadNote(path),
+      deleteConversation: (id) => this.deleteConversation(id),
+      messagesRemoved: (id, options) => this.messagesRemoved(id, options),
+      refreshChatTitles: () => this.refreshChatTitles(),
+      reportConversationSaveFailure: () => this.reportConversationSaveFailure(),
+    };
+  }
+
   async onload() {
     await this.loadSettings();
     this.startDiagnostics();
@@ -203,14 +228,14 @@ export default class CopilotPlugin extends Plugin {
     // Register chat view
     this.registerView(
       VIEW_TYPE_COPILOT_CHAT,
-      (leaf) => new CopilotChatView(leaf, this)
+      (leaf) => new CopilotChatView(leaf, this.chatViewHost())
     );
     // Links in chat replies show a page preview on hover (with Ctrl/Cmd, like other views).
     this.registerHoverLinkSource?.(VIEW_TYPE_COPILOT_CHAT, { display: 'Copilot Chat', defaultMod: true });
 
     // Add ribbon icon for chat
     this.addRibbonIcon('message-square', 'Open Copilot Chat', () => {
-      void this.activateChatView();
+      void this.chatViews.activate();
     });
 
     // Listen for Escape to abort streaming
@@ -221,7 +246,7 @@ export default class CopilotPlugin extends Plugin {
       id: 'open-copilot-chat',
       name: 'Open chat',
       callback: () => {
-        void this.activateChatView();
+        void this.chatViews.activate();
       },
     });
 
@@ -229,7 +254,7 @@ export default class CopilotPlugin extends Plugin {
       id: 'toggle-copilot-chat',
       name: 'Toggle chat',
       callback: () => {
-        void this.toggleChatView();
+        void this.chatViews.toggle();
       },
     });
 
@@ -238,7 +263,7 @@ export default class CopilotPlugin extends Plugin {
       id: 'toggle-verbose-transcript',
       name: 'Toggle verbose transcript',
       callback: () => {
-        this.toggleVerboseTranscript();
+        this.chatViews.toggleVerbose();
       },
     });
 
@@ -247,14 +272,14 @@ export default class CopilotPlugin extends Plugin {
       id: 'open-conversation-history',
       name: 'Open conversation history',
       callback: () => {
-        void this.withChatView((view) => view.openHistory());
+        void this.chatViews.withView((view) => view.openHistory());
       },
     });
     this.addCommand({
       id: 'rename-current-conversation',
       name: 'Rename current conversation',
       callback: () => {
-        void this.withChatView((view) => view.openRename());
+        void this.chatViews.withView((view) => view.openRename());
       },
     });
     // conversation-delete (design.md Decision 5); no default hotkey.
@@ -262,7 +287,7 @@ export default class CopilotPlugin extends Plugin {
       id: 'delete-current-conversation',
       name: 'Delete current conversation',
       callback: () => {
-        void this.withChatView((view) => void view.deleteCurrent());
+        void this.chatViews.withView((view) => void view.deleteCurrent());
       },
     });
 
@@ -295,19 +320,7 @@ export default class CopilotPlugin extends Plugin {
 
     // Right-click context menu: send selection to chat
     this.registerEvent(
-      (this.app.workspace as unknown as WorkspaceWithEditorMenu).on('editor-menu', (menu, editor, view) => {
-        const selection = editor.getSelection();
-        if (selection) {
-          menu.addItem((item) => {
-            item
-              .setTitle('Send to Copilot Chat')
-              .setIcon('message-square')
-              .onClick(() => {
-                void this.sendSelectionToChat(selection, view, selectionLines(editor));
-              });
-          });
-        }
-      })
+      (this.app.workspace as unknown as WorkspaceWithEditorMenu).on('editor-menu', sendSelectionMenu(this.chatViews, selectionLines))
     );
 
     // Register individual action commands
@@ -352,7 +365,7 @@ export default class CopilotPlugin extends Plugin {
       // The parsed variables, so a comment line or blank line does not restart the CLI.
       launchInputs: () => JSON.stringify(parseEnvironmentLines(this.environmentVariablesText(), process.platform).vars),
       // Chat sessions are bound to the old CLI; close them while it still runs.
-      beforeStop: () => this.closeChatSessions(),
+      beforeStop: () => this.chatViews.resetSessions(),
       // The CLI stopped unexpectedly: end what runs on it (runtime-crash-recovery).
       onRuntimeLost: (reason) => this.onRuntimeLost(reason),
     });
@@ -403,11 +416,6 @@ export default class CopilotPlugin extends Plugin {
     }
   }
 
-  /** Cancels running chat turns and closes every chat session. */
-  async closeChatSessions(): Promise<void> {
-    await Promise.all(this.getChatViews().map((view) => view.resetSessions()));
-  }
-
   /** Notices and the model catalog follow the runtime state. */
   private onRuntimeStateChanged({ previous, current }: RuntimeStateChanged): void {
     if (previous === current) return; // only the pending restart changed
@@ -440,7 +448,7 @@ export default class CopilotPlugin extends Plugin {
   private clearModels(): void {
     if (this.availableModels.length === 0) return;
     this.availableModels = [];
-    this.updateChatModelSelectors();
+    this.chatViews.populateModelSelects();
   }
 
   private async loadCatalogAfterStart(): Promise<void> {
@@ -468,7 +476,7 @@ export default class CopilotPlugin extends Plugin {
     }
     this.availableModels = availableModels;
     this.logger.forSource('runtime-connection').info('Successfully fetched models:', this.availableModels.length);
-    this.updateChatModelSelectors();
+    this.chatViews.populateModelSelects();
   }
 
   /**
@@ -477,25 +485,8 @@ export default class CopilotPlugin extends Plugin {
    * notice. Nothing is sent again.
    */
   onRuntimeLost(reason: string): void {
-    for (const view of this.getChatViews()) view.endRunningTurn(reason);
+    this.chatViews.endRunningTurns(reason);
     this.editorActionsInstance?.abortAll(new RuntimeLost(reason));
-  }
-
-  /** Switches the active chat view, else the first one, between compact and verbose. */
-  toggleVerboseTranscript(): void {
-    const active = this.app.workspace.getActiveViewOfType(CopilotChatView);
-    const view = active ?? this.getChatViews()[0];
-    view?.toggleVerbose();
-  }
-
-  /** Runs `act` on the active chat view, else the first one; opens the chat first when none is open. */
-  async withChatView(act: (view: CopilotChatView) => void): Promise<void> {
-    let view = this.app.workspace.getActiveViewOfType(CopilotChatView) ?? this.getChatViews()[0];
-    if (!view) {
-      await this.activateChatView();
-      view = this.getChatViews()[0];
-    }
-    if (view) act(view);
   }
 
   /**
@@ -504,20 +495,8 @@ export default class CopilotPlugin extends Plugin {
    * first, then the store deletes it and its sessions are deleted. Resolves
    * false when it was not deleted; never rejects.
    */
-  async deleteConversation(id: string): Promise<boolean> {
-    const views = this.getChatViews();
-    await Promise.all(views.map((view) => view.conversationDeleting(id)));
-    let deleted: boolean;
-    try {
-      deleted = await this.conversations.delete(id);
-    } catch (error) {
-      this.logger.forSource('conversation-history').error('Could not delete the conversation', { id }, error);
-      new Notice('Copilot Agents could not delete the conversation. See the log.', 10000);
-      return false;
-    }
-    for (const view of views) view.refreshTitle();
-    void this.sessionCleanup?.run();
-    return deleted;
+  deleteConversation(id: string): Promise<boolean> {
+    return this.chatViews.deleteConversation(id);
   }
 
   /**
@@ -525,25 +504,12 @@ export default class CopilotPlugin extends Plugin {
    * without them, and on a reset drops its open session of it.
    */
   messagesRemoved(id: string, options: { reset: boolean }): void {
-    for (const view of this.getChatViews()) view.messagesRemoved(id, options);
+    this.chatViews.messagesRemoved(id, options);
   }
 
   /** Every chat view shows its conversation's current title (after a rename). */
   refreshChatTitles(): void {
-    for (const view of this.getChatViews()) view.refreshTitle();
-  }
-
-  private getChatViews(): CopilotChatView[] {
-    return this.app.workspace
-      .getLeavesOfType(VIEW_TYPE_COPILOT_CHAT)
-      .map((leaf) => leaf.view)
-      .filter((view): view is CopilotChatView => view instanceof CopilotChatView);
-  }
-
-  private updateChatModelSelectors(): void {
-    for (const view of this.getChatViews()) {
-      view.populateModelSelect();
-    }
+    this.chatViews.refreshTitles();
   }
 
   onunload() {
@@ -566,51 +532,6 @@ export default class CopilotPlugin extends Plugin {
       .finally(() => {
         void diagnostics?.close();
       });
-  }
-
-  async activateChatView() {
-    const { workspace } = this.app;
-
-    let leaf = workspace.getLeavesOfType(VIEW_TYPE_COPILOT_CHAT)[0];
-
-    if (!leaf) {
-      const rightLeaf = workspace.getRightLeaf(false);
-      if (rightLeaf) {
-        await rightLeaf.setViewState({
-          type: VIEW_TYPE_COPILOT_CHAT,
-          active: true,
-        });
-        leaf = workspace.getLeavesOfType(VIEW_TYPE_COPILOT_CHAT)[0];
-      }
-    }
-
-    if (leaf) {
-      workspace.setActiveLeaf(leaf, { focus: true });
-    }
-  }
-
-  async toggleChatView() {
-    const { workspace } = this.app;
-    const leaves = workspace.getLeavesOfType(VIEW_TYPE_COPILOT_CHAT);
-
-    if (leaves.length > 0) {
-      // Close all chat views
-      leaves.forEach((leaf) => leaf.detach());
-    } else {
-      // Open chat view
-      await this.activateChatView();
-    }
-  }
-
-  private async sendSelectionToChat(selection: string, view: MarkdownView, lines: { fromLine: number; toLine: number }): Promise<void> {
-    await this.activateChatView();
-
-    const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_COPILOT_CHAT);
-    if (leaves.length === 0) return;
-
-    const chatView = leaves[0].view as CopilotChatView;
-    const fileName = view.file?.basename || 'unknown';
-    chatView.setContextAndFocus({ text: selection, sourceFile: fileName, path: view.file?.path ?? '', ...lines });
   }
 
   /** Runs `action` on the selection of `editor` (editor-actions); the flow lives in EditorActions. */
@@ -644,9 +565,7 @@ export default class CopilotPlugin extends Plugin {
       now: () => Date.now(),
       limitDays: () => this.settingsStore.get('conversationHistory').conversationRetentionDays,
       protectedIds: () => this.retentionProtectedIds(),
-      beforeDelete: async (ids) => {
-        for (const id of ids) await Promise.all(this.getChatViews().map((view) => view.conversationDeleting(id)));
-      },
+      beforeDelete: (ids) => this.chatViews.leaveConversations(ids),
       afterDelete: () => this.sessionCleanup?.run(),
       log: conversationLog,
     });
@@ -662,7 +581,7 @@ export default class CopilotPlugin extends Plugin {
     const ids = new Set<string>();
     const current = this.conversations.data.currentThreadId;
     if (current) ids.add(current);
-    for (const view of this.getChatViews()) for (const id of view.heldConversationIds()) ids.add(id);
+    for (const id of this.chatViews.heldConversationIds()) ids.add(id);
     return ids;
   }
 

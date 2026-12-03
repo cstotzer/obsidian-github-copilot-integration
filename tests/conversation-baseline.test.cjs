@@ -21,7 +21,7 @@ class Notice { constructor() {} }
 const diag = diagnosticsStubs();
 const { fakeChatInput, chatInputMock } = require('./helpers/fake-chat-input.cjs');
 const mocks = {
-  './ui/chat/chat-input': chatInputMock(),
+  './chat-input': chatInputMock(),
   ...diag.mocks,
   ...activeNoteMocks,
   obsidian: {
@@ -39,9 +39,12 @@ mocks['./spinner-plugin'] = mocks['./ui/editor/spinner-plugin'];
 mocks['./request-position-tracker'] = mocks['./ui/editor/request-position-tracker'];
 mocks['./inline-diff-view'] = mocks['./ui/editor/inline-diff-view'];
 mocks['./core/turn/run-turn'] = loadSource('core/turn/run-turn.ts', mocks);
-mocks['./core/chat-session/session-manager'] = loadSource('core/chat-session/session-manager.ts', mocks);
-const { CopilotChatView } = loadSource('chatView.ts', mocks);
-mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+mocks['../../core/turn/run-turn'] = mocks['./core/turn/run-turn'];
+mocks['../../core/turn/run-turn'] = mocks['./core/turn/run-turn'];
+mocks['../../core/chat-session/session-manager'] = loadSource('core/chat-session/session-manager.ts', mocks);
+const { CopilotChatView } = loadSource('ui/chat/chat-view.ts', mocks);
+mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+mocks['./chat-view'] = mocks['./ui/chat/chat-view'];
 const Plugin = loadSource('main.ts', mocks).default;
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -70,7 +73,7 @@ async function startPlugin(disk) {
 
 /** Opens a chat view of `plugin` as Obsidian does (onOpen), with its DOM replaced by plain objects. */
 async function openChat(plugin) {
-  const chat = new CopilotChatView({}, plugin);
+  const chat = new CopilotChatView({}, plugin.chatViewHost());
   chat.app = plugin.app;
   chat.registerEvent = () => {};
   chat.buildUI = () => {

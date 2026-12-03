@@ -8,8 +8,10 @@
 //   src/core/**            -> core
 //   src/adapters/<name>/** -> adapter <name>
 //   src/ui/**              -> ui
-//   anything else          -> unrestricted (main.ts, today's flat modules)
-// Forbidden: core -> adapters|ui, adapter -> ui|other adapter, ui -> adapters.
+//   src/main.ts            -> entry (the composition root)
+//   anything else          -> unrestricted (no .ts file but main.ts may sit directly in src/; eslint.config.mjs guards that)
+// Forbidden: core -> adapters|ui, adapter -> ui|other adapter, ui -> adapters,
+// and core|adapters|ui -> entry (nothing imports main.ts).
 // Only the target folder matters, so no module resolver is needed.
 import path from 'node:path';
 
@@ -20,16 +22,19 @@ function folderOf(file, cwd) {
   if (parts[1] === 'core' || parts[1] === 'ui') return { layer: parts[1] };
   // '../adapters' itself (no system folder) counts as "another adapter" too.
   if (parts[1] === 'adapters') return { layer: 'adapters', system: parts.length >= 3 ? parts[2] : null };
+  if (parts.length === 2 && /^main(\.ts)?$/.test(parts[1])) return { layer: 'entry' };
   return null;
 }
 
 function describe(folder) {
+  if (folder.layer === 'entry') return 'src/main.ts';
   if (folder.layer !== 'adapters') return `src/${folder.layer}/`;
   return folder.system ? `src/adapters/${folder.system}/` : 'src/adapters/';
 }
 
 function forbidden(from, to) {
   if (!from || !to) return false;
+  if (to.layer === 'entry') return from.layer !== 'entry';
   if (from.layer === 'core') return to.layer === 'adapters' || to.layer === 'ui';
   if (from.layer === 'adapters') {
     return to.layer === 'ui' || (to.layer === 'adapters' && to.system !== from.system);

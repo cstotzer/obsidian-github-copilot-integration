@@ -49,7 +49,8 @@ const mocks = {
   './inline-edit-popup': {},
   './ui/editor/inline-diff-view': {},
   './core/turn/run-turn': {},
-  './chatView': { CopilotChatView: class {}, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
+  './ui/chat/chat-view': { CopilotChatView: class {}, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
+  './chat-view': { CopilotChatView: class {}, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
   fs: fsStub,
 };
 // editor-actions.ts imports the editor modules by their own paths and main.ts by ui/editor/...; loadSource matches the specifier as written, so one stub sits under each.

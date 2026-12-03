@@ -1,5 +1,5 @@
 // A stand-in for the Obsidian active-note adapter (src/adapters/obsidian/active-note.ts)
-// in the mocks of tests that load main.ts or chatView.ts. `activeNoteStub()`
+// in the mocks of tests that load main.ts or chat-view.ts. `activeNoteStub()`
 // is also an ActiveNotePort of its own: set `note` (a snapshot or null) and call
 // `fire()` to tell the listeners, as Obsidian's events would.
 
