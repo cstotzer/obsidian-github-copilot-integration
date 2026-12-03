@@ -28,10 +28,10 @@ const mocks = {
     Plugin: class {}, Modal: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, SuggestModal: class {}, ItemView: class {}, Notice, Setting: class {},
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: { forSpawnedStdio: (o) => o, forSpawnedTcp: (o) => o } },
-  './spinnerPlugin': {},
-  './requestPositionTracker': { trackSelectionRange: () => null, getTrackedRange: () => null, releaseTrackedRange: () => {} },
-  './inlineEditPopup': {},
-  './inlineDiffView': {},
+  './ui/editor/spinner-plugin': {},
+  './ui/editor/request-position-tracker': { trackSelectionRange: () => null, getTrackedRange: () => null, releaseTrackedRange: () => {} },
+  './ui/editor/inline-edit-popup': {},
+  './ui/editor/inline-diff-view': {},
   fs: { existsSync: () => false, mkdirSync: () => {} },
 };
 mocks['./chatTypes'] = loadSource('chatTypes.ts', mocks);

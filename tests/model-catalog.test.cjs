@@ -56,14 +56,14 @@ const mocks = {
     },
   },
   './chatTypes': { VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
-  './spinnerPlugin': {},
-  './requestPositionTracker': {
+  './ui/editor/spinner-plugin': {},
+  './ui/editor/request-position-tracker': {
     trackSelectionRange: () => null,
     getTrackedRange: () => null,
     releaseTrackedRange: () => {},
   },
-  './inlineEditPopup': {},
-  './inlineDiffView': {},
+  './ui/editor/inline-edit-popup': {},
+  './ui/editor/inline-diff-view': {},
   // Turns are covered in turn-runner and chat-turns tests; here a turn just ends.
   './core/turn/run-turn': { runTurn: async () => ({ status: 'failed', text: '', error: 'stub turn' }) },
   fs: fsStub,

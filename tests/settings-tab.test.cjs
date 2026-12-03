@@ -27,10 +27,10 @@ const mocks = {
     normalizePath: require('./helpers/fake-vault.cjs').normalizePath,
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
-  './spinnerPlugin': {},
-  './requestPositionTracker': { trackSelectionRange: () => null, getTrackedRange: () => null, releaseTrackedRange: () => {} },
-  './inlineEditPopup': {},
-  './inlineDiffView': {},
+  './ui/editor/spinner-plugin': {},
+  './ui/editor/request-position-tracker': { trackSelectionRange: () => null, getTrackedRange: () => null, releaseTrackedRange: () => {} },
+  './ui/editor/inline-edit-popup': {},
+  './ui/editor/inline-diff-view': {},
   fs: { existsSync: () => false, mkdirSync: () => {} },
 };
 mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);

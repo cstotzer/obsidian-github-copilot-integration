@@ -1,4 +1,4 @@
-import type { CatalogModel } from './core/ports/copilot-runtime';
+import type { CatalogModel } from '../../core/ports/copilot-runtime';
 import { EditorView } from '@codemirror/view';
 
 export type InlineEditMode = 'replace' | 'append';

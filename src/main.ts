@@ -4,16 +4,16 @@ import type { EditorView } from '@codemirror/view';
 import { existsSync } from 'fs';
 import { homedir } from 'os';
 import { dirname } from 'path';
-import { spinnerPlugin, SpinnerPlugin } from './spinnerPlugin';
+import { spinnerPlugin, SpinnerPlugin } from './ui/editor/spinner-plugin';
 import { RuntimeLost, runTurn, type TurnResult } from './core/turn/run-turn';
 import {
   requestPositionTracker,
   trackSelectionRange,
   getTrackedRange,
   releaseTrackedRange,
-} from './requestPositionTracker';
+} from './ui/editor/request-position-tracker';
 import { CopilotChatView, VIEW_TYPE_COPILOT_CHAT } from './chatView';
-import { InlineEditPopup, InlineEditMode } from './inlineEditPopup';
+import { InlineEditPopup, InlineEditMode } from './ui/editor/inline-edit-popup';
 import type { CopilotAction } from './core/actions/actions';
 import { actionsSection, type ActionSettings } from './core/actions/settings';
 import { chatSection } from './core/chat/settings';
@@ -45,7 +45,7 @@ import { runtimeSettingsSection } from './ui/settings/runtime-section';
 import { chatSettingsSection } from './ui/settings/chat-section';
 import { conversationsSettingsSection } from './ui/settings/conversations-section';
 import { actionsSettingsSection } from './ui/settings/actions-section';
-import { inlineDiffField, showInlineDiff } from './inlineDiffView';
+import { inlineDiffField, showInlineDiff } from './ui/editor/inline-diff-view';
 import { ConsoleSink } from './core/diagnostics/console-sink';
 import { Logger, type Log } from './core/diagnostics/logger';
 import { DiagnosticsService } from './core/diagnostics/service';

@@ -30,7 +30,7 @@ class MarkdownView {}
  * A test sets the members it needs and calls reset() first.
  */
 const editorStubs = {
-  spinnerKey: { name: 'spinnerPlugin' },
+  spinnerKey: { name: 'spinner' },
   calls: [],
   trackId: null,
   trackedRange: null,
@@ -66,15 +66,15 @@ const mocks = {
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
   './chatTypes': { VIEW_TYPE_COPILOT_CHAT: 'copilot-chat', DEFAULT_CHAT_SETTINGS: {} },
   // Recording stubs of the editor's CodeMirror modules (editor-actions): the tests that use them assert they were called.
-  './spinnerPlugin': { spinnerPlugin: editorStubs.spinnerKey },
-  './requestPositionTracker': {
+  './ui/editor/spinner-plugin': { spinnerPlugin: editorStubs.spinnerKey },
+  './ui/editor/request-position-tracker': {
     requestPositionTracker: {},
     trackSelectionRange: (...args) => editorStubs.track(...args),
     getTrackedRange: (...args) => editorStubs.tracked(...args),
     releaseTrackedRange: (...args) => editorStubs.release(...args),
   },
-  './inlineEditPopup': {},
-  './inlineDiffView': { inlineDiffField: {}, showInlineDiff: (...args) => editorStubs.showDiff(...args) },
+  './ui/editor/inline-edit-popup': {},
+  './ui/editor/inline-diff-view': { inlineDiffField: {}, showInlineDiff: (...args) => editorStubs.showDiff(...args) },
   fs: { existsSync: () => false, mkdirSync: () => {} },
   // conversation-delete: the delete dialog answers what `confirmAnswer` holds and records what it asked.
   './ui/settings/confirm-modal': { confirmDialog: async (app, options) => { confirmAsked.push(options); return confirmAnswer.value; } },

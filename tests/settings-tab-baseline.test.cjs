@@ -26,10 +26,10 @@ const mocks = {
     FuzzySuggestModal: class {}, SuggestModal: class {}, ItemView: class {}, Notice, Setting: ui.Setting, Modal: class {},
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
-  './spinnerPlugin': {},
-  './requestPositionTracker': {},
-  './inlineEditPopup': {},
-  './inlineDiffView': {},
+  './ui/editor/spinner-plugin': {},
+  './ui/editor/request-position-tracker': {},
+  './ui/editor/inline-edit-popup': {},
+  './ui/editor/inline-diff-view': {},
   fs: { existsSync: () => false, mkdirSync: () => {} },
 };
 mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
