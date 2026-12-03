@@ -141,8 +141,8 @@ test('"Open conversation history" and "Rename current conversation" act on the c
   const view = { openHistory: () => calls.push('history'), openRename: () => calls.push('rename') };
   let views = [];
   plugin.app.workspace.getActiveViewOfType = () => null;
-  plugin.getChatViews = () => views;
-  plugin.activateChatView = async () => { calls.push('open chat'); views = [view]; };
+  plugin.chatViews.list = () => views;
+  plugin.chatViews.activate = async () => { calls.push('open chat'); views = [view]; };
   const run = async (id) => { registered.commandObjects.find((c) => c.id === id).callback(); await settle(); };
   await run('open-conversation-history');
   await run('rename-current-conversation');

@@ -1322,9 +1322,9 @@ test('main: "Toggle verbose transcript" acts on the active chat view, else on th
   b.toggleVerbose = () => toggled.push('b');
   let active = null;
   plugin.app = { workspace: { getActiveViewOfType: () => active, getLeavesOfType: () => [{ view: a }, { view: b }] } };
-  plugin.toggleVerboseTranscript();
+  plugin.chatViews.toggleVerbose();
   active = b;
-  plugin.toggleVerboseTranscript();
+  plugin.chatViews.toggleVerbose();
   assert.deepEqual(toggled, ['a', 'b']);
 });
 
@@ -2890,7 +2890,7 @@ test('plugin.deleteConversation: every view leaves first, then the store deletes
     conversationDeleting: async (id) => { order.push(`${name} leaves ${id}`); },
     refreshTitle: () => order.push(`${name} title`),
   });
-  plugin.getChatViews = () => [view('v1'), view('v2')];
+  plugin.chatViews.list = () => [view('v1'), view('v2')];
   plugin.conversations = { delete: async (id) => { order.push(`store delete ${id}`); return true; } };
   plugin.sessionCleanup = { run: async () => { order.push('cleanup'); } };
   Object.defineProperty(plugin, 'logger', { value: testLogger, configurable: true });
@@ -2900,7 +2900,7 @@ test('plugin.deleteConversation: every view leaves first, then the store deletes
 
 test('plugin.deleteConversation: a failed delete logs, shows a notice and resolves false', async () => {
   const plugin = Object.create(Plugin.prototype);
-  plugin.getChatViews = () => [];
+  plugin.chatViews.list = () => [];
   plugin.conversations = { delete: async () => { throw new Error('EACCES'); } };
   plugin.sessionCleanup = { run: async () => assert.fail('no cleanup') };
   Object.defineProperty(plugin, 'logger', { value: testLogger, configurable: true });
@@ -3159,7 +3159,7 @@ test('plugin.messagesRemoved: every chat view is told, with the reset flag', () 
   const plugin = Object.create(Plugin.prototype);
   const calls = [];
   const view = (name) => ({ messagesRemoved: (id, options) => calls.push([name, id, options]) });
-  plugin.getChatViews = () => [view('v1'), view('v2')];
+  plugin.chatViews.list = () => [view('v1'), view('v2')];
   plugin.messagesRemoved('c1', { reset: true });
   assert.deepEqual(calls, [['v1', 'c1', { reset: true }], ['v2', 'c1', { reset: true }]]);
 });
@@ -3430,7 +3430,7 @@ async function retentionPlugin(threads, views) {
   plugin.app = { workspace: { getLeavesOfType: () => [] } };
   plugin.loadSettings = Plugin.prototype.loadSettings;
   await plugin.loadSettings(disk.ports);
-  plugin.getChatViews = () => views;
+  plugin.chatViews.list = () => views;
   plugin.runtime = null;
   return { plugin, disk };
 }
@@ -3627,7 +3627,7 @@ test('context chips: "Send to Copilot Chat" gives the pinned selection its path 
 test('context chips: the plugin\'s menu action hands the view the note\'s path and the selected lines', async () => {
   const handed = [];
   const plugin = Object.create(Plugin.prototype);
-  plugin.activateChatView = async () => {};
+  plugin.chatViews.activate = async () => {};
   plugin.app = { workspace: { getLeavesOfType: () => [{ view: { setContextAndFocus: (s) => handed.push(s) } }] } };
   await plugin.sendSelectionToChat('words', { file: { basename: 'Ideas', path: 'Notes/Ideas.md' } }, { fromLine: 10, toLine: 14 });
   assert.deepEqual(handed, [{ text: 'words', sourceFile: 'Ideas', path: 'Notes/Ideas.md', fromLine: 10, toLine: 14 }]);

@@ -764,7 +764,7 @@ async function loadRetentionPlugin(threads, days) {
   plugin.app = { workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
   plugin.availableModels = [];
   plugin.runtime = stubRuntime({});
-  plugin.getChatViews = () => [];
+  plugin.chatViews.list = () => [];
   await plugin.loadSettings(disk.ports);
   await plugin.conversations.whenIdle();
   return { plugin, disk };
