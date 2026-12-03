@@ -1,0 +1,22 @@
+{
+  "formatVersion": 99,
+  "id": "retention-fixture-newer",
+  "model": "auto",
+  "created": 1740787200000,
+  "updated": 1740787260000,
+  "title": "Retention fixture from a newer version",
+  "messages": [
+    {
+      "id": "retention-fixture-newer-u",
+      "role": "user",
+      "content": "Fixture question retention-fixture-newer",
+      "timestamp": 1740787200000
+    },
+    {
+      "id": "retention-fixture-newer-a",
+      "role": "assistant",
+      "content": "Fixture answer retention-fixture-newer",
+      "timestamp": 1740787230000
+    }
+  ]
+}

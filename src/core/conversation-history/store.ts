@@ -269,6 +269,41 @@ export class ConversationStore {
     return true;
   }
 
+  /** False for a conversation the store never writes (saved by a newer version, or an id that cannot be a file name) and for an unknown id. */
+  isWritable(id: string): boolean {
+    return !this.readOnly.has(id) && this.data.threads.some((t) => t.id === id);
+  }
+
+  /**
+   * Deletes several conversations at once (conversation-retention, design.md
+   * Decision 4): all leave the in-memory list now, their sessions join the
+   * sessions still to delete (once each), each file is removed, then the list
+   * is written once, last. Unknown and read-only ids are left alone. Logs
+   * debug per conversation (the caller logs the run). Resolves with the counts
+   * when the writes are done; rejects when one fails.
+   */
+  async deleteMany(ids: readonly string[]): Promise<{ deleted: number; sessions: number }> {
+    const removed: string[] = [];
+    let sessionCount = 0;
+    for (const id of new Set(ids)) {
+      if (!this.isWritable(id)) continue;
+      const [thread] = this.data.threads.splice(this.data.threads.findIndex((t) => t.id === id), 1);
+      const sessions = thread.sessionIds ?? [];
+      for (const session of sessions) {
+        if (!this.sessionsToDelete.some((p) => p.id === session)) {
+          this.sessionsToDelete.push({ id: session, attempts: 0 });
+          sessionCount++;
+        }
+      }
+      if (this.data.currentThreadId === id) this.data.currentThreadId = null;
+      this.log.debug('Conversation deleted', { id, sessions: sessions.length, reason: 'retention' });
+      removed.push(id);
+    }
+    if (removed.length === 0) return { deleted: 0, sessions: 0 };
+    await Promise.all([...removed.map((id) => this.enqueue(`conversation:${id}`, id, '', true)), this.saveIndex()]);
+    return { deleted: removed.length, sessions: sessionCount };
+  }
+
   /** The Copilot sessions still to delete, in the order they were added (ADR 0027). */
   pendingSessions(): readonly PendingSession[] {
     return this.sessionsToDelete.map((p) => ({ ...p }));

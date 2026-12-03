@@ -28,7 +28,8 @@ import type { ChatData, ChatOptions } from './core/chat/types';
 import type { ConversationStorage } from './core/ports/conversation-storage';
 import type { SettingsStorage } from './core/ports/settings-storage';
 import { ConversationStore, type ConversationLoadReport } from './core/conversation-history/store';
-import { openStores } from './core/conversation-history/open';
+import { openStores, type MoveOutcome } from './core/conversation-history/open';
+import { ConversationRetention, conversationRetentionSection, type ConversationRetentionSettings } from './core/conversation-history/retention';
 import { SessionCleanup } from './core/conversation-history/session-cleanup';
 import { InMemoryConversationStorage, ObsidianConversationStorage } from './adapters/obsidian/conversation-storage';
 import { CLI_ENVIRONMENT_SECRET_ID, runtimeSection, type RuntimeSettings } from './core/runtime/settings';
@@ -39,6 +40,7 @@ import { confirmDialog } from './ui/settings/confirm-modal';
 import type { SettingsTabContext } from './ui/settings/context';
 import { runtimeSettingsSection } from './ui/settings/runtime-section';
 import { chatSettingsSection } from './ui/settings/chat-section';
+import { conversationsSettingsSection } from './ui/settings/conversations-section';
 import { actionsSettingsSection } from './ui/settings/actions-section';
 import { inlineDiffField, showInlineDiff } from './inlineDiffView';
 import { ConsoleSink } from './core/diagnostics/console-sink';
@@ -83,6 +85,7 @@ async function disconnectSession(session: CopilotSession): Promise<void> {
 const SETTINGS_SECTIONS = {
   runtime: runtimeSection,
   chatSession: chatSessionSection,
+  conversationHistory: conversationRetentionSection,
   vaultTools: vaultToolsSection,
   actions: actionsSection,
   chat: chatSection,
@@ -90,11 +93,12 @@ const SETTINGS_SECTIONS = {
 };
 
 /** The settings tab sections (ADR 0014); a capability with settings in the tab adds its section here. */
-const SETTINGS_TAB_SECTIONS = [runtimeSettingsSection, chatSettingsSection, vaultToolsSettingsSection, actionsSettingsSection, diagnosticsSettingsSection];
+const SETTINGS_TAB_SECTIONS = [runtimeSettingsSection, chatSettingsSection, conversationsSettingsSection, vaultToolsSettingsSection, actionsSettingsSection, diagnosticsSettingsSection];
 
 export type PluginSettings = {
   runtime: RuntimeSettings;
   chatSession: ChatSessionSettings;
+  conversationHistory: ConversationRetentionSettings;
   vaultTools: VaultToolsSettings;
   actions: ActionSettings;
   chat: ChatOptions;
@@ -163,6 +167,10 @@ export default class CopilotPlugin extends Plugin {
   runtime: RuntimeManager<CopilotSession> | null = null;
   /** Deletes the Copilot sessions of deleted conversations (conversation-delete, ADR 0027). */
   sessionCleanup: SessionCleanup | null = null;
+  /** Deletes conversations without a reply for longer than the limit (conversation-retention); null before loadSettings(). */
+  retention: ConversationRetention | null = null;
+  /** How the move of conversations out of data.json went on this load; the run at load needs it. */
+  private moveOutcome: MoveOutcome = 'none';
   /** Rules for the plugin's own tools (tool-permissions); vault-tools and semantic-context register theirs. */
   readonly toolRules = new ToolRuleRegistry();
   /** The vault tools of chat sessions (vault-tools); null before onload(). */
@@ -209,6 +217,8 @@ export default class CopilotPlugin extends Plugin {
   async onload() {
     await this.loadSettings();
     this.startDiagnostics();
+    // After the log level applies, so the run's debug lines reach the log; before any chat view exists.
+    await this.runRetentionAtLoad();
     // "Environment variables" live in Obsidian's secret storage, not in data.json.
     this.useSecretStore(new ObsidianSecretStore(this.app));
     this.startVaultTools();
@@ -901,11 +911,61 @@ export default class CopilotPlugin extends Plugin {
     this.settingsStore = opened.settings;
     this.conversations = opened.conversations;
     this.sessionCleanup = new SessionCleanup(this.conversations, () => this.runtime, conversationLog);
+    this.moveOutcome = opened.move;
+    this.retention = new ConversationRetention({
+      store: this.conversations,
+      now: () => Date.now(),
+      limitDays: () => this.settingsStore.get('conversationHistory').conversationRetentionDays,
+      protectedIds: () => this.retentionProtectedIds(),
+      beforeDelete: async (ids) => {
+        for (const id of ids) await Promise.all(this.getChatViews().map((view) => view.conversationDeleting(id)));
+      },
+      afterDelete: () => this.sessionCleanup?.run(),
+      log: conversationLog,
+    });
     this.chatData = chatDataOn(this);
     this.conversationSaveFailed = false;
     if (this.settingsStore.issue) this.reportSettingsIssue(this.settingsStore.issue);
     this.settingsStore.onIssue((issue) => this.reportSettingsIssue(issue));
     this.reportConversationLoad(opened.report);
+  }
+
+  /** The conversations the retention limit spares: the saved current one and every chat view's shown and running ones (conversation-retention, Decision 6). */
+  private retentionProtectedIds(): Set<string> {
+    const ids = new Set<string>();
+    const current = this.conversations.data.currentThreadId;
+    if (current) ids.add(current);
+    for (const view of this.getChatViews()) for (const id of view.heldConversationIds()) ids.add(id);
+    return ids;
+  }
+
+  /** Why the limit must not run on the settings as they are, or null (conversation-retention, Decision 6). */
+  private retentionSkipReason(): 'settings-unreadable' | 'settings-newer' | null {
+    const issue = this.settingsStore.issue;
+    if (!issue) return null;
+    return issue.kind === 'newer-version' ? 'settings-newer' : 'settings-unreadable';
+  }
+
+  /** The run at load, before any chat view exists: skipped when the move did not finish or the settings are not trustworthy. */
+  private async runRetentionAtLoad(): Promise<void> {
+    if (!this.retention) return;
+    const move = this.moveOutcome === 'held' ? 'move-held' : this.moveOutcome === 'failed' ? 'move-failed' : null;
+    const reason = move ?? this.retentionSkipReason();
+    if (reason) {
+      this.logger.forSource('conversation-history').debug('Old conversations not checked', { reason, trigger: 'load' });
+      return;
+    }
+    await this.retention.run('load');
+  }
+
+  /** Runs the limit after the setting changed; skipped when the settings cannot be saved (conversation-retention, Decision 6). */
+  async applyRetention(): Promise<void> {
+    const reason = this.retentionSkipReason();
+    if (reason) {
+      this.logger.forSource('conversation-history').debug('Old conversations not checked', { reason, trigger: 'setting' });
+      return;
+    }
+    await this.retention?.run('setting');
   }
 
   /** The plugin folder's conversations; in memory for this session when there is no plugin folder (never on desktop). */
@@ -1011,6 +1071,10 @@ export default class CopilotPlugin extends Plugin {
       reconnect: async () => (this.runtime ? this.runtime.reconnect('Reconnect') : { status: 'stopped' }),
       checkSignIn: async () => (this.runtime ? this.runtime.checkSignIn() : { status: 'stopped' }),
       confirm: (options) => confirmDialog(this.app, options),
+      conversations: {
+        dueCount: (days) => this.retention?.dueCount(days) ?? 0,
+        applyRetention: () => this.applyRetention(),
+      },
       defaultLogFilePath: this.defaultLogFilePath,
       openLogFolder: () => this.openLogFolder(),
       checkFolders: (entries) => effectiveFolders(entries, this.vaultPort),

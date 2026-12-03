@@ -75,7 +75,7 @@ function openTab(plugin, context = {}) {
 const headings = () => ui.settings.filter((s) => s.heading).map((s) => s.name);
 /** The setting names between a heading and the next top-level heading (action blocks have their own headings). */
 function under(heading) {
-  const tops = ['Copilot CLI', 'Chat', 'Vault tools', 'Editor actions', 'Diagnostics'];
+  const tops = ['Copilot CLI', 'Chat', 'Conversations', 'Vault tools', 'Editor actions', 'Diagnostics'];
   const start = ui.settings.findIndex((s) => s.heading && s.name === heading);
   const names = [];
   for (const s of ui.settings.slice(start + 1)) {
@@ -89,14 +89,15 @@ const dropdown = (name) => ui.setting(name).controls.find((c) => c.kind === 'dro
 
 // ── plugin-settings: sections and buttons ─────────────────────────────────────
 
-test('the tab shows the sections Copilot CLI, Chat, Vault tools, Editor actions and Diagnostics, each setting under its owner', async () => {
+test('the tab shows the sections Copilot CLI, Chat, Conversations, Vault tools, Editor actions and Diagnostics, each setting under its owner', async () => {
   const { plugin } = await loadPlugin({ cliPathOverride: true });
   plugin.availableModels = models;
   openTab(plugin);
   // The section headings in this order; the action blocks' own headings sit between Editor actions and Diagnostics.
   // MODIFIED by vault-read-tools: "Vault tools" between Chat and Editor actions.
-  const top = headings().filter((h) => ['Copilot CLI', 'Chat', 'Vault tools', 'Editor actions', 'Diagnostics'].includes(h));
-  assert.deepEqual(top, ['Copilot CLI', 'Chat', 'Vault tools', 'Editor actions', 'Diagnostics']);
+  // MODIFIED by conversation-retention: "Conversations" between Chat and Vault tools.
+  const top = headings().filter((h) => ['Copilot CLI', 'Chat', 'Conversations', 'Vault tools', 'Editor actions', 'Diagnostics'].includes(h));
+  assert.deepEqual(top, ['Copilot CLI', 'Chat', 'Conversations', 'Vault tools', 'Editor actions', 'Diagnostics']);
   assert.equal(headings().at(-1), 'Diagnostics');
   // MODIFIED by runtime-manager: the runtime status, and Reconnect always shown right below it.
   // MODIFIED by cli-environment-and-discovery: the three environment settings after the path field.
@@ -105,6 +106,7 @@ test('the tab shows the sections Copilot CLI, Chat, Vault tools, Editor actions 
     'Use login shell environment', 'Extra PATH entries', 'Environment variables', 'Model catalog',
   ]);
   assert.deepEqual(under('Chat'), ['Default chat model']);
+  assert.deepEqual(under('Conversations'), ['Delete conversations after']);
   assert.deepEqual(under('Vault tools'), ['Agents can change notes', 'Allowed folders']);
   const actions = under('Editor actions');
   assert.equal(actions[0], 'Default action model');
@@ -731,4 +733,146 @@ test('Vault tools: the folders save when the field loses focus, trimmed and with
   area.inputEl.fire('blur');
   await settle();
   assert.equal(file.writes, writes, 'no save without a change');
+});
+
+// ── conversation-retention: "Delete conversations after" (design.md Decisions 2, 6 and 7) ──
+
+const { serializeConversation: serializeThread, serializeIndex: serializeThreads } = loadSource('core/conversation-history/format.ts');
+const { memoryConversationStorage } = require('./helpers/memory-conversation-storage.cjs');
+const DAY_MS = 86_400_000;
+const agedThread = (id, days) => {
+  const t = Date.now() - days * DAY_MS;
+  return { id, model: 'auto', created: t, updated: t, messages: [{ id: `${id}-m`, role: 'user', content: 'x', timestamp: t }] };
+};
+
+/** The plugin on a disk with `threads` (the first is the saved current one), the limit set to `days`. */
+async function loadRetentionPlugin(threads, days) {
+  const conversations = memoryConversationStorage({
+    files: Object.fromEntries(threads.map((t) => [t.id, serializeThread(t)])),
+    index: serializeThreads({ threads, currentThreadId: threads[0].id }),
+  });
+  const disk = pluginDisk({ settingsVersion: 5, conversationRetentionDays: days }, { conversations });
+  const plugin = Object.create(Plugin.prototype);
+  plugin.logged = useRecordingLogger(plugin);
+  plugin.app = { workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
+  plugin.availableModels = [];
+  plugin.runtime = stubRuntime({});
+  plugin.getChatViews = () => [];
+  await plugin.loadSettings(disk.ports);
+  await plugin.conversations.whenIdle();
+  return { plugin, disk };
+}
+const retentionDropdown = () => dropdown('Delete conversations after');
+const threeOld = () => [agedThread('cur', 1), agedThread('a', 400), agedThread('b', 300), agedThread('c', 200)];
+
+test('Conversations: the dropdown lists Never, 30, 90, 180 and 365 days, shows the stored value, has the description and no button', async () => {
+  const { plugin } = await loadRetentionPlugin([agedThread('cur', 1)], 180);
+  openTab(plugin);
+  const control = retentionDropdown();
+  assert.deepEqual(control.options.map((o) => [o.value, o.label]), [['0', 'Never'], ['30', '30 days'], ['90', '90 days'], ['180', '180 days'], ['365', '365 days']]);
+  assert.equal(control.value, '180');
+  assert.equal(ui.setting('Delete conversations after').desc,
+    'Deletes conversations that had no reply for this long, together with Copilot\'s saved sessions of them. The conversation on screen is kept. Runs when Obsidian starts and when you change this setting.');
+  const start = ui.settings.findIndex((s) => s.heading && s.name === 'Conversations');
+  const next = ui.settings.findIndex((s, i) => i > start && s.heading);
+  assert.deepEqual(ui.settings.slice(start + 1, next).flatMap((s) => s.controls).filter((c) => c.kind === 'button'), []);
+});
+
+test('Conversations: a vault without the key shows 90 days', async () => {
+  const { plugin } = await loadRetentionPlugin([agedThread('cur', 1)], undefined);
+  openTab(plugin);
+  assert.equal(retentionDropdown().value, '90');
+});
+
+test('lowering with 3 due conversations: the dialog says so; Delete saves the value and deletes them', async () => {
+  const { plugin, disk } = await loadRetentionPlugin(threeOld(), 0);
+  const asked = [];
+  openTab(plugin, { confirm: async (options) => { asked.push(options); return true; } });
+  await retentionDropdown().handler('180');
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].title, 'Delete old conversations');
+  assert.equal(asked[0].confirmText, 'Delete');
+  assert.equal(asked[0].message, 'Delete 3 conversations now? They had no reply for more than 180 days. Their messages and Copilot\'s saved sessions of them are deleted. This cannot be undone.');
+  assert.equal(plugin.settingsStore.get('conversationHistory').conversationRetentionDays, 180);
+  assert.equal(disk.data.conversationRetentionDays, 180);
+  assert.deepEqual(plugin.conversations.data.threads.map((t) => t.id), ['cur']);
+});
+
+test('lowering with 1 due conversation says "1 conversation"', async () => {
+  const { plugin } = await loadRetentionPlugin([agedThread('cur', 1), agedThread('a', 400)], 0);
+  const asked = [];
+  openTab(plugin, { confirm: async (options) => { asked.push(options); return false; } });
+  await retentionDropdown().handler('365');
+  assert.match(asked[0].message, /^Delete 1 conversation now\?/);
+});
+
+test('Cancel or Escape: nothing is saved or deleted, and the dropdown shows the old value again', async () => {
+  const { plugin, disk } = await loadRetentionPlugin(threeOld(), 0);
+  openTab(plugin, { confirm: async () => false });
+  const control = retentionDropdown();
+  control.setValue('180');
+  await control.handler('180');
+  assert.equal(control.value, '0');
+  assert.equal(plugin.settingsStore.get('conversationHistory').conversationRetentionDays, 0);
+  assert.equal(disk.data.conversationRetentionDays, 0);
+  assert.equal(plugin.conversations.data.threads.length, 4);
+});
+
+test('no dialog when none are due, when raised, or when set to Never; the value is saved and the limit still runs', async () => {
+  const { plugin } = await loadRetentionPlugin([agedThread('cur', 1), agedThread('young', 20)], 365);
+  const runs = [];
+  plugin.applyRetention = async () => { runs.push('run'); };
+  const asked = [];
+  openTab(plugin, { confirm: async (options) => { asked.push(options); return true; } });
+  for (const value of ['30', '90', '365', '0']) await retentionDropdown().handler(value); // lowering with nothing due, raising, Never
+  assert.deepEqual(asked, []);
+  assert.deepEqual(runs, ['run', 'run', 'run', 'run']);
+  assert.equal(plugin.settingsStore.get('conversationHistory').conversationRetentionDays, 0);
+});
+
+test('raising with a conversation already due under the higher value asks first (it crossed the limit while Obsidian ran)', async () => {
+  const { plugin, disk } = await loadRetentionPlugin([agedThread('cur', 1), agedThread('crossed', 100), agedThread('young', 40)], 30);
+  const asked = [];
+  openTab(plugin, { confirm: async (options) => { asked.push(options); return false; } });
+  const control = retentionDropdown();
+  control.setValue('90');
+  await control.handler('90');
+  assert.equal(asked.length, 1);
+  assert.match(asked[0].message, /^Delete 1 conversation now\? They had no reply for more than 90 days\./);
+  assert.equal(control.value, '30');
+  assert.equal(disk.data.conversationRetentionDays, 30);
+  assert.equal(plugin.conversations.data.threads.length, 3);
+});
+
+test('while the settings are read-only: no dialog, nothing saved or deleted, the dropdown shows the stored value again', async () => {
+  const { plugin } = await loadRetentionPlugin(threeOld(), 0);
+  Object.defineProperty(plugin.settingsStore, 'issue', { value: { kind: 'newer-version', found: 99, supported: 5 }, configurable: true });
+  let applied = 0;
+  plugin.applyRetention = async () => { applied++; };
+  const asked = [];
+  openTab(plugin, { confirm: async (options) => { asked.push(options); return true; } });
+  const control = retentionDropdown();
+  control.setValue('30');
+  await control.handler('30');
+  assert.deepEqual(asked, []);
+  assert.equal(applied, 0);
+  assert.equal(control.value, '0');
+  assert.equal(plugin.settingsStore.get('conversationHistory').conversationRetentionDays, 0);
+  assert.equal(plugin.conversations.data.threads.length, 4);
+});
+
+test('applyRetention skips with a debug line when the settings became read-only during the save', async () => {
+  const { plugin } = await loadRetentionPlugin(threeOld(), 0);
+  openTab(plugin, { confirm: async () => true });
+  const save = plugin.settingsStore.save.bind(plugin.settingsStore);
+  plugin.settingsStore.save = async (id) => {
+    await save(id);
+    Object.defineProperty(plugin.settingsStore, 'issue', { value: { kind: 'unreadable', reason: 'x' }, configurable: true });
+  };
+  await retentionDropdown().handler('180');
+  assert.equal(plugin.conversations.data.threads.length, 4);
+  const line = plugin.logged.find((e) => e.text.startsWith('Old conversations not checked'));
+  assert.equal(line.level, 'debug');
+  assert.match(line.text, /"reason":"settings-unreadable"/);
+  assert.match(line.text, /"trigger":"setting"/);
 });

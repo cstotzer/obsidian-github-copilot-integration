@@ -3273,3 +3273,75 @@ test('regenerate: typed sends are unchanged when nothing runs (sendOrQueue)', as
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
   await pending;
 });
+
+// ── conversation-retention task 3.2 (design.md Decision 6): applyRetention and heldConversationIds ──
+
+test('heldConversationIds: the shown conversation and the one of a running turn; nothing else', () => {
+  const { chat, thread } = createChat();
+  assert.deepEqual(chat.heldConversationIds(), [thread.id]);
+  chat.turnThreadId = 'running';
+  assert.deepEqual(chat.heldConversationIds(), [thread.id, 'running']);
+  chat.currentThreadId = null;
+  chat.turnThreadId = null;
+  assert.deepEqual(chat.heldConversationIds(), []);
+});
+
+/** A plugin on in-memory storage holding `threads`, with fake views that record what they are asked. */
+async function retentionPlugin(threads, views) {
+  const { pluginDisk } = require('./helpers/plugin-disk.cjs');
+  const { memoryConversationStorage } = require('./helpers/memory-conversation-storage.cjs');
+  const { serializeConversation, serializeIndex } = loadSource('core/conversation-history/format.ts');
+  const conversations = memoryConversationStorage({
+    files: Object.fromEntries(threads.map((t) => [t.id, serializeConversation(t)])),
+    index: serializeIndex({ threads, currentThreadId: threads[0].id }),
+  });
+  const disk = pluginDisk({ settingsVersion: 5, conversationRetentionDays: 90 }, { conversations });
+  const plugin = Object.create(Plugin.prototype);
+  Object.defineProperty(plugin, 'logger', { value: testLogger, configurable: true });
+  plugin.app = { workspace: { getLeavesOfType: () => [] } };
+  plugin.loadSettings = Plugin.prototype.loadSettings;
+  await plugin.loadSettings(disk.ports);
+  plugin.getChatViews = () => views;
+  plugin.runtime = null;
+  return { plugin, disk };
+}
+const oldThread = (id, days = 200) => {
+  const t = Date.now() - days * 86_400_000;
+  return { id, model: 'auto', created: t, updated: t, messages: [{ id: `${id}-m`, role: 'user', content: 'x', timestamp: t }] };
+};
+
+test('applyRetention: the conversation on screen and the one with a running reply are spared at any age; the others go', async () => {
+  const asked = [];
+  const view = { heldConversationIds: () => ['shown', 'running'], conversationDeleting: async (id) => { asked.push(id); }, refreshTitle() {} };
+  const { plugin } = await retentionPlugin([oldThread('cur'), oldThread('shown'), oldThread('running'), oldThread('gone1'), oldThread('gone2')], [view]);
+  await plugin.applyRetention();
+  assert.deepEqual(plugin.conversations.data.threads.map((t) => t.id), ['cur', 'shown', 'running']);
+  assert.deepEqual(asked.sort(), ['gone1', 'gone2']);
+});
+
+test('applyRetention: a session a view still closes for a due id is closed before the store deletes it; views keep their conversation', async () => {
+  const order = [];
+  const view = {
+    heldConversationIds: () => ['shown'],
+    conversationDeleting: async (id) => { order.push(`close ${id}`); await new Promise((r) => setImmediate(r)); order.push(`closed ${id}`); },
+    refreshTitle() {},
+  };
+  const { plugin } = await retentionPlugin([oldThread('cur'), oldThread('shown'), oldThread('gone')], [view]);
+  const deleteMany = plugin.conversations.deleteMany.bind(plugin.conversations);
+  plugin.conversations.deleteMany = (ids) => { order.push(`store ${ids}`); return deleteMany(ids); };
+  await plugin.applyRetention();
+  assert.deepEqual(order, ['close gone', 'closed gone', 'store gone']);
+  assert.ok(plugin.conversations.data.threads.some((t) => t.id === 'shown'));
+});
+
+test('applyRetention: with an issue in the settings it logs "not checked" for the setting trigger and deletes nothing', async () => {
+  const { plugin } = await retentionPlugin([oldThread('cur'), oldThread('gone')], []);
+  Object.defineProperty(plugin.settingsStore, 'issue', { value: { kind: 'newer-version', found: 99, supported: 5 }, configurable: true });
+  logged.length = 0;
+  await plugin.applyRetention();
+  assert.equal(plugin.conversations.data.threads.length, 2);
+  const line = logged.find((e) => e.text.startsWith('Old conversations not checked'));
+  assert.equal(line.level, 'debug');
+  assert.match(line.text, /"reason":"settings-newer"/);
+  assert.match(line.text, /"trigger":"setting"/);
+});

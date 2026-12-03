@@ -5,6 +5,7 @@ import type { SettingsAccess } from '../../core/settings/store';
 import type { TabSectionInfo } from '../../core/settings/tab-sections';
 import type { RuntimeSettings } from '../../core/runtime/settings';
 import type { ChatSessionSettings } from '../../core/chat-session/settings';
+import type { ConversationRetentionSettings } from '../../core/conversation-history/retention';
 import type { ActionSettings } from '../../core/actions/settings';
 import type { DiagnosticsSettings } from '../../core/diagnostics/settings';
 import type { VaultToolsSettings } from '../../core/vault-tools/settings';
@@ -16,6 +17,7 @@ import type { PendingRestart, RuntimeState, RuntimeStateChanged } from '../../co
 export type TabSettings = {
   runtime: RuntimeSettings;
   chatSession: ChatSessionSettings;
+  conversationHistory: ConversationRetentionSettings;
   vaultTools: VaultToolsSettings;
   actions: ActionSettings;
   diagnostics: DiagnosticsSettings;
@@ -46,6 +48,13 @@ export interface SettingsTabContext {
   reconnect(): Promise<RuntimeState>;
   /** "Check again" in signed-out: asks the CLI again, restarting it once if needed. */
   checkSignIn(): Promise<RuntimeState>;
+  /** The conversation retention limit (conversation-retention, design.md Decision 7). */
+  conversations: {
+    /** How many conversations a limit of `days` would delete now. */
+    dueCount(days: number): number;
+    /** Deletes the conversations due under the saved limit; never rejects. */
+    applyRetention(): Promise<void>;
+  };
   /** Asks the user to confirm; resolves true only when the user confirms. */
   confirm(options: ConfirmOptions): Promise<boolean>;
   /** The default log file for this vault, shown as the placeholder of "Log-file path". */

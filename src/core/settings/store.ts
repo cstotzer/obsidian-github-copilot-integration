@@ -43,6 +43,8 @@ export type CommitResult = 'committed' | 'held' | 'read-only';
 export interface SettingsAccess<V> {
   get<K extends keyof V>(id: K): V[K];
   save<K extends keyof V>(id: K): Promise<void>;
+  /** Why the session is read-only (saves are not written), or null. */
+  readonly issue: SettingsIssue | null;
 }
 
 type Snapshot = Record<string, string | undefined>;
