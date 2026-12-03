@@ -286,3 +286,9 @@ test('session-not-resumed (conversation-resume): a neutral root notice that stay
   assert.equal(R.NOT_RESUMED_TEXT, items[0].text);
   assert.equal(items[1].kind, 'text');
 });
+
+test('user-turn (message-edit): the reducer ignores it and adds no item', () => {
+  let state = R.emptyTranscript();
+  state = R.reduce(state, ev('user-turn', { eventId: 'evt-1', sessionId: 's-1' })).state;
+  assert.deepEqual(R.listItems(state), []);
+});

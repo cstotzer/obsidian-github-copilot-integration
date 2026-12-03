@@ -114,6 +114,8 @@ export type TurnEventBody =
   | { type: 'session-not-resumed' }
   /** The conversation's last session was resumed for this turn (resume-dividers, design.md Decision 1). Sent by the session manager, never by the CLI. */
   | { type: 'session-resumed' }
+  /** The turn's prompt reached the session: the CLI's id of that `user.message` event, the point an edit rewinds to (message-edit, Decision 2). `sessionId` is added by the session manager. */
+  | { type: 'user-turn'; eventId: string; sessionId?: string }
   | { type: 'error'; message: string }
   | { type: 'idle' };
 

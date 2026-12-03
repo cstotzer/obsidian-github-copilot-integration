@@ -10,11 +10,11 @@ Every group ends with `npm test` and `npm run build:release` passing; groups tha
 
 ## 1. Baseline first
 
-- [ ] 1.1 Check that the touched baseline requirements have tests against the current code, and add any that are missing before changing code: chat-session "Chat turns do not overlap" and "Each conversation has its own session" (`tests/chat-session-manager.test.cjs`, `tests/chat-turns.test.cjs`); conversation-history "A conversation is saved when a reply ends" and "A conversation records the Copilot sessions it started" (`tests/conversation-store.test.cjs`); chat-session "The user's message keeps the text as typed" (Copy on the user's message, `tests/message-view.test.cjs`). Verify: `npm test` and `npm run build:release` pass.
+- [x] 1.1 Check that the touched baseline requirements have tests against the current code, and add any that are missing before changing code: chat-session "Chat turns do not overlap" and "Each conversation has its own session" (`tests/chat-session-manager.test.cjs`, `tests/chat-turns.test.cjs`); conversation-history "A conversation is saved when a reply ends" and "A conversation records the Copilot sessions it started" (`tests/conversation-store.test.cjs`); chat-session "The user's message keeps the text as typed" (Copy on the user's message, `tests/message-view.test.cjs`). Verify: `npm test` and `npm run build:release` pass.
 
 ## 2. Record where each message is
 
-- [ ] 2.1 In `tests/sdk-session.test.cjs` (red, then green): `mapSessionEvent` maps the main agent's `user.message` with an id to `{ type: 'user-turn', eventId }` and leaves a sub-agent's `user.message` unmapped; add `user-turn` to `TurnEventBody` and make the transcript reducer ignore it (`tests/transcript-reducer.test.cjs`). Design Decision 2. Verify: `npm run lint`, `npm run typecheck`, `npm test` and `npm run build:release` pass.
+- [x] 2.1 In `tests/sdk-session.test.cjs` (red, then green): `mapSessionEvent` maps the main agent's `user.message` with an id to `{ type: 'user-turn', eventId }` and leaves a sub-agent's `user.message` unmapped; add `user-turn` to `TurnEventBody` and make the transcript reducer ignore it (`tests/transcript-reducer.test.cjs`). Design Decision 2. Verify: `npm run lint`, `npm run typecheck`, `npm test` and `npm run build:release` pass.
 - [ ] 2.2 `ChatMessage.cli` and `ChatThread.newSessionNext` in `src/core/chat/types.ts`; `readMessage` keeps `cli` only with two non-empty strings, `readThread` keeps `newSessionNext` only as `true` (`tests/conversation-format.test.cjs`); the session manager adds `sessionId` to `user-turn` and logs debug "User turn recorded" (event id only), and the chat view sets `cli` on the turn's user message from the first `user-turn` only (`tests/chat-session-manager.test.cjs`, `tests/chat-turns.test.cjs`, recording Log). Decision 2. Verify: `npm test` and `npm run build:release` pass.
 
 ## 3. Rewind on the port
@@ -45,3 +45,5 @@ Every group ends with `npm test` and `npm run build:release` passing; groups tha
 ## Records
 
 (filled in by APPLY and VERIFY)
+
+- 1.1: every touched baseline requirement already has a test against the current code (chat-session manager and turns: `tests/chat-session-manager.test.cjs` 'baseline: …', `tests/chat-turns.test.cjs` 'no second turn while the first is ending'; conversation saved at reply end: `tests/chat-turns.test.cjs`; recorded sessions: `tests/conversation-store.test.cjs`; Copy: `tests/message-view.test.cjs`). Nothing added; 1541 tests and `build:release` green before any change.

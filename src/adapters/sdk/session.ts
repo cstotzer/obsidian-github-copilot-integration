@@ -20,7 +20,7 @@ import type { TurnEvent, TurnEventBody } from '../../core/turn/events';
 import type { EndingsSink, PluginToolEnding } from './plugin-tools';
 
 /** An SDK event as it arrives: the CLI also sends types outside the SDK's union (`model.*`). */
-type IncomingEvent = SessionEvent | { type: string; data?: unknown; agentId?: string; timestamp?: string };
+type IncomingEvent = SessionEvent | { type: string; data?: unknown; agentId?: string; timestamp?: string; id?: string };
 
 type Data = Record<string, unknown>;
 
@@ -154,6 +154,13 @@ export function mapSessionEvent(event: IncomingEvent, now: () => number = Date.n
       ...optional('displayName', str(data.agentDisplayName)),
       ...optional('description', str(data.agentDescription)),
     };
+  }
+  // The main agent's user.message is where the turn's prompt sits in the session's history (message-edit, Decision 2).
+  // A sub-agent's stays unmapped; so does one without an id.
+  if (event.type === 'user.message') {
+    const eventId = str((event as { id?: unknown }).id);
+    if (agentId || !eventId) return null;
+    return { at, type: 'user-turn', eventId };
   }
   // A sub-agent's end event also carries its own id; it updates the block where the task call is.
   const body = mapBody(event.type, data, agentId !== undefined && !event.type.startsWith('subagent.'));

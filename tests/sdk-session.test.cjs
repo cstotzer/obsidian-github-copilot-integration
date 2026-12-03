@@ -26,7 +26,7 @@ const mapped = (events) => events.map((e) => mapSessionEvent(e)).filter(Boolean)
 test('denied tool: text, the denied call with code "denied", then text, in order', () => {
   const f = fixture('denied-tool');
   assert.equal(shape(f.events),
-    'step-start context reasoning-delta message-start message-delta usage message reasoning tool-start tool-complete '
+    'user-turn step-start context reasoning-delta message-start message-delta usage message reasoning tool-start tool-complete '
     + 'step-start context message-start message-delta usage message idle');
   const events = mapped(f.events);
   const start = events.find((e) => e.type === 'tool-start');
@@ -53,7 +53,7 @@ test('every mapped event has a time from the CLI\'s timestamp', () => {
 test('sub-agent: the task call, the sub-agent\'s own events with agentId, its end, then the task result', () => {
   const f = fixture('subagent');
   assert.equal(shape(f.events),
-    'step-start context usage message tool-start subagent-start step-start@sub context@sub usage@sub message@sub '
+    'user-turn step-start context usage message tool-start subagent-start step-start@sub context@sub usage@sub message@sub '
     + 'subagent-end tool-complete step-start context message-start message-delta usage message idle');
   const events = mapped(f.events);
   const task = events.find((e) => e.type === 'tool-start');
@@ -190,4 +190,26 @@ test('SdkSession: its id is the SDK session id (conversation-store, Decision 8)'
   const { logger } = recordingLogger();
   const sdk = { sessionId: 'sess-4f0c', on: () => () => {}, send: async () => 'id', abort: async () => {}, disconnect: async () => {}, rpc: { plan: { readSqlTodosWithDependencies: async () => ({ rows: [] }) } } };
   assert.equal(new SdkSession(sdk, logger.forSource('chat-session')).id, 'sess-4f0c');
+});
+
+// message-edit (task 2.1, design.md Decision 2): the main agent's user.message is the `user-turn` event.
+test('user-turn (message-edit): the main agent\'s user.message with an id maps to user-turn with that id', () => {
+  const m = mapSessionEvent({ type: 'user.message', id: 'evt-1', timestamp: '2026-11-30T23:30:05.688Z', data: {} });
+  assert.equal(m.type, 'user-turn');
+  assert.equal(m.eventId, 'evt-1');
+  assert.equal(m.at, Date.parse('2026-11-30T23:30:05.688Z'));
+  assert.equal(m.agentId, undefined);
+});
+
+test('user-turn (message-edit): a user.message without an id, with an empty id or from a sub-agent stays unmapped', () => {
+  assert.equal(mapSessionEvent({ type: 'user.message', data: {} }), null);
+  assert.equal(mapSessionEvent({ type: 'user.message', id: '', data: {} }), null);
+  assert.equal(mapSessionEvent({ type: 'user.message', id: 'evt-2', agentId: 'sub-1', data: {} }), null);
+});
+
+test('user-turn (message-edit): the recorded fixtures give one user-turn for the main agent, none for a sub-agent', () => {
+  const f = fixture('subagent');
+  const turns = mapped(f.events).filter((e) => e.type === 'user-turn');
+  assert.equal(turns.length, 1);
+  assert.equal(turns[0].eventId, f.events.find((e) => e.type === 'user.message' && !e.agentId).id);
 });
