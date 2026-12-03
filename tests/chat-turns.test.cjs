@@ -93,7 +93,6 @@ mocks['../../core/turn/run-turn'] = turnRunner;
 const { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_READ_WRITE, CHAT_SYSTEM_MESSAGE_READ_ONLY } = loadSource('core/chat-session/session-manager.ts', mocks);
 mocks['../../core/chat-session/session-manager'] = { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE };
 const { CopilotChatView } = loadSource('ui/chat/chat-view.ts', mocks);
-const { ChatQueue } = loadSource('core/chat/queue.ts', mocks);
 const { SentNotes } = loadSource('core/vault-context/sent-notes.ts', mocks);
 mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
 mocks['./chat-view'] = mocks['./ui/chat/chat-view'];
@@ -227,14 +226,13 @@ function createChat({ threads = [], statusLine = false } = {}) {
   chat.renderCtx = null;
   // The chip row (vault-context): a fake that records each render.
   chat.chipRow = { renders: [], render(state) { this.renders.push(state); }, get last() { return this.renders.at(-1); } };
-  // The queue (chat-queue): the real model, and a fake view that records each render.
-  chat.queue = new ChatQueue(chatLog);
+  // The queue view (chat-queue): a fake that records each render; the queue itself is the send flow's real one.
   chat.queueView = {
     renders: [],
     render(items, state) { this.renders.push({ texts: items.map((m) => m.text), ...state }); },
     get last() { return this.renders.at(-1); },
     edit: (id) => chat.prompt.editQueued(id),
-    play: (id) => chat.playQueued(id),
+    play: (id) => chat.sendFlow.play(id),
   };
   // The message view fake records what the label line shows (vault-context): `labelCalls` holds each setContext(labels).
   chat.messageList.renderMessage = (message) => ({ el: {}, message, regenerate: false, labelCalls: [], render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate(on) { this.regenerate = on; }, setContext(labels) { this.labelCalls.push(labels); }, layoutContext() {} });
@@ -280,7 +278,7 @@ function createChat({ threads = [], statusLine = false } = {}) {
   };
   chat.send = async (text) => {
     chat.input.text = text;
-    const pending = chat.handleSendMessage();
+    const pending = chat.sendFlow.sendInput();
     await flush();
     return pending;
   };
@@ -295,7 +293,7 @@ test('chat view: after Escape no new turn starts until the turn has ended', asyn
   assert.equal(chat.turns.length, 1);
   assert.equal(chat.modelSelect.disabled, true);
 
-  chat.handleAbort();
+  chat.sendFlow.abort();
   assert.equal(chat.turns[0].signal.aborted, true);
   assert.equal(chat.sendButton.disabled, true, 'disabled while the CLI confirms');
 
@@ -317,18 +315,18 @@ test('chat view: the button reads Stop during a turn and a click cancels it', as
   notices.length = 0;
   const { chat, thread: t } = createChat();
   chat.input.text = 'one';
-  chat.handleSendButtonClick();
+  chat.sendFlow.onSendButton();
   await flush();
   assert.equal(chat.turns.length, 1, 'clicking the idle button sends');
   assert.equal(chat.sendButton.text, 'Stop');
   assert.equal(chat.sendButton.disabled, false, 'Stop can be clicked');
   assert.equal(chat.sendButton.classes.has('mod-cta'), false);
 
-  chat.handleSendButtonClick();
+  chat.sendFlow.onSendButton();
   assert.equal(chat.turns[0].signal.aborted, true, 'clicking Stop aborts the turn');
   assert.equal(chat.turns.length, 1, 'clicking Stop does not send');
   assert.equal(chat.sendButton.disabled, true, 'disabled while the cancel is pending');
-  chat.handleSendButtonClick();
+  chat.sendFlow.onSendButton();
   assert.equal(chat.turns.length, 1);
 
   chat.turns[0].finish({ status: 'cancelled', text: 'part', cancelConfirmed: true });
@@ -546,7 +544,7 @@ test('chat view: an inactive turn shows the inactivity message', async () => {
 test('chat view: a session that cannot be created fails the turn with "Failed to create session"', async () => {
   notices.length = 0;
   const { chat, thread: t } = createChat();
-  chat.host = fakeChatHost({ runtime: readyRuntime({ createSession: async () => { throw new Error('not signed in'); } }), logger: testLogger });
+  chat.host.values.runtime = readyRuntime({ createSession: async () => { throw new Error('not signed in'); } });
   chat.sessionManager = new ChatSessionManager(() => chat.host.values.runtime, chatLog);
   await chat.send('one');
   assert.equal(t.messages[1].content, '');
@@ -637,7 +635,7 @@ test('chat view: a typed message reads the active note when it is sent, not when
   activeNote(chat, 'A', 'note A');
   chat.input.text = 'hello';
   activeNote(chat, 'B', 'note B');
-  const pending = chat.handleSendMessage();
+  const pending = chat.sendFlow.sendInput();
   await flush();
   assert.equal(chat.turns.length, 1);
   assert.ok(chat.turns[0].prompt.includes(noteBlock(1, 'B', 'note B')));
@@ -664,7 +662,7 @@ test('chat view: the selection chip is captured and cleared on send, and its sel
 test('log: a session that cannot be created and the failed send are logged at error from chat-session', async () => {
   logged.length = 0;
   const { chat } = createChat();
-  chat.host = fakeChatHost({ runtime: readyRuntime({ createSession: async () => { throw new Error('not signed in'); } }), logger: testLogger });
+  chat.host.values.runtime = readyRuntime({ createSession: async () => { throw new Error('not signed in'); } });
   chat.sessionManager = new ChatSessionManager(() => chat.host.values.runtime, chatLog);
   await chat.send('one');
   assert.ok(logged.some((e) => e.level === 'error' && e.source === 'chat-session' && e.text.startsWith('Failed to create Copilot session: Error: not signed in')));
@@ -813,7 +811,7 @@ test('action: 5 minutes without an event stops the turn on the CLI, inserts noth
 
 const { RuntimeManager } = loadSource('core/runtime/manager.ts');
 const { fakeRuntimeWorld } = require('./helpers/fake-runtime.cjs');
-const { STARTING_TEXT } = loadSource('ui/chat/chat-view.ts', mocks);
+const { STARTING_TEXT } = loadSource('ui/chat/send-flow.ts', mocks);
 
 /** A real runtime manager on fake ports whose sessions are fakeSession()s; `holdStart` keeps it starting. */
 function managerWorld({ holdStart = false, plan, timers } = {}) {
@@ -838,7 +836,7 @@ function managerWorld({ holdStart = false, plan, timers } = {}) {
 
 function chatOn(manager) {
   const { chat, thread: t } = createChat();
-  chat.host = fakeChatHost({ runtime: manager, logger: testLogger });
+  chat.host.values.runtime = manager;
   chat.sessionManager = new ChatSessionManager(() => manager, chatLog);
   return { chat, thread: t };
 }
@@ -871,7 +869,7 @@ test('chat view: Stop while waiting for the start sends nothing and the chat is 
   const { chat, thread: t } = chatOn(manager);
   const pending = chat.send('hello');
   await flush();
-  chat.handleSendButtonClick(); // the button reads Stop
+  chat.sendFlow.onSendButton(); // the button reads Stop
   await pending;
   assert.equal(t.messages[1].content, '');
   assert.equal(noteOf(t.messages[1]), 'Cancelled');
@@ -1226,7 +1224,7 @@ test('chat view: cancel while a tool runs: the tool is stopped, earlier blocks k
   onEvent(ev('tool-start', { toolCallId: 'done', toolName: 'view' }));
   onEvent(ev('tool-complete', { toolCallId: 'done', success: true }));
   onEvent(ev('tool-start', { toolCallId: 'busy', toolName: 'bash' }));
-  chat.handleAbort(); // runTurn passes no events after this (turn-runner tests); the CLI confirms the end
+  chat.sendFlow.abort(); // runTurn passes no events after this (turn-runner tests); the CLI confirms the end
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
   const items = t.messages[1].items;
@@ -1767,7 +1765,7 @@ test('input keys: Enter on whitespace sends and queues nothing', async () => {
   chat.prompt.onKey('Enter');
   await flush();
   assert.equal(chat.turns.length, 0);
-  assert.deepEqual(chat.queue.items, []);
+  assert.deepEqual(chat.sendFlow.queue.items, []);
 });
 
 test('input keys: Enter while a turn runs queues; Escape stops the running turn', async () => {
@@ -1777,7 +1775,7 @@ test('input keys: Enter while a turn runs queues; Escape stops the running turn'
   chat.input.text = 'Next';
   chat.prompt.onKey('Enter');
   await flush();
-  assert.deepEqual(chat.queue.items.map((m) => m.text), ['Next']);
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['Next']);
   assert.equal(chat.turns.length, 1);
   chat.prompt.onKey('Escape');
   assert.equal(chat.turns[0].signal.aborted, true);
@@ -1824,7 +1822,7 @@ test('chat view: an undo note reaches the agent with the next message, but not t
   for (let i = 0; i < 10; i++) await flush();
   const undoNotes = new UndoNotes({ log: testLogger.forSource('vault-tools'), conversationExists: () => true });
   const { chat, thread: t } = createChat();
-  chat.host = fakeChatHost({ runtime: manager, logger: testLogger });
+  chat.host.values.runtime = manager;
   chat.sessionManager = new ChatSessionManager(() => manager, chatLog, { undoNotes });
   const shown = [];
   chat.messageList.renderMessage = (message) => {
@@ -1865,21 +1863,21 @@ test('queue: Enter while a turn runs queues the message, clears the input and st
   await chat.send('  First  ');
   assert.equal(chat.turns.length, 1, 'no second turn');
   assert.equal(chat.input.text, '');
-  assert.deepEqual(chat.queue.items.map((m) => m.text), ['First']);
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['First']);
   assert.deepEqual(chat.queueView.last, { texts: ['First'], held: false, turnRunning: true });
   assert.deepEqual(userTexts(t), ['one'], 'a queued message is not in the conversation');
 
-  chat.handleAbort();
+  chat.sendFlow.abort();
   await chat.send('Second');
   assert.equal(chat.turns.length, 1, 'no turn during an unconfirmed cancel');
-  assert.deepEqual(chat.queue.items.map((m) => m.text), ['First', 'Second']);
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['First', 'Second']);
   assert.equal(chat.sendButton.text, 'Stop', 'the button stays Stop');
 
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
   await settle();
   assert.equal(chat.turns.length, 1, 'the cancelled turn holds the queue');
-  assert.equal(chat.queue.held, true);
+  assert.equal(chat.sendFlow.queue.held, true);
 });
 
 test('queue: a blank input queues nothing while a turn runs', async () => {
@@ -1887,7 +1885,7 @@ test('queue: a blank input queues nothing while a turn runs', async () => {
   const pending = chat.send('one');
   await flush();
   await chat.send('   ');
-  assert.deepEqual(chat.queue.items, []);
+  assert.deepEqual(chat.sendFlow.queue.items, []);
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
   await pending;
   assert.equal(chat.turns.length, 1);
@@ -1907,7 +1905,7 @@ test('queue: after a completed turn "First" and then "Second" are sent as separa
   assert.equal(chat.turns.length, 2);
   assert.equal(chat.turns[1].prompt, 'First');
   assert.deepEqual(userTexts(t), ['one', 'First'], '"First" joins the conversation when its turn starts');
-  assert.deepEqual(chat.queue.items.map((m) => m.text), ['Second']);
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['Second']);
   assert.deepEqual(chat.queueView.last, { texts: ['Second'], held: false, turnRunning: true });
 
   chat.turns[1].finish({ status: 'completed', text: 'reply First' });
@@ -1928,7 +1926,7 @@ test('queue: after a completed turn "First" and then "Second" are sent as separa
 
 test('queue: a cancelled, failed or inactive turn and a lost runtime hold the queue; nothing more is sent', async () => {
   const endings = {
-    cancel: (chat) => { chat.handleAbort(); chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true }); },
+    cancel: (chat) => { chat.sendFlow.abort(); chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true }); },
     failed: (chat) => chat.turns[0].finish({ status: 'failed', text: '', error: 'x', cancelConfirmed: true }),
     inactive: (chat) => chat.turns[0].finish({ status: 'inactive', text: '', error: turnRunner.INACTIVITY_MESSAGE, cancelConfirmed: true }),
     'runtime-lost': (chat) => { chat.endRunningTurn(LOST); chat.turns[0].finish({ status: 'failed', text: '', error: LOST, cancelConfirmed: false, runtimeLost: true }); },
@@ -1944,7 +1942,7 @@ test('queue: a cancelled, failed or inactive turn and a lost runtime hold the qu
     await pending;
     await settle();
     assert.equal(chat.turns.length, 1, name);
-    assert.equal(chat.queue.held, true, name);
+    assert.equal(chat.sendFlow.queue.held, true, name);
     assert.deepEqual(chat.queueView.last, { texts: ['secret-queued'], held: true, turnRunning: false }, name);
     assert.deepEqual(userTexts(t), ['one'], `${name}: the saved conversation holds no queued message`);
     const reason = name === 'cancel' ? 'cancelled' : name;
@@ -1977,7 +1975,7 @@ test('queue: a queued message whose turn fails because Copilot is not running ho
   assert.equal(calls, 2, 'Second is not sent');
   assert.deepEqual(userTexts(t), ['one', 'First']);
   assert.match(noteOf(t.messages[3]), /^Error: Copilot isn't running/);
-  assert.equal(chat.queue.held, true);
+  assert.equal(chat.sendFlow.queue.held, true);
   assert.deepEqual(chat.queueView.last, { texts: ['Second'], held: true, turnRunning: false });
   assert.ok(logged.some((e) => e.level === 'info' && e.text === 'Queue held {"count":1,"reason":"not-connected"}'));
 });
@@ -1989,23 +1987,23 @@ async function heldChat() {
   await flush();
   await chat.send('A');
   await chat.send('B');
-  chat.handleAbort();
+  chat.sendFlow.abort();
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
   await settle();
-  assert.equal(chat.queue.held, true);
+  assert.equal(chat.sendFlow.queue.held, true);
   return { chat, thread: t };
 }
 
 test('queue: Play sends exactly that held message; the other stays held after it completes; no Play while it runs', async () => {
   const { chat, thread: t } = await heldChat();
-  const [a, b] = chat.queue.items;
-  chat.playQueued(b.id);
+  const [a, b] = chat.sendFlow.queue.items;
+  chat.sendFlow.play(b.id);
   await settle();
   assert.equal(chat.turns.length, 2);
   assert.equal(chat.turns[1].prompt, 'B');
   assert.deepEqual(chat.queueView.last, { texts: ['A'], held: true, turnRunning: true }, 'no Play while a turn runs');
-  chat.playQueued(a.id);
+  chat.sendFlow.play(a.id);
   await settle();
   assert.equal(chat.turns.length, 2, 'Play does nothing while a turn runs');
   chat.turns[1].finish({ status: 'completed', text: 'ok' });
@@ -2026,7 +2024,7 @@ test('queue: Enter while idle with a held queue sends only the typed message', a
   await settle();
   assert.equal(chat.turns.length, 2);
   assert.deepEqual(userTexts(t), ['one', 'typed']);
-  assert.deepEqual(chat.queue.items.map((m) => m.text), ['A', 'B']);
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['A', 'B']);
 });
 
 test('queue: the selection chip goes with the queued message; the active note is read when it is sent', async () => {
@@ -2037,7 +2035,7 @@ test('queue: the selection chip goes with the queued message; the active note is
   await flush();
   chat.context.selection = { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
   await chat.send('queued');
-  assert.deepEqual(chat.queue.items[0].selection, { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 });
+  assert.deepEqual(chat.sendFlow.queue.items[0].selection, { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 });
   assert.equal(chat.context.selection, null, 'the input loses the chip');
   assert.deepEqual(chat.chipRow.last.items.filter((i) => i.origin === 'pinned'), [], 'the chip row shows no selection');
   activeNote(chat, 'B', 'note B');
@@ -2080,7 +2078,7 @@ test('queue: Up on the first line takes back every queued message before the typ
   assert.equal(chat.input.selectionStart, chat.input.text.length);
   assert.equal(chat.input.selectionEnd, chat.input.text.length);
   assert.ok(chat.input.focused > 0, 'the input is focused');
-  assert.deepEqual(chat.queue.items, []);
+  assert.deepEqual(chat.sendFlow.queue.items, []);
   assert.deepEqual(chat.queueView.last, { texts: [], held: false, turnRunning: true });
   assert.ok(logged.some((e) => e.level === 'debug' && e.text === 'Queued messages taken back {"count":2,"trigger":"up"}'));
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
@@ -2102,9 +2100,9 @@ test('queue: Up on a middle line or with a selection keeps its normal behaviour 
     input.selectionEnd = end;
     assert.equal(chat.prompt.onKey('ArrowUp'), false, name);
     assert.equal(input.text, value, name);
-    assert.equal(chat.queue.items.length, 2, name);
+    assert.equal(chat.sendFlow.queue.items.length, 2, name);
   }
-  chat.handleAbort();
+  chat.sendFlow.abort();
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
 });
@@ -2112,13 +2110,13 @@ test('queue: Up on a middle line or with a selection keeps its normal behaviour 
 test('queue: Edit on the second of two moves only it into the input', async () => {
   logged.length = 0;
   const { chat, pending } = await queuedChat();
-  chat.prompt.editQueued(chat.queue.items[1].id);
+  chat.prompt.editQueued(chat.sendFlow.queue.items[1].id);
   assert.equal(chat.input.text, 'Second');
-  assert.deepEqual(chat.queue.items.map((m) => m.text), ['First']);
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['First']);
   assert.deepEqual(chat.queueView.last, { texts: ['First'], held: false, turnRunning: true });
   assert.ok(chat.input.focused > 0);
   assert.ok(logged.some((e) => e.text === 'Queued messages taken back {"count":1,"trigger":"edit"}'));
-  chat.handleAbort();
+  chat.sendFlow.abort();
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
 });
@@ -2132,7 +2130,7 @@ test('queue: a take-back restores the first taken-back selection when the input 
     chat.prompt.onKey('ArrowUp');
     assert.deepEqual(chat.context.selection, plan, 'the queued selection comes back');
     assert.equal(chat.chipRow.last.items.length, 1, 'the chip is shown');
-    chat.handleAbort();
+    chat.sendFlow.abort();
     chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
     await pending;
   }
@@ -2140,9 +2138,9 @@ test('queue: a take-back restores the first taken-back selection when the input 
     const { chat, pending } = await queuedChat({ selection: plan });
     const own = { text: 'mine', sourceFile: 'Own', path: 'Own.md', fromLine: 1, toLine: 1 };
     chat.context.selection = own;
-    chat.prompt.editQueued(chat.queue.items[1].id);
+    chat.prompt.editQueued(chat.sendFlow.queue.items[1].id);
     assert.deepEqual(chat.context.selection, own, 'the input keeps its own selection');
-    chat.handleAbort();
+    chat.sendFlow.abort();
     chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
     await pending;
   }
@@ -2156,11 +2154,11 @@ test('queue: take back, change and Enter queues the changed text; the old text i
   chat.input.selectionStart = chat.input.selectionEnd = 0;
   chat.prompt.onKey('ArrowUp');
   assert.equal(chat.input.text, 'Frist');
-  assert.deepEqual(chat.queue.items, []);
+  assert.deepEqual(chat.sendFlow.queue.items, []);
   chat.input.text = 'First';
   chat.prompt.onKey('Enter');
   await flush();
-  assert.deepEqual(chat.queue.items.map((m) => m.text), ['First']);
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['First']);
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
   await settle();
   chat.turns[1].finish({ status: 'completed', text: 'ok' });
@@ -2191,13 +2189,13 @@ test('queue: a new conversation during a turn puts the queued messages into the 
   await chat.send('secret-second');
   chat.conversations.createNew();
   assert.equal(chat.input.text, 'secret-first\n\nsecret-second');
-  assert.deepEqual(chat.queue.items, []);
+  assert.deepEqual(chat.sendFlow.queue.items, []);
   assert.deepEqual(chat.queueView.last.texts, [], 'no queued block');
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
   await settle();
   assert.equal(chat.turns.length, 1, 'neither is sent');
-  assert.equal(chat.queue.held, false, 'nothing is held');
+  assert.equal(chat.sendFlow.queue.held, false, 'nothing is held');
   assert.deepEqual(userTexts(t), ['one']);
   assert.deepEqual(chat.conversations.current().messages, []);
   const taken = logged.filter((e) => e.text.startsWith('Queued messages taken back'));
@@ -2246,7 +2244,7 @@ async function queueTwo(nearBottom) {
 }
 
 async function stop(chat, pending) {
-  chat.handleAbort();
+  chat.sendFlow.abort();
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
   await settle();
@@ -2340,13 +2338,13 @@ test('recall: a sent message is recorded once, for typed, queued and played mess
   assert.equal(chat.turns[1].prompt, 'queued');
   // Hold the queue: "played" waits behind a cancelled turn.
   await chat.send('played');
-  chat.handleAbort();
+  chat.sendFlow.abort();
   chat.turns[1].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
   await settle();
-  assert.equal(chat.queue.held, true);
+  assert.equal(chat.sendFlow.queue.held, true);
   assert.deepEqual(chat.prompt.history.entries, ['queued', 'typed', 'Saved']);
-  chat.playQueued(chat.queue.items[0].id);
+  chat.sendFlow.play(chat.sendFlow.queue.items[0].id);
   await settle();
   chat.turns[2].finish({ status: 'completed', text: 'ok' });
   await settle();
@@ -2426,7 +2424,7 @@ test('recall: with a queued message the first Up takes back the queue, the next 
   setInput(chat, '', 0);
   press(chat, 'ArrowUp');
   assert.equal(chat.input.text, 'Queued one');
-  assert.deepEqual(chat.queue.items, []);
+  assert.deepEqual(chat.sendFlow.queue.items, []);
   press(chat, 'ArrowUp');
   assert.equal(chat.input.text, 'one', 'the newest earlier prompt');
   press(chat, 'ArrowDown');
@@ -2451,7 +2449,7 @@ test('recall: sending, queuing and a new conversation end the walk', async () =>
   assert.equal(chat.input.text, 'Sent');
   await chat.send('Queued');
   assert.equal(chat.prompt.walk.active, false, 'queuing ends the walk');
-  chat.handleAbort();
+  chat.sendFlow.abort();
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
   await settle();
@@ -2464,7 +2462,7 @@ test('recall: sending, queuing and a new conversation end the walk', async () =>
   chat.sessionManager.todos = () => [];
   chat.messageList.renderAll = () => {};
   setInput(chat, '', 0);
-  chat.queue.takeAll('edit');
+  chat.sendFlow.queue.takeAll('edit');
   press(chat, 'ArrowUp');
   assert.equal(chat.prompt.walk.active, true);
   chat.conversations.createNew();
@@ -2842,10 +2840,10 @@ test('chat view: a message sent while a completed turn\'s final save is pending 
   await flush();
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
   await flush();
-  assert.equal(chat.queue.turnRunning, true, 'the turn is still running: its save has not finished');
+  assert.equal(chat.sendFlow.queue.turnRunning, true, 'the turn is still running: its save has not finished');
   await chat.send('two');
   assert.equal(chat.turns.length, 1, 'no second turn');
-  assert.deepEqual(chat.queue.items.map((m) => m.text), ['two']);
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['two']);
   releaseSave();
   await flush();
   assert.equal(chat.turns.length, 2, 'the queued message follows once the save has finished');
@@ -2858,7 +2856,7 @@ test('chat view: a message sent while a completed turn\'s final save is pending 
 test('regenerate: its busy state sets the running class and leaves the button as it is; when it ends with no turn the queue is held', async () => {
   const { chat, thread: t } = regenChat();
   const rewind = deferredRewind(chat);
-  const run = chat.regenerateLastReply(t.messages.at(-1));
+  const run = chat.sendFlow.regenerate(t.messages.at(-1));
   await flush();
   assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), true);
   assert.equal(chat.sendButton.text, 'Send');
@@ -2866,14 +2864,14 @@ test('regenerate: its busy state sets the running class and leaves the button as
   assert.equal(chat.sendButton.classes.has('mod-cta'), true);
   assert.equal(chat.modelSelect.disabled, false);
   await chat.send('typed meanwhile');
-  assert.equal(chat.queue.held, false);
+  assert.equal(chat.sendFlow.queue.held, false);
   rewind.resolve({ kind: 'failed', reason: 'session-busy' });
   await run;
   await flush();
   assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), false);
   assert.equal(chat.sendButton.text, 'Send');
   assert.deepEqual(chat.sendButton.attributes, {});
-  assert.equal(chat.queue.held, true);
+  assert.equal(chat.sendFlow.queue.held, true);
 });
 
 // ── conversation-delete (design.md Decisions 4, 5 and 6) ──────────────────────
@@ -3014,7 +3012,7 @@ function editableChat() {
     t.messages.push({ id: `a${n}`, role: 'assistant', content: `Reply ${n}`, timestamp: n });
   }
   chat.userMessage = (id) => t.messages.find((m) => m.id === id);
-  chat.edit = (id) => chat.editSentMessage(chat.userMessage(id));
+  chat.edit = (id) => chat.sendFlow.edit(chat.userMessage(id));
   return { chat, thread: t };
 }
 
@@ -3072,7 +3070,7 @@ test('edit: confirm rewinds first, then drops, saves at once, logs without text,
   const { chat, thread: t } = editableChat();
   chat.input.text = '';
   chat.saveCount = 0;
-  chat.queue.add('held text', null);
+  chat.sendFlow.queue.add('held text', null);
   await chat.edit('u2');
 
   assert.deepEqual(chat.rewindCalls, [{ eventId: 'e2', messages: 6 }], 'rewound while the messages were still there');
@@ -3087,7 +3085,7 @@ test('edit: confirm rewinds first, then drops, saves at once, logs without text,
   assert.deepEqual(chat.broadcasts, [['t1', { reset: false }]]);
   assert.equal(chat.resets.length, 0);
   assert.deepEqual(notices, []);
-  assert.equal(chat.queue.items.length, 1, 'a queued message stays');
+  assert.equal(chat.sendFlow.queue.items.length, 1, 'a queued message stays');
   const line = infoLines('Conversation rewound');
   assert.equal(line.length, 1);
   assert.match(line[0].text, /"conversation":"t1"/);
@@ -3305,7 +3303,7 @@ test('regenerate: a click rewinds, removes both messages, saves, then sends the 
   chat.input.text = 'draft text';
   chat.context.selection = { text: 'chip', sourceFile: 'N', path: 'N.md', fromLine: 1, toLine: 1 };
   chat.saveCount = 0;
-  const run = chat.regenerateLastReply(t.messages.at(-1));
+  const run = chat.sendFlow.regenerate(t.messages.at(-1));
   await flush();
   assert.deepEqual(chat.rewindCalls, [{ eventId: 'e3', messages: 6 }]);
   assert.deepEqual(chat.broadcasts, [['t1', { reset: false }]]);
@@ -3330,7 +3328,7 @@ test('regenerate: Edit and Regenerate do nothing while a turn runs', async () =>
   const pending = chat.send('four');
   await flush();
   const before = t.messages.length;
-  await chat.regenerateLastReply(t.messages.at(-1));
+  await chat.sendFlow.regenerate(t.messages.at(-1));
   assert.deepEqual(chat.rewindCalls, []);
   assert.equal(t.messages.length, before);
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
@@ -3340,20 +3338,20 @@ test('regenerate: Edit and Regenerate do nothing while a turn runs', async () =>
 test('regenerate: text typed while the rewind runs is queued and sent after the regenerated turn, never between', async () => {
   const { chat, thread: t } = regenChat();
   const rewind = deferredRewind(chat);
-  const run = chat.regenerateLastReply(t.messages.at(-1));
+  const run = chat.sendFlow.regenerate(t.messages.at(-1));
   await flush();
   assert.equal(rewind.calls, 1);
   assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), true, 'busy hides Edit and Regenerate');
   await chat.send('Thanks');
-  assert.deepEqual(chat.queue.items.map((m) => m.text), ['Thanks']);
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['Thanks']);
   assert.equal(chat.turns.length, 0, 'nothing is sent while the rewind runs');
   assert.equal(chat.input.text, '');
   rewind.resolve({ kind: 'rewound', eventsRemoved: 2 });
   await flush();
   assert.equal(chat.turns.length, 1, 'the resend started and was not queued behind its own busy state');
   assert.match(chat.turns[0].prompt, /Prompt \*\*3\*\*/);
-  assert.deepEqual(chat.queue.items.map((m) => m.text), ['Thanks'], 'still queued behind the running turn');
-  assert.equal(chat.queue.held, false);
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['Thanks'], 'still queued behind the running turn');
+  assert.equal(chat.sendFlow.queue.held, false);
   chat.turns[0].finish({ status: 'completed', text: 'again' });
   await flush();
   assert.equal(chat.turns.length, 2, '"Thanks" follows the regenerated turn');
@@ -3367,7 +3365,7 @@ test('regenerate: text typed while the rewind runs, then no send (failed rewind)
   logged.length = 0;
   const { chat, thread: t } = regenChat();
   const rewind = deferredRewind(chat);
-  const run = chat.regenerateLastReply(t.messages.at(-1));
+  const run = chat.sendFlow.regenerate(t.messages.at(-1));
   await flush();
   await chat.send('Thanks again');
   rewind.resolve({ kind: 'failed', reason: 'session-busy' });
@@ -3375,15 +3373,15 @@ test('regenerate: text typed while the rewind runs, then no send (failed rewind)
   await flush();
   assert.equal(chat.turns.length, 0);
   assert.equal(t.messages.length, 6);
-  assert.equal(chat.queue.held, true);
+  assert.equal(chat.sendFlow.queue.held, true);
   assert.deepEqual(chat.queueView.last, { texts: ['Thanks again'], held: true, turnRunning: false });
   assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), false);
   const line = infoLines('Queue held');
   assert.equal(line.length, 1);
   assert.match(line[0].text, /"reason":"regenerate-failed"/);
   assert.doesNotMatch(line[0].text, /Thanks/);
-  const played = chat.queue.items[0].id;
-  chat.playQueued(played);
+  const played = chat.sendFlow.queue.items[0].id;
+  chat.sendFlow.play(played);
   await flush();
   assert.equal(chat.turns.length, 1, 'Play sends it');
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
@@ -3393,28 +3391,28 @@ test('regenerate: a failed rewind with nothing typed leaves nothing held and sho
   notices.length = 0;
   const { chat, thread: t } = regenChat();
   chat.rewindOutcome = { kind: 'failed', reason: 'session-busy' };
-  await chat.regenerateLastReply(t.messages.at(-1));
+  await chat.sendFlow.regenerate(t.messages.at(-1));
   assert.deepEqual(notices, ['Could not regenerate this reply: Copilot did not rewind the conversation']);
-  assert.equal(chat.queue.held, false);
+  assert.equal(chat.sendFlow.queue.held, false);
   assert.equal(t.messages.length, 6);
   assert.deepEqual(offers(chat), ['a3'], 'the reply still offers it');
 });
 
 test('regenerate: a message held before the click stays held, also after the regenerated turn completes', async () => {
   const { chat, thread: t } = regenChat();
-  chat.queue.add('held one', null);
-  chat.queue.turnStarted();
-  chat.queue.turnEnded('cancelled');
-  assert.equal(chat.queue.held, true);
-  const run = chat.regenerateLastReply(t.messages.at(-1));
+  chat.sendFlow.queue.add('held one', null);
+  chat.sendFlow.queue.turnStarted();
+  chat.sendFlow.queue.turnEnded('cancelled');
+  assert.equal(chat.sendFlow.queue.held, true);
+  const run = chat.sendFlow.regenerate(t.messages.at(-1));
   await flush();
   assert.equal(chat.turns.length, 1);
   chat.turns[0].finish({ status: 'completed', text: 'again' });
   await run;
   await flush();
   assert.equal(chat.turns.length, 1, 'the held message is not sent');
-  assert.equal(chat.queue.held, true);
-  assert.deepEqual(chat.queue.items.map((m) => m.text), ['held one']);
+  assert.equal(chat.sendFlow.queue.held, true);
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['held one']);
 });
 
 test('regenerate: a reset of a conversation with earlier turns asks first; Cancel changes nothing', async () => {
@@ -3423,7 +3421,7 @@ test('regenerate: a reset of a conversation with earlier turns asks first; Cance
   delete t.messages[4].cli;
   confirmAnswer.value = false;
   try {
-    await chat.regenerateLastReply(t.messages.at(-1));
+    await chat.sendFlow.regenerate(t.messages.at(-1));
   } finally {
     confirmAnswer.value = true;
   }
@@ -3438,7 +3436,7 @@ test('regenerate: a reset of a conversation with earlier turns asks first; Cance
 test('regenerate: a confirmed reset resends in a new session', async () => {
   const { chat, thread: t } = regenChat();
   delete t.messages[4].cli;
-  const run = chat.regenerateLastReply(t.messages.at(-1));
+  const run = chat.sendFlow.regenerate(t.messages.at(-1));
   await flush();
   assert.deepEqual(chat.resets.includes('t1'), true);
   assert.equal(t.newSessionNext, true);
@@ -3457,7 +3455,7 @@ test('regenerate: another chat view shows the conversation without the removed r
   other.messagesContainer.empty = () => {};
   other.openSessions.add(t.id);
   chat.host.values.messagesRemoved = (id, options) => { chat.messagesRemoved(id, options); other.messagesRemoved(id, options); };
-  const run = chat.regenerateLastReply(t.messages.at(-1));
+  const run = chat.sendFlow.regenerate(t.messages.at(-1));
   await flush();
   assert.deepEqual([...other.messageList.views.keys()].slice(0, 4), ['u1', 'a1', 'u2', 'a2']);
   chat.turns[0].finish({ status: 'completed', text: 'again' });
@@ -3469,7 +3467,7 @@ test('regenerate: typed sends are unchanged when nothing runs (sendOrQueue)', as
   const pending = chat.send('plain');
   await flush();
   assert.equal(chat.turns.length, 1);
-  assert.deepEqual(chat.queue.items, []);
+  assert.deepEqual(chat.sendFlow.queue.items, []);
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
   await pending;
 });
@@ -3828,7 +3826,7 @@ test('send path: Regenerate resends with the note in full after its rewind or re
   await completeTurn(chat, 1, second);
   t.messages.at(-2).cli = { sessionId: 's2', eventId: 'e9' }; // set by the user-turn event in a real turn
   await new Promise((resolve) => setTimeout(resolve, 3));
-  const run = chat.regenerateLastReply(lastReply(t));
+  const run = chat.sendFlow.regenerate(lastReply(t));
   await flush();
   assert.equal(chat.turns.length, 3);
   assert.ok(chat.turns[2].prompt.includes('plan text'), 'the rewind or reset made the session forget the note');

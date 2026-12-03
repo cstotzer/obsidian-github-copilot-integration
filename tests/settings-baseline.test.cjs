@@ -160,7 +160,7 @@ async function settingsTab(plugin) {
 
 async function sendAndComplete(chat, text, reply) {
   chat.input.text = text;
-  const pending = chat.handleSendMessage();
+  const pending = chat.sendFlow.sendInput();
   await tick();
   const turn = chat.turns[chat.turns.length - 1];
   turn.onDelta(reply);

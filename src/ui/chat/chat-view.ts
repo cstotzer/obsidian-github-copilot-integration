@@ -2,34 +2,27 @@ import { ItemView, WorkspaceLeaf, MarkdownRenderer, Notice, setIcon } from 'obsi
 import type { ChatViewHost } from './chat-view-host';
 import { CHAT_SYSTEM_MESSAGE, ChatSessionManager, chatSystemMessage } from '../../core/chat-session/session-manager';
 import { ChatRunState, type RunChange } from '../../core/chat/run-state';
-import { defaultChatData, type ChatData, type ChatMessage, type ChatThread } from '../../core/chat/types';
-import { RuntimeLost, type TurnResult } from '../../core/turn/run-turn';
+import { defaultChatData, type ChatData } from '../../core/chat/types';
 import type { Log } from '../../core/diagnostics/logger';
 import type { TodoItem } from '../../core/ports/copilot-session';
-import { finishReply, newTurnMessages, turnErrorResult } from '../../core/chat/turn-messages';
-import { ReplyTranscript } from '../../core/chat/transcript/reply-transcript';
 import { browserTimers, type RenderContext, type UndoHost } from './context';
 import { undoHostFor } from './undo-host';
 import { mountChatInput, type ChatInput } from './chat-input';
 import { NoteActions } from './note-actions';
 import { ChatContext } from './chat-context';
-import { editMessage } from './message-edit';
-import { regenerateReply } from './message-regenerate';
 import { StatusLine, type ContextUse } from './status-line';
 import { TodoList } from './todo-list';
-import { ChatQueue, turnEnding, type SelectionContext, type TurnEnding } from '../../core/chat/queue';
+import type { SelectionContext } from '../../core/chat/queue';
 import { QueuedMessagesView } from './queued-messages';
 import { PromptInput } from './prompt-input';
 import { MessageList } from './message-list';
 import { Conversations } from './conversations';
+import { SendFlow } from './send-flow';
 import { ContextChipRow } from './context-chips';
 import { ChatToolbar } from './toolbar';
 import { confirmDialog } from '../settings/confirm-modal';
 
 export const VIEW_TYPE_COPILOT_CHAT = 'copilot-chat';
-
-/** Shown in the reply while a message waits for Copilot to start. */
-export const STARTING_TEXT = 'Copilot is starting…';
 
 // ── Copilot Chat View ──────────────────────────────────────────────────────────
 
@@ -56,8 +49,6 @@ export class CopilotChatView extends ItemView {
   /** The last context use the CLI reported, per conversation, in this session. */
   private contextUse: Map<string, ContextUse> = new Map();
   private renderCtx: RenderContext | null = null;
-  /** Messages typed while a turn runs (chat-queue); sent one by one after a completed turn. */
-  private queue: ChatQueue;
   /** The queued blocks below the messages (chat-queue). */
   private queueView: QueuedMessagesView | null = null;
   /** Note links and Insert (note-actions.ts). */
@@ -70,6 +61,8 @@ export class CopilotChatView extends ItemView {
   readonly messageList: MessageList;
   /** The conversations of this view: the shown one, new, switch, delete, rename, save (conversations.ts). */
   readonly conversations: Conversations;
+  /** Sending, the queue, Stop, Edit and Regenerate (send-flow.ts). */
+  readonly sendFlow: SendFlow;
 
   constructor(leaf: WorkspaceLeaf, host: ChatViewHost) {
     super(leaf);
@@ -92,7 +85,6 @@ export class CopilotChatView extends ItemView {
       },
     });
     this.settings = defaultChatData();
-    this.queue = new ChatQueue(host.log('chat-session'));
     this.notes = new NoteActions(host, { app: () => this.app, hoverParent: this, hoverSource: VIEW_TYPE_COPILOT_CHAT });
     this.context = new ChatContext(host, {
       data: () => this.settings,
@@ -102,12 +94,12 @@ export class CopilotChatView extends ItemView {
     });
     this.prompt = new PromptInput(host, {
       input: () => this.input,
-      queueLength: () => this.queue.items.length,
-      takeAllQueued: (trigger) => this.queue.takeAll(trigger),
-      takeQueued: (id) => this.queue.take(id, 'edit'),
-      renderQueue: () => this.renderQueue(),
-      send: () => { void this.handleSendMessage(); },
-      abort: () => this.handleAbort(),
+      queueLength: () => this.sendFlow.queue.items.length,
+      takeAllQueued: (trigger) => this.sendFlow.queue.takeAll(trigger),
+      takeQueued: (id) => this.sendFlow.queue.take(id, 'edit'),
+      renderQueue: () => this.sendFlow.renderQueue(),
+      send: () => { void this.sendFlow.sendInput(); },
+      abort: () => this.sendFlow.abort(),
       hasSelection: () => this.context.selection !== null,
       restoreSelection: (selection) => this.context.restoreSelection(selection),
     });
@@ -118,8 +110,8 @@ export class CopilotChatView extends ItemView {
       renderContext: () => this.renderContext(),
       listen: (el, type, handler) => this.registerDomEvent(el, type, handler),
       insert: (text) => this.notes.insert(text),
-      edit: (message) => this.editSentMessage(message),
-      regenerate: (message) => this.regenerateLastReply(message),
+      edit: (message) => this.sendFlow.edit(message),
+      regenerate: (message) => this.sendFlow.regenerate(message),
     });
     this.conversations = new Conversations(host, this.run, {
       data: () => this.settings,
@@ -134,12 +126,39 @@ export class CopilotChatView extends ItemView {
         this.updateIdleStatus();
         this.context.refresh();
       },
-      takeBackQueue: (trigger) => this.prompt.takeBack(this.queue.takeAll(trigger)),
+      takeBackQueue: (trigger) => this.prompt.takeBack(this.sendFlow.queue.takeAll(trigger)),
       endWalk: () => this.prompt.endWalk(),
-      abort: () => this.handleAbort(),
+      abort: () => this.sendFlow.abort(),
       renderMessages: () => this.messageList.renderAll(),
       renderTodos: (id) => this.todoList?.render(this.sessionManager.todos(id)),
       setTitle: (text) => this.toolbar?.setTitle(text),
+    });
+    this.sendFlow = new SendFlow(host, this.run, {
+      sessions: () => this.sessionManager,
+      input: () => this.input,
+      messagesReady: () => this.messagesContainer !== null,
+      queueView: () => this.queueView,
+      currentThread: () => this.conversations.current(),
+      takeSelection: () => this.context.takeSelection(),
+      restoreSelection: (selection) => this.context.restoreSelection(selection),
+      prepareContext: (selection, model) => this.context.prepare(selection, model),
+      endWalk: () => this.prompt.endWalk(),
+      recordPrompt: (text) => this.prompt.record(text),
+      put: (text) => this.prompt.put(text),
+      hasDraft: () => (this.input?.text.trim() ?? '') !== '',
+      show: (message) => this.messageList.show(message),
+      refreshRegenerate: () => this.messageList.refreshRegenerate(),
+      renderReply: (id, items) => this.messageList.renderReply(id, items),
+      updateMessageContent: (id, content, streaming) => this.messageList.updateMessageContent(id, content, streaming),
+      setContextLabels: (id, labels) => this.messageList.setContext(id, labels),
+      scrollToBottom: (force) => this.messageList.scrollToBottom(force),
+      nearBottom: () => this.messageList.nearBottom(),
+      save: (id) => this.conversations.save(id),
+      refreshTitle: () => this.conversations.refreshTitle(),
+      statusLine: () => this.statusLine,
+      idleStatus: () => this.idleStatus(),
+      recordContextUse: (id, use) => { this.contextUse.set(id, use); },
+      confirm: (options) => confirmDialog(this.app, options),
     });
     this.run.onChange((change) => this.renderRunState(change));
   }
@@ -263,7 +282,7 @@ export class CopilotChatView extends ItemView {
     // The queued messages, always the last child of the messages (chat-queue).
     this.queueView = new QueuedMessagesView(this.messagesContainer.createDiv(), this.renderContext(), {
       edit: (id) => this.prompt.editQueued(id),
-      play: (id) => this.playQueued(id),
+      play: (id) => this.sendFlow.play(id),
     });
 
     // The agent's todo list and the status line, between the messages and the input
@@ -303,7 +322,7 @@ export class CopilotChatView extends ItemView {
       cls: 'mod-cta copilot-chat-send',
       text: 'Send',
     });
-    this.sendButton.addEventListener('click', () => this.handleSendButtonClick());
+    this.sendButton.addEventListener('click', () => this.sendFlow.onSendButton());
 
     // Model selector row (below input)
     const modelRow = inputContainer.createDiv({ cls: 'copilot-chat-model-row' });
@@ -365,7 +384,7 @@ export class CopilotChatView extends ItemView {
    */
   async resetSessions(): Promise<void> {
     const closing = this.sessionManager.closeAll();
-    this.handleAbort();
+    this.sendFlow.abort();
     await closing;
   }
 
@@ -409,258 +428,6 @@ export class CopilotChatView extends ItemView {
     this.conversations.refreshTitle();
   }
 
-  /** Whether a turn runs or a regenerate waits for Copilot: no Edit or Regenerate then, and typed text is queued. */
-  private isBusy(): boolean {
-    return this.queue.turnRunning || this.run.regenerateBusy;
-  }
-
-  /** Regenerate on the last reply (message-regenerate): the flow is in src/ui/chat/message-regenerate.ts. */
-  private async regenerateLastReply(message: ChatMessage): Promise<void> {
-    const thread = this.conversations.current();
-    if (!thread) return;
-    await regenerateReply({
-      confirm: (options) => confirmDialog(this.app, options),
-      turnRunning: () => this.isBusy(),
-      rewind: (t, eventId) => this.sessionManager.rewind(t, eventId),
-      resetSession: (id) => this.sessionManager.resetSession(id),
-      save: (id) => this.conversations.save(id),
-      messagesRemoved: (id, options) => this.host.messagesRemoved(id, options),
-      notice: (text) => { new Notice(text); },
-      log: this.log,
-      // Not sendOrQueue: the resend starts its turn at once and is not queued behind its own busy state (Decision 7).
-      send: (text) => { void this.sendText(text, null); },
-      busy: (on) => this.setRegenerateBusy(on),
-    }, thread, message.id);
-  }
-
-  /**
-   * The regenerate's busy state. When it ends without a turn running, nothing was sent: text typed
-   * meanwhile is held (Play), as after any turn that does not complete (Decision 7).
-   */
-  private setRegenerateBusy(on: boolean): void {
-    this.run.setRegenerateBusy(on);
-    if (on || this.queue.turnRunning) return;
-    const wasHeld = this.queue.held;
-    this.queue.hold('regenerate-failed');
-    if (!wasHeld && this.queue.held) this.renderQueueAndFollow();
-  }
-
-  /** Edit on a user message (message-edit, Decision 9): the flow is in src/ui/chat/message-edit.ts. */
-  private async editSentMessage(message: ChatMessage): Promise<void> {
-    const thread = this.conversations.current();
-    if (!thread) return;
-    await editMessage({
-      confirm: (options) => confirmDialog(this.app, options),
-      hasDraft: () => (this.input?.text.trim() ?? '') !== '',
-      turnRunning: () => this.isBusy(),
-      rewind: (t, eventId) => this.sessionManager.rewind(t, eventId),
-      resetSession: (id) => this.sessionManager.resetSession(id),
-      save: (id) => this.conversations.save(id),
-      messagesRemoved: (id, options) => this.host.messagesRemoved(id, options),
-      setInput: (text) => this.prompt.put(text),
-      notice: (text) => { new Notice(text); },
-      log: this.log,
-    }, thread, message.id);
-  }
-
-  /**
-   * Reads the input. While a turn runs, including a cancel the CLI has not
-   * confirmed yet, the text is queued (chat-queue); else it is sent.
-   */
-  private async handleSendMessage(): Promise<void> {
-    if (!this.input || !this.messagesContainer) return;
-
-    const content = this.input.text.trim();
-    if (!content) return;
-
-    // A busy view queues the text, so it needs no conversation; else there must be one.
-    if (!this.isBusy() && !this.conversations.current()) {
-      new Notice('No active conversation');
-      return;
-    }
-
-    // Capture and clear selection context before sending
-    const selectionContext = this.context.takeSelection();
-
-    // Clear input; the prompt walk ends
-    this.prompt.endWalk();
-    this.input.clear();
-
-    await this.sendOrQueue(content, selectionContext);
-  }
-
-  /**
-   * One turn at a time: while a turn runs, or a regenerate waits for Copilot, the text is queued and
-   * the queue sends it after the turn has ended (chat-queue); else it is sent.
-   */
-  private async sendOrQueue(text: string, selection: SelectionContext | null): Promise<void> {
-    if (this.isBusy()) {
-      this.queue.add(text, selection);
-      this.renderQueueAndFollow();
-      return;
-    }
-    await this.sendText(text, selection);
-  }
-
-  /**
-   * The one send path for a typed, a queued and a played message: runs its
-   * turn, then, after a completed turn, the next queued message (chat-queue,
-   * design.md Decision 2).
-   */
-  private async sendText(text: string, selection: SelectionContext | null): Promise<void> {
-    let next: { text: string; selection: SelectionContext | null } | null = { text, selection };
-    while (next) {
-      const currentThread = this.conversations.current();
-      if (!currentThread) return;
-      const ending = await this.runTurnFor(currentThread, next.text, next.selection);
-      const wasHeld = this.queue.held;
-      next = this.queue.turnEnded(ending); // logs "Sending queued message"
-      // The queue became held: bring the held blocks into view, as when a message is queued.
-      if (!wasHeld && this.queue.held) this.renderQueueAndFollow();
-      else this.renderQueue();
-    }
-  }
-
-  /** Sends one held message now (Play); only while no turn runs. */
-  private playQueued(id: string): void {
-    if (!this.conversations.current()) return;
-    const message = this.queue.play(id);
-    this.renderQueue();
-    if (message) void this.sendText(message.text, message.selection);
-  }
-
-  /**
-   * Redraws the queue and, when the messages were near the bottom before the
-   * redraw, scrolls to the bottom after it (design.md Decision 6): a queued
-   * block is taller than the follow margin, so measuring afterwards would never
-   * follow. A user who has scrolled up is not pulled down.
-   */
-  private renderQueueAndFollow(): void {
-    const follow = this.messageList.nearBottom();
-    this.renderQueue();
-    if (follow) this.messageList.scrollToBottom(true);
-  }
-
-  private renderQueue(): void {
-    this.queueView?.render(this.queue.items, { held: this.queue.held, turnRunning: this.queue.turnRunning });
-  }
-
-  /** One turn: the user message and reply, the prompt with context read now, the send and the save. */
-  private async runTurnFor(currentThread: ChatThread, content: string, selectionContext: SelectionContext | null): Promise<TurnEnding> {
-    const signal = this.run.startTurn(currentThread.id);
-    this.queue.turnStarted();
-    this.renderQueue();
-
-    // The user message and the reply placeholder
-    const { userMessage, assistantMessage } = newTurnMessages(content, Date.now());
-
-    currentThread.messages.push(userMessage);
-    // Every sent prompt, typed, queued or played, can be recalled (prompt-recall, design.md Decision 1).
-    this.prompt.record(content);
-    this.messageList.show(userMessage);
-    // The first prompt gives an unnamed conversation its title (conversation-list, Decision 2).
-    if (currentThread.id === this.run.currentThreadId) this.refreshTitle();
-
-    currentThread.messages.push(assistantMessage);
-    this.messageList.show(assistantMessage);
-    // No reply offers Regenerate while this one streams.
-    this.messageList.refreshRegenerate();
-
-    this.messageList.scrollToBottom(true);
-
-    // The reply's timeline, built from the turn's events (chat-transcript).
-    const transcript = new ReplyTranscript(this.log);
-    assistantMessage.items = [];
-    const started = Date.now();
-    this.statusLine?.start(started);
-
-    let result: TurnResult;
-    let turnEnded = false;
-    let notConnected = false;
-    let sawOutput = false;
-    // Until the first output, say that the message waits for Copilot to start:
-    // while starting, with a start queued, or during a Reconnect (runtime.waiting).
-    if (this.host.runtime()?.waiting) {
-      this.messageList.updateMessageContent(assistantMessage.id, STARTING_TEXT);
-    }
-    try {
-      // The context is read now; the prompt is built once the Copilot session is known (vault-context, Decision 4).
-      const prepared = this.context.prepare(selectionContext, currentThread.model);
-
-      result = await this.sessionManager.sendMessage(
-        currentThread,
-        (session) => {
-          const built = prepared.build(content, session);
-          // The labels go with the message once the context is prepared; a turn that fails before keeps none.
-          if (built.labels.length > 0) {
-            userMessage.context = built.labels;
-            this.messageList.setContext(userMessage.id, built.labels);
-          }
-          return { text: built.text, notes: built.notes };
-        },
-        (event) => {
-          if (turnEnded) return;
-          if (!sawOutput && event.type !== 'activity') {
-            sawOutput = true;
-            this.messageList.updateMessageContent(assistantMessage.id, '');
-          }
-          // Where the prompt sits in Copilot's session; the first one is the user's (message-edit, Decision 2).
-          if (event.type === 'user-turn' && !userMessage.cli && event.sessionId) {
-            userMessage.cli = { sessionId: event.sessionId, eventId: event.eventId };
-          }
-          transcript.apply(event);
-          if (event.type === 'context' && !event.agentId) {
-            this.contextUse.set(currentThread.id, { currentTokens: event.currentTokens, tokenLimit: event.tokenLimit });
-          }
-          if (event.type === 'intent') this.statusLine?.setIntent(transcript.state.intent);
-          // The reply text and a compact copy of the timeline stay current, so a save during the turn keeps them.
-          assistantMessage.content = transcript.replyText;
-          const saved = transcript.savedItemsIfDue();
-          if (saved) assistantMessage.items = saved;
-          this.messageList.renderReply(assistantMessage.id, transcript.tree());
-        },
-        signal
-      );
-    } catch (error) {
-      // Errors before the turn started (turnErrorResult says what each means).
-      ({ result, notConnected } = turnErrorResult(error));
-    } finally {
-      turnEnded = true;
-      this.run.endTurn(signal);
-    }
-
-    // Nothing was sent: the selection chip stays (vault-context, "The selection chip goes with the next message").
-    if (notConnected && selectionContext) this.context.restoreSelection(selectionContext);
-
-    if (result.runtimeLost) {
-      // The runtime manager logged the crash at error; the reply says what happened.
-      this.log.warn('Reply ended:', result.error);
-    } else if (result.status === 'failed' || result.status === 'inactive') {
-      this.log.error('Error sending message:', result.error);
-      new Notice(`Error: ${result.error ?? 'Unknown error'}`);
-    }
-
-    // The message is final now (finishReply).
-    finishReply(assistantMessage, transcript, result, started, Date.now());
-    this.messageList.renderReply(assistantMessage.id, transcript.tree());
-    this.messageList.updateMessageContent(assistantMessage.id, assistantMessage.content, false);
-    this.messageList.refreshRegenerate();
-    // The idle state of the conversation on screen, which may no longer be this turn's (turn-end-fixes, Decision 1).
-    this.statusLine?.stop(...this.idleStatus());
-    currentThread.updated = Date.now();
-    await this.conversations.save(currentThread.id);
-    return turnEnding(result, notConnected);
-  }
-
-  /** The button reads Send while idle and Stop while a turn runs. */
-  private handleSendButtonClick(): void {
-    if (this.run.hasTurn) {
-      this.handleAbort();
-    } else {
-      void this.handleSendMessage();
-    }
-  }
-
   /**
    * The run state changed (design.md Q3). A turn starting or ending: while it runs the button is a
    * Stop button and the model select is disabled; no user message offers Edit and no reply Regenerate
@@ -689,19 +456,11 @@ export class CopilotChatView extends ItemView {
   }
 
   /**
-   * The CLI stopped unexpectedly (runtime-crash-recovery, Decision 3): ends the
-   * running reply at once with `reason` (it keeps its text and is not sent
-   * again), and forgets the sessions, which belonged to the CLI that is gone.
+   * The CLI stopped unexpectedly (runtime-crash-recovery, Decision 3): ends the running reply at once
+   * with `reason` and forgets the sessions, which belonged to the CLI that is gone.
    */
   endRunningTurn(reason: string): void {
-    this.run.abortTurn(new RuntimeLost(reason));
-    this.sessionManager.forgetAllSessions();
-  }
-
-  private handleAbort(): void {
-    // Only ask the turn to stop. The button stays disabled until the turn has
-    // ended (the CLI confirmed the cancel), then renderRunState restores Send.
-    if (this.run.requestStop()) new Notice('Request aborted');
+    this.sendFlow.endRunningTurn(reason);
   }
 
   public setContextAndFocus(selection: SelectionContext): void {

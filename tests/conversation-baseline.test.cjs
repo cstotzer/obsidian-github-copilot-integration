@@ -116,7 +116,7 @@ const ev = (type, fields = {}) => ({ type, at: 0, ...fields });
 /** Sends `text`; `play` gets the turn's onEvent, then the turn ends with `result`. */
 async function send(chat, text, play, result) {
   chat.input.text = text;
-  const pending = chat.handleSendMessage();
+  const pending = chat.sendFlow.sendInput();
   await tick();
   const turn = chat.turns[chat.turns.length - 1];
   play(turn.onEvent);
