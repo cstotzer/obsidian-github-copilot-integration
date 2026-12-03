@@ -540,3 +540,47 @@ test('recordSession without the flag leaves the conversation as before', async (
   await store.recordSession('1', 'sess-a');
   assert.equal('newSessionNext' in store.data.threads[0], false);
 });
+
+// ── deleteMany and isWritable (conversation-retention, design.md Decision 4) ──
+
+test('deleteMany: the conversations leave the list at once; sessions join the pending list once each; removals first, then one list write; debug per id, no info', async () => {
+  const a = thread('1', { sessionIds: ['s-1'] });
+  const b = thread('2', { sessionIds: ['s-1', 's-2'] });
+  const c = thread('3');
+  const storage = memoryConversationStorage({ files: { 1: file(a), 2: file(b), 3: file(c) }, index: indexOf([a, b, c], '3') });
+  const { store, entries } = await open(storage);
+  storage.calls.length = 0;
+  entries.length = 0;
+  const done = store.deleteMany(['1', '2']);
+  assert.deepEqual(ids(store), ['3'], 'gone from memory before any write ran');
+  assert.deepEqual(store.pendingSessions().map((p) => p.id), ['s-1', 's-2']);
+  assert.deepEqual(await done, { deleted: 2, sessions: 2 });
+  assert.deepEqual(storage.calls.map(([m, id]) => id ? `${m} ${id}` : m), ['removeConversation 1', 'removeConversation 2', 'writeIndex']);
+  assert.deepEqual(JSON.parse(storage.index).sessionsToDelete, [{ id: 's-1', attempts: 0 }, { id: 's-2', attempts: 0 }]);
+  const debug = lines(entries, 'Conversation deleted');
+  assert.equal(debug.length, 2);
+  assert.ok(debug.every((e) => e.level === 'debug' && /"reason":"retention"/.test(e.text)));
+  assert.ok(entries.every((e) => !(e.text.startsWith('Conversation deleted') && e.level === 'info')));
+});
+
+test('deleteMany: unknown and read-only ids are left alone', async () => {
+  const a = thread('1');
+  const newer = { ...thread('2'), formatVersion: 99 };
+  const storage = memoryConversationStorage({ files: { 1: file(a), 2: JSON.stringify({ ...JSON.parse(file(a)), id: '2', formatVersion: 99 }) }, index: indexOf([a, newer], '1') });
+  const { store } = await open(storage);
+  storage.calls.length = 0;
+  assert.equal(store.isWritable('1'), true);
+  assert.equal(store.isWritable('2'), false);
+  assert.equal(store.isWritable('nope'), false);
+  assert.deepEqual(await store.deleteMany(['2', 'nope']), { deleted: 0, sessions: 0 });
+  assert.deepEqual(ids(store), ['1', '2']);
+  assert.deepEqual(storage.calls, []);
+});
+
+test('deleteMany: rejects when a write fails', async () => {
+  const a = thread('1');
+  const storage = memoryConversationStorage({ files: { 1: file(a) }, index: indexOf([a], '1') });
+  const { store } = await open(storage);
+  storage.fail('removeConversation', { error: new Error('disk full') });
+  await assert.rejects(store.deleteMany(['1']), /disk full/);
+});
