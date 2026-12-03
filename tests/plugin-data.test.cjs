@@ -27,7 +27,6 @@ const mocks = {
   './ui/editor/request-position-tracker': {},
   './ui/editor/inline-edit-popup': {},
   './ui/editor/inline-diff-view': {},
-  './sessionPolicy': {},
   './core/turn/run-turn': {},
   fs: { existsSync: () => false, mkdirSync: () => {} },
 };

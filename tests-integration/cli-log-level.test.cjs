@@ -32,7 +32,7 @@ function cliEnvironment() {
   return { PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' };
 }
 
-const { getWorkspaceDirectory } = loadSource('sessionPolicy.ts');
+const { getWorkspaceDirectory } = loadSource('adapters/node/workspace-directory.ts');
 const { LOG_LEVELS, cliLogLevel } = loadSource('core/diagnostics/levels.ts');
 
 let sdk;

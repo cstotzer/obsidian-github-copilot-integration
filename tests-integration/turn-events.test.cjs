@@ -30,7 +30,7 @@ function findCli() {
   }
 }
 
-const { getWorkspaceDirectory } = loadSource('sessionPolicy.ts');
+const { getWorkspaceDirectory } = loadSource('adapters/node/workspace-directory.ts');
 const { PermissionBroker } = loadSource('core/permissions/broker.ts');
 const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
 const { createPermissionHandler } = loadSource('adapters/sdk/permissions.ts');

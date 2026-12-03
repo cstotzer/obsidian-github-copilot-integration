@@ -56,7 +56,6 @@ const mocks = {
   './chatView': { CopilotChatView: class {}, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
   fs: { existsSync: () => false, mkdirSync: () => {} },
 };
-mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
 const Plugin = loadSource('main.ts', mocks).default;
 const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
 

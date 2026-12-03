@@ -41,7 +41,7 @@ import {
 import type { RuntimeSettings } from '../../core/runtime/settings';
 import { leftoverAction } from '../../core/runtime/leftovers';
 import type { PidFile, PidRecord, ProcessTable } from '../../core/ports/processes';
-import { getWorkspaceDirectory } from '../../sessionPolicy';
+import { getWorkspaceDirectory } from './workspace-directory';
 import { NodeFileProbe } from './file-probe';
 import { LoginShellEnvironment } from './login-shell-env';
 import { WindowsRegistryEnvironment } from './windows-registry-path';

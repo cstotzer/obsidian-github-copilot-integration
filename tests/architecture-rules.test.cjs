@@ -96,7 +96,7 @@ const ALLOWED = [
   'src/adapters/a/allowed.ts',
   'src/adapters/a/own.ts',
   'src/adapters/b/thing.ts',
-  // May import the SDK, core, and a flat module in src/ (sessionPolicy.ts until chat-session moves it).
+  // May import the SDK, core, and a flat module in src/ (a file directly in src/, such as main.ts).
   'src/adapters/sdk/allowed.ts',
   'src/session-policy.ts',
   'src/ui/allowed.ts',

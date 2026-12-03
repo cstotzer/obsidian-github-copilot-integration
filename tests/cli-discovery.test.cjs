@@ -53,7 +53,6 @@ const mocks = {
   './chatView': { CopilotChatView: class {}, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
   fs: fsStub,
 };
-mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
 const Plugin = loadSource('main.ts', mocks).default;
 const { NodeCliLauncher, CLI_NOT_FOUND_MESSAGE } = loadSource('adapters/node/cli-launch.ts', mocks);
 const { fakeLauncherDeps } = require('./helpers/fake-launcher.cjs');

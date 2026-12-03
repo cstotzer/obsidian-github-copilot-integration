@@ -63,7 +63,7 @@ const skipReason = !sdk
     ? 'Copilot CLI not found (install it or set COPILOT_CLI_PATH)'
     : null;
 
-const { getWorkspaceDirectory } = loadSource('sessionPolicy.ts');
+const { getWorkspaceDirectory } = loadSource('adapters/node/workspace-directory.ts');
 const { SdkCopilotRuntime } = skipReason ? {} : loadSource('adapters/sdk/copilot-runtime.ts');
 const { VaultTools } = loadSource('core/vault-tools/service.ts');
 const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');

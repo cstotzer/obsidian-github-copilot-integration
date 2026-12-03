@@ -68,9 +68,6 @@ const mocks = {
   './core/turn/run-turn': { runTurn: async () => ({ status: 'failed', text: '', error: 'stub turn' }) },
   fs: fsStub,
 };
-const sessionPolicy = loadSource('sessionPolicy.ts', mocks);
-mocks['./sessionPolicy'] = sessionPolicy;
-mocks['../../sessionPolicy'] = sessionPolicy;
 const { TOOL_DENIED_FEEDBACK } = loadSource('core/permissions/feedback.ts');
 const CHAT_TOOLS = ['builtin:web_fetch', 'builtin:task', 'builtin:read_agent', 'builtin:list_agents', 'builtin:write_agent', 'builtin:sql', 'mcp:*', 'custom:*'];
 const { ChatSessionManager } = loadSource('core/chat-session/session-manager.ts', mocks);

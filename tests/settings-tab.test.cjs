@@ -33,7 +33,6 @@ const mocks = {
   './ui/editor/inline-diff-view': {},
   fs: { existsSync: () => false, mkdirSync: () => {} },
 };
-mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
 mocks['./core/turn/run-turn'] = loadSource('core/turn/run-turn.ts', mocks);
 mocks['./core/chat-session/session-manager'] = loadSource('core/chat-session/session-manager.ts', mocks);
 const { CopilotChatView } = loadSource('chatView.ts', mocks);

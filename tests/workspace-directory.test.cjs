@@ -4,7 +4,7 @@ const { loadSource } = require('./helpers/load-source.cjs');
 
 // The deny-all handler moved to the action policy (tool-permissions): see
 // tests/permission-policy.test.cjs and tests/sdk-copilot-runtime.test.cjs.
-const { getWorkspaceDirectory } = loadSource('sessionPolicy.ts');
+const { getWorkspaceDirectory } = loadSource('adapters/node/workspace-directory.ts');
 
 test('workspace directory on macOS', () => {
   assert.equal(

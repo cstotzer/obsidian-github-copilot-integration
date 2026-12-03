@@ -31,7 +31,7 @@ function cliEnvironment() {
   return { PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' };
 }
 
-const { getWorkspaceDirectory } = loadSource('sessionPolicy.ts');
+const { getWorkspaceDirectory } = loadSource('adapters/node/workspace-directory.ts');
 const { PermissionBroker } = loadSource('core/permissions/broker.ts');
 const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
 const { createPermissionHandler } = loadSource('adapters/sdk/permissions.ts');

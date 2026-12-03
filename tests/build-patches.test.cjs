@@ -52,9 +52,7 @@ test('the injected quoting function behaves like build-patches/windows-cmd-line.
 // cliProcess for its pid and exit log lines (runtime-manager task 7.8). Like a
 // build patch, this fails when an SDK update renames or drops the field.
 test('the SDK keeps the spawned CLI child in CopilotClient.cliProcess', () => {
-  const { CLI_PROCESS_FIELD } = require('./helpers/load-source.cjs').loadSource('adapters/sdk/copilot-runtime.ts', {
-    '../../sessionPolicy': {},
-  });
+  const { CLI_PROCESS_FIELD } = require('./helpers/load-source.cjs').loadSource('adapters/sdk/copilot-runtime.ts');
   assert.equal(CLI_PROCESS_FIELD, 'cliProcess');
   for (const file of ['dist/client.js', 'dist/cjs/client.js']) {
     const text = fs.readFileSync(path.join(ROOT, 'node_modules/@microsoft/copilot-sdk', file), 'utf8');

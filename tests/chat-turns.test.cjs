@@ -82,7 +82,6 @@ const mocks = {
 const confirmAsked = [];
 const confirmAnswer = { value: true };
 
-mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
 const turnRunner = loadSource('core/turn/run-turn.ts', mocks);
 mocks['./core/turn/run-turn'] = turnRunner;
 const { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_READ_WRITE, CHAT_SYSTEM_MESSAGE_READ_ONLY } = loadSource('core/chat-session/session-manager.ts', mocks);
