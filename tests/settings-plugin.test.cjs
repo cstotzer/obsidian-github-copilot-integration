@@ -349,11 +349,11 @@ test('closing a chat view saves its conversation and the running turn\'s, each o
   const { plugin, file } = await loadPlugin({ chatSettings: chatData({ threads: [conversation('a'), conversation('b')], currentThreadId: 'a' }) });
   const chat = await openChat(plugin);
   file.conversations.calls.length = 0;
-  chat.turnThreadId = 'b';
+  chat.run.startTurn('b');
   await chat.onClose();
   assert.deepEqual(file.conversations.written.sort(), ['a', 'b']);
   file.conversations.calls.length = 0;
-  chat.turnThreadId = 'a';
+  chat.run.startTurn('a');
   await chat.onClose();
   assert.deepEqual(file.conversations.written, ['a']);
 });

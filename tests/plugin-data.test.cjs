@@ -65,8 +65,7 @@ function setOption(plugin, key, value) {
 
 /** A chat view of `plugin`, as far as saving goes. */
 async function chatView(plugin) {
-  const chat = Object.create(CopilotChatView.prototype);
-  chat.host = plugin.chatViewHost();
+  const chat = new CopilotChatView({}, plugin.chatViewHost());
   await chat.loadSettings();
   return chat;
 }

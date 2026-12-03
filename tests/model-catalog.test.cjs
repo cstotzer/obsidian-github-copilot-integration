@@ -87,8 +87,7 @@ function createPlugin() {
   plugin.settingsStore = storeWith({ cliPathOverride: true, cliPath: '/test/copilot' });
   plugin.runtime = null;
   plugin.availableModels = [];
-  const chat = Object.create(CopilotChatView.prototype);
-  chat.host = plugin.chatViewHost();
+  const chat = new CopilotChatView({}, plugin.chatViewHost());
   chat.settings = { currentThreadId: null, threads: [], defaultChatModel: 'auto' };
   chat.modelSelect = {
     options: [],
@@ -215,7 +214,7 @@ test('a refreshed catalog without the thread model closes its session and saves 
   await readyRuntime(plugin, { listModels: async () => [{ id: 'auto', name: 'Auto' }] });
   chat.settings.threads = [{ id: 't1', model: 'gone', messages: [] }];
   chat.settings.currentThreadId = 't1';
-  chat.currentThreadId = 't1';
+  chat.run.setCurrentThread('t1');
   chat.destroyedSessions = [];
   chat.saveCount = 0;
   await plugin.fetchModels();
@@ -229,7 +228,7 @@ test('a refreshed catalog that still has the thread model keeps its session', as
   await readyRuntime(plugin, { listModels: async () => [{ id: 'auto', name: 'Auto' }] });
   chat.settings.threads = [{ id: 't1', model: 'auto', messages: [] }];
   chat.settings.currentThreadId = 't1';
-  chat.currentThreadId = 't1';
+  chat.run.setCurrentThread('t1');
   chat.destroyedSessions = [];
   chat.saveCount = 0;
   await plugin.fetchModels();

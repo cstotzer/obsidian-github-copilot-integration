@@ -201,15 +201,15 @@ function recordingStatusLine() {
  * (prompt-recall); openChat() runs onOpen() to build the history from them.
  */
 function createChat({ threads = [], statusLine = false } = {}) {
-  const chat = Object.create(CopilotChatView.prototype);
-  const t = thread();
   // vault-context: the active note port, the scope check for references and the catalog.
-  chat.host = fakeChatHost({ runtime: readyRuntime(fakeClient()), logger: testLogger, activeNote: activeNoteStub(null), canReadNote: () => true, availableModels: [] });
+  const host = fakeChatHost({ runtime: readyRuntime(fakeClient()), logger: testLogger, activeNote: activeNoteStub(null), canReadNote: () => true, availableModels: [] });
+  const chat = new CopilotChatView({}, host);
+  const t = thread();
   chat.settings = { threads: [...threads, t], currentThreadId: t.id, defaultChatModel: 'auto', autoIncludeContext: false };
   // What onOpen() builds (prompt-recall); openChat() rebuilds them from the saved threads.
   chat.promptHistory = PromptHistory.fromThreads([]);
   chat.promptWalk = new PromptWalk(chat.promptHistory);
-  chat.currentThreadId = t.id;
+  chat.run.setCurrentThread(t.id);
   chat.messagesContainer = { classes: new Set(), toggleClass(cls, on) { if (on) this.classes.add(cls); else this.classes.delete(cls); }, appendChild() {} };
   chat.input = fakeChatInput();
   chat.sendButton = {
@@ -236,7 +236,6 @@ function createChat({ threads = [], statusLine = false } = {}) {
   chat.removedPath = null;
   chat.lastActivePath = null;
   chat.stopContextListeners = null;
-  chat.abortController = null;
   // The queue (chat-queue): the real model, and a fake view that records each render.
   chat.queue = new ChatQueue(chatLog);
   chat.queueView = {
@@ -886,7 +885,7 @@ test('chat view: Stop while waiting for the start sends nothing and the chat is 
   assert.equal(t.messages[1].content, '');
   assert.equal(noteOf(t.messages[1]), 'Cancelled');
   assert.equal(chat.sendButton.text, 'Send');
-  assert.equal(chat.abortController, null);
+  assert.equal(chat.run.hasTurn, false);
   world.created[0].startGate.resolve();
   await flush();
   assert.equal(sessions.length, 0, 'the message was not sent');
@@ -1609,7 +1608,7 @@ test('starting another conversation denies open cards, cancels the turn, closes 
   signal.addEventListener('abort', () => order.push('turn cancelled'));
   chat.createNewThread();
   assert.deepEqual(order, [`deny ${t.id} left`, 'turn cancelled', `close ${t.id} left`]);
-  assert.notEqual(chat.currentThreadId, t.id);
+  assert.notEqual(chat.run.currentThreadId, t.id);
   assert.deepEqual(chat.getCurrentThread().messages, []);
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
@@ -1671,7 +1670,7 @@ test('status line: a turn that ends after a new conversation was started stops w
   await flush();
   chat.turns[0].onEvent({ type: 'context', currentTokens: 5120, tokenLimit: 128000, at: 0 });
   chat.createNewThread();
-  assert.notEqual(chat.currentThreadId, t.id);
+  assert.notEqual(chat.run.currentThreadId, t.id);
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
   assert.deepEqual(chat.statusLine.stops.at(-1), ['stop', 'new-model', undefined]);
@@ -2529,7 +2528,7 @@ test('switch: scenario "Switch to an earlier conversation": its messages and mod
   logged.length = 0;
   const { chat, earlier, calls } = chatWithHistory();
   chat.switchTo('w1');
-  assert.equal(chat.currentThreadId, 'w1');
+  assert.equal(chat.run.currentThreadId, 'w1');
   assert.equal(chat.settings.currentThreadId, 'w1', 'the saved current conversation');
   assert.deepEqual(chat.shown, ['a', 'b'], 'its messages, in order');
   assert.equal(chat.modelSelect.value, 'gpt', 'its model in the picker');
@@ -2562,7 +2561,7 @@ test('switch: picking the conversation already shown changes nothing; one that i
   chat.switchTo('t1');
   assert.deepEqual(calls, []);
   chat.switchTo('gone');
-  assert.equal(chat.currentThreadId, 't1');
+  assert.equal(chat.run.currentThreadId, 't1');
   assert.deepEqual(calls, []);
   assert.ok(notices.includes('That conversation is no longer available'));
 });
@@ -2611,11 +2610,11 @@ test('switch: scenario "Switch with queued messages": they go into the input wit
 
 test('switch: scenario "Two chat views": the other view keeps its own conversation', () => {
   const { chat } = chatWithHistory();
-  const other = Object.create(Object.getPrototypeOf(chat));
+  const other = new CopilotChatView({}, chat.host);
   other.settings = chat.settings;
-  other.currentThreadId = 't1';
+  other.run.setCurrentThread('t1');
   chat.switchTo('w1');
-  assert.equal(other.currentThreadId, 't1');
+  assert.equal(other.run.currentThreadId, 't1');
   assert.equal(other.getCurrentThread().id, 't1');
 });
 
@@ -2892,7 +2891,7 @@ test('new conversation: a current conversation without messages is kept; nothing
   const { chat, current, calls } = chatWithHistory();
   const before = chat.settings.threads.length;
   chat.createNewThread();
-  assert.equal(chat.currentThreadId, current.id);
+  assert.equal(chat.run.currentThreadId, current.id);
   assert.equal(chat.settings.threads.length, before, 'no conversation added');
   assert.deepEqual(calls.filter((c) => c.startsWith('deny') || c.startsWith('close')), [], 'nothing to leave');
 });
@@ -2913,7 +2912,7 @@ function deletingChat() {
 test('delete on screen: the view leaves it like a switch, shows the most recently used other conversation, and waits for the close', async () => {
   const { chat, current, calls } = deletingChat();
   await chat.conversationDeleting(current.id);
-  assert.equal(chat.currentThreadId, 'w1', 'the other conversation with messages');
+  assert.equal(chat.run.currentThreadId, 'w1', 'the other conversation with messages');
   assert.equal(chat.settings.currentThreadId, 'w1');
   assert.ok(calls.indexOf(`deny ${current.id} left`) < calls.indexOf(`close ${current.id} left`));
   assert.equal(calls.at(-1), `closed ${current.id}`, 'resolves after the disconnect settled');
@@ -2932,7 +2931,7 @@ test('delete on screen: with no other conversation, a new empty one is shown and
 test('delete elsewhere: a view that shows another conversation only closes its session of the deleted one', async () => {
   const { chat, current, calls } = deletingChat();
   await chat.conversationDeleting('w1');
-  assert.equal(chat.currentThreadId, current.id, 'still on its conversation');
+  assert.equal(chat.run.currentThreadId, current.id, 'still on its conversation');
   assert.deepEqual(calls.filter((c) => c.includes('w1')), ['close w1 left', 'closed w1']);
 });
 
@@ -3231,7 +3230,7 @@ test('edit: another chat view shows the conversation without the messages and ch
   stubRendering(chat);
   chat.openSessions.add('other');
   chat.messagesRemoved('other', { reset: true });
-  chat.currentThreadId = 'elsewhere';
+  chat.run.setCurrentThread('elsewhere');
   chat.messagesRemoved('other', { reset: false });
   assert.equal(chat.renders ?? 0, 0);
 });
@@ -3249,7 +3248,7 @@ test('edit: with two chat views the edit reaches the other through the plugin; o
   const { chat, thread: t } = editableChat();
   const { chat: other } = createChat();
   stubRendering(other);
-  other.currentThreadId = t.id;
+  other.run.setCurrentThread(t.id);
   other.openSessions.add(t.id);
   other.input.text = 'typed in the other view';
   chat.host.values.messagesRemoved = (id, options) => { chat.messagesRemoved(id, options); other.messagesRemoved(id, options); };
@@ -3460,7 +3459,7 @@ test('regenerate: a confirmed reset resends in a new session', async () => {
 test('regenerate: another chat view shows the conversation without the removed reply and offers it on the new last reply', async () => {
   const { chat, thread: t } = regenChat();
   const { chat: other } = createChat();
-  other.currentThreadId = t.id;
+  other.run.setCurrentThread(t.id);
   other.settings = chat.settings;
   stubRendering(other);
   delete other.renderMessages;
@@ -3489,10 +3488,10 @@ test('regenerate: typed sends are unchanged when nothing runs (sendOrQueue)', as
 test('heldConversationIds: the shown conversation and the one of a running turn; nothing else', () => {
   const { chat, thread } = createChat();
   assert.deepEqual(chat.heldConversationIds(), [thread.id]);
-  chat.turnThreadId = 'running';
+  const signal = chat.run.startTurn('running');
   assert.deepEqual(chat.heldConversationIds(), [thread.id, 'running']);
-  chat.currentThreadId = null;
-  chat.turnThreadId = null;
+  chat.run.setCurrentThread(null);
+  chat.run.endTurn(signal);
   assert.deepEqual(chat.heldConversationIds(), []);
 });
 

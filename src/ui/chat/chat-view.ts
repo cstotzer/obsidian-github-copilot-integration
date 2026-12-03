@@ -1,6 +1,7 @@
 import { ItemView, WorkspaceLeaf, MarkdownRenderer, Notice, MarkdownView, setIcon, Keymap, Platform, getLinkpath } from 'obsidian';
 import type { ChatViewHost } from './chat-view-host';
 import { CHAT_SYSTEM_MESSAGE, ChatSessionManager, chatSystemMessage } from '../../core/chat-session/session-manager';
+import { ChatRunState, type RunChange } from '../../core/chat/run-state';
 import { defaultChatData, type ChatData, type ChatMessage, type ChatThread } from '../../core/chat/types';
 import { RuntimeLost, type TurnResult } from '../../core/turn/run-turn';
 import type { Log } from '../../core/diagnostics/logger';
@@ -70,8 +71,8 @@ export class CopilotChatView extends ItemView {
   sessionManager: ChatSessionManager;
   /** The shared chat data (one copy for every chat view): the conversation store's conversations and the chat options. */
   settings: ChatData;
-  /** This view's own current conversation. The saved one is the one most recently started in any view. */
-  private currentThreadId: string | null = null;
+  /** What this view runs: its current conversation (the saved one is the one most recently started in any view), the running turn and a waiting regenerate. */
+  readonly run = new ChatRunState();
 
   private messagesContainer: HTMLElement | null = null;
   /** The message input (a CodeMirror editor, src/ui/chat/chat-input.ts); null before onOpen and when it could not be created. */
@@ -81,13 +82,8 @@ export class CopilotChatView extends ItemView {
   private messageViews: Map<string, MessageView> = new Map();
   /** Whether the messages show their end: set by each scroll, so growth below does not unset it (user-message-markdown, Decision 7). */
   private pinned = true;
-  /** A regenerate waits for Copilot, from the click until its resend has started: typed text is queued (message-regenerate, Decision 7). */
-  private regenerateBusy = false;
-  /** A turn runs in this view; with `regenerateBusy` it hides Edit and Regenerate. */
-  private turnActive = false;
   /** Watches user messages, whose embeds load after they are shown, and keeps a pinned view at the bottom. */
   private userMessageResize: ResizeObserver | null = null;
-  private abortController: AbortController | null = null;
   private pendingSelectionContext: SelectionContext | null = null;
   /** The chips above the input: the active note, a selection, the restore chip (vault-context). */
   private chipRow: ContextChipRow | null = null;
@@ -106,8 +102,6 @@ export class CopilotChatView extends ItemView {
   /** The last context use the CLI reported, per conversation, in this session. */
   private contextUse: Map<string, ContextUse> = new Map();
   private renderCtx: RenderContext | null = null;
-  /** The thread of the running turn; approval card answers go to its session. */
-  private turnThreadId: string | null = null;
   /** Messages typed while a turn runs (chat-queue); sent one by one after a completed turn. */
   private queue: ChatQueue;
   /** The queued blocks below the messages (chat-queue). */
@@ -140,6 +134,7 @@ export class CopilotChatView extends ItemView {
     this.queue = new ChatQueue(host.log('chat-session'));
     this.promptHistory = PromptHistory.fromThreads([]);
     this.promptWalk = new PromptWalk(this.promptHistory);
+    this.run.onChange((change) => this.renderRunState(change));
   }
 
   private get log(): Log {
@@ -159,7 +154,7 @@ export class CopilotChatView extends ItemView {
         permissions: {
           // Cards exist only in the running reply, so their answers go to its thread.
           answer: (requestId, answer) => {
-            if (this.turnThreadId) this.sessionManager.answerPermission(this.turnThreadId, requestId, answer);
+            if (this.run.turnThreadId) this.sessionManager.answerPermission(this.run.turnThreadId, requestId, answer);
           },
           chatInputBusy: () => {
             const input = this.input;
@@ -228,7 +223,7 @@ export class CopilotChatView extends ItemView {
     // Create initial thread if none exists
     if (this.settings.threads.length === 0) {
       this.createNewThread();
-    } else if (this.currentThreadId) {
+    } else if (this.run.currentThreadId) {
       // Restore current thread
       this.renderMessages();
     }
@@ -250,16 +245,14 @@ export class CopilotChatView extends ItemView {
     this.userMessageResize?.disconnect();
     this.userMessageResize = null;
     // Save this view's conversation and, while a turn runs, the turn's (conversation-store, Decision 1).
-    const toSave = new Set([this.currentThreadId, this.turnThreadId].filter((id): id is string => id !== null));
+    const toSave = new Set(this.run.heldThreadIds());
     await Promise.all([...toSave].map((id) => this.saveConversation(id)));
 
     // Deny open approval cards and close the sessions, then cancel the turn.
     await this.sessionManager.closeAll();
 
     // Abort any in-flight requests
-    if (this.abortController) {
-      this.abortController.abort();
-    }
+    this.run.abortTurn();
 
     for (const view of this.messageViews.values()) view.destroy();
     this.messageViews.clear();
@@ -542,8 +535,8 @@ export class CopilotChatView extends ItemView {
   }
 
   private getCurrentThread(): ChatThread | null {
-    if (!this.currentThreadId) return null;
-    return this.settings.threads.find((t) => t.id === this.currentThreadId) || null;
+    if (!this.run.currentThreadId) return null;
+    return this.settings.threads.find((t) => t.id === this.run.currentThreadId) || null;
   }
 
   private createNewThread(): void {
@@ -575,7 +568,7 @@ export class CopilotChatView extends ItemView {
 
   /** The conversations this view holds: the one it shows and the one of its running turn (conversation-retention, Decision 6). */
   heldConversationIds(): string[] {
-    return [this.currentThreadId, this.turnThreadId].filter((id): id is string => typeof id === 'string');
+    return this.run.heldThreadIds();
   }
 
   /**
@@ -585,7 +578,7 @@ export class CopilotChatView extends ItemView {
    * one. Resolves once this view's session of it is closed.
    */
   async conversationDeleting(id: string): Promise<void> {
-    if (this.currentThreadId === id) {
+    if (this.run.currentThreadId === id) {
       this.leaveCurrent('switch');
       const next = this.host.conversations().summaries().find((summary) => summary.id !== id);
       const thread = next ? this.settings.threads.find((t) => t.id === next.id) : undefined;
@@ -640,7 +633,7 @@ export class CopilotChatView extends ItemView {
 
   /** Makes `thread` this view's and the saved current conversation, and shows it. */
   private show(thread: ChatThread): void {
-    this.currentThreadId = thread.id;
+    this.run.setCurrentThread(thread.id);
     this.settings.currentThreadId = thread.id;
 
     this.renderMessages();
@@ -657,7 +650,7 @@ export class CopilotChatView extends ItemView {
    * notice. The next message goes into it, in a new session.
    */
   switchTo(id: string): void {
-    if (id === this.currentThreadId) return;
+    if (id === this.run.currentThreadId) return;
     const thread = this.settings.threads.find((t) => t.id === id);
     if (!thread) {
       new Notice('That conversation is no longer available');
@@ -681,7 +674,7 @@ export class CopilotChatView extends ItemView {
     const view = this;
     new HistoryModal(this.app, {
       summaries: () => this.host.conversations().summaries(),
-      get currentId() { return view.currentThreadId; },
+      get currentId() { return view.run.currentThreadId; },
       modelName: (id) => this.modelName(id),
       choose: (id) => this.switchTo(id),
       delete: (id) => this.confirmDelete(id),
@@ -757,7 +750,7 @@ export class CopilotChatView extends ItemView {
 
   /** Whether a turn runs or a regenerate waits for Copilot: no Edit or Regenerate then, and typed text is queued. */
   private isBusy(): boolean {
-    return this.queue.turnRunning || this.regenerateBusy;
+    return this.queue.turnRunning || this.run.regenerateBusy;
   }
 
   /** Regenerate on the last reply (message-regenerate): the flow is in src/ui/chat/message-regenerate.ts. */
@@ -784,16 +777,11 @@ export class CopilotChatView extends ItemView {
    * meanwhile is held (Play), as after any turn that does not complete (Decision 7).
    */
   private setRegenerateBusy(on: boolean): void {
-    this.regenerateBusy = on;
-    this.updateRunningClass();
+    this.run.setRegenerateBusy(on);
     if (on || this.queue.turnRunning) return;
     const wasHeld = this.queue.held;
     this.queue.hold('regenerate-failed');
     if (!wasHeld && this.queue.held) this.renderQueueAndFollow();
-  }
-
-  private updateRunningClass(): void {
-    this.messagesContainer?.toggleClass('copilot-turn-running', this.turnActive || this.regenerateBusy);
   }
 
   /** Edit on a user message (message-edit, Decision 9): the flow is in src/ui/chat/message-edit.ts. */
@@ -832,7 +820,7 @@ export class CopilotChatView extends ItemView {
    */
   messagesRemoved(id: string, options: { reset: boolean }): void {
     if (options.reset && this.sessionManager.hasSession(id)) this.sessionManager.resetSession(id);
-    if (this.currentThreadId !== id) return;
+    if (this.run.currentThreadId !== id) return;
     this.renderMessages();
     this.refreshTitle();
     this.todoList?.render(this.sessionManager.todos(id));
@@ -1050,7 +1038,7 @@ export class CopilotChatView extends ItemView {
 
   /** One turn: the user message and reply, the prompt with context read now, the send and the save. */
   private async runTurnFor(currentThread: ChatThread, content: string, selectionContext: SelectionContext | null): Promise<TurnEnding> {
-    this.setTurnRunning(true);
+    const signal = this.run.startTurn(currentThread.id);
     this.queue.turnStarted();
     this.renderQueue();
 
@@ -1067,7 +1055,7 @@ export class CopilotChatView extends ItemView {
     this.promptHistory.record(content);
     this.showMessage(userMessage);
     // The first prompt gives an unnamed conversation its title (conversation-list, Decision 2).
-    if (currentThread.id === this.currentThreadId) this.refreshTitle();
+    if (currentThread.id === this.run.currentThreadId) this.refreshTitle();
 
     // Create assistant message placeholder
     const assistantMessage: ChatMessage = {
@@ -1084,11 +1072,6 @@ export class CopilotChatView extends ItemView {
     this.refreshRegenerate();
 
     this.scrollToBottom(true);
-
-    // This turn's controller; Escape aborts it, and only this turn clears it.
-    const controller = new AbortController();
-    this.abortController = controller;
-    this.turnThreadId = currentThread.id;
 
     // The reply's timeline, built from the turn's events (chat-transcript).
     const transcript = new ReplyTranscript(this.log);
@@ -1151,7 +1134,7 @@ export class CopilotChatView extends ItemView {
           if (saved) assistantMessage.items = saved;
           this.renderReply(assistantMessage.id, transcript.tree());
         },
-        controller.signal
+        signal
       );
     } catch (error) {
       // Errors before the turn started: Stop while waiting for Copilot to start,
@@ -1166,11 +1149,7 @@ export class CopilotChatView extends ItemView {
       }
     } finally {
       turnEnded = true;
-      if (this.abortController === controller) {
-        this.abortController = null;
-        this.turnThreadId = null;
-      }
-      this.setTurnRunning(false);
+      this.run.endTurn(signal);
     }
 
     // Nothing was sent: the selection chip stays (vault-context, "The selection chip goes with the next message").
@@ -1214,29 +1193,38 @@ export class CopilotChatView extends ItemView {
 
   /** The button reads Send while idle and Stop while a turn runs. */
   private handleSendButtonClick(): void {
-    if (this.abortController) {
+    if (this.run.hasTurn) {
       this.handleAbort();
     } else {
       void this.handleSendMessage();
     }
   }
 
-  /** While a turn runs the button is a Stop button and the model select is disabled. */
-  private setTurnRunning(running: boolean): void {
-    if (this.sendButton) {
-      this.sendButton.setText(running ? 'Stop' : 'Send');
-      this.sendButton.setAttribute('aria-label', running ? 'Stop the reply' : 'Send message');
-      if (running) {
-        this.sendButton.removeClass('mod-cta');
-      } else {
-        this.sendButton.addClass('mod-cta');
+  /**
+   * The run state changed (design.md Q3). A turn starting or ending: while it runs the button is a
+   * Stop button and the model select is disabled; no user message offers Edit and no reply Regenerate
+   * (message-edit, Decision 9). Stop: the button stays disabled until the turn has ended (the CLI
+   * confirmed the cancel), then the turn's end restores Send. A regenerate waiting sets only the class.
+   */
+  private renderRunState(change: RunChange): void {
+    if (change === 'turn-started' || change === 'turn-ended') {
+      const running = change === 'turn-started';
+      if (this.sendButton) {
+        this.sendButton.setText(running ? 'Stop' : 'Send');
+        this.sendButton.setAttribute('aria-label', running ? 'Stop the reply' : 'Send message');
+        if (running) {
+          this.sendButton.removeClass('mod-cta');
+        } else {
+          this.sendButton.addClass('mod-cta');
+        }
+        this.sendButton.disabled = false;
       }
-      this.sendButton.disabled = false;
+      if (this.modelSelect) this.modelSelect.disabled = running;
+    } else if (change === 'stop-requested') {
+      if (this.sendButton) this.sendButton.disabled = true;
     }
-    if (this.modelSelect) this.modelSelect.disabled = running;
-    // No user message offers Edit and no reply Regenerate while a turn runs (message-edit, Decision 9).
-    this.turnActive = running;
-    this.updateRunningClass();
+    if (change === 'current-thread') return;
+    this.messagesContainer?.toggleClass('copilot-turn-running', this.run.running);
   }
 
   /**
@@ -1245,20 +1233,14 @@ export class CopilotChatView extends ItemView {
    * again), and forgets the sessions, which belonged to the CLI that is gone.
    */
   endRunningTurn(reason: string): void {
-    if (this.abortController && !this.abortController.signal.aborted) {
-      this.abortController.abort(new RuntimeLost(reason));
-    }
+    this.run.abortTurn(new RuntimeLost(reason));
     this.sessionManager.forgetAllSessions();
   }
 
   private handleAbort(): void {
     // Only ask the turn to stop. The button stays disabled until the turn has
-    // ended (the CLI confirmed the cancel), then setTurnRunning restores Send.
-    if (this.abortController && !this.abortController.signal.aborted) {
-      this.abortController.abort();
-      if (this.sendButton) this.sendButton.disabled = true;
-      new Notice('Request aborted');
-    }
+    // ended (the CLI confirmed the cancel), then renderRunState restores Send.
+    if (this.run.requestStop()) new Notice('Request aborted');
   }
 
   /**
@@ -1292,7 +1274,7 @@ export class CopilotChatView extends ItemView {
   /** Takes the plugin's shared chat data; this view starts on the saved current conversation. */
   async loadSettings(): Promise<void> {
     this.settings = this.host.chatData();
-    this.currentThreadId = this.settings.currentThreadId;
+    this.run.setCurrentThread(this.settings.currentThreadId);
   }
 
   /** Saves one conversation and the list (conversation-store); never rejects. */
@@ -1325,7 +1307,7 @@ export class CopilotChatView extends ItemView {
 
   /** A conversation's todo list changed; shown when it is this view's conversation. */
   private showTodos(threadId: string, items: TodoItem[] | null): void {
-    if (threadId === this.currentThreadId) this.todoList?.render(items);
+    if (threadId === this.run.currentThreadId) this.todoList?.render(items);
   }
 
   /** The model's name from the catalog, else its id. */

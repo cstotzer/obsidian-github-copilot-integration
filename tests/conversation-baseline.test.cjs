@@ -202,11 +202,11 @@ test('conversation-history: the first open saves the new conversation before any
   const disk = createDisk(null);
   const first = await restart(disk);
   await settle();
-  const created = first.currentThreadId;
+  const created = first.run.currentThreadId;
   assert.ok(created);
   // A second start shows the same (empty) conversation instead of creating another.
   const after = await restart(disk);
-  assert.equal(after.currentThreadId, created);
+  assert.equal(after.run.currentThreadId, created);
   assert.equal(after.settings.threads.length, 1);
 });
 
@@ -233,7 +233,7 @@ test('conversation-history: the current conversation is gone: the chat shows the
   disk.conversations.files.set('t1', fileOf(conversation('t1', [message('1', 'user', 'kept')], 5)));
   disk.conversations.index = JSON.stringify({ formatVersion: 1, currentId: 'gone', conversations: [{ id: 'gone' }, { id: 't1' }] });
   const chat = await restart(disk);
-  assert.equal(chat.currentThreadId, 't1');
+  assert.equal(chat.run.currentThreadId, 't1');
   assert.deepEqual(shown(chat), [['user', 'kept']]);
   await send(chat, 'next', (on) => on(ev('message-delta', { messageId: 'a', delta: 'ok' })), { status: 'completed', text: 'ok' });
   const saved = JSON.parse(disk.conversations.files.get('t1'));
@@ -247,7 +247,7 @@ test('conversation-history: no conversation can be read: the chat starts a new, 
   disk.conversations.index = JSON.stringify({ formatVersion: 1, currentId: 't1', conversations: [{ id: 't1' }] });
   const chat = await restart(disk);
   await settle();
-  const created = chat.currentThreadId;
+  const created = chat.run.currentThreadId;
   assert.ok(created && created !== 't1');
   assert.deepEqual(shown(chat), []);
   await send(chat, 'hello', (on) => on(ev('message-delta', { messageId: 'a', delta: 'hi' })), { status: 'completed', text: 'hi' });
