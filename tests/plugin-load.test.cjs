@@ -17,21 +17,41 @@ class Notice {
   constructor(message) { notices.push(message); }
 }
 
+/** Recording stand-ins for the editor's modules (editor-actions): the action palette modal, the inline edit popup and the diff review. */
+const editorStubs = {
+  modals: [],
+  popups: [],
+  diffs: [],
+  reset() { this.modals.length = 0; this.popups.length = 0; this.diffs.length = 0; },
+};
+class FakeFuzzySuggestModal {
+  constructor(app) { this.app = app; }
+  setPlaceholder(text) { this.placeholder = text; }
+  open() { editorStubs.modals.push(this); }
+}
+class FakeInlineEditPopup {
+  constructor(view, from, to, models, defaultModel, onSubmit, onDismiss) {
+    Object.assign(this, { view, from, to, models, defaultModel, onSubmit, onDismiss, shown: 0, dismissed: 0 });
+    editorStubs.popups.push(this);
+  }
+  show() { this.shown++; }
+  dismiss() { this.dismissed++; }
+}
+
 const diag = diagnosticsStubs();
 const mocks = {
   ...diag.mocks,
   ...activeNoteMocks,
   obsidian: {
-    Plugin: class {}, Modal: class {}, Setting: class {}, FuzzySuggestModal: class {}, SuggestModal: class {}, ItemView: class {}, Notice, FileSystemAdapter: class {},
+    Plugin: class {}, Modal: class {}, Setting: class {}, FuzzySuggestModal: FakeFuzzySuggestModal, SuggestModal: class {}, ItemView: class {}, Notice, FileSystemAdapter: class {},
     PluginSettingTab: class { constructor(app, plugin) { this.app = app; this.plugin = plugin; } },
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
   './chatTypes': { VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
   './spinnerPlugin': { spinnerPlugin: {} },
-  './requestPositionTracker': { requestPositionTracker: {} },
-  './inlineEditPopup': {},
-  './inlineDiffView': { inlineDiffField: {} },
-  './core/turn/run-turn': {},
+  './requestPositionTracker': { requestPositionTracker: {}, trackSelectionRange: () => null, getTrackedRange: () => null, releaseTrackedRange: () => {} },
+  './inlineEditPopup': { InlineEditPopup: FakeInlineEditPopup },
+  './inlineDiffView': { inlineDiffField: {}, showInlineDiff: async (...args) => { editorStubs.diffs.push(args.slice(1)); return 'keep'; } },
   './core/chat-session/session-manager': {},
   './chatView': { CopilotChatView: class {}, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
   fs: { existsSync: () => false, mkdirSync: () => {} },
@@ -392,4 +412,152 @@ test('retention at load: skipped, with a debug reason, when settings are unreada
     assert.deepEqual(lines(entries, 'Old conversations deleted'), [], reason);
     await done();
   }
+});
+
+// ── editor-actions: the commands onload registers (flat-modules task 1.3) ──
+// Through the registered commands, so they hold when the flow moves out of main.ts.
+
+const { fakeSession } = require('./helpers/fake-session.cjs');
+
+const INLINE_EDIT_SYSTEM = [
+  'You are an AI assistant editing text inline. You output RAW CONTENT ONLY.',
+  'When outputting code, always wrap it in a fenced Markdown code block with the correct language identifier (e.g. ```python).',
+  'NEVER include introductory text, explanations, preamble, or commentary like "Here is..." or "Sure, here\'s...". Output ONLY the raw content that will be inserted directly into the document.',
+].join('\n');
+
+/** A loaded plugin whose runtime hands out fake sessions that answer 'Reply text.', plus an editor on "selected text". */
+async function loadedEditorPlugin() {
+  editorStubs.reset();
+  const harness = createPlugin();
+  const { plugin } = harness;
+  plugin.abortControllers = []; // a field initializer; the constructor does not run here
+  plugin.app.workspace.updateOptions = () => {};
+  await plugin.onload();
+  const started = plugin.runtime;
+  const sessions = [];
+  plugin.runtime = {
+    state: { status: 'ready' },
+    waiting: false,
+    beginActivity: () => () => {},
+    async createSession(options) {
+      const session = fakeSession();
+      session.send = async (sendOptions) => {
+        session.sent.push(sendOptions.prompt);
+        setImmediate(() => { session.emit('assistant.message_delta', { deltaContent: 'Reply text.' }); session.emit('session.idle'); });
+        return 'message-id';
+      };
+      sessions.push({ options, session });
+      return session;
+    },
+  };
+  const edits = [];
+  const editor = {
+    getSelection: () => 'selected text',
+    getCursor: (which) => ({ line: which === 'from' ? 0 : 1, ch: 0 }),
+    posToOffset: (pos) => (pos.line === 0 ? 2 : 14),
+    offsetToPos: (offset) => ({ line: offset, ch: 0 }),
+    lastLine: () => 99,
+    replaceRange: (text, from, to) => edits.push({ text, from, to }),
+    cm: { plugin: () => undefined },
+  };
+  const command = (id) => harness.registered.commandObjects.find((c) => c.id === id);
+  const finish = async () => {
+    harness.gate.resolve();
+    await settle();
+    await started.shutdown();
+  };
+  return { ...harness, sessions, editor, edits, command, finish };
+}
+
+test('each action is a command copilot-<slug> named "<icon> <name>" whose callback runs the action in its own session', async () => {
+  const { plugin, command, editor, sessions, finish } = await loadedEditorPlugin();
+  const actions = plugin.settingsStore.get('actions').actions;
+  assert.ok(actions.length > 0);
+  for (const action of actions) {
+    const slug = 'copilot-' + action.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    assert.equal(command(slug)?.name, `${action.icon} ${action.name}`, slug);
+  }
+  assert.equal(command('copilot-fix-spelling-and-grammar')?.name, '📖 Fix spelling and grammar');
+  const summarize = actions.find((a) => a.name === 'Summarize');
+  await command('copilot-summarize').editorCallback(editor);
+  await settle();
+  assert.equal(sessions.length, 1);
+  assert.equal(sessions[0].options.systemMessage, summarize.system);
+  assert.deepEqual(sessions[0].session.sent, [summarize.prompt + '\n\nselected text']);
+  await finish();
+});
+
+test('the action palette opens a modal listing the actions as "<icon> <name>"; the chosen action runs', async () => {
+  const { plugin, command, editor, sessions, finish } = await loadedEditorPlugin();
+  const actions = plugin.settingsStore.get('actions').actions;
+  command('copilot-action-palette').editorCallback(editor);
+  assert.equal(editorStubs.modals.length, 1, 'the modal opened');
+  const modal = editorStubs.modals[0];
+  assert.equal(modal.placeholder, 'Choose an action...');
+  assert.deepEqual(modal.getItems(), actions);
+  assert.deepEqual(modal.getItems().map((a) => modal.getItemText(a)), actions.map((a) => `${a.icon} ${a.name}`));
+  modal.onChooseItem(actions[2]);
+  await settle();
+  assert.equal(sessions.length, 1);
+  assert.equal(sessions[0].options.systemMessage, actions[2].system);
+  await finish();
+});
+
+test('inline edit opens the popup at the selection with the model catalog and the default model; a second open dismisses the first', async () => {
+  const { plugin, command, editor, finish } = await loadedEditorPlugin();
+  plugin.availableModels = [{ id: 'm1', name: 'Model 1' }];
+  command('copilot-inline-edit').editorCallback(editor);
+  assert.equal(editorStubs.popups.length, 1);
+  const [first] = editorStubs.popups;
+  assert.equal(first.view, editor.cm);
+  assert.deepEqual([first.from, first.to], [2, 14]);
+  assert.deepEqual(first.models, [{ id: 'm1', name: 'Model 1' }]);
+  assert.equal(first.defaultModel, plugin.settingsStore.get('actions').defaultModel);
+  assert.equal(first.shown, 1);
+  assert.equal(first.dismissed, 0);
+  command('copilot-inline-edit').editorCallback(editor);
+  assert.equal(editorStubs.popups.length, 2);
+  assert.equal(first.dismissed, 1, 'the first popup was dismissed');
+  assert.equal(editorStubs.popups[1].shown, 1);
+  editorStubs.popups[1].onDismiss();
+  assert.equal(editorStubs.popups[1].dismissed, 1, 'dismissing closes the popup');
+  await finish();
+});
+
+test('inline edit without a CodeMirror editor shows a notice and opens no popup', async () => {
+  const { command, editor, finish } = await loadedEditorPlugin();
+  notices.length = 0;
+  delete editor.cm;
+  command('copilot-inline-edit').editorCallback(editor);
+  assert.equal(editorStubs.popups.length, 0);
+  assert.deepEqual(notices, ['Unable to open inline edit for this editor.']);
+  await finish();
+});
+
+test('inline edit in append mode runs an action with the fixed system prompt and the chosen model, and appends below the selection', async () => {
+  const { command, editor, sessions, edits, finish } = await loadedEditorPlugin();
+  command('copilot-inline-edit').editorCallback(editor);
+  const [popup] = editorStubs.popups;
+  popup.onSubmit('Make it shorter', 'append', 'model-x');
+  assert.equal(popup.dismissed, 1, 'the popup closes on submit');
+  await settle();
+  assert.equal(sessions.length, 1);
+  assert.equal(sessions[0].options.model, 'model-x');
+  assert.equal(sessions[0].options.systemMessage, INLINE_EDIT_SYSTEM);
+  assert.deepEqual(sessions[0].session.sent, ['Make it shorter\n\nselected text']);
+  assert.deepEqual(editorStubs.diffs, [], 'no diff review in append mode');
+  assert.deepEqual(edits, [{ text: '\nReply text.\n', from: { ch: 0, line: 15 }, to: undefined }]);
+  await finish();
+});
+
+test('inline edit in replace mode runs the same action with replaceSelection: the result goes through the diff review and replaces the selection', async () => {
+  const { command, editor, sessions, edits, finish } = await loadedEditorPlugin();
+  command('copilot-inline-edit').editorCallback(editor);
+  editorStubs.popups[0].onSubmit('Rewrite', 'replace', 'model-y');
+  await settle();
+  assert.equal(sessions[0].options.model, 'model-y');
+  assert.equal(sessions[0].options.systemMessage, INLINE_EDIT_SYSTEM);
+  assert.deepEqual(editorStubs.diffs, [[2, 14, 'Reply text.']], 'the diff was shown for the selection');
+  assert.deepEqual(edits, [{ text: 'Reply text.', from: { line: 2, ch: 0 }, to: { line: 14, ch: 0 } }]);
+  await finish();
 });
