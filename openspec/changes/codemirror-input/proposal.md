@@ -10,9 +10,9 @@ The chat's message input is a plain `<textarea>` (`src/chatView.ts`). The next c
 - **Same behaviour as today:** Enter sends (or queues while a turn runs), Shift+Enter adds a line, Escape stops; Up takes back the queue and Up/Down recall earlier prompts only on the first/last text line with nothing selected; the input grows with its text between today's minimum and maximum height and then scrolls; the placeholder "Type a message..."; spellcheck; Edit, take-back and recall put the text in with the caret at the end and the focus in the input; the approval card still sees the input as busy while it has focus and text.
 - **Undo and redo** in the input come from CodeMirror's history instead of the browser's. As today, text the plugin puts in (send clears the input, recall, Edit, take-back) starts a fresh history, so Undo never brings back a sent message.
 - **Composition:** Enter that confirms an input-method composition (for example Japanese or Chinese input, or a dead key) no longer sends the message. Today's textarea handler does not check composition (see Known gaps).
-- `@codemirror/commands` (history, default keymap) is added to the bundle's externals, like `@codemirror/state` and `view`; a dev dependency gives its types. `@codemirror/autocomplete` and `@codemirror/lang-markdown` are not added.
+- `@codemirror/commands` (history, standard keymap) is added to the bundle's externals, like `@codemirror/state` and `view`; a dev dependency gives its types. `@codemirror/autocomplete` and `@codemirror/lang-markdown` are not added.
 - One `chat-session` error log line when the editor cannot be created; no input text is ever logged. No textarea fallback.
-- An ADR (0030, **Proposed**): the chat input is a CodeMirror 6 editor on Obsidian's shared instances behind one input module; the `/` menu and `@` mentions extend it with CodeMirror extensions, not with a second editor.
+- An ADR (0030, **Accepted** by Christoph on 2026-12-03): the chat input is a CodeMirror 6 editor on Obsidian's shared instances behind one input module; the `/` menu and `@` mentions extend it with CodeMirror extensions, not with a second editor.
 
 ## Capabilities
 
@@ -51,4 +51,4 @@ The register is kept outside this repo and updated after the merge.
 - Code: new `src/ui/chat/chat-input.ts`; `src/chatView.ts` (input row, keys, recall, take-back, Edit's `putInInput`, send, focus, `chatInputBusy`, `hasDraft`, `onClose`); `styles.css` (`.copilot-chat-input*`); `build.js` (`EXTERNALS`).
 - Tests: new `tests/chat-input.test.cjs` and `tests/helpers/fake-chat-input.cjs`; `tests/chat-turns.test.cjs` and the other tests that load `chatView.ts` move from `chat.inputElement` to the input module's fake; `tests/build-externals.test.cjs`.
 - Dependencies: dev dependency `@codemirror/commands` 6.11.2 (types; the runtime copy is Obsidian's).
-- Docs: `docs/architecture.md`, `AGENTS.md` (Externals pitfall), ADR 0030 (Proposed).
+- Docs: `docs/architecture.md`, `AGENTS.md` (Externals pitfall), ADR 0030 (Accepted).

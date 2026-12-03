@@ -1,6 +1,6 @@
 # 0030. The chat input is a CodeMirror 6 editor on Obsidian's instances
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-03
 - Capabilities: chat-session, chat-controls
 
