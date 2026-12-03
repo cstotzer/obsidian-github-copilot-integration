@@ -19,6 +19,8 @@ import { undoHostFor } from './ui/chat/undo-host';
 import { vaultPathCandidates, type NoteLinkKind } from './core/chat/note-links';
 import { MessageView } from './ui/chat/message-view';
 import { editMessage } from './ui/chat/message-edit';
+import { regenerateReply } from './ui/chat/message-regenerate';
+import { regenerableReplyId } from './core/chat-session/message-regenerate';
 import { StatusLine, type ContextUse } from './ui/chat/status-line';
 import { TodoList } from './ui/chat/todo-list';
 import { ChatQueue, takeBackText, turnEnding, type QueuedMessage, type SelectionContext, type TurnEnding } from './core/chat/queue';
@@ -79,6 +81,10 @@ export class CopilotChatView extends ItemView {
   /** Whether the messages show their end: set by each scroll, so growth below does not unset it (user-message-markdown, Decision 7). */
   private pinned = true;
   /** Watches user messages, whose embeds load after they are shown, and keeps a pinned view at the bottom. */
+  /** A regenerate waits for Copilot, from the click until its resend has started: typed text is queued (message-regenerate, Decision 7). */
+  private regenerateBusy = false;
+  /** A turn runs in this view; with `regenerateBusy` it hides Edit and Regenerate. */
+  private turnActive = false;
   private userMessageResize: ResizeObserver | null = null;
   private abortController: AbortController | null = null;
   private pendingSelectionContext: SelectionContext | null = null;
@@ -699,8 +705,15 @@ export class CopilotChatView extends ItemView {
     if (!currentThread) return;
 
     for (const message of currentThread.messages) this.showMessage(message);
+    this.refreshRegenerate();
 
     this.scrollToBottom(true);
+  }
+
+  /** Only the reply `regenerableReplyId` names offers Regenerate; every other one loses it (message-regenerate, Decision 1). */
+  private refreshRegenerate(): void {
+    const id = regenerableReplyId(this.getCurrentThread());
+    for (const [messageId, view] of this.messageViews) view.setRegenerate(messageId === id);
   }
 
   /** Builds a message's view (src/ui/chat/message-view.ts); Copy and Insert act through this view. */
@@ -713,7 +726,49 @@ export class CopilotChatView extends ItemView {
       },
       insert: (text) => this.insertIntoDocument(text),
       edit: (message) => void this.editSentMessage(message),
+      regenerate: (message) => void this.regenerateLastReply(message),
     });
+  }
+
+  /** Whether a turn runs or a regenerate waits for Copilot: no Edit or Regenerate then, and typed text is queued. */
+  private isBusy(): boolean {
+    return this.queue.turnRunning || this.regenerateBusy;
+  }
+
+  /** Regenerate on the last reply (message-regenerate): the flow is in src/ui/chat/message-regenerate.ts. */
+  private async regenerateLastReply(message: ChatMessage): Promise<void> {
+    const thread = this.getCurrentThread();
+    if (!thread) return;
+    await regenerateReply({
+      confirm: (options) => confirmDialog(this.app, options),
+      turnRunning: () => this.isBusy(),
+      rewind: (t, eventId) => this.sessionManager.rewind(t, eventId),
+      resetSession: (id) => this.sessionManager.resetSession(id),
+      save: (id) => this.saveConversation(id),
+      messagesRemoved: (id, options) => this.plugin.messagesRemoved(id, options),
+      notice: (text) => { new Notice(text); },
+      log: this.log,
+      // Not sendOrQueue: the resend starts its turn at once and is not queued behind its own busy state (Decision 7).
+      send: (text) => { void this.sendText(text, null); },
+      busy: (on) => this.setRegenerateBusy(on),
+    }, thread, message.id);
+  }
+
+  /**
+   * The regenerate's busy state. When it ends without a turn running, nothing was sent: text typed
+   * meanwhile is held (Play), as after any turn that does not complete (Decision 7).
+   */
+  private setRegenerateBusy(on: boolean): void {
+    this.regenerateBusy = on;
+    this.updateRunningClass();
+    if (on || this.queue.turnRunning) return;
+    const wasHeld = this.queue.held;
+    this.queue.hold('regenerate-failed');
+    if (!wasHeld && this.queue.held) this.renderQueueAndFollow();
+  }
+
+  private updateRunningClass(): void {
+    this.messagesContainer?.toggleClass('copilot-turn-running', this.turnActive || this.regenerateBusy);
   }
 
   /** Edit on a user message (message-edit, Decision 9): the flow is in src/ui/chat/message-edit.ts. */
@@ -723,7 +778,7 @@ export class CopilotChatView extends ItemView {
     await editMessage({
       confirm: (options) => confirmDialog(this.app, options),
       hasDraft: () => (this.inputElement?.value.trim() ?? '') !== '',
-      turnRunning: () => this.queue.turnRunning,
+      turnRunning: () => this.isBusy(),
       rewind: (t, eventId) => this.sessionManager.rewind(t, eventId),
       resetSession: (id) => this.sessionManager.resetSession(id),
       save: (id) => this.saveConversation(id),
@@ -896,19 +951,8 @@ export class CopilotChatView extends ItemView {
     const content = this.inputElement.value.trim();
     if (!content) return;
 
-    // One turn at a time: the queue sends it after the running turn has ended.
-    if (this.queue.turnRunning) {
-      this.queue.add(content, this.pendingSelectionContext);
-      this.clearSelectionContext();
-      this.promptWalk.end();
-      this.inputElement.value = '';
-      this.inputElement.setCssProps({ '--copilot-chat-input-height': 'auto' });
-      this.renderQueueAndFollow();
-      return;
-    }
-
-    const currentThread = this.getCurrentThread();
-    if (!currentThread) {
+    // A busy view queues the text, so it needs no conversation; else there must be one.
+    if (!this.isBusy() && !this.getCurrentThread()) {
       new Notice('No active conversation');
       return;
     }
@@ -922,7 +966,20 @@ export class CopilotChatView extends ItemView {
     this.inputElement.value = '';
     this.inputElement.setCssProps({ '--copilot-chat-input-height': 'auto' });
 
-    await this.sendText(content, selectionContext);
+    await this.sendOrQueue(content, selectionContext);
+  }
+
+  /**
+   * One turn at a time: while a turn runs, or a regenerate waits for Copilot, the text is queued and
+   * the queue sends it after the turn has ended (chat-queue); else it is sent.
+   */
+  private async sendOrQueue(text: string, selection: SelectionContext | null): Promise<void> {
+    if (this.isBusy()) {
+      this.queue.add(text, selection);
+      this.renderQueueAndFollow();
+      return;
+    }
+    await this.sendText(text, selection);
   }
 
   /**
@@ -1001,6 +1058,8 @@ export class CopilotChatView extends ItemView {
 
     currentThread.messages.push(assistantMessage);
     this.showMessage(assistantMessage);
+    // No reply offers Regenerate while this one streams.
+    this.refreshRegenerate();
 
     this.scrollToBottom(true);
 
@@ -1099,6 +1158,7 @@ export class CopilotChatView extends ItemView {
     assistantMessage.streaming = false;
     this.renderReply(assistantMessage.id, transcript.tree());
     this.updateMessageContent(assistantMessage.id, assistantMessage.content, false);
+    this.refreshRegenerate();
     // The idle state of the conversation on screen, which may no longer be this turn's (turn-end-fixes, Decision 1).
     this.statusLine?.stop(...this.idleStatus());
     currentThread.updated = Date.now();
@@ -1128,8 +1188,9 @@ export class CopilotChatView extends ItemView {
       this.sendButton.disabled = false;
     }
     if (this.modelSelect) this.modelSelect.disabled = running;
-    // No user message offers Edit while a turn runs (message-edit, Decision 9).
-    this.messagesContainer?.toggleClass('copilot-turn-running', running);
+    // No user message offers Edit and no reply Regenerate while a turn runs (message-edit, Decision 9).
+    this.turnActive = running;
+    this.updateRunningClass();
   }
 
   /**

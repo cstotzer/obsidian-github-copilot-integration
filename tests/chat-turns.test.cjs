@@ -204,7 +204,7 @@ function createChat({ threads = [], statusLine = false } = {}) {
     edit: (id) => chat.editQueued(id),
     play: (id) => chat.playQueued(id),
   };
-  chat.renderMessage = () => ({ el: {}, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {} });
+  chat.renderMessage = () => ({ el: {}, regenerate: false, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate(on) { this.regenerate = on; } });
   chat.scrollToBottom = () => {};
   chat.saveCount = 0;
   chat.saveConversation = async () => { chat.saveCount++; };
@@ -1693,7 +1693,7 @@ test('chat view: an undo note reaches the agent with the next message, but not t
   const shown = [];
   chat.renderMessage = (message) => {
     shown.push(message);
-    return { el: {}, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {} };
+    return { el: {}, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate() {} };
   };
 
   undoNotes.bind('c1', t.id);
@@ -3049,4 +3049,227 @@ test('edit: with two chat views the edit reaches the other through the plugin; o
   assert.deepEqual(other.resets, [t.id], 'the other view dropped its session on the reset');
   assert.equal(other.inputElement.value, 'typed in the other view');
   assert.equal(chat.inputElement.value, 'Prompt **2**');
+});
+
+// ── message-regenerate (tasks 4.2): the Regenerate flow in the chat view ──
+
+/** An editable chat whose message rendering is the real one, so the Regenerate icon's wiring shows. */
+function regenChat() {
+  const { chat, thread: t } = editableChat();
+  delete chat.renderMessages;
+  chat.messagesContainer.empty = () => {};
+  chat.renderMessages();
+  return { chat, thread: t };
+}
+const offers = (chat) => [...chat.messageViews].filter(([, v]) => v.regenerate).map(([id]) => id);
+const lastReply = (t) => t.messages.at(-1);
+/** A rewind the test finishes itself. */
+function deferredRewind(chat) {
+  const state = { calls: 0 };
+  chat.sessionManager.rewind = () => {
+    state.calls++;
+    return new Promise((resolve, reject) => { state.resolve = resolve; state.reject = reject; });
+  };
+  return state;
+}
+
+test('regenerate: only the last reply offers it, also after a restore (renderMessages)', () => {
+  const { chat } = regenChat();
+  assert.deepEqual(offers(chat), ['a3']);
+});
+
+test('regenerate: a conversation that ends with a user message, or an empty one, offers none', () => {
+  const { chat, thread: t } = regenChat();
+  t.messages.pop();
+  chat.renderMessages();
+  assert.deepEqual(offers(chat), []);
+  t.messages = [];
+  chat.renderMessages();
+  assert.deepEqual(offers(chat), []);
+});
+
+test('regenerate: after a turn ends the new reply offers it and the previous one loses it', async () => {
+  const { chat, thread: t } = regenChat();
+  const pending = chat.send('four');
+  await flush();
+  assert.deepEqual(offers(chat), [], 'none while the new reply streams');
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+  assert.deepEqual(offers(chat), [lastReply(t).id]);
+  assert.notEqual(lastReply(t).id, 'a3');
+});
+
+test('regenerate: a click rewinds, removes both messages, saves, then sends the same text as an ordinary turn; the input and chip stay', async () => {
+  logged.length = 0;
+  const { chat, thread: t } = regenChat();
+  chat.inputElement.value = 'draft text';
+  chat.pendingSelectionContext = { text: 'chip', sourceFile: 'N' };
+  chat.saveCount = 0;
+  const run = chat.regenerateLastReply(t.messages.at(-1));
+  await flush();
+  assert.deepEqual(chat.rewindCalls, [{ eventId: 'e3', messages: 6 }]);
+  assert.deepEqual(chat.broadcasts, [['t1', { reset: false }]]);
+  assert.equal(chat.saveCount >= 1, true);
+  assert.deepEqual(t.messages.map((m) => m.id).slice(0, 4), ['u1', 'a1', 'u2', 'a2']);
+  assert.equal(chat.turns.length, 1, 'the turn started');
+  assert.match(chat.turns[0].prompt, /Prompt \*\*3\*\*/);
+  assert.equal(t.messages[4].content, 'Prompt **3**');
+  assert.equal(t.messages[4].role, 'user');
+  assert.equal(chat.inputElement.value, 'draft text');
+  assert.deepEqual(chat.pendingSelectionContext, { text: 'chip', sourceFile: 'N' });
+  assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), true);
+  assert.equal(infoLines('Reply regenerated').length, 1);
+  chat.turns[0].finish({ status: 'completed', text: 'again' });
+  await run;
+  await flush();
+  assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), false);
+});
+
+test('regenerate: Edit and Regenerate do nothing while a turn runs', async () => {
+  const { chat, thread: t } = regenChat();
+  const pending = chat.send('four');
+  await flush();
+  const before = t.messages.length;
+  await chat.regenerateLastReply(t.messages.at(-1));
+  assert.deepEqual(chat.rewindCalls, []);
+  assert.equal(t.messages.length, before);
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+});
+
+test('regenerate: text typed while the rewind runs is queued and sent after the regenerated turn, never between', async () => {
+  const { chat, thread: t } = regenChat();
+  const rewind = deferredRewind(chat);
+  const run = chat.regenerateLastReply(t.messages.at(-1));
+  await flush();
+  assert.equal(rewind.calls, 1);
+  assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), true, 'busy hides Edit and Regenerate');
+  await chat.send('Thanks');
+  assert.deepEqual(chat.queue.items.map((m) => m.text), ['Thanks']);
+  assert.equal(chat.turns.length, 0, 'nothing is sent while the rewind runs');
+  assert.equal(chat.inputElement.value, '');
+  rewind.resolve({ kind: 'rewound', eventsRemoved: 2 });
+  await flush();
+  assert.equal(chat.turns.length, 1, 'the resend started and was not queued behind its own busy state');
+  assert.match(chat.turns[0].prompt, /Prompt \*\*3\*\*/);
+  assert.deepEqual(chat.queue.items.map((m) => m.text), ['Thanks'], 'still queued behind the running turn');
+  assert.equal(chat.queue.held, false);
+  chat.turns[0].finish({ status: 'completed', text: 'again' });
+  await flush();
+  assert.equal(chat.turns.length, 2, '"Thanks" follows the regenerated turn');
+  assert.match(chat.turns[1].prompt, /Thanks/);
+  chat.turns[1].finish({ status: 'completed', text: 'ok' });
+  await run;
+  await flush();
+});
+
+test('regenerate: text typed while the rewind runs, then no send (failed rewind): held with Play, nothing sent, logged without text', async () => {
+  logged.length = 0;
+  const { chat, thread: t } = regenChat();
+  const rewind = deferredRewind(chat);
+  const run = chat.regenerateLastReply(t.messages.at(-1));
+  await flush();
+  await chat.send('Thanks again');
+  rewind.resolve({ kind: 'failed', reason: 'session-busy' });
+  await run;
+  await flush();
+  assert.equal(chat.turns.length, 0);
+  assert.equal(t.messages.length, 6);
+  assert.equal(chat.queue.held, true);
+  assert.deepEqual(chat.queueView.last, { texts: ['Thanks again'], held: true, turnRunning: false });
+  assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), false);
+  const line = infoLines('Queue held');
+  assert.equal(line.length, 1);
+  assert.match(line[0].text, /"reason":"regenerate-failed"/);
+  assert.doesNotMatch(line[0].text, /Thanks/);
+  const played = chat.queue.items[0].id;
+  chat.playQueued(played);
+  await flush();
+  assert.equal(chat.turns.length, 1, 'Play sends it');
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+});
+
+test('regenerate: a failed rewind with nothing typed leaves nothing held and shows the notice', async () => {
+  notices.length = 0;
+  const { chat, thread: t } = regenChat();
+  chat.rewindOutcome = { kind: 'failed', reason: 'session-busy' };
+  await chat.regenerateLastReply(t.messages.at(-1));
+  assert.deepEqual(notices, ['Could not regenerate this reply: Copilot did not rewind the conversation']);
+  assert.equal(chat.queue.held, false);
+  assert.equal(t.messages.length, 6);
+  assert.deepEqual(offers(chat), ['a3'], 'the reply still offers it');
+});
+
+test('regenerate: a message held before the click stays held, also after the regenerated turn completes', async () => {
+  const { chat, thread: t } = regenChat();
+  chat.queue.add('held one', null);
+  chat.queue.turnStarted();
+  chat.queue.turnEnded('cancelled');
+  assert.equal(chat.queue.held, true);
+  const run = chat.regenerateLastReply(t.messages.at(-1));
+  await flush();
+  assert.equal(chat.turns.length, 1);
+  chat.turns[0].finish({ status: 'completed', text: 'again' });
+  await run;
+  await flush();
+  assert.equal(chat.turns.length, 1, 'the held message is not sent');
+  assert.equal(chat.queue.held, true);
+  assert.deepEqual(chat.queue.items.map((m) => m.text), ['held one']);
+});
+
+test('regenerate: a reset of a conversation with earlier turns asks first; Cancel changes nothing', async () => {
+  confirmAsked.length = 0;
+  const { chat, thread: t } = regenChat();
+  delete t.messages[4].cli;
+  confirmAnswer.value = false;
+  try {
+    await chat.regenerateLastReply(t.messages.at(-1));
+  } finally {
+    confirmAnswer.value = true;
+  }
+  assert.equal(confirmAsked.length, 1);
+  assert.equal(confirmAsked[0].title, 'Regenerate reply');
+  assert.equal(confirmAsked[0].confirmText, 'Reset and regenerate');
+  assert.equal(t.messages.length, 6);
+  assert.deepEqual(chat.resets, []);
+  assert.equal(chat.turns.length, 0);
+});
+
+test('regenerate: a confirmed reset resends in a new session', async () => {
+  const { chat, thread: t } = regenChat();
+  delete t.messages[4].cli;
+  const run = chat.regenerateLastReply(t.messages.at(-1));
+  await flush();
+  assert.deepEqual(chat.resets.includes('t1'), true);
+  assert.equal(t.newSessionNext, true);
+  assert.equal(chat.turns.length, 1);
+  chat.turns[0].finish({ status: 'completed', text: 'again' });
+  await run;
+});
+
+test('regenerate: another chat view shows the conversation without the removed reply and offers it on the new last reply', async () => {
+  const { chat, thread: t } = regenChat();
+  const { chat: other } = createChat();
+  other.currentThreadId = t.id;
+  other.settings = chat.settings;
+  stubRendering(other);
+  delete other.renderMessages;
+  other.messagesContainer.empty = () => {};
+  other.openSessions.add(t.id);
+  chat.plugin.messagesRemoved = (id, options) => { chat.messagesRemoved(id, options); other.messagesRemoved(id, options); };
+  const run = chat.regenerateLastReply(t.messages.at(-1));
+  await flush();
+  assert.deepEqual([...other.messageViews.keys()].slice(0, 4), ['u1', 'a1', 'u2', 'a2']);
+  chat.turns[0].finish({ status: 'completed', text: 'again' });
+  await run;
+});
+
+test('regenerate: typed sends are unchanged when nothing runs (sendOrQueue)', async () => {
+  const { chat } = createChat();
+  const pending = chat.send('plain');
+  await flush();
+  assert.equal(chat.turns.length, 1);
+  assert.deepEqual(chat.queue.items, []);
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
 });
