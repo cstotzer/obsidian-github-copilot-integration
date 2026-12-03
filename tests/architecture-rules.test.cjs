@@ -77,6 +77,11 @@ const FORBIDDEN = {
     "import type { SessionEvent } from '@microsoft/copilot-sdk';",
     "import { SdkSession } from '../../adapters/sdk/allowed';",
   ],
+  // A nested ui folder (flat-modules: src/ui/editor/): the same rules reach it.
+  'src/ui/editor/forbidden.ts': [
+    "import { SdkSession } from '../../adapters/sdk/allowed';",
+    "import { CopilotClient } from '@microsoft/copilot-sdk';",
+  ],
   'src/ui/forbidden.ts': [
     "import { CopilotClient } from '@microsoft/copilot-sdk';",
     "import type { SessionEvent } from '@microsoft/copilot-sdk';",
@@ -96,7 +101,7 @@ const ALLOWED = [
   'src/adapters/a/allowed.ts',
   'src/adapters/a/own.ts',
   'src/adapters/b/thing.ts',
-  // May import the SDK, core, and a flat module in src/ (sessionPolicy.ts until chat-session moves it).
+  // May import the SDK, core, and a flat module in src/ (a file directly in src/, such as main.ts).
   'src/adapters/sdk/allowed.ts',
   'src/session-policy.ts',
   'src/ui/allowed.ts',

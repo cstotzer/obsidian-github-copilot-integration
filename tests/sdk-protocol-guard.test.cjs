@@ -9,7 +9,7 @@ const path = require('node:path');
 const { loadSource } = require('./helpers/load-source.cjs');
 
 const sdk = require('@microsoft/copilot-sdk');
-const { classifyStartError } = loadSource('adapters/sdk/copilot-runtime.ts', { '../../sessionPolicy': {} });
+const { classifyStartError } = loadSource('adapters/sdk/copilot-runtime.ts');
 const ROOT = path.join(__dirname, '..');
 
 /** A real client whose connection reports `protocolVersion` to the SDK's own check. */

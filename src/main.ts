@@ -1,20 +1,15 @@
-import { App, Editor, FileSystemAdapter, MarkdownView, Menu, Plugin, PluginManifest, Notice, FuzzySuggestModal, type EventRef } from 'obsidian';
+import { Editor, FileSystemAdapter, MarkdownView, Menu, Plugin, Notice, type EventRef } from 'obsidian';
 import type { CopilotSession } from './core/ports/copilot-session';
-import type { EditorView } from '@codemirror/view';
 import { existsSync } from 'fs';
 import { homedir } from 'os';
 import { dirname } from 'path';
-import { spinnerPlugin, SpinnerPlugin } from './spinnerPlugin';
-import { RuntimeLost, runTurn, type TurnResult } from './core/turn/run-turn';
-import {
-  requestPositionTracker,
-  trackSelectionRange,
-  getTrackedRange,
-  releaseTrackedRange,
-} from './requestPositionTracker';
+import { spinnerPlugin } from './ui/editor/spinner-plugin';
+import { RuntimeLost } from './core/turn/run-turn';
+import { requestPositionTracker } from './ui/editor/request-position-tracker';
 import { CopilotChatView, VIEW_TYPE_COPILOT_CHAT } from './chatView';
-import { InlineEditPopup, InlineEditMode } from './inlineEditPopup';
+import { EditorActions } from './ui/editor/editor-actions';
 import type { CopilotAction } from './core/actions/actions';
+import { actionCommandId } from './core/actions/run';
 import { actionsSection, type ActionSettings } from './core/actions/settings';
 import { chatSection } from './core/chat/settings';
 import { chatSessionSection, type ChatSessionSettings } from './core/chat-session/settings';
@@ -45,7 +40,7 @@ import { runtimeSettingsSection } from './ui/settings/runtime-section';
 import { chatSettingsSection } from './ui/settings/chat-section';
 import { conversationsSettingsSection } from './ui/settings/conversations-section';
 import { actionsSettingsSection } from './ui/settings/actions-section';
-import { inlineDiffField, showInlineDiff } from './inlineDiffView';
+import { inlineDiffField } from './ui/editor/inline-diff-view';
 import { ConsoleSink } from './core/diagnostics/console-sink';
 import { Logger, type Log } from './core/diagnostics/logger';
 import { DiagnosticsService } from './core/diagnostics/service';
@@ -67,20 +62,12 @@ import { parseEnvironmentLines } from './core/runtime/environment';
 
 // ── Utilities ──────────────────────────────────────────────────────────────────
 
-interface EditorWithCm extends Editor {
-  cm?: EditorView;
-}
-
 type WorkspaceWithEditorMenu = {
   on(
     name: 'editor-menu',
     callback: (menu: Menu, editor: Editor, view: MarkdownView) => void,
   ): EventRef;
 };
-
-async function disconnectSession(session: CopilotSession): Promise<void> {
-  await session.disconnect();
-}
 
 // ── Settings ───────────────────────────────────────────────────────────────────
 
@@ -126,32 +113,6 @@ function chatDataOn(plugin: CopilotPlugin): ChatData {
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
-// ── Action Palette Modal ───────────────────────────────────────────────────────
-
-class CopilotActionModal extends FuzzySuggestModal<CopilotAction> {
-  private actions: CopilotAction[];
-  private onChooseAction: (action: CopilotAction) => void;
-
-  constructor(app: App, actions: CopilotAction[], onChoose: (action: CopilotAction) => void) {
-    super(app);
-    this.actions = actions;
-    this.onChooseAction = onChoose;
-    this.setPlaceholder('Choose an action...');
-  }
-
-  getItems(): CopilotAction[] {
-    return this.actions;
-  }
-
-  getItemText(action: CopilotAction): string {
-    return action.icon + ' ' + action.name;
-  }
-
-  onChooseItem(action: CopilotAction): void {
-    this.onChooseAction(action);
-  }
-}
-
 // ── Main Plugin ────────────────────────────────────────────────────────────────
 
 export default class CopilotPlugin extends Plugin {
@@ -181,10 +142,7 @@ export default class CopilotPlugin extends Plugin {
   private obsidianVault?: ObsidianVault;
   private obsidianActiveNote?: ObsidianActiveNote;
   availableModels: CatalogModel[] = [];
-  private abortControllers: AbortController[] = [];
-  private escapeHandler: (event: KeyboardEvent) => void;
-  private activeInlineEditPopup: InlineEditPopup | null = null;
-  private pendingDiffReview = false;
+  private editorActionsInstance?: EditorActions;
   private diagnosticsConsole?: ConsoleSink;
   private diagnosticsLogger?: Logger;
   /** Applies the log settings live; null before onload() and after onunload(). */
@@ -215,15 +173,15 @@ export default class CopilotPlugin extends Plugin {
     return (this.diagnosticsLogger ??= new Logger(this.consoleSink));
   }
 
-  constructor(app: App, manifest: PluginManifest) {
-    super(app, manifest);
-    this.escapeHandler = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        if (this.pendingDiffReview) return;
-        this.abortControllers.forEach((ac) => ac.abort());
-        this.abortControllers = [];
-      }
-    };
+  /** The editor actions: running an action, the action palette and inline edit (editor-actions). Built on first use. */
+  get editorActions(): EditorActions {
+    return (this.editorActionsInstance ??= new EditorActions(this.app, {
+      runtime: () => this.runtime,
+      actionSettings: () => this.settingsStore.get('actions'),
+      availableModels: () => this.availableModels,
+      refreshEditors: () => this.app.workspace.updateOptions(),
+      log: this.logger.forSource('editor-actions'),
+    }));
   }
 
   async onload() {
@@ -256,7 +214,7 @@ export default class CopilotPlugin extends Plugin {
     });
 
     // Listen for Escape to abort streaming
-    this.registerDomEvent(activeDocument, 'keydown', this.escapeHandler);
+    this.registerDomEvent(activeDocument, 'keydown', this.editorActions.onKeydown);
 
     // Chat commands
     this.addCommand({
@@ -313,9 +271,7 @@ export default class CopilotPlugin extends Plugin {
       id: 'copilot-action-palette',
       name: 'Action palette',
       editorCallback: (editor: Editor) => {
-        new CopilotActionModal(this.app, this.settingsStore.get('actions').actions, (action) => {
-          void this.executeAction(editor, action);
-        }).open();
+        this.editorActions.openPalette(editor);
       },
     });
 
@@ -324,7 +280,7 @@ export default class CopilotPlugin extends Plugin {
       id: 'copilot-inline-edit',
       name: 'Inline edit',
       editorCallback: (editor: Editor) => {
-        this.showInlineEditPopup(editor);
+        this.editorActions.openInlineEdit(editor);
       },
     });
 
@@ -355,7 +311,13 @@ export default class CopilotPlugin extends Plugin {
     );
 
     // Register individual action commands
-    this.registerActionCommands();
+    for (const action of this.settingsStore.get('actions').actions) {
+      this.addCommand({
+        id: actionCommandId(action),
+        name: action.icon + ' ' + action.name,
+        editorCallback: (editor: Editor) => this.editorActions.run(editor, action),
+      });
+    }
 
     // Everything is registered: find and start the CLI in the background (F6).
     void this.runtime.start();
@@ -516,7 +478,7 @@ export default class CopilotPlugin extends Plugin {
    */
   onRuntimeLost(reason: string): void {
     for (const view of this.getChatViews()) view.endRunningTurn(reason);
-    for (const controller of this.abortControllers) controller.abort(new RuntimeLost(reason));
+    this.editorActionsInstance?.abortAll(new RuntimeLost(reason));
   }
 
   /** Switches the active chat view, else the first one, between compact and verbose. */
@@ -586,8 +548,7 @@ export default class CopilotPlugin extends Plugin {
 
   onunload() {
     // Abort any in-flight requests
-    this.abortControllers.forEach((ac) => ac.abort());
-    this.abortControllers = [];
+    this.editorActionsInstance?.abortAll();
 
     // Close chat sessions, then stop the CLI with a bounded wait; then write
     // what is pending to the log file (later lines reach the console only).
@@ -641,55 +602,6 @@ export default class CopilotPlugin extends Plugin {
     }
   }
 
-  private showInlineEditPopup(editor: Editor): void {
-    // Dismiss any existing popup
-    if (this.activeInlineEditPopup) {
-      this.activeInlineEditPopup.dismiss();
-      this.activeInlineEditPopup = null;
-    }
-
-    const editorView = (editor as EditorWithCm).cm;
-    if (!editorView) {
-      new Notice('Unable to open inline edit for this editor.');
-      return;
-    }
-    const cursorFrom = editor.posToOffset(editor.getCursor('from'));
-    const cursorTo = editor.posToOffset(editor.getCursor('to'));
-
-    const popup = new InlineEditPopup(
-      editorView,
-      cursorFrom,
-      cursorTo,
-      this.availableModels,
-      this.settingsStore.get('actions').defaultModel,
-      (instruction: string, mode: InlineEditMode, model: string) => {
-        popup.dismiss();
-        this.activeInlineEditPopup = null;
-
-        const action: CopilotAction = {
-          name: 'Inline edit',
-          icon: '✏️',
-          system: [
-            'You are an AI assistant editing text inline. You output RAW CONTENT ONLY.',
-            'When outputting code, always wrap it in a fenced Markdown code block with the correct language identifier (e.g. ```python).',
-            'NEVER include introductory text, explanations, preamble, or commentary like "Here is..." or "Sure, here\'s...". Output ONLY the raw content that will be inserted directly into the document.',
-          ].join('\n'),
-          prompt: instruction,
-          replaceSelection: mode === 'replace',
-          model: model,
-        };
-        void this.executeAction(editor, action);
-      },
-      () => {
-        popup.dismiss();
-        this.activeInlineEditPopup = null;
-      },
-    );
-
-    this.activeInlineEditPopup = popup;
-    popup.show();
-  }
-
   private async sendSelectionToChat(selection: string, view: MarkdownView, lines: { fromLine: number; toLine: number }): Promise<void> {
     await this.activateChatView();
 
@@ -701,206 +613,9 @@ export default class CopilotPlugin extends Plugin {
     chatView.setContextAndFocus({ text: selection, sourceFile: fileName, path: view.file?.path ?? '', ...lines });
   }
 
-  private registerActionCommands() {
-    for (const action of this.settingsStore.get('actions').actions) {
-      const id = 'copilot-' + action.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-      this.addCommand({
-        id,
-        name: action.icon + ' ' + action.name,
-        editorCallback: (editor: Editor) => this.executeAction(editor, action),
-      });
-    }
-  }
-
-  async executeAction(editor: Editor, action: CopilotAction) {
-    const runtime = this.runtime;
-    if (!runtime) {
-      new Notice(describeRuntimeState({ status: 'stopped' }).notRunning);
-      return;
-    }
-
-    const selection = editor.getSelection();
-
-    // Access the CM6 EditorView
-    const editorView = (editor as EditorWithCm).cm;
-    if (!editorView) {
-      new Notice('Unable to access the editor view.');
-      return;
-    }
-
-    // Track cursor positions
-    const cursorPositionFrom = editor.getCursor('from');
-    const cursorPositionTo = editor.getCursor('to');
-    const cursorOffsetFrom = editor.posToOffset(cursorPositionFrom);
-    const cursorOffsetTo = editor.posToOffset(cursorPositionTo);
-
-    // Set up abort controller
-    const abortController = new AbortController();
-    this.abortControllers.push(abortController);
-
-    // Track the selection range through document changes
-    let selectionTrackerId = trackSelectionRange(
-      editorView,
-      cursorOffsetFrom,
-      cursorOffsetTo,
-    );
-    const releaseTracker = () => {
-      if (selectionTrackerId) {
-        releaseTrackedRange(editorView, selectionTrackerId);
-        selectionTrackerId = null;
-      }
-    };
-    abortController.signal.addEventListener('abort', releaseTracker);
-
-    // Show spinner decoration at cursor position
-    const spinner = editorView.plugin(spinnerPlugin) as SpinnerPlugin | undefined;
-    const hideSpinner = spinner?.show(cursorOffsetTo);
-    this.app.workspace.updateOptions();
-
-    abortController.signal.addEventListener('abort', () => {
-      hideSpinner?.();
-      this.app.workspace.updateOptions();
-    });
-
-    // Set up the onUpdate callback for streaming text into the decoration
-    const onUpdate = (updatedString: string) => {
-      if (!spinner) return;
-      spinner.processText(
-        updatedString,
-        (text: string) => this.processText(text, selection || ''),
-        cursorOffsetTo,
-      );
-      this.app.workspace.updateOptions();
-    };
-
-    const actionLog = this.logger.forSource('editor-actions');
-    let session: CopilotSession | null = null;
-    let result: TurnResult | null = null;
-    // A settings restart waits until this action, including its diff review, has ended.
-    const endActivity = runtime.beginActivity();
-
-    try {
-      // The request waits: starting, a start queued, or a Reconnect not yet past its stop.
-      if (runtime.waiting) new Notice('Copilot is starting…');
-      // A new session for every action; it waits while Copilot is starting
-      // (Escape cancels the wait). Streaming, the working directory (ADR 0009)
-      // and the action policy (no tools, every request denied) are set by the runtime.
-      session = await runtime.createSession({
-        kind: 'action',
-        model: action.model || this.settingsStore.get('actions').defaultModel,
-        systemMessage: action.system,
-      }, abortController.signal);
-
-      // Stream into the decoration (not the document). Escape aborts the
-      // controller, which cancels the turn on the CLI.
-      let streamedText = '';
-      result = await runTurn(session, action.prompt + (selection ? '\n\n' + selection : ''), {
-        signal: abortController.signal,
-        onDelta: (delta) => {
-          streamedText += delta;
-          onUpdate(streamedText);
-        },
-      });
-
-      if (result.runtimeLost) {
-        // The runtime manager logged the crash at error.
-        actionLog.warn('Action ended:', result.error);
-        new Notice(result.error ?? 'Copilot stopped unexpectedly');
-      } else if (result.status === 'failed' || result.status === 'inactive') {
-        actionLog.error('Copilot SDK error:', result.error);
-        new Notice('Copilot error: ' + (result.error ?? 'Unknown error'));
-      }
-
-    } catch (error: unknown) {
-      if (isRuntimeNotRunning(error)) {
-        // Copilot isn't running: say why and where Reconnect is; no session was attempted.
-        actionLog.warn('Action not run:', error.message);
-        new Notice(error.message, 8000);
-      } else if (!abortController.signal.aborted) {
-        actionLog.error('Copilot SDK error:', error);
-        const message = error instanceof Error ? error.message : 'Unknown error';
-        new Notice('Copilot error: ' + message);
-      }
-    } finally {
-      // Remove spinner decoration
-      hideSpinner?.();
-      this.app.workspace.updateOptions();
-
-      // Clean up the session in the background: after a cancel the CLI did
-      // not confirm, disconnecting may not return. After a crash there is
-      // nothing to disconnect from.
-      if (session && !result?.runtimeLost) {
-        disconnectSession(session).catch((error: unknown) => {
-          actionLog.error('Error disconnecting session:', error);
-        });
-      }
-
-      // Remove this abort controller from the list
-      this.abortControllers = this.abortControllers.filter((ac) => ac !== abortController);
-
-      // The diff review and the insert have their own finally: a throw in
-      // showInlineDiff or replaceRange still ends the activity, so a settings
-      // restart does not wait for it forever.
-      try {
-        // Insert only a completed reply; a failed, timed-out or cancelled turn
-        // changes nothing in the note.
-        if (result?.status === 'completed') {
-          const finalText = result.text.trim();
-          if (finalText) {
-            const trackedRange = selectionTrackerId
-              ? getTrackedRange(editorView, selectionTrackerId)
-              : null;
-            const mappedRange = trackedRange || {
-              from: cursorOffsetFrom,
-              to: cursorOffsetTo,
-              insertAfter: cursorOffsetTo,
-            };
-
-            if (action.replaceSelection && selection) {
-              // Show diff review and wait for user decision
-              this.pendingDiffReview = true;
-              const decision = await showInlineDiff(
-                editorView,
-                mappedRange.from,
-                mappedRange.to,
-                finalText,
-              );
-              this.pendingDiffReview = false;
-
-              if (decision === 'keep') {
-                const fromPos = editor.offsetToPos(mappedRange.from);
-                const toPos = editor.offsetToPos(mappedRange.to);
-                editor.replaceRange(finalText, fromPos, toPos);
-                new Notice(action.icon + ' ' + action.name + ' - done!');
-              } else {
-                new Notice(action.icon + ' ' + action.name + ' - undone');
-              }
-            } else {
-              // Insert after selection
-              const insertOffset = mappedRange.insertAfter;
-              const insertPos = editor.offsetToPos(insertOffset);
-              const isLastLine = editor.lastLine() === insertPos.line;
-              const text = this.processText(finalText, selection || '');
-              editor.replaceRange(isLastLine ? '\n' + text : text, {
-                ch: 0,
-                line: insertPos.line + 1,
-              });
-              new Notice(action.icon + ' ' + action.name + ' - done!');
-            }
-          }
-        }
-      } finally {
-        this.pendingDiffReview = false;
-        releaseTracker();
-        endActivity();
-      }
-    }
-  }
-
-  private processText(text: string, selectedText: string): string {
-    if (!text.trim()) return '';
-    const cleanText = text.trim();
-    return ['\n', cleanText.replace(selectedText, '').trim(), '\n'].join('');
+  /** Runs `action` on the selection of `editor` (editor-actions); the flow lives in EditorActions. */
+  executeAction(editor: Editor, action: CopilotAction): Promise<void> {
+    return this.editorActions.run(editor, action);
   }
 
   /**

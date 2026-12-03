@@ -24,6 +24,29 @@ class Notice {
 const diag = diagnosticsStubs();
 class MarkdownView {}
 
+/**
+ * What the editor's CodeMirror modules do in the action tests. The defaults are
+ * what the plain stubs did before: no tracked range, no spinner, a diff that is kept.
+ * A test sets the members it needs and calls reset() first.
+ */
+const editorStubs = {
+  spinnerKey: { name: 'spinner' },
+  calls: [],
+  trackId: null,
+  trackedRange: null,
+  diffResult: () => Promise.resolve('keep'),
+  reset() {
+    this.calls = [];
+    this.trackId = null;
+    this.trackedRange = null;
+    this.diffResult = () => Promise.resolve('keep');
+  },
+  track(...args) { this.calls.push(['track', ...args.slice(1)]); return this.trackId; },
+  tracked(...args) { this.calls.push(['getTrackedRange', args[1]]); return this.trackedRange; },
+  release(...args) { this.calls.push(['release', args[1]]); },
+  showDiff(...args) { this.calls.push(['showInlineDiff', ...args.slice(1)]); return this.diffResult(); },
+};
+
 const mocks = {
   ...diag.mocks,
   ...activeNoteMocks,
@@ -41,25 +64,30 @@ const mocks = {
     Platform: { isWin: false },
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
-  './chatTypes': { VIEW_TYPE_COPILOT_CHAT: 'copilot-chat', DEFAULT_CHAT_SETTINGS: {} },
-  './spinnerPlugin': {},
-  './requestPositionTracker': {
-    trackSelectionRange: () => null,
-    getTrackedRange: () => null,
-    releaseTrackedRange: () => {},
+  // Recording stubs of the editor's CodeMirror modules (editor-actions): the tests that use them assert they were called.
+  './ui/editor/spinner-plugin': { spinnerPlugin: editorStubs.spinnerKey },
+  './ui/editor/request-position-tracker': {
+    requestPositionTracker: {},
+    trackSelectionRange: (...args) => editorStubs.track(...args),
+    getTrackedRange: (...args) => editorStubs.tracked(...args),
+    releaseTrackedRange: (...args) => editorStubs.release(...args),
   },
-  './inlineEditPopup': {},
-  './inlineDiffView': {},
+  './inline-edit-popup': {},
+  './ui/editor/inline-diff-view': { inlineDiffField: {}, showInlineDiff: (...args) => editorStubs.showDiff(...args) },
   fs: { existsSync: () => false, mkdirSync: () => {} },
   // conversation-delete: the delete dialog answers what `confirmAnswer` holds and records what it asked.
   './ui/settings/confirm-modal': { confirmDialog: async (app, options) => { confirmAsked.push(options); return confirmAnswer.value; } },
 };
+// editor-actions.ts imports the editor modules by their own paths and main.ts by ui/editor/...; loadSource matches the specifier as written, so one stub sits under each.
+mocks['./spinner-plugin'] = mocks['./ui/editor/spinner-plugin'];
+mocks['./request-position-tracker'] = mocks['./ui/editor/request-position-tracker'];
+mocks['./inline-diff-view'] = mocks['./ui/editor/inline-diff-view'];
 const confirmAsked = [];
 const confirmAnswer = { value: true };
 
-mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
 const turnRunner = loadSource('core/turn/run-turn.ts', mocks);
 mocks['./core/turn/run-turn'] = turnRunner;
+mocks['../../core/turn/run-turn'] = turnRunner;
 const { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_READ_WRITE, CHAT_SYSTEM_MESSAGE_READ_ONLY } = loadSource('core/chat-session/session-manager.ts', mocks);
 mocks['./core/chat-session/session-manager'] = { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE };
 const { CopilotChatView } = loadSource('chatView.ts', mocks);
@@ -670,14 +698,6 @@ function createActionPlugin() {
   const client = fakeClient();
   plugin.runtime = readyRuntime(client);
   plugin.settingsStore = storeWith({ defaultModel: 'auto', actions: [] });
-  plugin.abortControllers = [];
-  plugin.pendingDiffReview = false;
-  plugin.escapeHandler = (event) => {
-    if (event.key === 'Escape') {
-      plugin.abortControllers.forEach((ac) => ac.abort());
-      plugin.abortControllers = [];
-    }
-  };
   plugin.app = { workspace: { updateOptions: () => {} } };
   const inserted = [];
   const editor = {
@@ -739,7 +759,7 @@ test('action: Escape stops the turn on the CLI and inserts nothing', async () =>
   await flush();
   const session = client.sessions[0];
   session.emit('assistant.message_delta', { deltaContent: 'partial' });
-  plugin.escapeHandler({ key: 'Escape' });
+  plugin.editorActions.onKeydown({ key: 'Escape' });
   assert.equal(session.aborts, 1);
   session.emit('session.idle');
   await run;
@@ -1123,7 +1143,7 @@ test('action: a crash ends a running action with the notice "Copilot stopped une
   assert.ok(notices.includes(LOST), notices.join(' | '));
   assert.equal(session.aborts, 0);
   assert.equal(session.disconnected, false);
-  assert.deepEqual(plugin.abortControllers, []);
+  assert.equal(plugin.editorActions.running, 0);
 });
 
 test('main: onRuntimeLost ends the running turn of every chat view', () => {
@@ -3840,4 +3860,180 @@ test('labels: a message without any context never calls setContext', async () =>
   await flush();
   assert.ok(views.every((v) => v.labelCalls.length === 0));
   await completeTurn(chat, 0, pending);
+});
+
+// ── editor-actions: replace mode, streaming preview, tracked range, log points (flat-modules group 1) ──
+// Written against the flow in src/main.ts before it moves; they use the recording
+// stubs of the editor's CodeMirror modules (editorStubs) and assert those were called.
+
+/** An action plugin and an editor with offsets: from 2, to 14, offsetToPos(n) is line n. */
+function createEditorActionPlugin() {
+  editorStubs.reset();
+  const { plugin, client, editor } = createActionPlugin();
+  const edits = [];
+  const spinner = {
+    events: [],
+    show(position) { spinner.events.push(['show', position]); return () => spinner.events.push(['hide']); },
+    processText(text, process, position) { spinner.events.push(['text', text, process(text), position]); },
+  };
+  Object.assign(editor, {
+    getCursor: (which) => ({ line: which === 'from' ? 0 : 1, ch: 0 }),
+    posToOffset: (pos) => (pos.line === 0 ? 2 : 14),
+    offsetToPos: (offset) => ({ line: offset, ch: 0 }),
+    replaceRange: (text, from, to) => edits.push({ text, from, to }),
+    cm: { plugin: (key) => (key === editorStubs.spinnerKey ? spinner : undefined) },
+  });
+  return { plugin, client, editor, edits, spinner };
+}
+
+const replaceAction = { name: 'Fix', icon: '📖', system: 'sys', prompt: 'Fix it', replaceSelection: true };
+
+test('action: replace mode keeps the change when the user keeps it: the tracked range is replaced and a notice says done', async () => {
+  notices.length = 0;
+  const { plugin, client, editor, edits } = createEditorActionPlugin();
+  editorStubs.trackId = 'r1';
+  editorStubs.trackedRange = { from: 5, to: 9, insertAfter: 9 };
+  const run = plugin.executeAction(editor, replaceAction);
+  await flush();
+  client.sessions[0].emit('assistant.message_delta', { deltaContent: ' Better text. ' });
+  client.sessions[0].emit('session.idle');
+  await run;
+  const diffs = editorStubs.calls.filter((c) => c[0] === 'showInlineDiff');
+  assert.deepEqual(diffs, [['showInlineDiff', 5, 9, 'Better text.']], 'the diff was shown for the tracked range with the trimmed reply');
+  assert.deepEqual(edits, [{ text: 'Better text.', from: { line: 5, ch: 0 }, to: { line: 9, ch: 0 } }]);
+  assert.deepEqual(notices, ['📖 Fix - done!']);
+});
+
+test('action: replace mode leaves the note unchanged when the user undoes the change, with the notice "undone"', async () => {
+  notices.length = 0;
+  const { plugin, client, editor, edits } = createEditorActionPlugin();
+  editorStubs.diffResult = () => Promise.resolve('undo');
+  const run = plugin.executeAction(editor, replaceAction);
+  await flush();
+  client.sessions[0].emit('assistant.message_delta', { deltaContent: 'Better text.' });
+  client.sessions[0].emit('session.idle');
+  await run;
+  assert.equal(editorStubs.calls.filter((c) => c[0] === 'showInlineDiff').length, 1, 'the diff was shown');
+  assert.deepEqual(edits, []);
+  assert.deepEqual(notices, ['📖 Fix - undone']);
+});
+
+test('action: an Escape keydown while the diff waits aborts nothing, not even another running action', async () => {
+  const { plugin, client, editor, edits } = createEditorActionPlugin();
+  const review = deferred();
+  editorStubs.diffResult = () => review.promise;
+  const first = plugin.executeAction(editor, replaceAction);
+  await flush();
+  const second = plugin.executeAction(editor, appendAction);
+  await flush();
+  client.sessions[0].emit('assistant.message_delta', { deltaContent: 'Better text.' });
+  client.sessions[0].emit('session.idle');
+  await flush();
+  assert.equal(editorStubs.calls.filter((c) => c[0] === 'showInlineDiff').length, 1, 'the diff is waiting');
+  plugin.editorActions.onKeydown({ key: 'Escape' });
+  await flush();
+  assert.equal(client.sessions[1].aborts, 0, 'the other action was not aborted');
+  review.resolve('keep');
+  await first;
+  assert.equal(edits.length, 1, 'the kept change was applied');
+  client.sessions[1].emit('assistant.message_delta', { deltaContent: 'Appended.' });
+  client.sessions[1].emit('session.idle');
+  await second;
+  assert.equal(edits.length, 2, 'the other action completed');
+});
+
+test('action: the spinner shows at the selection end before the first chunk, gets the text so far after each chunk, and hides at the end; nothing is inserted before completion', async () => {
+  const { plugin, client, editor, edits, spinner } = createEditorActionPlugin();
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  const session = client.sessions[0];
+  assert.deepEqual(spinner.events, [['show', 14]], 'shown before any chunk');
+  session.emit('assistant.message_delta', { deltaContent: 'Part one. ' });
+  session.emit('assistant.message_delta', { deltaContent: 'Part two.' });
+  assert.deepEqual(spinner.events.slice(1), [
+    ['text', 'Part one. ', '\nPart one.\n', 14],
+    ['text', 'Part one. Part two.', '\nPart one. Part two.\n', 14],
+  ], 'the preview gets the text so far, trimmed and between line breaks');
+  assert.deepEqual(edits, [], 'nothing is inserted while it streams');
+  session.emit('session.idle');
+  await run;
+  assert.deepEqual(spinner.events.at(-1), ['hide']);
+  assert.equal(spinner.events.filter((e) => e[0] === 'hide').length, 1);
+  assert.equal(edits.length, 1);
+});
+
+test('action: append inserts below the tracked range and the tracker is released once; the range was tracked from the selection', async () => {
+  const { plugin, client, editor, edits } = createEditorActionPlugin();
+  editorStubs.trackId = 'r1';
+  editorStubs.trackedRange = { from: 5, to: 9, insertAfter: 9 };
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  client.sessions[0].emit('assistant.message_delta', { deltaContent: 'The summary.' });
+  client.sessions[0].emit('session.idle');
+  await run;
+  assert.deepEqual(edits, [{ text: '\nThe summary.\n', from: { ch: 0, line: 10 }, to: undefined }], 'below the line of the tracked end');
+  assert.deepEqual(editorStubs.calls.filter((c) => c[0] === 'track'), [['track', 2, 14]]);
+  assert.deepEqual(editorStubs.calls.filter((c) => c[0] === 'getTrackedRange'), [['getTrackedRange', 'r1']]);
+  assert.deepEqual(editorStubs.calls.filter((c) => c[0] === 'release'), [['release', 'r1']]);
+});
+
+test('action: the tracked range is released after a failed turn and after a cancel, and nothing is inserted', async () => {
+  for (const end of ['failed', 'cancelled']) {
+    const { plugin, client, editor, edits } = createEditorActionPlugin();
+    editorStubs.trackId = 'r2';
+    const run = plugin.executeAction(editor, appendAction);
+    await flush();
+    const session = client.sessions[0];
+    session.emit('assistant.message_delta', { deltaContent: 'partial' });
+    if (end === 'failed') session.emit('session.error', { message: 'model unavailable' });
+    else plugin.editorActions.onKeydown({ key: 'Escape' });
+    session.emit('session.idle');
+    await run;
+    assert.deepEqual(edits, [], end);
+    assert.deepEqual(editorStubs.calls.filter((c) => c[0] === 'release'), [['release', 'r2']], end);
+  }
+});
+
+test('log: a crash during an action is logged at warn from editor-actions as "Action ended:"', async () => {
+  const { plugin, client, editor } = createEditorActionPlugin();
+  plugin.app.workspace.getLeavesOfType = () => [];
+  logged.length = 0;
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  client.sessions[0].emit('assistant.message_delta', { deltaContent: 'partial' });
+  plugin.onRuntimeLost(LOST);
+  await run;
+  assert.ok(logged.some((e) => e.level === 'warn' && e.source === 'editor-actions' && e.text === `Action ended: ${LOST}`), JSON.stringify(logged));
+});
+
+test('log: an action without a CLI is logged at warn from editor-actions as "Action not run:"', async () => {
+  const { manager } = managerWorld({ plan: { kind: 'missing', reason: 'GitHub Copilot CLI not found. Please install it.' } });
+  await manager.start();
+  const { plugin, editor } = createEditorActionPlugin();
+  plugin.runtime = manager;
+  logged.length = 0;
+  await plugin.executeAction(editor, appendAction);
+  assert.ok(logged.some((e) => e.level === 'warn' && e.source === 'editor-actions' && e.text.startsWith("Action not run: Copilot isn't running: GitHub Copilot CLI not found.")), JSON.stringify(logged));
+});
+
+test('log: a session that cannot be created is logged at error from editor-actions as "Copilot SDK error:"', async () => {
+  const { plugin, editor } = createEditorActionPlugin();
+  plugin.runtime = { ...readyRuntime(fakeClient()), createSession: async () => { throw new Error('not signed in'); } };
+  logged.length = 0;
+  await plugin.executeAction(editor, appendAction);
+  assert.ok(logged.some((e) => e.level === 'error' && e.source === 'editor-actions' && e.text.startsWith('Copilot SDK error: Error: not signed in')), JSON.stringify(logged));
+});
+
+test('log: a disconnect that rejects is logged at error from editor-actions as "Error disconnecting session:"', async () => {
+  const { plugin, client, editor } = createEditorActionPlugin();
+  logged.length = 0;
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  const session = client.sessions[0];
+  session.disconnect = async () => { throw new Error('socket closed'); };
+  session.emit('assistant.message_delta', { deltaContent: 'Done.' });
+  session.emit('session.idle');
+  await run;
+  await flush();
+  assert.ok(logged.some((e) => e.level === 'error' && e.source === 'editor-actions' && e.text.startsWith('Error disconnecting session: Error: socket closed')), JSON.stringify(logged));
 });

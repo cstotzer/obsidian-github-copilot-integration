@@ -44,16 +44,19 @@ const mocks = {
     RuntimeConnection: { forSpawnedStdio: (options) => options, forSpawnedTcp: (options) => options },
   },
   './core/chat-session/session-manager': {},
-  './chatTypes': { VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
-  './spinnerPlugin': {},
-  './requestPositionTracker': {},
-  './inlineEditPopup': {},
-  './inlineDiffView': {},
+  './ui/editor/spinner-plugin': {},
+  './ui/editor/request-position-tracker': {},
+  './inline-edit-popup': {},
+  './ui/editor/inline-diff-view': {},
   './core/turn/run-turn': {},
   './chatView': { CopilotChatView: class {}, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
   fs: fsStub,
 };
-mocks['./sessionPolicy'] = loadSource('sessionPolicy.ts', mocks);
+// editor-actions.ts imports the editor modules by their own paths and main.ts by ui/editor/...; loadSource matches the specifier as written, so one stub sits under each.
+mocks['./spinner-plugin'] = mocks['./ui/editor/spinner-plugin'];
+mocks['./request-position-tracker'] = mocks['./ui/editor/request-position-tracker'];
+mocks['./inline-diff-view'] = mocks['./ui/editor/inline-diff-view'];
+mocks['../../core/turn/run-turn'] = mocks['./core/turn/run-turn'];
 const Plugin = loadSource('main.ts', mocks).default;
 const { NodeCliLauncher, CLI_NOT_FOUND_MESSAGE } = loadSource('adapters/node/cli-launch.ts', mocks);
 const { fakeLauncherDeps } = require('./helpers/fake-launcher.cjs');
