@@ -87,3 +87,8 @@ A user message that Copilot cannot rewind to, because it was sent before this fe
 - **GIVEN** the user confirmed an edit that resets Copilot's memory, and an earlier turn remains
 - **WHEN** the user sends the text
 - **THEN** it runs in a new session, and the reply starts with the divider "Copilot no longer has the earlier turns of this conversation"
+
+#### Scenario: A reset edit while Copilot is stopped
+- **GIVEN** Copilot is stopped
+- **WHEN** the user edits a message from before this feature and confirms
+- **THEN** the messages are removed and the text is in the input

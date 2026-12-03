@@ -13,7 +13,7 @@ A conversation only grows. When a prompt was badly worded or a reply went wrong,
 - **Messages Copilot cannot rewind to.** A message sent before this change, or in an earlier session of the conversation, has no place in the conversation's last session. Edit is still offered; the dialog says that Copilot's memory of this conversation is reset. The messages are removed, the session is dropped (its id stays recorded, so deleting the conversation still deletes it), and the next message starts a new session, whose reply starts with the existing "Copilot no longer has the earlier turns of this conversation" divider.
 - **Per-message record.** Every user message sent from now on saves where it is in Copilot's session (session id and the CLI's event id). The conversation file format stays 1.
 - **Logging** (`chat-session`): info "Conversation rewound" (conversation id, session id, messages dropped, events removed); warn "Rewind failed" (outcome or error, ids); warn for a rewind that worked but whose cleanup did not; info "Rewind not possible; session reset"; debug when a message's event id is recorded (event id only). No prompt or reply text.
-- **ADR 0028 (Proposed):** "Editing a message rewinds the conversation's Copilot session in place."
+- **ADR 0028 (accepted by Christoph on 2026-12-03):** "Editing a message rewinds the conversation's Copilot session in place."
 
 ## Capabilities
 
@@ -49,5 +49,5 @@ Known gaps (register kept outside this repo):
 
 - **Code:** `src/core/turn/events.ts` (`user-turn`), `src/core/chat/types.ts` (`ChatMessage.cli`, `ChatThread.newSessionNext`), `src/core/ports/copilot-session.ts` (`rewindTo`), new `src/core/chat-session/message-edit.ts` (plan, outcome mapping, drop), `src/core/chat-session/session-manager.ts` (rewind, reset), `src/core/conversation-history/format.ts` and `store.ts` (read `cli`, clear the reset flag), `src/adapters/sdk/session.ts` (`user.message` mapping, `history.rewind`), `src/ui/chat/message-view.ts` (Edit icon), new `src/ui/chat/message-edit.ts` (dialog and flow), `src/chatView.ts` and `src/main.ts` (wiring, other views); `styles.css` if the icon needs it.
 - **Tests:** `tests/sdk-session.test.cjs`, `tests/chat-session-manager.test.cjs`, `tests/conversation-format.test.cjs`, `tests/conversation-store.test.cjs`, `tests/message-view.test.cjs`, `tests/chat-turns.test.cjs`, new `tests/message-edit.test.cjs`, `tests/helpers/fake-session.cjs`; new `tests-integration/session-rewind.test.cjs`.
-- **Docs:** ADR 0028 (Proposed), `docs/adr/README.md`, `docs/architecture.md`, an AGENTS.md pitfall line (re-run the rewind integration test after every CLI or SDK update).
+- **Docs:** ADR 0028 (Accepted), `docs/adr/README.md`, `docs/architecture.md`, an AGENTS.md pitfall line (re-run the rewind integration test after every CLI or SDK update).
 - **Dependencies:** none. Relies on the SDK's experimental `history.rewind`.

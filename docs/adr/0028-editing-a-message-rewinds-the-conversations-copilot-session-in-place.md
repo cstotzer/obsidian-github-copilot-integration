@@ -1,6 +1,6 @@
 # 0028. Editing a message rewinds the conversation's Copilot session in place
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-03
 - Capabilities: chat-controls, chat-session, conversation-history; later message-regenerate, rewind-note-edits, rewind-older-turns
 
@@ -16,14 +16,14 @@ The SDK (2.0.4, CLI 1.0.117) has an experimental `session.rpc.history.rewind({ e
 - The agent's todo list is not rewound, and there is no call to clear it.
 - The plugin never sets `trackFileChanges`, so `conversation-and-files` mode is not available and files are never restored by the CLI.
 
-Christoph accepted the picks of `message-edit` on 2026-12-03; this ADR records them and stays Proposed until he accepts it.
+Christoph accepted the picks of `message-edit` on 2026-12-03, and this ADR with them on 2026-12-03 at gate P.
 
 ## Decision
 
 - **Record where each message is.** The SDK adapter maps the main agent's `user.message` event to a core turn event `user-turn` carrying the event id. The chat saves it with the user's message as `cli: { sessionId, eventId }`. Messages saved earlier have none. The conversation file format stays 1.
 - **Rewind in place, in `conversation` mode.** `CopilotSession.rewindTo(eventId)` calls `history.rewind` with `mode: 'conversation'`. Core maps the outcome: `success` is success; `checkpoint-cleanup-failed` and `snapshot-prune-failed` count as success with a warning; `session-busy`, every other outcome and an RPC error (the experimental call is gone or renamed) count as failed.
 - **Rewind first, then drop.** The plugin removes messages from the conversation only after a successful rewind. A failed rewind changes nothing in the conversation. When the session is not open in the view, it is resumed first, as for a send.
-- **Reset when a rewind is not possible.** When the edited message has no `cli`, its `cli.sessionId` is not the conversation's last recorded session, or that session can no longer be resumed, the plugin still removes the messages, drops the session (its id stays recorded, so deleting the conversation deletes it), and marks the conversation so that its next message starts a new session with the "earlier turns" divider. The mark is saved with the conversation, so it holds after a restart and in every chat view, and it is cleared when the new session is recorded.
+- **Reset when a rewind is not possible.** When the edited message has no `cli`, its `cli.sessionId` is not the conversation's last recorded session, or that session can no longer be resumed, the plugin still removes the messages, drops the session (its id stays recorded, so deleting the conversation deletes it), and marks the conversation so that its next message starts a new session with the "earlier turns" divider. The mark is a saved flag on the conversation (`newSessionNext`, accepted by Christoph on 2026-12-03), so it holds after a restart and in every chat view, and it is cleared when the new session is recorded. A rewind whose session can no longer be resumed continues as this reset without asking the user again (accepted by Christoph on 2026-12-03).
 
 ## Alternatives considered
 

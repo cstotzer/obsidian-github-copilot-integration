@@ -1,7 +1,7 @@
 # Tasks: message-edit
 
 Known gaps (register kept outside this repo):
-- Fixed: open product question 1 / roadmap row 13 ("Edit and resend"), answered with rewind in place (ADR 0028, Proposed).
+- Fixed: open product question 1 / roadmap row 13 ("Edit and resend"), answered with rewind in place (ADR 0028, accepted by Christoph on 2026-12-03).
 - Found, not fixed: the agent's todo list from removed turns stays after a rewind (probe P9; no SDK call clears it).
 - Found, not fixed: the agent's note edits from removed turns stay in the notes (follow-up `rewind-note-edits`).
 - Found, not fixed: messages sent before this change, or in an earlier session of the conversation, can be edited only with a reset of Copilot's memory (follow-up `rewind-older-turns`).
@@ -31,12 +31,12 @@ Every group ends with `npm test` and `npm run build:release` passing; groups tha
 ## 5. Chat UI
 
 - [ ] 5.1 Edit icon (`pencil`, "Edit") after Copy on every user message (`MessageActions.edit`), hidden while a turn runs through `copilot-turn-running` on the messages container, styles in `styles.css` with theme variables (`tests/message-view.test.cjs`, `tests/chat-styles.test.cjs`). Decision 9. Verify: `npm test` and `npm run build:release` pass.
-- [ ] 5.2 New `src/ui/chat/message-edit.ts` and its wiring in `src/chatView.ts` (tests first in `tests/chat-turns.test.cjs`): Cancel changes nothing; confirm runs the rewind, then drops, saves at once, logs info "Conversation rewound" (ids, messages dropped, events removed), puts the text as typed into the input with focus and the caret at the end, keeps queued messages; a failed rewind shows the notice of Decision 10 and changes nothing; Copilot not running shows the `RuntimeNotRunning` message; a reset (also after `not-resumable`) drops the session, sets `newSessionNext`, logs info "Rewind not possible; session reset". Decisions 5–8, 10. Verify: `npm run lint`, `npm run typecheck`, `npm test` and `npm run build:release` pass.
+- [ ] 5.2 New `src/ui/chat/message-edit.ts` and its wiring in `src/chatView.ts` (tests first in `tests/chat-turns.test.cjs`): Cancel changes nothing; confirm runs the rewind, then drops, saves at once, logs info "Conversation rewound" (ids, messages dropped, events removed), puts the text as typed into the input with focus and the caret at the end, keeps queued messages; a failed rewind shows the notice of Decision 10 and changes nothing; Copilot not running shows the `RuntimeNotRunning` message; a reset (also after `not-resumable`) drops the session, sets `newSessionNext`, logs info "Rewind not possible; session reset"; a reset edit while Copilot is stopped succeeds (messages dropped, text in the input, `newSessionNext` saved). Decisions 5–8, 10. Verify: `npm run lint`, `npm run typecheck`, `npm test` and `npm run build:release` pass.
 - [ ] 5.3 `plugin.messagesRemoved(id, { reset })` in `src/main.ts` and `messagesRemoved` on the chat view (tests in `tests/chat-turns.test.cjs` with two views): every view showing the conversation re-renders and refreshes its title; on a reset every view drops its open session of it; only the editing view changes its input. Decision 7. Verify: `npm test` and `npm run build:release` pass.
 
 ## 6. Docs
 
-- [ ] 6.1 Update `docs/architecture.md` (the `user-turn` event, `rewindTo` on the port, `message-edit.ts` in core and UI, `messagesRemoved`), add ADR 0028 (Proposed) to `docs/adr/README.md`. Verify: `npm test` and `npm run build:release` pass.
+- [ ] 6.1 Update `docs/architecture.md` (the `user-turn` event, `rewindTo` on the port, `message-edit.ts` in core and UI, `messagesRemoved`), add ADR 0028 (Accepted) to `docs/adr/README.md`. Verify: `npm test` and `npm run build:release` pass.
 
 ## 7. Checks in Obsidian (run in VERIFY)
 
