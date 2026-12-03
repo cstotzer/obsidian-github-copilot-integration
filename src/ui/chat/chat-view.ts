@@ -14,6 +14,7 @@ import { undoHostFor } from './undo-host';
 import { mountChatInput, type ChatInput } from './chat-input';
 import { MessageView } from './message-view';
 import { NoteActions } from './note-actions';
+import { ChatContext } from './chat-context';
 import { editMessage } from './message-edit';
 import { regenerateReply } from './message-regenerate';
 import { regenerableReplyId } from '../../core/chat-session/message-regenerate';
@@ -24,9 +25,6 @@ import { downAction, upAction } from '../../core/chat/input-keys';
 import { PromptHistory, PromptWalk, type WalkResult } from '../../core/chat/prompt-history';
 import { QueuedMessagesView } from './queued-messages';
 import { ContextChipRow } from './context-chips';
-import { prepareContext, previewContext } from '../../core/vault-context/context';
-import type { ContextSource, PinnedSelection } from '../../core/vault-context/items';
-import type { ActiveNoteSnapshot } from '../../core/ports/active-note';
 import { conversationTitle } from '../../core/conversation-history/titles';
 import { ChatToolbar } from './toolbar';
 import { HistoryModal } from './history-modal';
@@ -77,15 +75,8 @@ export class CopilotChatView extends ItemView {
   private pinned = true;
   /** Watches user messages, whose embeds load after they are shown, and keeps a pinned view at the bottom. */
   private userMessageResize: ResizeObserver | null = null;
-  private pendingSelectionContext: SelectionContext | null = null;
   /** The chips above the input: the active note, a selection, the restore chip (vault-context). */
   private chipRow: ContextChipRow | null = null;
-  /** The path of the active note whose chip the user removed; the removal lasts while that note stays active (vault-context, Decision 7). Not saved. */
-  private removedPath: string | null = null;
-  /** The active note the chips last saw, to tell when another note became active. */
-  private lastActivePath: string | null = null;
-  /** Stops listening to the active note's changes and to "Allowed folders". */
-  private stopContextListeners: (() => void) | null = null;
   private modelSelect: HTMLSelectElement | null = null;
   /** Verbose transcript in this view (not saved). */
   private verbose = false;
@@ -104,6 +95,8 @@ export class CopilotChatView extends ItemView {
   private promptWalk: PromptWalk;
   /** Note links and Insert (note-actions.ts). */
   readonly notes: NoteActions;
+  /** The active note, the chips and the pinned selection (chat-context.ts). */
+  readonly context: ChatContext;
 
   constructor(leaf: WorkspaceLeaf, host: ChatViewHost) {
     super(leaf);
@@ -130,6 +123,12 @@ export class CopilotChatView extends ItemView {
     this.promptHistory = PromptHistory.fromThreads([]);
     this.promptWalk = new PromptWalk(this.promptHistory);
     this.notes = new NoteActions(host, { app: () => this.app, hoverParent: this, hoverSource: VIEW_TYPE_COPILOT_CHAT });
+    this.context = new ChatContext(host, {
+      data: () => this.settings,
+      currentModel: () => this.getCurrentThread()?.model,
+      chipRow: () => this.chipRow,
+      input: () => this.input,
+    });
     this.run.onChange((change) => this.renderRunState(change));
   }
 
@@ -204,20 +203,12 @@ export class CopilotChatView extends ItemView {
       this.renderMessages();
     }
 
-    // The chips follow the active note and its selection, and "Allowed folders", which decides
-    // whether a too-large note goes as a reference or is left out (vault-context).
-    const stopNote = this.host.activeNote().onChange(() => this.refreshContextChips());
-    const stopScope = this.host.onVaultToolsChange(() => this.refreshContextChips());
-    this.stopContextListeners = () => {
-      stopNote();
-      stopScope();
-    };
-    this.refreshContextChips();
+    // The chips follow the active note, its selection and "Allowed folders" (vault-context).
+    this.context.start();
   }
 
   async onClose(): Promise<void> {
-    this.stopContextListeners?.();
-    this.stopContextListeners = null;
+    this.context.stop();
     this.userMessageResize?.disconnect();
     this.userMessageResize = null;
     // Save this view's conversation and, while a turn runs, the turn's (conversation-store, Decision 1).
@@ -290,15 +281,9 @@ export class CopilotChatView extends ItemView {
 
     // The context chips (vault-context): empty and hidden until there is one.
     this.chipRow = new ContextChipRow(inputContainer.createDiv(), { setIcon }, {
-      removeActive: () => {
-        this.removedPath = this.lastActivePath;
-        this.refreshContextChips();
-      },
-      restoreActive: () => {
-        this.removedPath = null;
-        this.refreshContextChips();
-      },
-      removePinned: () => this.clearSelectionContext(),
+      removeActive: () => this.context.removeActive(),
+      restoreActive: () => this.context.restoreActive(),
+      removePinned: () => this.context.clearSelection(),
     });
 
     // Input row (editor + send button side by side)
@@ -336,10 +321,10 @@ export class CopilotChatView extends ItemView {
         void this.sessionManager.closeSession(currentThread.id);
         void this.saveConversation(currentThread.id);
         this.updateIdleStatus();
-        this.refreshContextChips();
+        this.context.refresh();
       }
     });
-    this.refreshContextChips();
+    this.context.refresh();
   }
 
   /**
@@ -395,12 +380,9 @@ export class CopilotChatView extends ItemView {
     if (input && messages.length > 0) {
       this.promptWalk.end();
       input.setText(takeBackText(messages, input.text));
-      if (!this.pendingSelectionContext) {
+      if (!this.context.selection) {
         const selection = messages.find((m) => m.selection)?.selection;
-        if (selection) {
-          this.pendingSelectionContext = selection;
-          this.refreshContextChips();
-        }
+        if (selection) this.context.restoreSelection(selection);
       }
       input.focus();
     }
@@ -426,7 +408,7 @@ export class CopilotChatView extends ItemView {
     this.updateModelSelectValue();
     this.updateIdleStatus();
     // A catalog that arrives later gives the budget of the conversation's model (vault-context).
-    this.refreshContextChips();
+    this.context.refresh();
   }
 
   private updateModelSelectValue(): void {
@@ -458,51 +440,6 @@ export class CopilotChatView extends ItemView {
     const closing = this.sessionManager.closeAll();
     this.handleAbort();
     await closing;
-  }
-
-  /** The active note now; null when none is open or it cannot be read (the send logs that). */
-  private activeNoteNow(): ActiveNoteSnapshot | null {
-    try {
-      return this.host.activeNote().current();
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Tells when another note became active: the removal of the chip ends then, and with
-   * "autoIncludeContext" off every newly active note starts removed (vault-context, Decision 7).
-   */
-  private trackActiveNote(note: ActiveNoteSnapshot | null): void {
-    const path = note?.path ?? null;
-    if (path === this.lastActivePath) return;
-    this.lastActivePath = path;
-    this.removedPath = path !== null && !this.settings.autoIncludeContext ? path : null;
-  }
-
-  /** What the view hands core: the active note, its removal and the pinned selection. */
-  private contextSource(note: ActiveNoteSnapshot | null, pinned: SelectionContext | null): ContextSource {
-    return {
-      activeNote: note,
-      activeRemoved: note !== null && this.removedPath === note.path,
-      pinned: pinned ? pinnedOf(pinned) : null,
-    };
-  }
-
-  /** The prompt limit of the shown conversation's model, when the catalog has it. */
-  private maxPromptTokens(): number | undefined {
-    const model = this.getCurrentThread()?.model;
-    return this.host.models().find((m) => m.id === model)?.maxPromptTokens;
-  }
-
-  /** Redraws the chips from the active note, the pinned selection and the shown conversation's model. */
-  private refreshContextChips(): void {
-    if (!this.chipRow) return;
-    const note = this.activeNoteNow();
-    this.trackActiveNote(note);
-    const source = this.contextSource(note, this.pendingSelectionContext);
-    const items = previewContext(source, this.maxPromptTokens(), (path) => this.host.canReadNote(path));
-    this.chipRow.render({ items, removedActive: source.activeRemoved && note ? note.name : null });
   }
 
   /** "Default chat model" (chat-session), read when needed so a change applies to the next conversation. */
@@ -616,7 +553,7 @@ export class CopilotChatView extends ItemView {
     this.updateModelSelectValue();
     this.todoList?.render(this.sessionManager.todos(thread.id));
     this.updateIdleStatus();
-    this.refreshContextChips();
+    this.context.refresh();
     this.refreshTitle();
   }
 
@@ -854,8 +791,7 @@ export class CopilotChatView extends ItemView {
     }
 
     // Capture and clear selection context before sending
-    const selectionContext = this.pendingSelectionContext;
-    this.clearSelectionContext();
+    const selectionContext = this.context.takeSelection();
 
     // Clear input; the prompt walk ends
     this.promptWalk.end();
@@ -961,17 +897,7 @@ export class CopilotChatView extends ItemView {
     }
     try {
       // The context is read now; the prompt is built once the Copilot session is known (vault-context, Decision 4).
-      const prepared = prepareContext({
-        port: this.host.activeNote(),
-        activeRemoved: (note) => {
-          this.trackActiveNote(note);
-          return this.removedPath === note.path;
-        },
-        pinned: selectionContext ? pinnedOf(selectionContext) : null,
-        maxPromptTokens: this.host.models().find((m) => m.id === currentThread.model)?.maxPromptTokens,
-        canRead: (path) => this.host.canReadNote(path),
-        log: this.host.log('vault-context'),
-      });
+      const prepared = this.context.prepare(selectionContext, currentThread.model);
 
       result = await this.sessionManager.sendMessage(
         currentThread,
@@ -1016,10 +942,7 @@ export class CopilotChatView extends ItemView {
     }
 
     // Nothing was sent: the selection chip stays (vault-context, "The selection chip goes with the next message").
-    if (notConnected && selectionContext && !this.pendingSelectionContext) {
-      this.pendingSelectionContext = selectionContext;
-      this.refreshContextChips();
-    }
+    if (notConnected && selectionContext) this.context.restoreSelection(selectionContext);
 
     if (result.runtimeLost) {
       // The runtime manager logged the crash at error; the reply says what happened.
@@ -1109,16 +1032,7 @@ export class CopilotChatView extends ItemView {
   }
 
   public setContextAndFocus(selection: SelectionContext): void {
-    if (!this.input) return;
-
-    this.pendingSelectionContext = selection;
-    this.refreshContextChips();
-    this.input.focus();
-  }
-
-  private clearSelectionContext(): void {
-    this.pendingSelectionContext = null;
-    this.refreshContextChips();
+    this.context.pin(selection);
   }
 
   /** Takes the plugin's shared chat data; this view starts on the saved current conversation. */
@@ -1175,10 +1089,5 @@ export class CopilotChatView extends ItemView {
   private updateIdleStatus(): void {
     this.statusLine?.showIdle(...this.idleStatus());
   }
-}
-
-/** The selection chip's selection as core's pinned item. */
-function pinnedOf(selection: SelectionContext): PinnedSelection {
-  return { text: selection.text, name: selection.sourceFile, path: selection.path, fromLine: selection.fromLine, toLine: selection.toLine };
 }
 

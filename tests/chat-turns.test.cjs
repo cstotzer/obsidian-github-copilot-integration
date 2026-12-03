@@ -230,12 +230,8 @@ function createChat({ threads = [], statusLine = false } = {}) {
   chat.todoList = null;
   chat.verbose = false;
   chat.renderCtx = null;
-  chat.pendingSelectionContext = null;
   // The chip row (vault-context): a fake that records each render.
   chat.chipRow = { renders: [], render(state) { this.renders.push(state); }, get last() { return this.renders.at(-1); } };
-  chat.removedPath = null;
-  chat.lastActivePath = null;
-  chat.stopContextListeners = null;
   // The queue (chat-queue): the real model, and a fake view that records each render.
   chat.queue = new ChatQueue(chatLog);
   chat.queueView = {
@@ -610,7 +606,7 @@ test('context baseline: without an active note the message is sent as typed', as
 
 test('context baseline: the selection goes with the next message only, and the next one carries none', async () => {
   const { chat } = createChat();
-  chat.pendingSelectionContext = { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 3, toLine: 4 };
+  chat.context.selection = { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 3, toLine: 4 };
   const first = chat.send('one');
   await flush();
   assert.equal(chat.turns[0].prompt, `${FRAMING}\n\n[Selection 1] "Plan" (Plan.md, lines 3-4)\n----- begin selection 1 -----\npicked\n----- end selection 1 -----\n\nUser question: one`);
@@ -626,7 +622,7 @@ test('context baseline: the selection goes with the next message only, and the n
 test('context baseline: the saved user message holds only the typed text, not the note or the selection', async () => {
   const { chat, thread: t } = createChat();
   activeNote(chat, 'Meeting', 'secret agenda');
-  chat.pendingSelectionContext = { text: 'secret words', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
+  chat.context.selection = { text: 'secret words', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
   const pending = chat.send('Explain this');
   await flush();
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
@@ -657,10 +653,10 @@ test('chat view: a typed message reads the active note when it is sent, not when
 
 test('chat view: the selection chip is captured and cleared on send, and its selection reaches the prompt', async () => {
   const { chat } = createChat();
-  chat.pendingSelectionContext = { text: 'selected words', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
+  chat.context.selection = { text: 'selected words', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
   const pending = chat.send('explain');
   await flush();
-  assert.equal(chat.pendingSelectionContext, null, 'the chip is cleared');
+  assert.equal(chat.context.selection, null, 'the chip is cleared');
   assert.deepEqual(chat.chipRow.last.items, [], 'the chip row shows no selection');
   assert.ok(chat.turns[0].prompt.includes('[Selection 1] "Plan" (Plan.md, lines 1-1)'));
   assert.ok(chat.turns[0].prompt.endsWith('User question: explain'));
@@ -1798,7 +1794,7 @@ test('input focus: setContextAndFocus focuses the input and sets the chip', () =
   const { chat } = createChat();
   chat.setContextAndFocus({ text: 'sel', path: 'a.md', from: { line: 0, ch: 0 }, to: { line: 0, ch: 3 } });
   assert.ok(chat.input.focused > 0);
-  assert.ok(chat.pendingSelectionContext);
+  assert.ok(chat.context.selection);
 });
 
 // ── vault-tools: the chat view passes the plugin's vault tools and system message (vault-read-tools, tasks 4.3 and 4.4) ──
@@ -2044,10 +2040,10 @@ test('queue: the selection chip goes with the queued message; the active note is
   activeNote(chat, 'A', 'note A');
   const pending = chat.send('one');
   await flush();
-  chat.pendingSelectionContext = { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
+  chat.context.selection = { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
   await chat.send('queued');
   assert.deepEqual(chat.queue.items[0].selection, { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 });
-  assert.equal(chat.pendingSelectionContext, null, 'the input loses the chip');
+  assert.equal(chat.context.selection, null, 'the input loses the chip');
   assert.deepEqual(chat.chipRow.last.items.filter((i) => i.origin === 'pinned'), [], 'the chip row shows no selection');
   activeNote(chat, 'B', 'note B');
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
@@ -2074,7 +2070,7 @@ async function queuedChat({ selection = null } = {}) {
   const pending = chat.send('one');
   await flush();
   await chat.send('First');
-  chat.pendingSelectionContext = selection;
+  chat.context.selection = selection;
   await chat.send('Second');
   return { chat, thread: t, pending };
 }
@@ -2136,10 +2132,10 @@ test('queue: a take-back restores the first taken-back selection when the input 
   const plan = { text: 'from plan', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
   {
     const { chat, pending } = await queuedChat({ selection: plan });
-    assert.equal(chat.pendingSelectionContext, null);
+    assert.equal(chat.context.selection, null);
     chat.input.text = '';
     chat.onInputKey('ArrowUp');
-    assert.deepEqual(chat.pendingSelectionContext, plan, 'the queued selection comes back');
+    assert.deepEqual(chat.context.selection, plan, 'the queued selection comes back');
     assert.equal(chat.chipRow.last.items.length, 1, 'the chip is shown');
     chat.handleAbort();
     chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
@@ -2148,9 +2144,9 @@ test('queue: a take-back restores the first taken-back selection when the input 
   {
     const { chat, pending } = await queuedChat({ selection: plan });
     const own = { text: 'mine', sourceFile: 'Own', path: 'Own.md', fromLine: 1, toLine: 1 };
-    chat.pendingSelectionContext = own;
+    chat.context.selection = own;
     chat.editQueued(chat.queue.items[1].id);
-    assert.deepEqual(chat.pendingSelectionContext, own, 'the input keeps its own selection');
+    assert.deepEqual(chat.context.selection, own, 'the input keeps its own selection');
     chat.handleAbort();
     chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
     await pending;
@@ -3312,7 +3308,7 @@ test('regenerate: a click rewinds, removes both messages, saves, then sends the 
   logged.length = 0;
   const { chat, thread: t } = regenChat();
   chat.input.text = 'draft text';
-  chat.pendingSelectionContext = { text: 'chip', sourceFile: 'N', path: 'N.md', fromLine: 1, toLine: 1 };
+  chat.context.selection = { text: 'chip', sourceFile: 'N', path: 'N.md', fromLine: 1, toLine: 1 };
   chat.saveCount = 0;
   const run = chat.regenerateLastReply(t.messages.at(-1));
   await flush();
@@ -3325,7 +3321,7 @@ test('regenerate: a click rewinds, removes both messages, saves, then sends the 
   assert.equal(t.messages[4].content, 'Prompt **3**');
   assert.equal(t.messages[4].role, 'user');
   assert.equal(chat.input.text, 'draft text');
-  assert.deepEqual(chat.pendingSelectionContext, { text: 'chip', sourceFile: 'N', path: 'N.md', fromLine: 1, toLine: 1 });
+  assert.deepEqual(chat.context.selection, { text: 'chip', sourceFile: 'N', path: 'N.md', fromLine: 1, toLine: 1 });
   assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), true);
   assert.equal(infoLines('Reply regenerated').length, 1);
   chat.turns[0].finish({ status: 'completed', text: 'again' });
@@ -3609,7 +3605,7 @@ test('context chips: a canvas or any file that is not a Markdown note gives no c
   const { chat } = await openChat([]);
   chat.settings.autoIncludeContext = true;
   chat.host.values.activeNote.note = null; // the adapter returns null for Board.canvas
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.deepEqual(chipsOf(chat).items, []);
 });
 
@@ -3617,7 +3613,7 @@ test('context chips: a note that cannot be read gives no chip and does not break
   const { chat } = await openChat([]);
   chat.settings.autoIncludeContext = true;
   chat.host.values.activeNote.error = new Error('EIO');
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.deepEqual(chipsOf(chat).items, []);
 });
 
@@ -3625,7 +3621,7 @@ test('context chips: the selection in the active note shows as a selection item 
   const { chat } = await openChat([]);
   chat.settings.autoIncludeContext = true;
   chat.host.values.activeNote.note = noteSnapshot({ selection: { text: 'lines', fromLine: 10, toLine: 14 } });
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.deepEqual(chipsOf(chat).items.map((i) => [i.kind, i.lines]), [['selection', [10, 14]]]);
 });
 
@@ -3634,20 +3630,20 @@ test('context chips: removing the chip leaves a restore chip; the removal lasts 
   chat.settings.autoIncludeContext = true;
   const port = chat.host.values.activeNote;
   port.note = noteSnapshot({ path: 'Diary.md', name: 'Diary' });
-  chat.refreshContextChips();
-  chat.lastActivePath = 'Diary.md';
+  chat.context.refresh();
+  chat.context.lastActivePath = 'Diary.md';
   // The close button's action, as buildUI wires it.
-  chat.removedPath = chat.lastActivePath;
-  chat.refreshContextChips();
+  chat.context.removedPath = chat.context.lastActivePath;
+  chat.context.refresh();
   assert.deepEqual(chipsOf(chat), { items: [], removedActive: 'Diary' });
   port.fire();
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.deepEqual(chipsOf(chat), { items: [], removedActive: 'Diary' }, 'still removed while Diary stays active');
   port.note = noteSnapshot({ path: 'Plan.md', name: 'Plan' });
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.deepEqual(itemNames(chat), ['active:Plan'], 'another note shows as usual');
   port.note = noteSnapshot({ path: 'Diary.md', name: 'Diary' });
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.deepEqual(itemNames(chat), ['active:Diary'], 'returning to the first note shows it again');
 });
 
@@ -3657,13 +3653,13 @@ test('context chips: the real chip row\'s close and restore buttons remove and r
   const { ContextChipRow } = loadSource('ui/chat/context-chips.ts', mocks);
   const el = require('./helpers/fake-dom.cjs').createDiv();
   const row = new ContextChipRow(el, { setIcon: require('./helpers/fake-dom.cjs').setIcon }, {
-    removeActive: () => { chat.removedPath = chat.lastActivePath; chat.refreshContextChips(); },
-    restoreActive: () => { chat.removedPath = null; chat.refreshContextChips(); },
-    removePinned: () => chat.clearSelectionContext(),
+    removeActive: () => { chat.context.removedPath = chat.context.lastActivePath; chat.context.refresh(); },
+    restoreActive: () => { chat.context.removedPath = null; chat.context.refresh(); },
+    removePinned: () => chat.context.clearSelection(),
   });
   chat.chipRow = row;
   chat.host.values.activeNote.note = noteSnapshot({ path: 'Diary.md', name: 'Diary' });
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.deepEqual(el.findAll('copilot-context-label').map((l) => l.textContent), ['Diary']);
   el.find('copilot-context-remove').click();
   assert.equal(el.find('is-restore').textContent, '+ Diary');
@@ -3677,10 +3673,10 @@ test('context chips: with "autoIncludeContext" off every newly active note start
   chat.settings.autoIncludeContext = false;
   chat.chipRow = { renders: [], render(state) { this.renders.push(state); }, get last() { return this.renders.at(-1); } };
   chat.host.values.activeNote.note = noteSnapshot({ path: 'A.md', name: 'A' });
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.deepEqual(chipsOf(chat), { items: [], removedActive: 'A' });
-  chat.removedPath = null; // the restore chip
-  chat.refreshContextChips();
+  chat.context.removedPath = null; // the restore chip
+  chat.context.refresh();
   assert.deepEqual(itemNames(chat), ['active:A']);
 });
 
@@ -3688,18 +3684,18 @@ test('context chips: the pinned selection shows after the note and leaves when i
   const { chat } = createChat();
   chat.settings.autoIncludeContext = true;
   chat.host.values.activeNote.note = noteSnapshot();
-  chat.pendingSelectionContext = { text: 'picked', sourceFile: 'Ideas', path: 'Ideas.md', fromLine: 3, toLine: 4 };
-  chat.refreshContextChips();
+  chat.context.selection = { text: 'picked', sourceFile: 'Ideas', path: 'Ideas.md', fromLine: 3, toLine: 4 };
+  chat.context.refresh();
   assert.deepEqual(itemNames(chat), ['active:Plan', 'pinned:Ideas']);
-  chat.clearSelectionContext();
+  chat.context.clearSelection();
   assert.deepEqual(itemNames(chat), ['active:Plan']);
-  assert.equal(chat.pendingSelectionContext, null);
+  assert.equal(chat.context.selection, null);
 });
 
 test('context chips: "Send to Copilot Chat" gives the pinned selection its path and lines, and focuses the input', () => {
   const { chat } = createChat();
   chat.setContextAndFocus({ text: 'picked', sourceFile: 'Ideas', path: 'Notes/Ideas.md', fromLine: 3, toLine: 4 });
-  assert.deepEqual(chat.pendingSelectionContext, { text: 'picked', sourceFile: 'Ideas', path: 'Notes/Ideas.md', fromLine: 3, toLine: 4 });
+  assert.deepEqual(chat.context.selection, { text: 'picked', sourceFile: 'Ideas', path: 'Notes/Ideas.md', fromLine: 3, toLine: 4 });
   assert.deepEqual(chipsOf(chat).items.map((i) => [i.path, i.lines]), [['Notes/Ideas.md', [3, 4]]]);
   assert.equal(chat.input.focused, 1);
 });
@@ -3718,10 +3714,10 @@ test('context chips: a long note shows as a reference once the conversation\'s m
   chat.settings.autoIncludeContext = true;
   t.model = 'small';
   chat.host.values.activeNote.note = noteSnapshot({ text: 'x'.repeat(20_000) });
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.equal(chipsOf(chat).items[0].delivery, 'reference', 'no limit known: 32,000 characters, items up to 16,000');
   chat.host.values.availableModels = [{ id: 'small', name: 'Small', maxPromptTokens: 128_000 }];
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.equal(chipsOf(chat).items[0].delivery, 'inline');
 });
 
@@ -3730,10 +3726,10 @@ test('context chips: the scope decides between a reference and left out', () => 
   chat.settings.autoIncludeContext = true;
   chat.host.values.activeNote.note = noteSnapshot({ text: 'x'.repeat(70_000) });
   chat.host.values.availableModels = [{ id: 'auto', name: 'Auto', maxPromptTokens: 128_000 }];
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.equal(chipsOf(chat).items[0].delivery, 'reference');
   chat.host.values.canReadNote = () => false;
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.equal(chipsOf(chat).items[0].delivery, 'left-out');
 });
 
@@ -3767,15 +3763,15 @@ async function completeTurn(chat, index, pending) {
 test('send path: after the chip is removed two messages carry no note, and the restore chip brings it back', async () => {
   const { chat } = createChat();
   activeNote(chat, 'Diary', 'dear diary');
-  chat.refreshContextChips();
-  chat.removedPath = chat.lastActivePath; // the close button
+  chat.context.refresh();
+  chat.context.removedPath = chat.context.lastActivePath; // the close button
   for (let i = 0; i < 2; i++) {
     const pending = chat.send(`question ${i}`);
     await flush();
     assert.equal(chat.turns[i].prompt, `question ${i}`);
     await completeTurn(chat, i, pending);
   }
-  chat.removedPath = null; // the restore chip
+  chat.context.removedPath = null; // the restore chip
   const pending = chat.send('with the note');
   await flush();
   assert.ok(chat.turns[2].prompt.includes(noteBlock(1, 'Diary', 'dear diary')));
@@ -3874,7 +3870,7 @@ test('send path: a reference outside the folders the agent may read is left out 
 test('send path: the user message gets the labels of its context, without any content', async () => {
   const { chat, thread: t } = createChat();
   activeNote(chat, 'Plan', 'secret plan text');
-  chat.pendingSelectionContext = { text: 'secret words', sourceFile: 'Ideas', path: 'Ideas.md', fromLine: 3, toLine: 4 };
+  chat.context.selection = { text: 'secret words', sourceFile: 'Ideas', path: 'Ideas.md', fromLine: 3, toLine: 4 };
   const pending = chat.send('Explain this');
   await flush();
   assert.deepEqual(t.messages[0].context, [
@@ -3896,20 +3892,20 @@ test('send path: a message without context has no labels', async () => {
 
 test('send path: when Copilot is not connected nothing is sent and the selection chip stays', async () => {
   const { chat } = createChat();
-  chat.pendingSelectionContext = { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
+  chat.context.selection = { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
   chat.sessionManager.sendMessage = async () => { throw new RuntimeNotRunning({ status: 'stopped' }); };
   await chat.send('hello');
-  assert.deepEqual(chat.pendingSelectionContext, { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 });
+  assert.deepEqual(chat.context.selection, { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 });
   assert.equal(chipsOf(chat).items.filter((i) => i.origin === 'pinned').length, 1);
 });
 
 test('send path: the selection of a turn that did reach Copilot does not come back', async () => {
   const { chat } = createChat();
-  chat.pendingSelectionContext = { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
+  chat.context.selection = { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
   const pending = chat.send('hello');
   await flush();
   await completeTurn(chat, 0, pending);
-  assert.equal(chat.pendingSelectionContext, null);
+  assert.equal(chat.context.selection, null);
 });
 
 // ── context-items (task 4.4): the labels appear on the shown message once the builder ran ──

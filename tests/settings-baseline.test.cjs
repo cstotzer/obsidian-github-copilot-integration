@@ -130,7 +130,6 @@ async function openChat(plugin) {
   chat.modelSelect = null;
   chat.input = fakeChatInput();
   chat.sendButton = { setText() {}, setAttribute() {}, addClass() {}, removeClass() {} };
-  chat.pendingSelectionContext = null;
   chat.selectionContextChip = null;
   chat.renderMessage = (message) => ({ el: { message }, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate() {}, setContext() {}, layoutContext() {} });
   chat.scrollToBottom = () => {};
