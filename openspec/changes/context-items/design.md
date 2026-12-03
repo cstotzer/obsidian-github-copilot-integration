@@ -154,7 +154,7 @@ Never a note name, path, text, selection or prompt. Each line gets a recording-L
 
 ### Decision 12: ADR 0029 (accepted by Christoph on 2026-12-03)
 
-`docs/adr/0029-chat-context-is-a-list-of-items-with-one-delivery-rule.md`: the item model, inline / reference / unchanged / left-out by one budget, the session-scoped memory, labels saved without content. It constrains `note-mentions`, `context-collections`, `semantic-context` and `note-sets`, so design.md alone is not enough. Status Accepted (Christoph, 2026-12-03, gate P: "All picks accepted, go").
+[`docs/adr/0029-chat-context-is-a-list-of-items-with-one-delivery-rule.md`](../../../docs/adr/0029-chat-context-is-a-list-of-items-with-one-delivery-rule.md): the item model, inline / reference / unchanged / left-out by one budget, the session-scoped memory, labels saved without content. It constrains `note-mentions`, `context-collections`, `semantic-context` and `note-sets`, so design.md alone is not enough. Status Accepted (Christoph, 2026-12-03, gate P: "All picks accepted, go").
 
 ## Evidence
 
