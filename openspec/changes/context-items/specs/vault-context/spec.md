@@ -87,7 +87,7 @@ While text is selected in the active note's editor, the active-note chip SHALL s
 #### Scenario: Ask about selected lines
 - **GIVEN** lines 10 to 14 of the active note "Plan" are selected in the editor
 - **WHEN** the user clicks into the chat and sends "Check this paragraph"
-- **THEN** the chip shows "Plan" with "5 lines selected" before the send
+- **THEN** the chip shows "Plan" and that 5 lines are selected before the send
 - **AND** Copilot receives those five lines with the name and path of "Plan" and lines 10 to 14, and not the rest of the note
 
 #### Scenario: Selection cleared
@@ -149,7 +149,7 @@ When an item would go as a reference but the vault tools cannot read its note, b
 - **THEN** the chip says the note is too large and outside the allowed folders, and the prompt says the note was left out because it is too large, without its text
 
 ### Requirement: An unchanged active note is not sent again
-When the active note's text is the same as the text this conversation's Copilot session last received for that note, a message SHALL carry a short line naming the note as unchanged instead of its text. It SHALL be sent in full again once its text changed. A selection SHALL always be sent.
+When the active note's text is the same as the text this conversation's Copilot session last received for that note, a message SHALL carry a short line naming the note as unchanged instead of its text; when the vault tools may read the note, that line SHALL also tell the agent how to read it if it no longer has it. It SHALL be sent in full again once its text changed. A selection SHALL always be sent.
 
 #### Scenario: A second question about the same note
 - **GIVEN** the user sent a message with the active note "Plan", and Copilot received it
@@ -162,7 +162,7 @@ When the active note's text is the same as the text this conversation's Copilot 
 - **THEN** the prompt carries the new text of "Plan"
 
 ### Requirement: The note is sent in full when the session may not hold it
-The active note SHALL be sent in full, not as unchanged, when the session cannot be known to hold its text: when the conversation runs in another Copilot session than the one that received it, after an Edit or a Regenerate in the conversation, after Copilot compacted the conversation, after Obsidian or the plugin restarted, and when the earlier message never reached Copilot.
+The active note SHALL be sent in full, not as unchanged, when the session cannot be known to hold its text: when the conversation runs in another Copilot session than the one that received it, after an Edit or a Regenerate in the conversation, after Copilot reports that it compacted the conversation, after Obsidian or the plugin restarted, and when the earlier message never reached Copilot.
 
 #### Scenario: A new conversation
 - **GIVEN** a conversation received the note "Plan"

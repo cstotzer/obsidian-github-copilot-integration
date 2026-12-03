@@ -14,7 +14,7 @@ Today the chat builds one prompt string in `src/chatView.ts` (`buildPromptWithCo
 - **Labels with the message:** the user message saves the chips' labels (kind, label, path, delivery), not their content, and the transcript shows them under the message on one line, with an expansion for more. Messages saved before this change show none.
 - The model catalog port (`ModelInfo`) carries the model's prompt limit.
 - Removed: the unreachable per-conversation pin (`toggleContextAttachment`, the `contextFile` read). The hidden `autoIncludeContext` option stays stored and now decides whether the active-note chip starts shown (no migration).
-- A Proposed ADR (0029) for the context item model and the delivery rule, which constrain the later context changes.
+- An ADR (0029, Accepted) for the context item model and the delivery rule, which constrain the later context changes.
 
 ## Capabilities
 
@@ -48,5 +48,5 @@ CodeMirror input, the `@` menu and `@note` mentions, the `/` menu, dragging note
 ## Impact
 
 - Code: new `src/core/vault-context/` (items, budget, prompt builder, sent-note memory, resolution, log points); new port `src/core/ports/active-note.ts` with `src/adapters/obsidian/active-note.ts`; `src/core/ports/copilot-runtime.ts` (`ModelInfo.maxPromptTokens`), `src/adapters/sdk/copilot-runtime.ts`, `src/core/runtime/manager.ts`, `src/main.ts` (model list keeps the limit; "Send to Copilot Chat" passes the note path and line range); `src/core/chat-session/session-manager.ts` (the prompt is built once the session is known; the memory resets on rewind, reset and compaction); `src/core/chat/types.ts` (`ChatMessage.context`), `src/core/chat/queue.ts` (the selection item carries its path), `src/core/conversation-history/format.ts` (reads the labels); new `src/ui/chat/context-chips.ts` and a label line in `src/ui/chat/message-view.ts`; `src/ui/chat/toolbar.ts` loses the context note; `src/chatView.ts` only wires; `styles.css`.
-- Docs: `docs/architecture.md`, ADR 0029 (Proposed).
+- Docs: `docs/architecture.md`, ADR 0029 (Accepted).
 - No new dependency. No SDK or CLI version change; the model limit is read from the existing SDK 2.0.4 `Model.capabilities.limits.max_prompt_tokens` (marked experimental in the SDK).

@@ -1,6 +1,6 @@
 # 0029. Chat context is a list of items with one delivery rule
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-03
 - Capabilities: vault-context, chat-session, conversation-history; constrains semantic-context
 
