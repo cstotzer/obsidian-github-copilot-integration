@@ -212,7 +212,7 @@ test('conversation-history: the first open saves the new conversation before any
 test('conversation-history: "New conversation" keeps the previous one, and a restart shows the new one', async () => {
   const disk = createDisk(v4([conversation('t1', [message('1', 'user', 'old')])], 't1'));
   const chat = await restart(disk);
-  chat.createNewThread();
+  chat.conversations.createNew();
   await settle();
   await send(chat, 'new', (on) => on(ev('message-delta', { messageId: 'a', delta: 'reply' })), { status: 'completed', text: 'reply' });
 

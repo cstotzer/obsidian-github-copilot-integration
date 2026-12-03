@@ -145,7 +145,7 @@ test('version 1: the chat default model is carried over into the plugin options'
   assert.equal(plugin.settingsStore.get('chatSession').defaultChatModel, 'gpt-x');
   assert.equal(file.writes, 1, 'the move is the one write on load');
   const chat = await openChat(plugin);
-  chat.createNewThread();
+  chat.conversations.createNew();
   await settle();
   const data = file.data;
   assert.equal(file.saved.threads[1].model, 'gpt-x', 'the new conversation uses it');
@@ -243,7 +243,7 @@ test('a data.json that is not valid JSON in the plugin folder: defaults, a notic
   plugin.availableModels = [];
   plugin.runtime = null;
   const chat = await openChat(plugin);
-  chat.createNewThread(); // what the chat view does when it opens without conversations
+  chat.conversations.createNew(); // what the chat view does when it opens without conversations
   await settle();
   await changeOption(plugin, 'runtime', 'cliPath', '/x');
   assert.equal(saves, 0);
@@ -295,7 +295,7 @@ test('chat data that is not an object: automatic note context is on, the saved c
   assert.equal(chat.settings.autoIncludeContext, true);
   chat.messageList.renderAll();
   assert.deepEqual(chat.rendered.map((el) => el.message.content), ['still here'], 'the chat shows the saved conversation');
-  chat.createNewThread();
+  chat.conversations.createNew();
   await settle();
   assert.equal(file.saved.threads.find((t) => t.id !== 'k').model, 'auto');
   assert.equal(file.conversations.files.get('k'), keptText, 'the saved conversation is unchanged');
@@ -309,7 +309,7 @@ test('two chat views: a new conversation in one and a reply in the other are bot
   const first = await openChat(plugin);
   const second = await openChat(plugin);
 
-  first.createNewThread();
+  first.conversations.createNew();
   await settle();
   const turn = await sendAndComplete(second, 'hello', 'reply in the second view');
   assert.equal(turn.thread.id, 'a', 'the second view sends to its own conversation');
@@ -329,7 +329,7 @@ test('after a restart the chat shows the conversation started last', async () =>
   const { plugin, file } = await loadPlugin({ chatSettings: chatData({ threads: [conversation('a', [message('1', 'user', 'old')])], currentThreadId: 'a' }) });
   const first = await openChat(plugin);
   const second = await openChat(plugin);
-  first.createNewThread();
+  first.conversations.createNew();
   await settle();
   await second.onClose(); // e.g. the second view closes
   const newId = file.saved.currentThreadId;

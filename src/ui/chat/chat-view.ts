@@ -21,11 +21,9 @@ import { ChatQueue, turnEnding, type SelectionContext, type TurnEnding } from '.
 import { QueuedMessagesView } from './queued-messages';
 import { PromptInput } from './prompt-input';
 import { MessageList } from './message-list';
+import { Conversations } from './conversations';
 import { ContextChipRow } from './context-chips';
-import { conversationTitle } from '../../core/conversation-history/titles';
 import { ChatToolbar } from './toolbar';
-import { HistoryModal } from './history-modal';
-import { RenameModal } from './rename-modal';
 import { confirmDialog } from '../settings/confirm-modal';
 
 export const VIEW_TYPE_COPILOT_CHAT = 'copilot-chat';
@@ -70,6 +68,8 @@ export class CopilotChatView extends ItemView {
   readonly prompt: PromptInput;
   /** The shown messages and their scroll (message-list.ts). */
   readonly messageList: MessageList;
+  /** The conversations of this view: the shown one, new, switch, delete, rename, save (conversations.ts). */
+  readonly conversations: Conversations;
 
   constructor(leaf: WorkspaceLeaf, host: ChatViewHost) {
     super(leaf);
@@ -88,7 +88,7 @@ export class CopilotChatView extends ItemView {
       },
       // A conversation records its Copilot sessions (conversation-store, Decision 8).
       onSessionCreated: (threadId, sessionId) => {
-        host.conversations().recordSession(threadId, sessionId).catch((error: unknown) => this.saveFailed(threadId, error));
+        host.conversations().recordSession(threadId, sessionId).catch((error: unknown) => this.conversations.saveFailed(threadId, error));
       },
     });
     this.settings = defaultChatData();
@@ -96,7 +96,7 @@ export class CopilotChatView extends ItemView {
     this.notes = new NoteActions(host, { app: () => this.app, hoverParent: this, hoverSource: VIEW_TYPE_COPILOT_CHAT });
     this.context = new ChatContext(host, {
       data: () => this.settings,
-      currentModel: () => this.getCurrentThread()?.model,
+      currentModel: () => this.conversations.current()?.model,
       chipRow: () => this.chipRow,
       input: () => this.input,
     });
@@ -114,12 +114,32 @@ export class CopilotChatView extends ItemView {
     this.messageList = new MessageList({
       el: () => this.messagesContainer,
       queueEl: () => this.queueView?.el,
-      currentThread: () => this.getCurrentThread(),
+      currentThread: () => this.conversations.current(),
       renderContext: () => this.renderContext(),
       listen: (el, type, handler) => this.registerDomEvent(el, type, handler),
       insert: (text) => this.notes.insert(text),
       edit: (message) => this.editSentMessage(message),
       regenerate: (message) => this.regenerateLastReply(message),
+    });
+    this.conversations = new Conversations(host, this.run, {
+      data: () => this.settings,
+      sessions: () => this.sessionManager,
+      app: () => this.app,
+      defaultModel: () => this.defaultChatModel(),
+      modelName: (id) => this.modelName(id),
+      shown: (thread) => {
+        this.messageList.renderAll();
+        this.updateModelSelectValue();
+        this.todoList?.render(this.sessionManager.todos(thread.id));
+        this.updateIdleStatus();
+        this.context.refresh();
+      },
+      takeBackQueue: (trigger) => this.prompt.takeBack(this.queue.takeAll(trigger)),
+      endWalk: () => this.prompt.endWalk(),
+      abort: () => this.handleAbort(),
+      renderMessages: () => this.messageList.renderAll(),
+      renderTodos: (id) => this.todoList?.render(this.sessionManager.todos(id)),
+      setTitle: (text) => this.toolbar?.setTitle(text),
     });
     this.run.onChange((change) => this.renderRunState(change));
   }
@@ -187,7 +207,7 @@ export class CopilotChatView extends ItemView {
 
     // Create initial thread if none exists
     if (this.settings.threads.length === 0) {
-      this.createNewThread();
+      this.conversations.createNew();
     } else if (this.run.currentThreadId) {
       // Restore current thread
       this.messageList.renderAll();
@@ -202,7 +222,7 @@ export class CopilotChatView extends ItemView {
     this.messageList.detach();
     // Save this view's conversation and, while a turn runs, the turn's (conversation-store, Decision 1).
     const toSave = new Set(this.run.heldThreadIds());
-    await Promise.all([...toSave].map((id) => this.saveConversation(id)));
+    await Promise.all([...toSave].map((id) => this.conversations.save(id)));
 
     // Deny open approval cards and close the sessions, then cancel the turn.
     await this.sessionManager.closeAll();
@@ -223,7 +243,7 @@ export class CopilotChatView extends ItemView {
 
     // Toolbar: New conversation, History, the title, verbose (conversation-list, Decision 8)
     this.toolbar = new ChatToolbar(container.createDiv(), { setIcon }, {
-      newConversation: () => this.createNewThread(),
+      newConversation: () => this.conversations.createNew(),
       openHistory: () => this.openHistory(),
       rename: () => this.openRename(),
       toggleVerbose: () => this.toggleVerbose(),
@@ -290,11 +310,11 @@ export class CopilotChatView extends ItemView {
     this.modelSelect = modelRow.createEl('select', { cls: 'copilot-model-select' });
     this.populateModelSelect();
     this.modelSelect.addEventListener('change', () => {
-      const currentThread = this.getCurrentThread();
+      const currentThread = this.conversations.current();
       if (currentThread && this.modelSelect) {
         currentThread.model = this.modelSelect.value;
         void this.sessionManager.closeSession(currentThread.id);
-        void this.saveConversation(currentThread.id);
+        void this.conversations.save(currentThread.id);
         this.updateIdleStatus();
         this.context.refresh();
       }
@@ -320,7 +340,7 @@ export class CopilotChatView extends ItemView {
 
   private updateModelSelectValue(): void {
     if (!this.modelSelect) return;
-    const currentThread = this.getCurrentThread();
+    const currentThread = this.conversations.current();
     const preferred = currentThread?.model || this.defaultChatModel();
     // Use preferred model if available, otherwise fall back to first available
     const isAvailable = Array.from(this.modelSelect.options).some((o) => o.value === preferred);
@@ -333,7 +353,7 @@ export class CopilotChatView extends ItemView {
       if (currentThread && currentThread.model !== this.modelSelect.value) {
         currentThread.model = this.modelSelect.value;
         void this.sessionManager.closeSession(currentThread.id);
-        void this.saveConversation(currentThread.id);
+        void this.conversations.save(currentThread.id);
       }
     }
   }
@@ -354,180 +374,39 @@ export class CopilotChatView extends ItemView {
     return this.host.chatSession().defaultChatModel;
   }
 
-  private getCurrentThread(): ChatThread | null {
-    if (!this.run.currentThreadId) return null;
-    return this.settings.threads.find((t) => t.id === this.run.currentThreadId) || null;
-  }
-
-  private createNewThread(): void {
-    // A current conversation without messages is the new one (conversation-delete, Decision 6).
-    const current = this.getCurrentThread();
-    if (current && current.messages.length === 0) {
-      this.show(current);
-      new Notice('New conversation started');
-      return;
-    }
-    this.leaveCurrent('new-conversation');
-    this.addEmptyThread();
-    new Notice('New conversation started');
-  }
-
-  /** Adds an empty conversation, shows it and saves it. */
-  private addEmptyThread(): void {
-    const thread: ChatThread = {
-      id: Date.now().toString(),
-      messages: [],
-      model: this.defaultChatModel(),
-      created: Date.now(),
-      updated: Date.now(),
-    };
-    this.settings.threads.push(thread);
-    this.show(thread);
-    void this.saveConversation(thread.id);
-  }
-
   /** The conversations this view holds: the one it shows and the one of its running turn (conversation-retention, Decision 6). */
   heldConversationIds(): string[] {
     return this.run.heldThreadIds();
   }
 
-  /**
-   * Conversation `id` is about to be deleted (conversation-delete, design.md
-   * Decision 4): when this view shows it, it leaves it like a switch and shows
-   * the most recently used other conversation with messages, or a new empty
-   * one. Resolves once this view's session of it is closed.
-   */
-  async conversationDeleting(id: string): Promise<void> {
-    if (this.run.currentThreadId === id) {
-      this.leaveCurrent('switch');
-      const next = this.host.conversations().summaries().find((summary) => summary.id !== id);
-      const thread = next ? this.settings.threads.find((t) => t.id === next.id) : undefined;
-      if (thread) this.show(thread);
-      else this.addEmptyThread();
-    }
-    await this.sessionManager.closeSession(id, 'left');
-    await this.sessionManager.whenClosed(id);
-  }
-
-  /** Asks, then deletes conversation `id` (conversation-delete, Decision 4). Resolves true when it was deleted. */
-  async confirmDelete(id: string): Promise<boolean> {
-    const thread = this.settings.threads.find((t) => t.id === id);
-    if (!thread) return false;
-    const confirmed = await confirmDialog(this.app, {
-      title: 'Delete conversation',
-      message: `Delete "${conversationTitle(thread)}"? Its messages and its Copilot sessions are deleted. This cannot be undone.`,
-      confirmText: 'Delete',
-    });
-    if (!confirmed) return false;
-    return this.host.deleteConversation(id);
+  /** Conversation `id` is about to be deleted: leaves it when this view shows it (conversation-delete, Decision 4). */
+  conversationDeleting(id: string): Promise<void> {
+    return this.conversations.deleting(id);
   }
 
   /** The command "Delete current conversation" (conversation-delete, Decision 5). */
-  async deleteCurrent(): Promise<void> {
-    const thread = this.getCurrentThread();
-    if (!thread) return;
-    if (thread.messages.length === 0) {
-      new Notice('This conversation has no messages to delete');
-      return;
-    }
-    await this.confirmDelete(thread.id);
+  deleteCurrent(): Promise<void> {
+    return this.conversations.deleteCurrent();
   }
 
-  /**
-   * Leaves the current conversation (chat-session, "Starting another
-   * conversation ends the running turn"; conversation-list, Decision 6).
-   */
-  private leaveCurrent(trigger: 'new-conversation' | 'switch'): void {
-    // Queued messages, waiting or held, go into the input and are not sent (chat-queue, Decision 9).
-    this.prompt.takeBack(this.queue.takeAll(trigger));
-    this.prompt.endWalk();
-    // Leaving a conversation denies its open approval cards, cancels its turn
-    // and closes its session, which ends its session approvals (tool-permissions).
-    const previous = this.getCurrentThread();
-    if (previous) {
-      this.sessionManager.denyOpenPermissions(previous.id, 'left');
-      this.handleAbort();
-      void this.sessionManager.closeSession(previous.id, 'left');
-    }
-  }
-
-  /** Makes `thread` this view's and the saved current conversation, and shows it. */
-  private show(thread: ChatThread): void {
-    this.run.setCurrentThread(thread.id);
-    this.settings.currentThreadId = thread.id;
-
-    this.messageList.renderAll();
-    this.updateModelSelectValue();
-    this.todoList?.render(this.sessionManager.todos(thread.id));
-    this.updateIdleStatus();
-    this.context.refresh();
-    this.refreshTitle();
-  }
-
-  /**
-   * Shows the earlier conversation `id` in this view (conversation-list,
-   * Decision 6): the current one changes nothing; one that is gone shows a
-   * notice. The next message goes into it, in a new session.
-   */
-  switchTo(id: string): void {
-    if (id === this.run.currentThreadId) return;
-    const thread = this.settings.threads.find((t) => t.id === id);
-    if (!thread) {
-      new Notice('That conversation is no longer available');
-      return;
-    }
-    this.leaveCurrent('switch');
-    this.show(thread);
-    this.host.conversations().saveIndex().catch((error: unknown) => this.saveFailed(id, error));
-    this.historyLog.info('Switched conversation', { id, messages: thread.messages.length });
-  }
-
-  /** Shows the current conversation's title in the toolbar (also after another view renamed it). */
-  refreshTitle(): void {
-    const thread = this.getCurrentThread();
-    this.toolbar?.setTitle(thread ? conversationTitle(thread) : '');
+  /** Messages of conversation `id` were removed by an edit (message-edit, Decision 7). */
+  messagesRemoved(id: string, options: { reset: boolean }): void {
+    this.conversations.messagesRemoved(id, options);
   }
 
   /** Opens the history list for this view (conversation-list, Decision 1). */
   openHistory(): void {
-    // eslint-disable-next-line @typescript-eslint/no-this-alias -- the getter reads this view's current id at render time
-    const view = this;
-    new HistoryModal(this.app, {
-      summaries: () => this.host.conversations().summaries(),
-      get currentId() { return view.run.currentThreadId; },
-      modelName: (id) => this.modelName(id),
-      choose: (id) => this.switchTo(id),
-      delete: (id) => this.confirmDelete(id),
-    }).open();
+    this.conversations.openHistory();
   }
 
   /** Opens the rename dialog for the current conversation (conversation-list, Decision 7). */
   openRename(): void {
-    const thread = this.getCurrentThread();
-    if (!thread) return;
-    new RenameModal(this.app, conversationTitle(thread), (name) => void this.rename(thread.id, name)).open();
+    this.conversations.openRename();
   }
 
-  /** Renames conversation `id`; every chat view shows the new title. Never rejects. */
-  async rename(id: string, name: string): Promise<void> {
-    let renamed: boolean;
-    try {
-      renamed = await this.host.conversations().rename(id, name);
-    } catch (error) {
-      this.saveFailed(id, error);
-      this.host.refreshChatTitles();
-      return;
-    }
-    if (!renamed) {
-      new Notice('This conversation was saved by a newer version and cannot be renamed');
-      return;
-    }
-    this.host.refreshChatTitles();
-  }
-
-  /** The conversation-history log (conversation-list, Decision 10). */
-  private get historyLog(): Log {
-    return this.host.log('conversation-history');
+  /** Shows the current conversation's title in the toolbar (also after another view renamed it). */
+  refreshTitle(): void {
+    this.conversations.refreshTitle();
   }
 
   /** Whether a turn runs or a regenerate waits for Copilot: no Edit or Regenerate then, and typed text is queued. */
@@ -537,14 +416,14 @@ export class CopilotChatView extends ItemView {
 
   /** Regenerate on the last reply (message-regenerate): the flow is in src/ui/chat/message-regenerate.ts. */
   private async regenerateLastReply(message: ChatMessage): Promise<void> {
-    const thread = this.getCurrentThread();
+    const thread = this.conversations.current();
     if (!thread) return;
     await regenerateReply({
       confirm: (options) => confirmDialog(this.app, options),
       turnRunning: () => this.isBusy(),
       rewind: (t, eventId) => this.sessionManager.rewind(t, eventId),
       resetSession: (id) => this.sessionManager.resetSession(id),
-      save: (id) => this.saveConversation(id),
+      save: (id) => this.conversations.save(id),
       messagesRemoved: (id, options) => this.host.messagesRemoved(id, options),
       notice: (text) => { new Notice(text); },
       log: this.log,
@@ -568,7 +447,7 @@ export class CopilotChatView extends ItemView {
 
   /** Edit on a user message (message-edit, Decision 9): the flow is in src/ui/chat/message-edit.ts. */
   private async editSentMessage(message: ChatMessage): Promise<void> {
-    const thread = this.getCurrentThread();
+    const thread = this.conversations.current();
     if (!thread) return;
     await editMessage({
       confirm: (options) => confirmDialog(this.app, options),
@@ -576,24 +455,12 @@ export class CopilotChatView extends ItemView {
       turnRunning: () => this.isBusy(),
       rewind: (t, eventId) => this.sessionManager.rewind(t, eventId),
       resetSession: (id) => this.sessionManager.resetSession(id),
-      save: (id) => this.saveConversation(id),
+      save: (id) => this.conversations.save(id),
       messagesRemoved: (id, options) => this.host.messagesRemoved(id, options),
       setInput: (text) => this.prompt.put(text),
       notice: (text) => { new Notice(text); },
       log: this.log,
     }, thread, message.id);
-  }
-
-  /**
-   * Messages of conversation `id` were removed by an edit (message-edit, Decision 7): this view shows it
-   * without them, and on a reset drops its open session of it. Only the editing view changes its input.
-   */
-  messagesRemoved(id: string, options: { reset: boolean }): void {
-    if (options.reset && this.sessionManager.hasSession(id)) this.sessionManager.resetSession(id);
-    if (this.run.currentThreadId !== id) return;
-    this.messageList.renderAll();
-    this.refreshTitle();
-    this.todoList?.render(this.sessionManager.todos(id));
   }
 
   /**
@@ -607,7 +474,7 @@ export class CopilotChatView extends ItemView {
     if (!content) return;
 
     // A busy view queues the text, so it needs no conversation; else there must be one.
-    if (!this.isBusy() && !this.getCurrentThread()) {
+    if (!this.isBusy() && !this.conversations.current()) {
       new Notice('No active conversation');
       return;
     }
@@ -643,7 +510,7 @@ export class CopilotChatView extends ItemView {
   private async sendText(text: string, selection: SelectionContext | null): Promise<void> {
     let next: { text: string; selection: SelectionContext | null } | null = { text, selection };
     while (next) {
-      const currentThread = this.getCurrentThread();
+      const currentThread = this.conversations.current();
       if (!currentThread) return;
       const ending = await this.runTurnFor(currentThread, next.text, next.selection);
       const wasHeld = this.queue.held;
@@ -656,7 +523,7 @@ export class CopilotChatView extends ItemView {
 
   /** Sends one held message now (Play); only while no turn runs. */
   private playQueued(id: string): void {
-    if (!this.getCurrentThread()) return;
+    if (!this.conversations.current()) return;
     const message = this.queue.play(id);
     this.renderQueue();
     if (message) void this.sendText(message.text, message.selection);
@@ -781,7 +648,7 @@ export class CopilotChatView extends ItemView {
     // The idle state of the conversation on screen, which may no longer be this turn's (turn-end-fixes, Decision 1).
     this.statusLine?.stop(...this.idleStatus());
     currentThread.updated = Date.now();
-    await this.saveConversation(currentThread.id);
+    await this.conversations.save(currentThread.id);
     return turnEnding(result, notConnected);
   }
 
@@ -847,21 +714,6 @@ export class CopilotChatView extends ItemView {
     this.run.setCurrentThread(this.settings.currentThreadId);
   }
 
-  /** Saves one conversation and the list (conversation-store); never rejects. */
-  async saveConversation(threadId: string): Promise<void> {
-    try {
-      await this.host.conversations().save(threadId);
-    } catch (error) {
-      this.saveFailed(threadId, error);
-    }
-  }
-
-  /** A conversation save failed: logged each time; the plugin shows one notice per run (design.md Decision 11). */
-  private saveFailed(threadId: string, error: unknown): void {
-    this.host.log('conversation-history').error('Could not save the conversation', { id: threadId }, error);
-    this.host.reportConversationSaveFailure();
-  }
-
   /** Switches this view between compact and verbose (chat-transcript); not saved. */
   toggleVerbose(): void {
     this.verbose = !this.verbose;
@@ -887,7 +739,7 @@ export class CopilotChatView extends ItemView {
 
   /** The current conversation's model name and context use, for the idle status line. */
   private idleStatus(): [model: string, context: ContextUse | undefined] {
-    const thread = this.getCurrentThread();
+    const thread = this.conversations.current();
     return [thread ? this.modelName(thread.model) : '', thread ? this.contextUse.get(thread.id) : undefined];
   }
 

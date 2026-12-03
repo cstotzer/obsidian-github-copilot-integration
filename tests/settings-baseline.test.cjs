@@ -306,7 +306,7 @@ test('editor-actions: an action without its own model uses the default model', a
 test('chat-session: a new conversation starts with the saved chat default model', async () => {
   const { plugin, file } = await loadPlugin({ chatSettings: { threads: [], currentThreadId: null, defaultChatModel: 'gpt-x', autoIncludeContext: true } });
   const chat = await openChat(plugin);
-  chat.createNewThread();
+  chat.conversations.createNew();
   await settle();
   assert.equal(saved(file).threads[0].model, 'gpt-x');
 });
@@ -314,7 +314,7 @@ test('chat-session: a new conversation starts with the saved chat default model'
 test('chat-session: on a fresh install the first conversation uses auto', async () => {
   const { plugin, file } = await loadPlugin(null);
   const chat = await openChat(plugin);
-  chat.createNewThread();
+  chat.conversations.createNew();
   await settle();
   assert.equal(saved(file).threads[0].model, 'auto');
   assert.equal(saved(file).currentThreadId, saved(file).threads[0].id, 'it is saved as current');
@@ -340,7 +340,7 @@ test('conversation-history: the chat reopens the current conversation with its m
 test('conversation-history: a new conversation keeps the previous one in the saved data', async () => {
   const { plugin, file } = await loadPlugin({ chatSettings: { threads: [conversation('t1', [message('1', 'user', 'a')])], currentThreadId: 't1', defaultChatModel: 'auto', autoIncludeContext: true } });
   const chat = await openChat(plugin);
-  chat.createNewThread();
+  chat.conversations.createNew();
   await settle();
   const { threads, currentThreadId } = saved(file);
   assert.equal(threads.length, 2);

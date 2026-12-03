@@ -91,7 +91,7 @@ test('a reply in one of 200 conversations writes only that conversation and the 
   const before = structuredClone(file.data);
   const t = plugin.chatData.threads.find((x) => x.id === '57');
   t.messages.push({ id: 'r', role: 'assistant', content: 'reply', timestamp: 2 });
-  await chat.saveConversation('57');
+  await chat.conversations.save('57');
   assert.deepEqual(writes(file), [['writeConversation', '57'], ['writeIndex']]);
   assert.equal(file.writes, 0);
   assert.deepEqual(file.data, before);
@@ -108,7 +108,7 @@ test('the plugin data file holds no message, prompt or reply text after a reply 
   const { plugin, file } = await createPlugin(undefined, diskWith(1));
   const chat = await chatView(plugin);
   plugin.chatData.threads[0].messages.push({ id: 'r', role: 'assistant', content: 'SECRET REPLY', timestamp: 2 });
-  await chat.saveConversation('1');
+  await chat.conversations.save('1');
   await setOption(plugin, 'cliPath', '/x');
   assert.ok(!JSON.stringify(file.data).includes('SECRET REPLY'));
   assert.ok(!JSON.stringify(file.data).includes('"content"'));
@@ -127,7 +127,7 @@ test('a conversation save and an options save started together are both kept', a
   const { plugin, file } = await createPlugin(undefined, diskWith(1));
   const chat = await chatView(plugin);
   plugin.chatData.threads[0].model = 'gpt-new';
-  await Promise.all([chat.saveConversation('1'), setOption(plugin, 'defaultModel', 'gpt-new')]);
+  await Promise.all([chat.conversations.save('1'), setOption(plugin, 'defaultModel', 'gpt-new')]);
   assert.equal(file.data.defaultModel, 'gpt-new');
   assert.equal(JSON.parse(file.conversations.files.get('1')).model, 'gpt-new');
   assert.equal(file.writes, 1);
@@ -138,7 +138,7 @@ test('a failed options write rejects its caller; conversation saves are not affe
   const chat = await chatView(plugin);
   file.failNextSave = new Error('disk full');
   const failing = setOption(plugin, 'cliPath', '/x');
-  const conversationSave = chat.saveConversation('1');
+  const conversationSave = chat.conversations.save('1');
   await assert.rejects(failing, /disk full/);
   await conversationSave;
   assert.deepEqual(writes(file).map(([m]) => m), ['writeConversation', 'writeIndex']);
@@ -153,8 +153,8 @@ test('two failed saves from two chat views show one notice; both are logged; a n
   const { plugin } = await createPlugin(undefined, disk);
   const first = await chatView(plugin);
   const second = await chatView(plugin);
-  await first.saveConversation('1');
-  await second.saveConversation('2');
+  await first.conversations.save('1');
+  await second.conversations.save('2');
   const shown = notices.filter((n) => /could not save a conversation/.test(n));
   assert.equal(shown.length, 1);
   assert.match(shown[0], /See the log/);
@@ -167,7 +167,7 @@ test('two failed saves from two chat views show one notice; both are logged; a n
 
   // The next run (a new plugin load) reports its first failure again.
   const { plugin: next } = await createPlugin(undefined, disk);
-  await (await chatView(next)).saveConversation('1');
+  await (await chatView(next)).conversations.save('1');
   assert.equal(notices.filter((n) => /could not save a conversation/.test(n)).length, 1);
 });
 

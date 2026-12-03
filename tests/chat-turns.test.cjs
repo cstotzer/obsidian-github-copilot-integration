@@ -240,7 +240,7 @@ function createChat({ threads = [], statusLine = false } = {}) {
   chat.messageList.renderMessage = (message) => ({ el: {}, message, regenerate: false, labelCalls: [], render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate(on) { this.regenerate = on; }, setContext(labels) { this.labelCalls.push(labels); }, layoutContext() {} });
   chat.messageList.scrollToBottom = () => {};
   chat.saveCount = 0;
-  chat.saveConversation = async () => { chat.saveCount++; };
+  chat.conversations.save = async () => { chat.saveCount++; };
   chat.updates = [];
   chat.messageList.updateMessageContent = (id, content, streaming = true) => chat.updates.push({ id, content, streaming });
   chat.turns = [];
@@ -1273,11 +1273,11 @@ test('chat view: a reply with only a note shows no Copy or Insert; a reply with 
 test('log: a save that fails is logged at error as "Could not save the conversation" and reported to the plugin', async () => {
   logged.length = 0;
   const { chat, thread: t } = createChat();
-  delete chat.saveConversation; // the real one
+  delete chat.conversations.save; // the real one
   let reported = 0;
   chat.host.values.conversations = { save: async () => { throw new Error('disk full'); } };
   chat.host.values.reportConversationSaveFailure = () => { reported++; };
-  await chat.saveConversation(t.id);
+  await chat.conversations.save(t.id);
   const line = logged.find((e) => e.text.startsWith('Could not save the conversation'));
   assert.equal(line.level, 'error');
   assert.equal(line.source, 'conversation-history');
@@ -1597,13 +1597,13 @@ test('starting another conversation denies open cards, cancels the turn, closes 
   await flush();
   const { signal } = chat.turns[0];
   signal.addEventListener('abort', () => order.push('turn cancelled'));
-  chat.createNewThread();
+  chat.conversations.createNew();
   assert.deepEqual(order, [`deny ${t.id} left`, 'turn cancelled', `close ${t.id} left`]);
   assert.notEqual(chat.run.currentThreadId, t.id);
-  assert.deepEqual(chat.getCurrentThread().messages, []);
+  assert.deepEqual(chat.conversations.current().messages, []);
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
-  assert.deepEqual(chat.getCurrentThread().messages, [], 'the old reply does not reach the new conversation');
+  assert.deepEqual(chat.conversations.current().messages, [], 'the old reply does not reach the new conversation');
   assert.equal(t.messages.at(-1).turn.status, 'cancelled', 'the earlier turn is marked as cancelled');
 });
 
@@ -1620,16 +1620,16 @@ test('starting another conversation while a reply streams without a card cancels
   const pending = chat.send('one');
   await flush();
   chat.turns[0].onDelta('partial text');
-  chat.createNewThread();
+  chat.conversations.createNew();
   assert.equal(chat.turns[0].signal.aborted, true, 'the turn is cancelled');
-  assert.deepEqual(chat.getCurrentThread().messages, [], 'the new conversation is empty');
+  assert.deepEqual(chat.conversations.current().messages, [], 'the new conversation is empty');
   chat.turns[0].finish({ status: 'cancelled', text: 'partial text', cancelConfirmed: true });
   await pending;
   const reply = t.messages.at(-1);
   assert.equal(reply.turn.status, 'cancelled');
   assert.equal(reply.content, 'partial text', 'the reply keeps its text');
   assert.ok(chat.settings.threads.includes(t), 'saved with the earlier conversation');
-  assert.deepEqual(chat.getCurrentThread().messages, []);
+  assert.deepEqual(chat.conversations.current().messages, []);
   assert.equal(chat.sendButton.text, 'Send');
   assert.equal(chat.sendButton.disabled, false);
 });
@@ -1660,7 +1660,7 @@ test('status line: a turn that ends after a new conversation was started stops w
   const pending = chat.send('one');
   await flush();
   chat.turns[0].onEvent({ type: 'context', currentTokens: 5120, tokenLimit: 128000, at: 0 });
-  chat.createNewThread();
+  chat.conversations.createNew();
   assert.notEqual(chat.run.currentThreadId, t.id);
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
@@ -1678,7 +1678,7 @@ test('starting another conversation while idle closes the old session', async ()
   chat.sessionManager.denyOpenPermissions = (threadId, reason) => order.push(`deny ${threadId} ${reason}`);
   chat.sessionManager.closeSession = async (threadId, reason) => { order.push(`close ${threadId} ${reason}`); };
   chat.sessionManager.todos = () => [];
-  chat.createNewThread();
+  chat.conversations.createNew();
   assert.deepEqual(order, [`deny ${t.id} left`, `close ${t.id} left`]);
 });
 
@@ -2189,7 +2189,7 @@ test('queue: a new conversation during a turn puts the queued messages into the 
   await flush();
   await chat.send('secret-first');
   await chat.send('secret-second');
-  chat.createNewThread();
+  chat.conversations.createNew();
   assert.equal(chat.input.text, 'secret-first\n\nsecret-second');
   assert.deepEqual(chat.queue.items, []);
   assert.deepEqual(chat.queueView.last.texts, [], 'no queued block');
@@ -2199,7 +2199,7 @@ test('queue: a new conversation during a turn puts the queued messages into the 
   assert.equal(chat.turns.length, 1, 'neither is sent');
   assert.equal(chat.queue.held, false, 'nothing is held');
   assert.deepEqual(userTexts(t), ['one']);
-  assert.deepEqual(chat.getCurrentThread().messages, []);
+  assert.deepEqual(chat.conversations.current().messages, []);
   const taken = logged.filter((e) => e.text.startsWith('Queued messages taken back'));
   assert.deepEqual(taken.map((e) => [e.source, e.level, e.text]), [['chat-session', 'debug', 'Queued messages taken back {"count":2,"trigger":"new-conversation"}']]);
   assert.ok(!logged.some((e) => e.text.includes('secret-')));
@@ -2208,7 +2208,7 @@ test('queue: a new conversation during a turn puts the queued messages into the 
 test('queue: a new conversation with an empty queue logs no take-back', async () => {
   logged.length = 0;
   const { chat } = newConversationChat();
-  chat.createNewThread();
+  chat.conversations.createNew();
   assert.ok(!logged.some((e) => e.text.startsWith('Queued messages taken back')));
 });
 
@@ -2467,7 +2467,7 @@ test('recall: sending, queuing and a new conversation end the walk', async () =>
   chat.queue.takeAll('edit');
   press(chat, 'ArrowUp');
   assert.equal(chat.prompt.walk.active, true);
-  chat.createNewThread();
+  chat.conversations.createNew();
   assert.equal(chat.prompt.walk.active, false, 'a new conversation ends the walk');
 });
 
@@ -2518,7 +2518,7 @@ function chatWithHistory() {
 test('switch: scenario "Switch to an earlier conversation": its messages and model are shown, it becomes current and the list is saved', () => {
   logged.length = 0;
   const { chat, earlier, calls } = chatWithHistory();
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   assert.equal(chat.run.currentThreadId, 'w1');
   assert.equal(chat.settings.currentThreadId, 'w1', 'the saved current conversation');
   assert.deepEqual(chat.shown, ['a', 'b'], 'its messages, in order');
@@ -2538,7 +2538,7 @@ test('switch: scenario "Switch to an earlier conversation": its messages and mod
 
 test('switch: a message sent next goes into the switched-to conversation', async () => {
   const { chat, earlier } = chatWithHistory();
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   const pending = chat.send('Next point');
   await flush();
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
@@ -2549,9 +2549,9 @@ test('switch: a message sent next goes into the switched-to conversation', async
 test('switch: picking the conversation already shown changes nothing; one that is gone shows a notice', () => {
   notices.length = 0;
   const { chat, calls } = chatWithHistory();
-  chat.switchTo('t1');
+  chat.conversations.switchTo('t1');
   assert.deepEqual(calls, []);
-  chat.switchTo('gone');
+  chat.conversations.switchTo('gone');
   assert.equal(chat.run.currentThreadId, 't1');
   assert.deepEqual(calls, []);
   assert.ok(notices.includes('That conversation is no longer available'));
@@ -2562,7 +2562,7 @@ test('switch: scenario "Switch while a reply streams": the turn is cancelled and
   const pending = chat.send('one');
   await flush();
   chat.turns[0].onDelta('partial');
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   assert.equal(chat.turns[0].signal.aborted, true, 'the turn is cancelled');
   chat.turns[0].finish({ status: 'cancelled', text: 'partial', cancelConfirmed: true });
   await pending;
@@ -2577,7 +2577,7 @@ test('switch: scenario "Switch while a card waits": the card\'s call is denied b
   const pending = chat.send('one');
   await flush();
   chat.turns[0].signal.addEventListener('abort', () => calls.push('turn cancelled'));
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   assert.deepEqual(calls.slice(0, 3), ['deny t1 left', 'turn cancelled', 'close t1 left']);
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
@@ -2590,7 +2590,7 @@ test('switch: scenario "Switch with queued messages": they go into the input wit
   await flush();
   await chat.send('two');
   await chat.send('three');
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   assert.equal(chat.input.text, 'two\n\nthree');
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
@@ -2604,18 +2604,18 @@ test('switch: scenario "Two chat views": the other view keeps its own conversati
   const other = new CopilotChatView({}, chat.host);
   other.settings = chat.settings;
   other.run.setCurrentThread('t1');
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   assert.equal(other.run.currentThreadId, 't1');
-  assert.equal(other.getCurrentThread().id, 't1');
+  assert.equal(other.conversations.current().id, 't1');
 });
 
 test('title: the toolbar shows the title on New conversation, after a switch, and once the first message of a new conversation is sent', async () => {
   const { chat } = chatWithHistory();
   chat.refreshTitle();
   assert.equal(chat.toolbar.title, 'New conversation', 'the empty current conversation');
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   assert.equal(chat.toolbar.title, 'Weekly review');
-  chat.createNewThread();
+  chat.conversations.createNew();
   assert.equal(chat.toolbar.title, 'New conversation');
   const pending = chat.send('Plan the garden\nwith details');
   await flush();
@@ -2626,9 +2626,9 @@ test('title: the toolbar shows the title on New conversation, after a switch, an
 
 test('rename: scenario "Rename a conversation": the name is saved through the store and every chat view refreshes its title', async () => {
   const { chat, calls } = chatWithHistory();
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   calls.length = 0;
-  await chat.rename('w1', 'Review notes');
+  await chat.conversations.rename('w1', 'Review notes');
   assert.deepEqual(calls, ['rename w1 Review notes', 'refresh titles']);
   chat.refreshTitle();
   assert.equal(chat.toolbar.title, 'Review notes');
@@ -2637,9 +2637,9 @@ test('rename: scenario "Rename a conversation": the name is saved through the st
 test('rename: scenario "Remove the given name": an empty name brings back the derived title', async () => {
   const { chat, earlier } = chatWithHistory();
   earlier.title = 'Review notes';
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   assert.equal(chat.toolbar.title, 'Review notes');
-  await chat.rename('w1', '');
+  await chat.conversations.rename('w1', '');
   chat.refreshTitle();
   assert.equal(chat.toolbar.title, 'Weekly review');
 });
@@ -2648,13 +2648,13 @@ test('rename: a conversation saved by a newer version is not renamed and a notic
   notices.length = 0;
   const { chat, calls } = chatWithHistory();
   chat.host.values.conversations.rename = async () => false;
-  await chat.rename('t1', 'x');
+  await chat.conversations.rename('t1', 'x');
   assert.ok(notices.includes('This conversation was saved by a newer version and cannot be renamed'));
   assert.ok(!calls.includes('refresh titles'));
   const failures = [];
-  chat.saveFailed = (id, error) => failures.push([id, error.message]);
+  chat.conversations.saveFailed = (id, error) => failures.push([id, error.message]);
   chat.host.values.conversations.rename = async () => { throw new Error('disk full'); };
-  await chat.rename('t1', 'y');
+  await chat.conversations.rename('t1', 'y');
   assert.deepEqual(failures, [['t1', 'disk full']]);
 });
 
@@ -2708,7 +2708,7 @@ async function sendIdle(chat, runtime, text) {
 
 test('resume: switching to an earlier conversation opens nothing; its next message resumes its last session', async () => {
   const { chat, earlier, runtime } = resumeChat();
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   await flush();
   assert.deepEqual(runtime.resumed, [], 'viewing opens nothing');
   assert.deepEqual(runtime.created, []);
@@ -2722,7 +2722,7 @@ test('resume: switching to an earlier conversation opens nothing; its next messa
 
 test('resumed divider (resume-dividers): the reply that resumed starts with the "Resumed" notice; the next reply has none', async () => {
   const { chat, earlier, runtime } = resumeChat();
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   await sendIdle(chat, runtime, 'one');
   const first = earlier.messages.at(-1);
   assert.equal(first.items[0].kind, 'notice');
@@ -2737,7 +2737,7 @@ test('resumed divider (resume-dividers): the reply that resumed starts with the 
 
 test('resume: a model change and the next message resume the session with the new model', async () => {
   const { chat, earlier, runtime } = resumeChat();
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   await sendIdle(chat, runtime, 'one');
   // What the model picker's change handler does.
   earlier.model = 'auto';
@@ -2749,7 +2749,7 @@ test('resume: a model change and the next message resume the session with the ne
 
 test('resume: a session that is gone gives a reply starting with the line, and the new session is recorded', async () => {
   const { chat, earlier, runtime } = resumeChat({ resumeError: new Error('Session not found: s-old') });
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   const session = await sendIdle(chat, runtime, 'hello');
   assert.notEqual(session.id, 's-old');
   assert.deepEqual(earlier.sessionIds, ['s-old', session.id]);
@@ -2763,7 +2763,7 @@ test('resume: a session that is gone gives a reply starting with the line, and t
 
 test('resume: after the view\'s sessions are closed (a restart of the view), the next message resumes and the ids stay unchanged', async () => {
   const { chat, earlier, runtime } = resumeChat();
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   await sendIdle(chat, runtime, 'one');
   await chat.sessionManager.closeAll();
   await sendIdle(chat, runtime, 'two');
@@ -2837,7 +2837,7 @@ test('chat view: the observer buildUI makes scrolls a pinned list to its end and
 test('chat view: a message sent while a completed turn\'s final save is pending is queued and starts no turn (chat-queue)', async () => {
   const { chat } = createChat();
   let releaseSave;
-  chat.saveConversation = () => new Promise((resolve) => { releaseSave = resolve; });
+  chat.conversations.save = () => new Promise((resolve) => { releaseSave = resolve; });
   const first = chat.send('one');
   await flush();
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
@@ -2850,7 +2850,7 @@ test('chat view: a message sent while a completed turn\'s final save is pending 
   await flush();
   assert.equal(chat.turns.length, 2, 'the queued message follows once the save has finished');
   assert.match(chat.turns[1].prompt, /two/);
-  chat.saveConversation = async () => {};
+  chat.conversations.save = async () => {};
   chat.turns[1].finish({ status: 'completed', text: 'ok' });
   await first;
 });
@@ -2881,7 +2881,7 @@ test('regenerate: its busy state sets the running class and leaves the button as
 test('new conversation: a current conversation without messages is kept; nothing is added or left', () => {
   const { chat, current, calls } = chatWithHistory();
   const before = chat.settings.threads.length;
-  chat.createNewThread();
+  chat.conversations.createNew();
   assert.equal(chat.run.currentThreadId, current.id);
   assert.equal(chat.settings.threads.length, before, 'no conversation added');
   assert.deepEqual(calls.filter((c) => c.startsWith('deny') || c.startsWith('close')), [], 'nothing to leave');
@@ -2895,7 +2895,7 @@ function deletingChat() {
   current.updated = 9;
   chat.host.values.conversations.summaries = () => chat.settings.threads.filter((t) => t.messages.length > 0).sort((a, b) => b.updated - a.updated).map((t) => ({ id: t.id }));
   chat.host.values.deleteConversation = async (id) => { calls.push(`delete ${id}`); return true; };
-  chat.saveConversation = async (id) => { calls.push(`save ${id}`); };
+  chat.conversations.save = async (id) => { calls.push(`save ${id}`); };
   chat.sessionManager.whenClosed = async (id) => { calls.push(`closed ${id}`); };
   return { ...setup, current, earlier };
 }
@@ -2913,7 +2913,7 @@ test('delete on screen: with no other conversation, a new empty one is shown and
   const { chat, current, earlier, calls } = deletingChat();
   chat.settings.threads.splice(chat.settings.threads.indexOf(earlier), 1);
   await chat.conversationDeleting(current.id);
-  const shown = chat.getCurrentThread();
+  const shown = chat.conversations.current();
   assert.notEqual(shown.id, current.id);
   assert.deepEqual(shown.messages, []);
   assert.ok(calls.includes(`save ${shown.id}`));
@@ -2930,14 +2930,14 @@ test('confirmDelete: asks with the title and a Delete button; Cancel deletes not
   const { chat, calls } = deletingChat();
   confirmAsked.length = 0;
   confirmAnswer.value = false;
-  assert.equal(await chat.confirmDelete('w1'), false);
+  assert.equal(await chat.conversations.confirmDelete('w1'), false);
   assert.equal(confirmAsked[0].title, 'Delete conversation');
   assert.equal(confirmAsked[0].confirmText, 'Delete');
   assert.match(confirmAsked[0].message, /"Weekly review"/);
   assert.match(confirmAsked[0].message, /cannot be undone/);
   assert.equal(calls.some((c) => c.startsWith('delete')), false);
   confirmAnswer.value = true;
-  assert.equal(await chat.confirmDelete('w1'), true);
+  assert.equal(await chat.conversations.confirmDelete('w1'), true);
   assert.ok(calls.includes('delete w1'));
 });
 
@@ -2999,7 +2999,7 @@ const { RuntimeNotRunning } = loadSource('core/runtime/state.ts');
 
 /** The rendering the edit tests only count. */
 function stubRendering(chat) {
-  chat.refreshTitle = () => { chat.titleRefreshes = (chat.titleRefreshes ?? 0) + 1; };
+  chat.conversations.refreshTitle = () => { chat.titleRefreshes = (chat.titleRefreshes ?? 0) + 1; };
   chat.messageList.renderAll = () => { chat.renders = (chat.renders ?? 0) + 1; };
 }
 
@@ -3739,10 +3739,10 @@ test('context chips: switching conversations refreshes the chips with the shown 
   chat.messagesContainer = { toggleClass() {}, empty() {}, appendChild() {} };
   chat.defaultChatModel = () => 'auto';
   chat.messageList.renderAll = () => {};
-  chat.refreshTitle = () => {};
-  chat.show(chat.settings.threads[0]);
+  chat.conversations.refreshTitle = () => {};
+  chat.conversations.show(chat.settings.threads[0]);
   assert.equal(chipsOf(chat).items[0].delivery, 'inline', 'the small model has a 128,000 character budget');
-  chat.show(chat.settings.threads[1]);
+  chat.conversations.show(chat.settings.threads[1]);
   assert.equal(chipsOf(chat).items[0].delivery, 'reference', 'the other conversation has no limit: 16,000 per item');
 });
 

@@ -247,7 +247,7 @@ test('changing Default chat model applies to the next new conversation; the acti
     messagesContainer: { toggleClass() {}, empty() {}, appendChild() {} }, messageViews: new Map(), modelSelect: null,
   });
   await chat.loadSettings();
-  chat.createNewThread();
+  chat.conversations.createNew();
   await settle();
   const threads = file.saved.threads;
   assert.equal(threads[1].model, 'gpt-x');
