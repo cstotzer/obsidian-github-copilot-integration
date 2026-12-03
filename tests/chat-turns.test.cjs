@@ -2806,6 +2806,86 @@ test('chat view: nextPinned keeps the end pinned while content grows and unpins 
   assert.equal(nextPinned(false, 300, { scrollTop: 300, scrollHeight: 1400, clientHeight: 400 }), false);
 });
 
+test('chat view: the observer buildUI makes scrolls a pinned list to its end and leaves a list the user scrolled up (user-message-markdown, Decision 7)', () => {
+  const { FakeElement } = require('./helpers/fake-dom.cjs');
+  const observers = [];
+  const originalObserver = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class { constructor(callback) { this.callback = callback; this.observed = []; observers.push(this); } observe(el) { this.observed.push(el); } disconnect() {} };
+  try {
+    const view = new CopilotChatView({}, fakeChatHost({ runtime: readyRuntime(fakeClient()), logger: testLogger, activeNote: activeNoteStub(null), availableModels: [] }));
+    view.app = {};
+    view.containerEl = new FakeElement('div');
+    view.containerEl.createDiv();
+    view.containerEl.createDiv();
+    view.registerDomEvent = (el, type, handler) => el.addEventListener(type, handler);
+    view.buildUI();
+    const el = view.containerEl.children[1].find('copilot-chat-messages');
+    assert.equal(observers.length, 1);
+    const grow = () => observers[0].callback();
+    // Pinned (the start): content grew, the list follows it to the end.
+    el.scrollHeight = 1000; el.clientHeight = 400; el.scrollTop = 0;
+    grow();
+    assert.equal(el.scrollTop, 1000);
+    el.dispatch('scroll');
+    // The user scrolls up: growth later leaves the list where it is.
+    el.scrollTop = 300;
+    el.dispatch('scroll');
+    el.scrollHeight = 1400;
+    grow();
+    assert.equal(el.scrollTop, 300);
+    // Back at the end: pinned again.
+    el.scrollTop = 1000;
+    el.dispatch('scroll');
+    el.scrollHeight = 1600;
+    grow();
+    assert.equal(el.scrollTop, 1600);
+  } finally {
+    globalThis.ResizeObserver = originalObserver;
+  }
+});
+
+test('chat view: a message sent while a completed turn\'s final save is pending is queued and starts no turn (chat-queue)', async () => {
+  const { chat } = createChat();
+  let releaseSave;
+  chat.saveConversation = () => new Promise((resolve) => { releaseSave = resolve; });
+  const first = chat.send('one');
+  await flush();
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await flush();
+  assert.equal(chat.queue.turnRunning, true, 'the turn is still running: its save has not finished');
+  await chat.send('two');
+  assert.equal(chat.turns.length, 1, 'no second turn');
+  assert.deepEqual(chat.queue.items.map((m) => m.text), ['two']);
+  releaseSave();
+  await flush();
+  assert.equal(chat.turns.length, 2, 'the queued message follows once the save has finished');
+  assert.match(chat.turns[1].prompt, /two/);
+  chat.saveConversation = async () => {};
+  chat.turns[1].finish({ status: 'completed', text: 'ok' });
+  await first;
+});
+
+test('regenerate: its busy state sets the running class and leaves the button as it is; when it ends with no turn the queue is held', async () => {
+  const { chat, thread: t } = regenChat();
+  const rewind = deferredRewind(chat);
+  const run = chat.regenerateLastReply(t.messages.at(-1));
+  await flush();
+  assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), true);
+  assert.equal(chat.sendButton.text, 'Send');
+  assert.deepEqual(chat.sendButton.attributes, {}, 'no aria-label is set');
+  assert.equal(chat.sendButton.classes.has('mod-cta'), true);
+  assert.equal(chat.modelSelect.disabled, false);
+  await chat.send('typed meanwhile');
+  assert.equal(chat.queue.held, false);
+  rewind.resolve({ kind: 'failed', reason: 'session-busy' });
+  await run;
+  await flush();
+  assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), false);
+  assert.equal(chat.sendButton.text, 'Send');
+  assert.deepEqual(chat.sendButton.attributes, {});
+  assert.equal(chat.queue.held, true);
+});
+
 // ── conversation-delete (design.md Decisions 4, 5 and 6) ──────────────────────
 
 test('new conversation: a current conversation without messages is kept; nothing is added or left', () => {

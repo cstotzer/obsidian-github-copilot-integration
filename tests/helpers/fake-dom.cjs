@@ -82,6 +82,8 @@ class FakeElement {
   }
 
   get className() { return [...this.classes].join(' '); }
+  /** A select's options (the option children). */
+  get options() { return this.children.filter((c) => c.tagName === 'OPTION'); }
   get isConnected() { return true; }
   get firstChild() { return this.children[0] ?? null; }
   get nextSibling() {
