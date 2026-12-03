@@ -677,6 +677,16 @@ test('log: a session that cannot be created and the failed send are logged at er
   assert.ok(logged.some((e) => e.level === 'error' && e.source === 'chat-session' && e.text === 'Error sending message: Failed to create session'));
 });
 
+test('log: a turn that ends because Copilot stopped is logged at warn from chat-session as "Reply ended:"', async () => {
+  logged.length = 0;
+  const { chat } = createChat();
+  const pending = chat.send('hello');
+  await flush();
+  chat.turns[0].finish({ status: 'failed', text: '', runtimeLost: true, error: 'Copilot stopped unexpectedly' });
+  await pending;
+  assert.ok(logged.some((e) => e.level === 'warn' && e.source === 'chat-session' && e.text === 'Reply ended: Copilot stopped unexpectedly'), JSON.stringify(logged));
+});
+
 test('log: a note that cannot be read for context is logged at error from vault-context', async () => {
   logged.length = 0;
   const { chat } = createChat();
