@@ -450,7 +450,7 @@ test('markers: every kind renders exactly one dot in its row, with the modifier 
   assert.equal(container.find('copilot-transcript-nested').findAll('copilot-transcript-dot').length, 1);
 });
 
-test('dividers (resume-dividers): resumed and not-resumed render as a divider with two waves and the label, and no dot', () => {
+test('dividers (subtle-dividers): resumed and not-resumed render as a divider with two lines, a glyph and the label, and no dot', () => {
   const { ctx } = context();
   const container = new FakeElement();
   const view = new TranscriptView(container, ctx);
@@ -460,12 +460,19 @@ test('dividers (resume-dividers): resumed and not-resumed render as a divider wi
     { kind: 'notice', id: 'c', notice: 'cancelled', text: 'Cancelled', at: 0 },
   ]);
   const [resumed, notResumed, cancelled] = container.children;
-  for (const [entry, modifier, label] of [[resumed, 'is-resumed', 'Resumed'], [notResumed, 'is-not-resumed', 'Copilot no longer has the earlier turns of this conversation']]) {
+  for (const [entry, modifier, label, glyph] of [[resumed, 'is-resumed', 'Resumed', '\u21BA'], [notResumed, 'is-not-resumed', 'Copilot no longer has the earlier turns of this conversation', '\u26A0\uFE0E']]) {
     assert.ok(entry.classes.has('copilot-transcript-divider'), `${modifier}: a divider`);
     assert.ok(entry.classes.has(modifier), modifier);
     assert.equal(ownDots(entry).length, 0, `${modifier}: no dot`);
-    assert.equal(entry.findAll('copilot-transcript-divider-wave').length, 2, `${modifier}: two waves`);
+    assert.equal(entry.findAll('copilot-transcript-divider-line').length, 2, `${modifier}: two lines`);
+    assert.equal(entry.findAll('copilot-transcript-divider-wave').length, 0, `${modifier}: no wave`);
+    const glyphEl = entry.find('copilot-transcript-divider-glyph');
+    assert.equal(entry.findAll('copilot-transcript-divider-glyph').length, 1, `${modifier}: one glyph`);
+    assert.equal(glyphEl.textContent, glyph, `${modifier}: glyph`);
+    assert.equal(glyphEl.getAttribute('aria-hidden'), 'true', `${modifier}: glyph aria-hidden`);
     assert.equal(entry.find('copilot-transcript-divider-label').textContent, label);
+    const text = entry.find('copilot-transcript-divider-text');
+    assert.ok(text.find('copilot-transcript-divider-glyph') && text.find('copilot-transcript-divider-label'), `${modifier}: glyph and label in the text span`);
   }
   // Other notices keep their marker row.
   assert.ok(!cancelled.classes.has('copilot-transcript-divider'));

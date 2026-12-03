@@ -99,3 +99,17 @@ test('chat styles: the transcript re-enables text selection (user-select: text)'
   assert.ok(rule, 'no .copilot-chat-messages rule');
   assert.match(rule.body, /user-select:\s*text/);
 });
+
+test('chat styles: the dividers are calm (subtle-dividers): straight lines, a muted and a warning tone, no wave, green or red', () => {
+  const dividerRules = rules(css).filter(({ selector }) => selector.includes('.copilot-transcript-divider'));
+  assert.ok(dividerRules.length > 0, 'no divider rules');
+  for (const { selector, body } of dividerRules) {
+    assert.doesNotMatch(body, /mask-image/, selector);
+    assert.doesNotMatch(body, /--color-green|--text-success|--color-red|--text-error/, selector);
+  }
+  const bodyOf = (re) => dividerRules.filter(({ selector }) => re.test(selector)).map(({ body }) => body).join('\n');
+  assert.match(bodyOf(/\.copilot-transcript-divider-line$/), /border-top:/, 'the line draws a border-top');
+  assert.match(bodyOf(/\.is-resumed$/), /--background-modifier-border/, 'resumed uses the border colour');
+  assert.match(bodyOf(/\.is-not-resumed$/), /--color-orange|--text-warning/, 'not-resumed uses the warning tone');
+  assert.ok(!css.includes('copilot-transcript-divider-wave'), 'no wave class is left');
+});
