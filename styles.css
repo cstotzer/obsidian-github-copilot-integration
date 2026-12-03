@@ -778,26 +778,44 @@
   cursor: pointer;
 }
 
+/* The chat input is a CodeMirror editor (codemirror-input Decision 11); every rule is scoped under
+   .copilot-chat-input so Obsidian's own .cm-editor styles for notes are neither matched nor changed. */
 .copilot-chat-input {
   flex: 1;
-  height: var(--copilot-chat-input-height, auto);
+  min-width: 0;
+  min-height: 40px;
   background: var(--background-primary-alt);
   border: 1px solid var(--background-modifier-border);
   border-radius: var(--radius-m);
-  padding: var(--size-4-2);
   color: var(--text-normal);
-  font-family: var(--font-interface);
-  font-size: var(--font-ui-medium);
-  resize: none;
-  min-height: 40px;
-  max-height: 200px;
-  overflow-y: auto;
   transition: border-color var(--anim-duration-fast);
 }
 
-.copilot-chat-input:focus {
+.copilot-chat-input.cm-focused {
   outline: none;
   border-color: var(--interactive-accent);
+}
+
+.copilot-chat-input .cm-scroller {
+  max-height: 200px;
+  overflow-y: auto;
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-medium);
+}
+
+.copilot-chat-input .cm-content {
+  padding: var(--size-4-2);
+  caret-color: var(--text-normal);
+}
+
+.copilot-chat-input .cm-placeholder {
+  color: var(--text-faint);
+}
+
+.copilot-chat-input-error {
+  flex: 1;
+  padding: var(--size-4-2);
+  color: var(--text-error);
 }
 
 .copilot-chat-send {
