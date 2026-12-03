@@ -26,6 +26,7 @@ import { ObsidianVault } from './adapters/obsidian/vault';
 import { vaultToolsSettingsSection } from './ui/settings/vault-tools-section';
 import type { ChatData, ChatOptions } from './core/chat/types';
 import type { ConversationStorage } from './core/ports/conversation-storage';
+import type { CatalogModel } from './core/ports/copilot-runtime';
 import type { SettingsStorage } from './core/ports/settings-storage';
 import { ConversationStore, type ConversationLoadReport } from './core/conversation-history/store';
 import { openStores, type MoveOutcome } from './core/conversation-history/open';
@@ -176,7 +177,7 @@ export default class CopilotPlugin extends Plugin {
   /** The vault tools of chat sessions (vault-tools); null before onload(). */
   vaultTools: VaultTools | null = null;
   private obsidianVault?: ObsidianVault;
-  availableModels: { id: string; name: string }[] = [];
+  availableModels: CatalogModel[] = [];
   private abortControllers: AbortController[] = [];
   private escapeHandler: (event: KeyboardEvent) => void;
   private activeInlineEditPopup: InlineEditPopup | null = null;

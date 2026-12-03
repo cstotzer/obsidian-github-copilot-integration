@@ -15,6 +15,7 @@ import {
   type CopilotRuntime,
   type CopilotRuntimeFactory,
   type LaunchEnvironment,
+  type CatalogModel,
   type ModelInfo,
   type SessionOptions,
 } from '../ports/copilot-runtime';
@@ -284,7 +285,7 @@ export class RuntimeManager<S> {
   }
 
   /** The models of the running CLI without those disabled by policy. A list from a replaced runtime is discarded. */
-  async listModels(): Promise<{ id: string; name: string }[]> {
+  async listModels(): Promise<CatalogModel[]> {
     const runtime = this.runtime;
     if (!isReady(this.current) || !runtime) throw new RuntimeNotRunning(this.current);
     let models: ModelInfo[];
@@ -294,7 +295,9 @@ export class RuntimeManager<S> {
       throw await this.afterRequestFailed(runtime, error);
     }
     if (runtime !== this.runtime) throw new Error('Copilot connection changed while loading models');
-    return models.filter((model) => !model.disabledByPolicy).map(({ id, name }) => ({ id, name }));
+    return models
+      .filter((model) => !model.disabledByPolicy)
+      .map(({ id, name, maxPromptTokens }) => ({ id, name, ...(maxPromptTokens !== undefined ? { maxPromptTokens } : {}) }));
   }
 
   /**
