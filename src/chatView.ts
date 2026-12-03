@@ -80,11 +80,11 @@ export class CopilotChatView extends ItemView {
   private messageViews: Map<string, MessageView> = new Map();
   /** Whether the messages show their end: set by each scroll, so growth below does not unset it (user-message-markdown, Decision 7). */
   private pinned = true;
-  /** Watches user messages, whose embeds load after they are shown, and keeps a pinned view at the bottom. */
   /** A regenerate waits for Copilot, from the click until its resend has started: typed text is queued (message-regenerate, Decision 7). */
   private regenerateBusy = false;
   /** A turn runs in this view; with `regenerateBusy` it hides Edit and Regenerate. */
   private turnActive = false;
+  /** Watches user messages, whose embeds load after they are shown, and keeps a pinned view at the bottom. */
   private userMessageResize: ResizeObserver | null = null;
   private abortController: AbortController | null = null;
   private pendingSelectionContext: SelectionContext | null = null;
