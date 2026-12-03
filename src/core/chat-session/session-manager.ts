@@ -180,8 +180,12 @@ export class ChatSessionManager {
 
     // A session dropped after an unconfirmed cancel may still be busy: not resumed in this view (Decision 4).
     const ids = thread.sessionIds ?? [];
-    const lastId = this.fresh.has(thread.id) ? undefined : ids[ids.length - 1];
-    let notResumed = false;
+    // An edit that reset Copilot's memory marks the conversation: its next session is a new one (message-edit, Decision 6).
+    const resetByEdit = thread.newSessionNext === true;
+    const lastId = this.fresh.has(thread.id) || resetByEdit ? undefined : ids[ids.length - 1];
+    // The reply starts with the "earlier turns" divider when messages precede the turn's own user message and reply,
+    // which the chat adds before it sends.
+    let notResumed = resetByEdit && thread.messages.length > 2;
     if (lastId) {
       try {
         const session = await runtime.resumeSession(lastId, options, signal);
@@ -410,6 +414,15 @@ export class ChatSessionManager {
     this.activeSessions.delete(threadId);
     this.todoTrackers.delete(threadId);
     this.pluginToolNames.delete(threadId);
+  }
+
+  /**
+   * An edit reset Copilot's memory of the conversation (message-edit, Decision 6): drops its open session like an
+   * unconfirmed cancel, and its next session is a new one even when no session is open here.
+   */
+  resetSession(threadId: string): void {
+    this.dropSession(threadId);
+    this.fresh.add(threadId);
   }
 
   /** Forget a session at once and disconnect it in the background. */

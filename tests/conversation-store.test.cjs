@@ -519,3 +519,24 @@ test('empty conversations: kept while the legacy move runs', async () => {
   assert.deepEqual(ids(store).sort(), ['1', '2']);
   assert.ok(storage.files.has('2'));
 });
+
+// message-edit (task 4.3, design.md Decision 6): recording the new session clears newSessionNext.
+test('recordSession clears newSessionNext, keeps the old id and saves both changes', async () => {
+  const { store, storage } = await loaded();
+  await store.recordSession('2', 'sess-old');
+  store.data.threads[1].newSessionNext = true;
+  await store.save('2');
+  assert.equal(JSON.parse(storage.files.get('2')).newSessionNext, true, 'saved with the flag');
+  await store.recordSession('2', 'sess-new');
+  assert.deepEqual(store.data.threads[1].sessionIds, ['sess-old', 'sess-new']);
+  assert.equal('newSessionNext' in store.data.threads[1], false);
+  const saved = JSON.parse(storage.files.get('2'));
+  assert.deepEqual(saved.sessionIds, ['sess-old', 'sess-new']);
+  assert.equal('newSessionNext' in saved, false);
+});
+
+test('recordSession without the flag leaves the conversation as before', async () => {
+  const { store } = await loaded();
+  await store.recordSession('1', 'sess-a');
+  assert.equal('newSessionNext' in store.data.threads[0], false);
+});

@@ -1234,3 +1234,81 @@ test('rewind: a cleanup outcome counts as rewound and logs a warn "Rewind cleanu
   assert.match(warn[0].text, new RegExp(sessions[0].id));
   assert.equal(warnsOf(entries, 'Rewind failed').length, 0);
 });
+
+// ── message-edit (task 4.3): reset, the next session is a new one ──
+
+/** A conversation with `count` messages (the turn's own user message and reply included, as the chat view adds them before sending). */
+const withMessages = (t, count) => ({ ...t, messages: Array.from({ length: count }, (_, i) => ({ id: `m${i}`, role: i % 2 ? 'assistant' : 'user', content: 'x', timestamp: 0 })) });
+
+test('resetSession: drops the open session like an unconfirmed cancel; the next message creates a new one, records it, and does not resume', async () => {
+  const created = [];
+  const { manager, sessions, runtime } = setup({ onSessionCreated: (...args) => created.push(args) });
+  const t = withMessages(recorded('a', ['s-old']), 4);
+  await sendAndIdle(manager, sessions, t, 'one');
+  assert.equal(runtime.resumed.length, 1);
+  manager.resetSession('a');
+  assert.equal(manager.hasSession('a'), false);
+  assert.equal(sessions[0].disconnected, true);
+  assert.equal(sessions[0].deniedOpen.at(-1), 'closed');
+
+  const { session } = await sendAndIdle(manager, sessions, t, 'two');
+  assert.equal(runtime.resumed.length, 1, 'not resumed');
+  assert.equal(runtime.created.length, 1);
+  assert.notEqual(session, sessions[0]);
+  assert.deepEqual(created, [['a', session.id]]);
+});
+
+test('resetSession: without an open session the next message still creates a new one', async () => {
+  const { manager, sessions, runtime } = setup();
+  manager.resetSession('a');
+  await sendAndIdle(manager, sessions, recorded('a', ['s-old']), 'one');
+  assert.equal(runtime.resumed.length, 0);
+  assert.equal(runtime.created.length, 1);
+});
+
+test('newSessionNext: the next message creates a new session instead of resuming, also in a manager that never saw the reset', async () => {
+  for (const name of ['same manager', 'fresh manager (restart or another view)']) {
+    const { manager, sessions, runtime } = setup();
+    const t = withMessages({ ...recorded('a', ['s-old']), newSessionNext: true }, 4);
+    await sendAndIdle(manager, sessions, t, 'one');
+    assert.equal(runtime.resumed.length, 0, name);
+    assert.equal(runtime.created.length, 1, name);
+  }
+});
+
+test('newSessionNext: once the new session is recorded and the flag cleared, the next message resumes it as usual', async () => {
+  const state = { ids: ['s-old'] };
+  const t = withMessages({ ...recorded('a', ['s-old']), newSessionNext: true }, 4);
+  const { manager, sessions, runtime } = setup({
+    onSessionCreated: (id, sessionId) => { t.sessionIds.push(sessionId); delete t.newSessionNext; state.ids = t.sessionIds; },
+  });
+  const { session } = await sendAndIdle(manager, sessions, t, 'one');
+  assert.deepEqual(t.sessionIds, ['s-old', session.id]);
+  await manager.closeSession('a');
+  await sendAndIdle(manager, sessions, t, 'two');
+  assert.deepEqual(runtime.resumed.map(([id]) => id), [session.id], 'the new session is resumed as usual');
+  assert.equal(runtime.created.length, 1);
+});
+
+test('newSessionNext: the reply starts with session-not-resumed only when messages precede the turn\'s own user message and reply', async () => {
+  const withEarlier = setup();
+  const events = [];
+  await sendAndIdle(withEarlier.manager, withEarlier.sessions, withMessages({ ...recorded('a', ['s-old']), newSessionNext: true }, 4), 'one', events);
+  assert.equal(events.filter((e) => e.type === 'session-not-resumed').length, 1);
+  assert.equal(events.some((e) => e.type === 'session-resumed'), false);
+
+  const alone = setup();
+  const aloneEvents = [];
+  await sendAndIdle(alone.manager, alone.sessions, withMessages({ ...recorded('a', ['s-old']), newSessionNext: true }, 2), 'one', aloneEvents);
+  assert.equal(aloneEvents.some((e) => e.type === 'session-not-resumed'), false, 'a reset of the only turn has no divider');
+  assert.equal(alone.runtime.created.length, 1);
+});
+
+test('newSessionNext: after the reset session is recorded, the following message shows no divider', async () => {
+  const t = withMessages({ ...recorded('a', ['s-old']), newSessionNext: true }, 4);
+  const { manager, sessions } = setup({ onSessionCreated: (id, sessionId) => { t.sessionIds.push(sessionId); delete t.newSessionNext; } });
+  await sendAndIdle(manager, sessions, t, 'one');
+  const events = [];
+  await sendAndIdle(manager, sessions, t, 'two', events);
+  assert.equal(events.some((e) => e.type === 'session-not-resumed' || e.type === 'session-resumed'), false);
+});
