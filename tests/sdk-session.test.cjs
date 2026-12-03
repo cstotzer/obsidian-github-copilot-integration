@@ -213,3 +213,40 @@ test('user-turn (message-edit): the recorded fixtures give one user-turn for the
   assert.equal(turns.length, 1);
   assert.equal(turns[0].eventId, f.events.find((e) => e.type === 'user.message' && !e.agentId).id);
 });
+
+// message-edit (task 3.1, design.md Decision 3): rewindTo calls history.rewind in conversation mode and hands back the answer's fields.
+test('rewindTo: calls history.rewind with the event id in conversation mode and returns the outcome, events removed and error', async () => {
+  const { logger } = recordingLogger();
+  const calls = [];
+  const answers = [
+    { outcome: 'success', eventsRemoved: 7, restoredFiles: [], skippedFiles: [] },
+    { outcome: 'checkpoint-cleanup-failed', eventsRemoved: 3, error: 'disk', restoredFiles: [], skippedFiles: [] },
+    { outcome: 'session-busy', restoredFiles: [], skippedFiles: [] },
+  ];
+  const sdk = {
+    on: () => () => {}, send: async () => 0, abort: async () => {}, disconnect: async () => {},
+    rpc: { plan: {}, history: { rewind: async (params) => { calls.push(params); return answers.shift(); } } },
+  };
+  const session = new SdkSession(sdk, logger.forSource('chat-session'));
+  assert.deepEqual(await session.rewindTo('evt-1'), { outcome: 'success', eventsRemoved: 7 });
+  assert.deepEqual(await session.rewindTo('evt-2'), { outcome: 'checkpoint-cleanup-failed', eventsRemoved: 3, error: 'disk' });
+  assert.deepEqual(await session.rewindTo('evt-3'), { outcome: 'session-busy' });
+  assert.deepEqual(calls, [
+    { eventId: 'evt-1', mode: 'conversation' }, { eventId: 'evt-2', mode: 'conversation' }, { eventId: 'evt-3', mode: 'conversation' },
+  ]);
+});
+
+test('rewindTo: an answer without an outcome has outcome "unknown"; an RPC rejection rejects', async () => {
+  const { logger } = recordingLogger();
+  let answer = {};
+  const sdk = {
+    on: () => () => {}, send: async () => 0, abort: async () => {}, disconnect: async () => {},
+    rpc: { plan: {}, history: { rewind: async () => { if (answer instanceof Error) throw answer; return answer; } } },
+  };
+  const session = new SdkSession(sdk, logger.forSource('chat-session'));
+  assert.deepEqual(await session.rewindTo('e'), { outcome: 'unknown' });
+  answer = null;
+  assert.deepEqual(await session.rewindTo('e'), { outcome: 'unknown' });
+  answer = new Error('Unhandled method session.history.rewind');
+  await assert.rejects(session.rewindTo('e'), /Unhandled method/);
+});

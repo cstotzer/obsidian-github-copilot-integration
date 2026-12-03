@@ -10,7 +10,7 @@ const { mapSessionEvent } = loadSource('adapters/sdk/session.ts');
 
 let nextId = 0;
 
-function fakeSession({ sendError, todos, id } = {}) {
+function fakeSession({ sendError, todos, id, rewind } = {}) {
   const handlers = new Set();
   const session = {
     id: id ?? `fake-session-${++nextId}`,
@@ -21,6 +21,10 @@ function fakeSession({ sendError, todos, id } = {}) {
     /** answerPermission calls as [requestId, answer]; denyOpenPermissions reasons, in order. */
     permissionAnswers: [],
     deniedOpen: [],
+    /** rewindTo calls (message-edit): the event ids, in order. */
+    rewinds: [],
+    /** What rewindTo answers: a RewindAnswer, an Error to reject with, or a function of the event id. Default: success. */
+    rewindAnswer: rewind ?? { outcome: 'success', eventsRemoved: 2 },
     /** abort, disconnect, deny and answer calls in the order they happened: 'abort', 'disconnect', 'deny:<reason>', 'answer:<requestId>'. */
     calls: [],
     on(handler) {
@@ -47,6 +51,13 @@ function fakeSession({ sendError, todos, id } = {}) {
     denyOpenPermissions(reason) {
       session.deniedOpen.push(reason);
       session.calls.push(`deny:${reason}`);
+    },
+    async rewindTo(eventId) {
+      session.rewinds.push(eventId);
+      session.calls.push(`rewind:${eventId}`);
+      const answer = typeof session.rewindAnswer === 'function' ? session.rewindAnswer(eventId) : session.rewindAnswer;
+      if (answer instanceof Error) throw answer;
+      return answer;
     },
     async readTodos() {
       session.todoReads++;

@@ -19,7 +19,7 @@ Every group ends with `npm test` and `npm run build:release` passing; groups tha
 
 ## 3. Rewind on the port
 
-- [ ] 3.1 `CopilotSession.rewindTo(eventId)` and `RewindAnswer` in core; `SdkSession.rewindTo` calls `rpc.history.rewind({ eventId, mode: 'conversation' })` (`SdkSessionLike` extended; `tests/sdk-session.test.cjs`); `tests/helpers/fake-session.cjs` gets `rewindTo` with a set answer or error and records calls. Decision 3. Verify: `npm run lint`, `npm run typecheck`, `npm test` and `npm run build:release` pass.
+- [x] 3.1 `CopilotSession.rewindTo(eventId)` and `RewindAnswer` in core; `SdkSession.rewindTo` calls `rpc.history.rewind({ eventId, mode: 'conversation' })` (`SdkSessionLike` extended; `tests/sdk-session.test.cjs`); `tests/helpers/fake-session.cjs` gets `rewindTo` with a set answer or error and records calls. Decision 3. Verify: `npm run lint`, `npm run typecheck`, `npm test` and `npm run build:release` pass.
 - [ ] 3.2 New `tests-integration/session-rewind.test.cjs` with the plugin's runtime and chat options (pattern: `tests-integration/session-resume.test.cjs`): the `user-turn` event id of each turn matches a point of `history.listRewindPoints()`; `rewindTo` at turn 2 of 3 answers success and the next turn knows only turn 1; the cut holds after a new CLI process and resume; `session-busy` while a turn runs. Add the AGENTS.md pitfall line (re-run it after every CLI or SDK update). Run `npm run test:integration` against the installed CLI and record the result under "Records".
 
 ## 4. Core edit logic
