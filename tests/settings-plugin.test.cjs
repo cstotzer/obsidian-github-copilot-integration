@@ -19,7 +19,9 @@ class FileSystemAdapter {
 const existing = new Set();
 
 const diag = diagnosticsStubs();
+const { fakeChatInput, chatInputMock } = require('./helpers/fake-chat-input.cjs');
 const mocks = {
+  './ui/chat/chat-input': chatInputMock(),
   ...diag.mocks,
   ...activeNoteMocks,
   obsidian: {
@@ -66,7 +68,7 @@ async function openChat(plugin) {
   chat.messagesContainer = { toggleClass() {}, empty() { chat.rendered = []; }, appendChild(el) { chat.rendered.push(el); } };
   chat.messageViews = new Map();
   chat.modelSelect = null;
-  chat.inputElement = { value: '', setCssProps() {} };
+  chat.input = fakeChatInput();
   chat.sendButton = { setText() {}, setAttribute() {}, addClass() {}, removeClass() {} };
   chat.renderMessage = (message) => ({ el: { message }, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate() {}, setContext() {}, layoutContext() {} });
   chat.scrollToBottom = () => {};
@@ -88,7 +90,7 @@ async function openChat(plugin) {
 }
 
 async function sendAndComplete(chat, text, reply) {
-  chat.inputElement.value = text;
+  chat.input.text = text;
   const pending = chat.handleSendMessage();
   await tick();
   const turn = chat.turns[chat.turns.length - 1];

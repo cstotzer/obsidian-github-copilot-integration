@@ -49,7 +49,9 @@ class CopilotClient {
 const { fakeLauncherDeps } = require('./helpers/fake-launcher.cjs');
 
 const diag = diagnosticsStubs();
+const { fakeChatInput, chatInputMock } = require('./helpers/fake-chat-input.cjs');
 const mocks = {
+  './ui/chat/chat-input': chatInputMock(),
   ...diag.mocks,
   ...activeNoteMocks,
   obsidian: {
@@ -122,7 +124,7 @@ async function openChat(plugin) {
   chat.messagesContainer = { toggleClass() {}, empty() { chat.rendered = []; }, appendChild(el) { chat.rendered.push(el); } };
   chat.messageViews = new Map();
   chat.modelSelect = null;
-  chat.inputElement = { value: '', setCssProps() {} };
+  chat.input = fakeChatInput();
   chat.sendButton = { setText() {}, setAttribute() {}, addClass() {}, removeClass() {} };
   chat.pendingSelectionContext = null;
   chat.selectionContextChip = null;
@@ -156,7 +158,7 @@ async function settingsTab(plugin) {
 }
 
 async function sendAndComplete(chat, text, reply) {
-  chat.inputElement.value = text;
+  chat.input.text = text;
   const pending = chat.handleSendMessage();
   await tick();
   const turn = chat.turns[chat.turns.length - 1];

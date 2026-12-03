@@ -16,6 +16,7 @@ import type { ReplyOutcome } from './core/chat/transcript/reducer';
 import { ReplyTranscript } from './core/chat/transcript/reply-transcript';
 import { browserTimers, type NoteResolver, type RenderContext, type UndoHost } from './ui/chat/context';
 import { undoHostFor } from './ui/chat/undo-host';
+import { mountChatInput, type ChatInput } from './ui/chat/chat-input';
 import { vaultPathCandidates, type NoteLinkKind } from './core/chat/note-links';
 import { MessageView } from './ui/chat/message-view';
 import { editMessage } from './ui/chat/message-edit';
@@ -24,7 +25,7 @@ import { regenerableReplyId } from './core/chat-session/message-regenerate';
 import { StatusLine, type ContextUse } from './ui/chat/status-line';
 import { TodoList } from './ui/chat/todo-list';
 import { ChatQueue, takeBackText, turnEnding, type QueuedMessage, type SelectionContext, type TurnEnding } from './core/chat/queue';
-import { caretOf, downAction, upAction } from './core/chat/input-keys';
+import { downAction, upAction } from './core/chat/input-keys';
 import { PromptHistory, PromptWalk, type WalkResult } from './core/chat/prompt-history';
 import { QueuedMessagesView } from './ui/chat/queued-messages';
 import { ContextChipRow } from './ui/chat/context-chips';
@@ -77,7 +78,8 @@ export class CopilotChatView extends ItemView {
   private currentThreadId: string | null = null;
 
   private messagesContainer: HTMLElement | null = null;
-  private inputElement: HTMLTextAreaElement | null = null;
+  /** The message input (a CodeMirror editor, src/ui/chat/chat-input.ts); null before onOpen and when it could not be created. */
+  private input: ChatInput | null = null;
   private sendButton: HTMLButtonElement | null = null;
   /** Each shown message, by message id. */
   private messageViews: Map<string, MessageView> = new Map();
@@ -164,8 +166,8 @@ export class CopilotChatView extends ItemView {
             if (this.turnThreadId) this.sessionManager.answerPermission(this.turnThreadId, requestId, answer);
           },
           chatInputBusy: () => {
-            const input = this.inputElement;
-            return !!input && input.value.trim() !== '' && input.ownerDocument?.activeElement === input;
+            const input = this.input;
+            return !!input && input.text.trim() !== '' && input.hasFocus();
           },
           log: this.plugin.logger.forSource('tool-permissions'),
         },
@@ -266,6 +268,8 @@ export class CopilotChatView extends ItemView {
     for (const view of this.messageViews.values()) view.destroy();
     this.messageViews.clear();
     this.statusLine?.destroy();
+    this.input?.destroy();
+    this.input = null;
   }
 
   private buildUI(): void {
@@ -332,20 +336,22 @@ export class CopilotChatView extends ItemView {
       removePinned: () => this.clearSelectionContext(),
     });
 
-    // Input row (textarea + send button side by side)
+    // Input row (editor + send button side by side)
     const inputRow = inputContainer.createDiv({ cls: 'copilot-chat-input-row' });
 
-    // Input field
-    this.inputElement = inputRow.createEl('textarea', {
-      cls: 'copilot-chat-input',
-      attr: { placeholder: 'Type a message...', rows: '1' },
+    // Input field: Enter sends (or queues), Shift+Enter adds a line, Escape cancels, Up takes back the queue,
+    // Up and Down recall; an edit ends a prompt walk (codemirror-input Decision 8)
+    this.input = mountChatInput(inputRow, {
+      placeholder: 'Type a message...',
+      keys: {
+        enter: () => this.onInputKey('Enter'),
+        escape: () => { this.onInputKey('Escape'); },
+        up: () => this.onInputKey('ArrowUp'),
+        down: () => this.onInputKey('ArrowDown'),
+      },
+      onEdit: () => this.onInput(),
+      log: this.log,
     });
-
-    // Auto-resize textarea; an edit ends a prompt walk
-    this.inputElement.addEventListener('input', () => this.onInput());
-
-    // Enter sends (or queues), Shift+Enter adds a line, Escape cancels, Up takes back the queue, Up and Down recall
-    this.inputElement.addEventListener('keydown', (e) => this.onInputKeydown(e));
 
     // Send button
     this.sendButton = inputRow.createEl('button', {
@@ -372,47 +378,45 @@ export class CopilotChatView extends ItemView {
   }
 
   /**
-   * The chat input's keys; Up and Down are decided by upAction() and
-   * downAction() (chat-queue Decision 4, prompt-recall Decision 3).
+   * The chat input's keys, called from its keymap outside a composition and
+   * without modifiers where that matters (chat-input.ts). True: the key is
+   * handled and the editor does nothing more. Up and Down are decided by
+   * upAction() and downAction() (chat-queue Decision 4, prompt-recall Decision 3).
    */
-  private onInputKeydown(e: KeyboardEvent): void {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
+  private onInputKey(key: 'Enter' | 'Escape' | 'ArrowUp' | 'ArrowDown'): boolean {
+    if (key === 'Enter') {
       void this.handleSendMessage();
-    } else if (e.key === 'Escape') {
-      this.handleAbort();
-    } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
-      const input = this.inputElement;
-      if (!input) return;
-      const caret = caretOf(input.value, input.selectionStart, input.selectionEnd);
-      if (e.key === 'ArrowUp') {
-        const action = upAction(caret, this.queue.items.length);
-        if (action === 'take-back-queue') {
-          e.preventDefault();
-          this.takeBack(this.queue.takeAll('up'));
-        } else if (action === 'recall-older') {
-          this.applyRecall(e, this.promptWalk.older(input.value));
-        }
-      } else if (downAction(caret) === 'recall-newer') {
-        this.applyRecall(e, this.promptWalk.newer());
-      }
+      return true;
     }
+    if (key === 'Escape') {
+      this.handleAbort();
+      return false;
+    }
+    const input = this.input;
+    if (!input) return false;
+    const caret = input.caret();
+    if (key === 'ArrowUp') {
+      const action = upAction(caret, this.queue.items.length);
+      if (action === 'take-back-queue') {
+        this.takeBack(this.queue.takeAll('up'));
+        return true;
+      }
+      if (action === 'recall-older') return this.applyRecall(this.promptWalk.older(input.text));
+      return false;
+    }
+    return downAction(caret) === 'recall-newer' ? this.applyRecall(this.promptWalk.newer()) : false;
   }
 
-  /** Writes a recalled prompt or the draft into the input, caret at the end; `'default'` leaves the key alone. */
-  private applyRecall(e: KeyboardEvent, result: WalkResult): void {
-    const input = this.inputElement;
-    if (!input || result === 'default') return;
-    e.preventDefault();
-    if (result === 'unchanged') return;
-    input.value = result.text;
-    input.selectionStart = input.selectionEnd = input.value.length;
-    this.resizeInput();
+  /** Writes a recalled prompt or the draft into the input, caret at the end; `'default'` leaves the key alone. True: handled. */
+  private applyRecall(result: WalkResult): boolean {
+    const input = this.input;
+    if (!input || result === 'default') return false;
+    if (result !== 'unchanged') input.setText(result.text);
+    return true;
   }
 
-  /** The input's text was edited by the user: resize, and end a prompt walk so the text is the draft. */
+  /** The input's text was edited by the user: end a prompt walk so the text is the draft. */
   private onInput(): void {
-    this.resizeInput();
     if (this.promptWalk.active) this.promptWalk.end();
   }
 
@@ -422,10 +426,10 @@ export class CopilotChatView extends ItemView {
    * selection comes back (design.md D-d).
    */
   private takeBack(messages: readonly QueuedMessage[]): void {
-    const input = this.inputElement;
+    const input = this.input;
     if (input && messages.length > 0) {
       this.promptWalk.end();
-      input.value = takeBackText(messages, input.value);
+      input.setText(takeBackText(messages, input.text));
       if (!this.pendingSelectionContext) {
         const selection = messages.find((m) => m.selection)?.selection;
         if (selection) {
@@ -433,8 +437,6 @@ export class CopilotChatView extends ItemView {
           this.refreshContextChips();
         }
       }
-      this.resizeInput();
-      input.selectionStart = input.selectionEnd = input.value.length;
       input.focus();
     }
     this.renderQueue();
@@ -804,7 +806,7 @@ export class CopilotChatView extends ItemView {
     if (!thread) return;
     await editMessage({
       confirm: (options) => confirmDialog(this.app, options),
-      hasDraft: () => (this.inputElement?.value.trim() ?? '') !== '',
+      hasDraft: () => (this.input?.text.trim() ?? '') !== '',
       turnRunning: () => this.isBusy(),
       rewind: (t, eventId) => this.sessionManager.rewind(t, eventId),
       resetSession: (id) => this.sessionManager.resetSession(id),
@@ -821,12 +823,10 @@ export class CopilotChatView extends ItemView {
    * (message-edit, Decision 8). The selection chip stays as it is.
    */
   private putInInput(text: string): void {
-    const input = this.inputElement;
+    const input = this.input;
     if (!input) return;
     this.promptWalk.end();
-    input.value = text;
-    this.resizeInput();
-    input.selectionStart = input.selectionEnd = input.value.length;
+    input.setText(text);
     input.focus();
   }
 
@@ -973,9 +973,9 @@ export class CopilotChatView extends ItemView {
    * confirmed yet, the text is queued (chat-queue); else it is sent.
    */
   private async handleSendMessage(): Promise<void> {
-    if (!this.inputElement || !this.messagesContainer) return;
+    if (!this.input || !this.messagesContainer) return;
 
-    const content = this.inputElement.value.trim();
+    const content = this.input.text.trim();
     if (!content) return;
 
     // A busy view queues the text, so it needs no conversation; else there must be one.
@@ -990,8 +990,7 @@ export class CopilotChatView extends ItemView {
 
     // Clear input; the prompt walk ends
     this.promptWalk.end();
-    this.inputElement.value = '';
-    this.inputElement.setCssProps({ '--copilot-chat-input-height': 'auto' });
+    this.input.clear();
 
     await this.sendOrQueue(content, selectionContext);
   }
@@ -1281,20 +1280,12 @@ export class CopilotChatView extends ItemView {
     }
   }
 
-  private resizeInput(): void {
-    if (!this.inputElement) return;
-    this.inputElement.setCssProps({ '--copilot-chat-input-height': 'auto' });
-    this.inputElement.setCssProps({
-      '--copilot-chat-input-height': `${this.inputElement.scrollHeight}px`,
-    });
-  }
-
   public setContextAndFocus(selection: SelectionContext): void {
-    if (!this.inputElement) return;
+    if (!this.input) return;
 
     this.pendingSelectionContext = selection;
     this.refreshContextChips();
-    this.inputElement.focus();
+    this.input.focus();
   }
 
   private clearSelectionContext(): void {

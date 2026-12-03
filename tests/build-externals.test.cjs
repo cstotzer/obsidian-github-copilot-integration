@@ -30,3 +30,11 @@ test('the release bundle holds the merge view but no copy of @codemirror/languag
   assert.ok(js.includes('// node_modules/style-mod/'), 'style-mod is bundled');
   assert.ok(!/require\("style-mod"\)/.test(js), 'style-mod is not external');
 });
+
+test('the release bundle loads @codemirror/commands from Obsidian and holds no copy of it', async () => {
+  const options = buildOptions(false);
+  const result = await esbuild.build({ ...options, absWorkingDir: ROOT, write: false, sourcemap: false, logLevel: 'silent' });
+  const js = result.outputFiles.find((f) => f.path.endsWith('main.js')).text;
+  assert.match(js, /require\("@codemirror\/commands"\)/, '@codemirror/commands is loaded from Obsidian');
+  assert.ok(!js.includes('// node_modules/@codemirror/commands/'), '@codemirror/commands is not bundled');
+});
