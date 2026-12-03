@@ -18,6 +18,7 @@ import type { AgentDefinition, PluginTool, SessionOptions } from '../ports/copil
 import { RuntimeNotRunning, isRuntimeNotRunning } from '../runtime/state';
 import type { TurnEvent } from '../turn/events';
 import { runTurn, type RunTurnOptions, type TurnResult } from '../turn/run-turn';
+import { rewindResult } from './message-edit';
 import { TodoTracker } from './todos';
 
 /** Tells the agent that notes are Obsidian Flavored Markdown (obsidian-markdown-guidance); goes before the link sentence in both chat system messages. */
@@ -112,6 +113,13 @@ export interface ChatSessionManagerOptions extends Pick<RunTurnOptions, 'inactiv
   onSessionCreated?: (threadId: string, sessionId: string) => void;
 }
 
+/** What an edit's rewind came to (message-edit, design.md Decision 5). */
+export type RewindOutcome =
+  | { kind: 'rewound'; eventsRemoved?: number; cleanupWarning?: string }
+  | { kind: 'failed'; reason: string }
+  /** The conversation's last session cannot be resumed: the edit continues as a reset. */
+  | { kind: 'not-resumable' };
+
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 export class ChatSessionManager {
@@ -123,6 +131,8 @@ export class ChatSessionManager {
   private readonly fresh = new Set<string>();
   /** A conversation's session disconnect still running (Decision 6). */
   private readonly closing = new Map<string, Promise<void>>();
+  /** Conversations with a turn running in this manager (message-edit: a rewind is refused then). */
+  private readonly running = new Set<string>();
   private readonly now: () => number;
 
   /**
@@ -166,13 +176,7 @@ export class ChatSessionManager {
       if (opened) return { session: opened, resumed: false, notResumed: false };
     }
 
-    // Streaming, the denied tools and the working directory (ADR 0009) are set by the runtime.
-    // Tools, sub-agents and system message are read per session, so a settings change applies to the next session, resumed or new.
-    const tools = this.options.tools?.() ?? [];
-    const agents = this.options.agents?.() ?? [];
-    const hiddenBuiltinAgents = CHAT_HIDDEN_BUILTIN_AGENTS;
-    const systemMessage = this.options.systemMessage?.() ?? CHAT_SYSTEM_MESSAGE;
-    const options: SessionOptions = { kind: 'chat', model: thread.model, systemMessage, tools, agents, hiddenBuiltinAgents };
+    const options = this.sessionOptions(thread);
 
     // A session dropped after an unconfirmed cancel may still be busy: not resumed in this view (Decision 4).
     const ids = thread.sessionIds ?? [];
@@ -206,6 +210,19 @@ export class ChatSessionManager {
     }
   }
 
+  /**
+   * The options of a new or resumed chat session. Streaming, the denied tools and the working directory
+   * (ADR 0009) are set by the runtime. Tools, sub-agents and system message are read per session, so a
+   * settings change applies to the next session, resumed or new.
+   */
+  private sessionOptions(thread: ChatThread): SessionOptions {
+    const tools = this.options.tools?.() ?? [];
+    const agents = this.options.agents?.() ?? [];
+    const hiddenBuiltinAgents = CHAT_HIDDEN_BUILTIN_AGENTS;
+    const systemMessage = this.options.systemMessage?.() ?? CHAT_SYSTEM_MESSAGE;
+    return { kind: 'chat', model: thread.model, systemMessage, tools, agents, hiddenBuiltinAgents };
+  }
+
   /** Keeps an opened session for its thread, with its todo tracker and plugin tool names, and logs it at debug. */
   private register(thread: ChatThread, session: CopilotSession, options: SessionOptions, resumed: boolean): void {
     const tools = options.tools ?? [];
@@ -233,6 +250,7 @@ export class ChatSessionManager {
   ): Promise<TurnResult> {
     // A settings restart waits until this turn has ended.
     const endActivity = this.runtime()?.beginActivity() ?? (() => {});
+    this.running.add(thread.id);
     try {
       const opened = await this.openSession(thread, signal);
       if (!opened) {
@@ -286,7 +304,71 @@ export class ChatSessionManager {
       }
       return result;
     } finally {
+      this.running.delete(thread.id);
       endActivity();
+    }
+  }
+
+  /**
+   * Has Copilot forget the turn that starts at `eventId` and every later one (message-edit, design.md Decision 5).
+   * Uses the open session, else resumes the last recorded one (never creating one) and keeps it open. Counted as
+   * activity. Rejects with RuntimeNotRunning, or an AbortError when `signal` aborts the wait.
+   */
+  async rewind(thread: ChatThread, eventId: string, signal?: AbortSignal): Promise<RewindOutcome> {
+    if (this.running.has(thread.id)) return { kind: 'failed', reason: 'turn-running' };
+    const endActivity = this.runtime()?.beginActivity() ?? (() => {});
+    try {
+      const session = await this.resumeForRewind(thread, signal);
+      if (!session) return { kind: 'not-resumable' };
+      let answer;
+      try {
+        answer = rewindResult(await session.rewindTo(eventId));
+      } catch (error) {
+        answer = rewindResult(error instanceof Error ? error : new Error(String(error)));
+      }
+      if (!answer.ok) {
+        this.log.warn('Rewind failed', { conversation: thread.id, session: session.id, reason: answer.reason, ...(answer.error !== undefined ? { error: answer.error } : {}) });
+        return { kind: 'failed', reason: answer.reason };
+      }
+      if (answer.cleanupWarning !== undefined) {
+        this.log.warn('Rewind cleanup failed', { conversation: thread.id, session: session.id, outcome: answer.cleanupWarning, ...(answer.error !== undefined ? { error: answer.error } : {}) });
+      }
+      return {
+        kind: 'rewound',
+        ...(answer.eventsRemoved !== undefined ? { eventsRemoved: answer.eventsRemoved } : {}),
+        ...(answer.cleanupWarning !== undefined ? { cleanupWarning: answer.cleanupWarning } : {}),
+      };
+    } finally {
+      endActivity();
+    }
+  }
+
+  /** The open session, else the last recorded one resumed; null when there is none or the CLI cannot resume it. Never creates one. */
+  private async resumeForRewind(thread: ChatThread, signal?: AbortSignal): Promise<CopilotSession | null> {
+    const existing = this.activeSessions.get(thread.id);
+    if (existing) return existing;
+    const runtime = this.runtime();
+    if (!runtime) throw new RuntimeNotRunning({ status: 'stopped' });
+    const closing = this.closing.get(thread.id);
+    if (closing) {
+      await closing;
+      const opened = this.activeSessions.get(thread.id);
+      if (opened) return opened;
+    }
+    const ids = thread.sessionIds ?? [];
+    const lastId = this.fresh.has(thread.id) ? undefined : ids[ids.length - 1];
+    if (!lastId) return null;
+    const options = this.sessionOptions(thread);
+    try {
+      const session = await runtime.resumeSession(lastId, options, signal);
+      this.register(thread, session, options, true);
+      this.log.info('Session resumed', { conversation: thread.id, session: lastId, model: thread.model });
+      void this.todoTrackers.get(thread.id)?.changed();
+      return session;
+    } catch (error) {
+      if (isRuntimeNotRunning(error) || isAbortError(error)) throw error;
+      this.log.warn('Session could not be resumed for a rewind', { conversation: thread.id, session: lastId }, error);
+      return null;
     }
   }
 
