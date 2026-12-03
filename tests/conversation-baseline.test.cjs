@@ -19,7 +19,9 @@ const { pluginDisk } = require('./helpers/plugin-disk.cjs');
 class Notice { constructor() {} }
 
 const diag = diagnosticsStubs();
+const { fakeChatInput, chatInputMock } = require('./helpers/fake-chat-input.cjs');
 const mocks = {
+  './ui/chat/chat-input': chatInputMock(),
   ...diag.mocks,
   ...activeNoteMocks,
   obsidian: {
@@ -76,7 +78,7 @@ async function openChat(plugin) {
   chat.rendered = [];
   chat.messageViews = new Map();
   chat.modelSelect = null;
-  chat.inputElement = { value: '', setCssProps() {} };
+  chat.input = fakeChatInput();
   chat.sendButton = { setText() {}, setAttribute() {}, addClass() {}, removeClass() {} };
   chat.renderMessage = (message) => ({ el: { message }, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate() {}, setContext() {}, layoutContext() {} });
   chat.renderReply = () => {};
@@ -110,7 +112,7 @@ const ev = (type, fields = {}) => ({ type, at: 0, ...fields });
 
 /** Sends `text`; `play` gets the turn's onEvent, then the turn ends with `result`. */
 async function send(chat, text, play, result) {
-  chat.inputElement.value = text;
+  chat.input.text = text;
   const pending = chat.handleSendMessage();
   await tick();
   const turn = chat.turns[chat.turns.length - 1];

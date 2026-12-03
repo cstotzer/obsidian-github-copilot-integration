@@ -36,3 +36,4 @@ Decisions that span more than one capability or constrain future changes. Per-ch
 | [0027](0027-a-deleted-conversations-sessions-are-deleted-now-or-at-the-next-start.md) | A deleted conversation's Copilot sessions are deleted, now or at the next start | Proposed |
 | [0028](0028-editing-a-message-rewinds-the-conversations-copilot-session-in-place.md) | Editing a message rewinds the conversation's Copilot session in place | Accepted |
 | [0029](0029-chat-context-is-a-list-of-items-with-one-delivery-rule.md) | Chat context is a list of items with one delivery rule | Accepted |
+| [0030](0030-the-chat-input-is-a-codemirror-editor-on-obsidians-instances.md) | The chat input is a CodeMirror 6 editor on Obsidian's instances | Accepted |

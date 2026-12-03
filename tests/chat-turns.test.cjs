@@ -8,6 +8,7 @@ const { activeNoteMocks, activeNoteStub, noteSnapshot } = require('./helpers/act
 const { fakeTimers } = require('./helpers/fake-timers.cjs');
 const { storeWith } = require('./helpers/settings-store.cjs');
 const { recordingLogger } = require('./helpers/recording-log.cjs');
+const { fakeChatInput, chatInputMock } = require('./helpers/fake-chat-input.cjs');
 
 /** One recording logger for the whole file; tests that check log lines clear `logged` first. */
 const { logger: testLogger, entries: logged } = recordingLogger();
@@ -28,6 +29,7 @@ const mocks = {
   ...activeNoteMocks,
   // The write diff's CodeMirror view (vault-write-tools); renderer tests load the real one.
   './diff-view': { mountDiffView: () => ({ destroy() {} }) },
+  './ui/chat/chat-input': chatInputMock(),
   obsidian: {
     Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, SuggestModal: class {}, ItemView: class {}, Notice,
     MarkdownView,
@@ -177,7 +179,7 @@ function createChat({ threads = [], statusLine = false } = {}) {
   chat.promptWalk = new PromptWalk(chat.promptHistory);
   chat.currentThreadId = t.id;
   chat.messagesContainer = { classes: new Set(), toggleClass(cls, on) { if (on) this.classes.add(cls); else this.classes.delete(cls); }, appendChild() {} };
-  chat.inputElement = { value: '', selectionStart: 0, selectionEnd: 0, focused: 0, focus() { this.focused++; }, setCssProps() {} };
+  chat.input = fakeChatInput();
   chat.sendButton = {
     disabled: false,
     text: 'Send',
@@ -255,7 +257,7 @@ function createChat({ threads = [], statusLine = false } = {}) {
     },
   };
   chat.send = async (text) => {
-    chat.inputElement.value = text;
+    chat.input.text = text;
     const pending = chat.handleSendMessage();
     await flush();
     return pending;
@@ -292,7 +294,7 @@ test('chat view: after Escape no new turn starts until the turn has ended', asyn
 test('chat view: the button reads Stop during a turn and a click cancels it', async () => {
   notices.length = 0;
   const { chat, thread: t } = createChat();
-  chat.inputElement.value = 'one';
+  chat.input.text = 'one';
   chat.handleSendButtonClick();
   await flush();
   assert.equal(chat.turns.length, 1, 'clicking the idle button sends');
@@ -611,7 +613,7 @@ test('chat view: a typed message reads the active note when it is sent, not when
   const { chat } = createChat();
   chat.settings.autoIncludeContext = true;
   activeNote(chat, 'A', 'note A');
-  chat.inputElement.value = 'hello';
+  chat.input.text = 'hello';
   activeNote(chat, 'B', 'note B');
   const pending = chat.handleSendMessage();
   await flush();
@@ -1712,14 +1714,58 @@ test('approval cards: an answer goes to the running turn\'s thread; after the tu
 
 test('approval cards: the chat input is busy only while it is focused and holds text', () => {
   const { chat } = createChat();
-  const doc = { activeElement: null };
-  chat.inputElement = { value: 'draft', ownerDocument: doc, setCssProps() {} };
+  chat.input = fakeChatInput('draft');
   const host = chat.renderContext().permissions;
   assert.equal(host.chatInputBusy(), false, 'not focused');
-  doc.activeElement = chat.inputElement;
+  chat.input.focusState = true;
   assert.equal(host.chatInputBusy(), true);
-  chat.inputElement.value = '  ';
+  chat.input.text = '  ';
   assert.equal(host.chatInputBusy(), false, 'focused but empty');
+});
+
+// ── codemirror-input 1.1/1.2: the input's keys and focus, against the current input (baseline) ──
+
+test('input keys: Enter sends the typed text and clears the input', async () => {
+  const { chat, thread: t } = createChat();
+  chat.input.text = 'Hello';
+  chat.onInputKey('Enter');
+  await flush();
+  assert.equal(chat.turns.length, 1);
+  assert.equal(chat.input.text, '');
+  assert.deepEqual(userTexts(t), ['Hello']);
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await flush();
+});
+
+test('input keys: Enter on whitespace sends and queues nothing', async () => {
+  const { chat } = createChat();
+  chat.input.text = '  \n ';
+  chat.onInputKey('Enter');
+  await flush();
+  assert.equal(chat.turns.length, 0);
+  assert.deepEqual(chat.queue.items, []);
+});
+
+test('input keys: Enter while a turn runs queues; Escape stops the running turn', async () => {
+  const { chat } = createChat();
+  const pending = chat.send('one');
+  await flush();
+  chat.input.text = 'Next';
+  chat.onInputKey('Enter');
+  await flush();
+  assert.deepEqual(chat.queue.items.map((m) => m.text), ['Next']);
+  assert.equal(chat.turns.length, 1);
+  chat.onInputKey('Escape');
+  assert.equal(chat.turns[0].signal.aborted, true);
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+});
+
+test('input focus: setContextAndFocus focuses the input and sets the chip', () => {
+  const { chat } = createChat();
+  chat.setContextAndFocus({ text: 'sel', path: 'a.md', from: { line: 0, ch: 0 }, to: { line: 0, ch: 3 } });
+  assert.ok(chat.input.focused > 0);
+  assert.ok(chat.pendingSelectionContext);
 });
 
 // ── vault-tools: the chat view passes the plugin's vault tools and system message (vault-read-tools, tasks 4.3 and 4.4) ──
@@ -1794,7 +1840,7 @@ test('queue: Enter while a turn runs queues the message, clears the input and st
   await flush();
   await chat.send('  First  ');
   assert.equal(chat.turns.length, 1, 'no second turn');
-  assert.equal(chat.inputElement.value, '');
+  assert.equal(chat.input.text, '');
   assert.deepEqual(chat.queue.items.map((m) => m.text), ['First']);
   assert.deepEqual(chat.queueView.last, { texts: ['First'], held: false, turnRunning: true });
   assert.deepEqual(userTexts(t), ['one'], 'a queued message is not in the conversation');
@@ -1983,8 +2029,11 @@ test('queue: the selection chip goes with the queued message; the active note is
 
 // ── chat-queue: Up and Edit take queued messages back (task 4.1) ──
 
-/** A keydown event fake; `prevented` counts preventDefault calls. */
-const key = (k, extra = {}) => ({ key: k, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, isComposing: false, prevented: 0, preventDefault() { this.prevented++; }, ...extra });
+/**
+ * A key as the input's keymap hands it to the chat view (chat-input.ts decides modifiers and composition,
+ * tests/chat-input.test.cjs); `prevented` is 1 when the view handled it (onInputKey returned true).
+ */
+const key = (k) => ({ key: k, prevented: 0 });
 
 /** A chat with a running turn and "First" and "Second" queued (the second with a selection when `selection`). */
 async function queuedChat({ selection = null } = {}) {
@@ -2000,15 +2049,13 @@ async function queuedChat({ selection = null } = {}) {
 test('queue: Up on the first line takes back every queued message before the typed text, caret at the end', async () => {
   logged.length = 0;
   const { chat, pending } = await queuedChat();
-  chat.inputElement.value = 'Typed';
-  chat.inputElement.selectionStart = chat.inputElement.selectionEnd = 0;
-  const event = key('ArrowUp');
-  chat.onInputKeydown(event);
-  assert.equal(event.prevented, 1);
-  assert.equal(chat.inputElement.value, 'First\n\nSecond\n\nTyped');
-  assert.equal(chat.inputElement.selectionStart, chat.inputElement.value.length);
-  assert.equal(chat.inputElement.selectionEnd, chat.inputElement.value.length);
-  assert.ok(chat.inputElement.focused > 0, 'the input is focused');
+  chat.input.text = 'Typed';
+  chat.input.selectionStart = chat.input.selectionEnd = 0;
+  assert.equal(chat.onInputKey('ArrowUp'), true);
+  assert.equal(chat.input.text, 'First\n\nSecond\n\nTyped');
+  assert.equal(chat.input.selectionStart, chat.input.text.length);
+  assert.equal(chat.input.selectionEnd, chat.input.text.length);
+  assert.ok(chat.input.focused > 0, 'the input is focused');
   assert.deepEqual(chat.queue.items, []);
   assert.deepEqual(chat.queueView.last, { texts: [], held: false, turnRunning: true });
   assert.ok(logged.some((e) => e.level === 'debug' && e.text === 'Queued messages taken back {"count":2,"trigger":"up"}'));
@@ -2018,25 +2065,19 @@ test('queue: Up on the first line takes back every queued message before the typ
   assert.equal(chat.turns.length, 1, 'nothing taken back is sent');
 });
 
-test('queue: Up on a middle line, with a selection, with a modifier or while composing keeps its normal behaviour', async () => {
+test('queue: Up on a middle line or with a selection keeps its normal behaviour (modifiers and composition: tests/chat-input.test.cjs)', async () => {
   const { chat, pending } = await queuedChat();
-  const input = chat.inputElement;
+  const input = chat.input;
   const cases = [
-    ['middle line', { value: 'a\nb\nc', start: 2, end: 2 }, key('ArrowUp')],
-    ['selection', { value: 'abc', start: 0, end: 2 }, key('ArrowUp')],
-    ['shift', { value: 'abc', start: 0, end: 0 }, key('ArrowUp', { shiftKey: true })],
-    ['alt', { value: 'abc', start: 0, end: 0 }, key('ArrowUp', { altKey: true })],
-    ['ctrl', { value: 'abc', start: 0, end: 0 }, key('ArrowUp', { ctrlKey: true })],
-    ['meta', { value: 'abc', start: 0, end: 0 }, key('ArrowUp', { metaKey: true })],
-    ['composing', { value: 'abc', start: 0, end: 0 }, key('ArrowUp', { isComposing: true })],
+    ['middle line', { value: 'a\nb\nc', start: 2, end: 2 }],
+    ['selection', { value: 'abc', start: 0, end: 2 }],
   ];
-  for (const [name, { value, start, end }, event] of cases) {
-    input.value = value;
+  for (const [name, { value, start, end }] of cases) {
+    input.text = value;
     input.selectionStart = start;
     input.selectionEnd = end;
-    chat.onInputKeydown(event);
-    assert.equal(event.prevented, 0, name);
-    assert.equal(input.value, value, name);
+    assert.equal(chat.onInputKey('ArrowUp'), false, name);
+    assert.equal(input.text, value, name);
     assert.equal(chat.queue.items.length, 2, name);
   }
   chat.handleAbort();
@@ -2048,10 +2089,10 @@ test('queue: Edit on the second of two moves only it into the input', async () =
   logged.length = 0;
   const { chat, pending } = await queuedChat();
   chat.editQueued(chat.queue.items[1].id);
-  assert.equal(chat.inputElement.value, 'Second');
+  assert.equal(chat.input.text, 'Second');
   assert.deepEqual(chat.queue.items.map((m) => m.text), ['First']);
   assert.deepEqual(chat.queueView.last, { texts: ['First'], held: false, turnRunning: true });
-  assert.ok(chat.inputElement.focused > 0);
+  assert.ok(chat.input.focused > 0);
   assert.ok(logged.some((e) => e.text === 'Queued messages taken back {"count":1,"trigger":"edit"}'));
   chat.handleAbort();
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
@@ -2063,8 +2104,8 @@ test('queue: a take-back restores the first taken-back selection when the input 
   {
     const { chat, pending } = await queuedChat({ selection: plan });
     assert.equal(chat.pendingSelectionContext, null);
-    chat.inputElement.value = '';
-    chat.onInputKeydown(key('ArrowUp'));
+    chat.input.text = '';
+    chat.onInputKey('ArrowUp');
     assert.deepEqual(chat.pendingSelectionContext, plan, 'the queued selection comes back');
     assert.equal(chat.chipRow.last.items.length, 1, 'the chip is shown');
     chat.handleAbort();
@@ -2088,12 +2129,12 @@ test('queue: take back, change and Enter queues the changed text; the old text i
   const pending = chat.send('one');
   await flush();
   await chat.send('Frist');
-  chat.inputElement.selectionStart = chat.inputElement.selectionEnd = 0;
-  chat.onInputKeydown(key('ArrowUp'));
-  assert.equal(chat.inputElement.value, 'Frist');
+  chat.input.selectionStart = chat.input.selectionEnd = 0;
+  chat.onInputKey('ArrowUp');
+  assert.equal(chat.input.text, 'Frist');
   assert.deepEqual(chat.queue.items, []);
-  chat.inputElement.value = 'First';
-  chat.onInputKeydown(key('Enter'));
+  chat.input.text = 'First';
+  chat.onInputKey('Enter');
   await flush();
   assert.deepEqual(chat.queue.items.map((m) => m.text), ['First']);
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
@@ -2125,7 +2166,7 @@ test('queue: a new conversation during a turn puts the queued messages into the 
   await chat.send('secret-first');
   await chat.send('secret-second');
   chat.createNewThread();
-  assert.equal(chat.inputElement.value, 'secret-first\n\nsecret-second');
+  assert.equal(chat.input.text, 'secret-first\n\nsecret-second');
   assert.deepEqual(chat.queue.items, []);
   assert.deepEqual(chat.queueView.last.texts, [], 'no queued block');
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
@@ -2243,13 +2284,13 @@ async function openChat(threads) {
 
 /** Sets the input's text and caret (or selection). */
 function setInput(chat, value, start = value.length, end = start) {
-  Object.assign(chat.inputElement, { value, selectionStart: start, selectionEnd: end });
+  Object.assign(chat.input, { text: value, selectionStart: start, selectionEnd: end });
 }
 
 /** Presses a key in the input; returns the event. */
-function press(chat, k, extra) {
-  const event = key(k, extra);
-  chat.onInputKeydown(event);
+function press(chat, k) {
+  const event = key(k);
+  event.prevented = chat.onInputKey(k) ? 1 : 0;
   return event;
 }
 
@@ -2259,9 +2300,9 @@ test('recall: on open the history holds the saved prompts; Up in the empty input
   setInput(chat, '', 0);
   const event = press(chat, 'ArrowUp');
   assert.equal(event.prevented, 1);
-  assert.equal(chat.inputElement.value, 'Summarize this note');
-  assert.equal(chat.inputElement.selectionStart, 'Summarize this note'.length, 'the caret goes to the end');
-  assert.equal(chat.inputElement.selectionEnd, 'Summarize this note'.length);
+  assert.equal(chat.input.text, 'Summarize this note');
+  assert.equal(chat.input.selectionStart, 'Summarize this note'.length, 'the caret goes to the end');
+  assert.equal(chat.input.selectionEnd, 'Summarize this note'.length);
 });
 
 test('recall: a sent message is recorded once, for typed, queued and played messages', async () => {
@@ -2292,44 +2333,37 @@ test('recall: Up on the first line recalls; Down past the newest restores the dr
   const { chat } = await openChat([savedThread('a', ['One', 'Two', 'Three'])]);
   setInput(chat, 'Half a thought');
   assert.equal(press(chat, 'ArrowUp').prevented, 1);
-  assert.equal(chat.inputElement.value, 'Three');
+  assert.equal(chat.input.text, 'Three');
   press(chat, 'ArrowUp');
-  assert.equal(chat.inputElement.value, 'Two');
+  assert.equal(chat.input.text, 'Two');
   assert.equal(press(chat, 'ArrowDown').prevented, 1);
-  assert.equal(chat.inputElement.value, 'Three');
+  assert.equal(chat.input.text, 'Three');
   press(chat, 'ArrowDown');
-  assert.equal(chat.inputElement.value, 'Half a thought', 'the draft comes back');
-  assert.equal(chat.inputElement.selectionStart, 'Half a thought'.length);
+  assert.equal(chat.input.text, 'Half a thought', 'the draft comes back');
+  assert.equal(chat.input.selectionStart, 'Half a thought'.length);
   const atDraft = press(chat, 'ArrowDown');
   assert.equal(atDraft.prevented, 0, 'Down at the draft keeps its normal behaviour');
-  assert.equal(chat.inputElement.value, 'Half a thought');
+  assert.equal(chat.input.text, 'Half a thought');
 
   setInput(chat, '', 0);
   for (const expected of ['Three', 'Two', 'One']) {
     press(chat, 'ArrowUp');
-    assert.equal(chat.inputElement.value, expected);
+    assert.equal(chat.input.text, expected);
   }
   const past = press(chat, 'ArrowUp');
   assert.equal(past.prevented, 1, 'Up after the oldest is swallowed');
-  assert.equal(chat.inputElement.value, 'One');
+  assert.equal(chat.input.text, 'One');
 });
 
-test('recall: Up on a middle line, with a selection, with a modifier or while composing keeps its normal behaviour; so does Down', async () => {
+test('recall: Up on a middle line or with a selection keeps its normal behaviour; so does Down (modifiers and composition: tests/chat-input.test.cjs)', async () => {
   const { chat } = await openChat([savedThread('a', ['One'])]);
   const cases = [
     ['middle line', 'ArrowUp', { value: 'a\nb\nc', start: 2, end: 2 }, {}],
     ['selection', 'ArrowUp', { value: 'abc', start: 0, end: 2 }, {}],
-    ['shift', 'ArrowUp', { value: 'abc', start: 0, end: 0 }, { shiftKey: true }],
-    ['alt', 'ArrowUp', { value: 'abc', start: 0, end: 0 }, { altKey: true }],
-    ['ctrl', 'ArrowUp', { value: 'abc', start: 0, end: 0 }, { ctrlKey: true }],
-    ['meta', 'ArrowUp', { value: 'abc', start: 0, end: 0 }, { metaKey: true }],
-    ['composing', 'ArrowUp', { value: 'abc', start: 0, end: 0 }, { isComposing: true }],
     ['down: middle line', 'ArrowDown', { value: 'a\nb\nc', start: 2, end: 2 }, {}],
     ['down: selection', 'ArrowDown', { value: 'abc', start: 0, end: 2 }, {}],
-    ['down: shift', 'ArrowDown', { value: 'abc', start: 3, end: 3 }, { shiftKey: true }],
-    ['down: composing', 'ArrowDown', { value: 'abc', start: 3, end: 3 }, { isComposing: true }],
   ];
-  for (const [name, k, { value, start, end }, extra] of cases) {
+  for (const [name, k, { value, start, end }] of cases) {
     setInput(chat, value, start, end);
     // For Down, start a walk first so a recall-newer would change the text.
     if (k === 'ArrowDown') {
@@ -2337,9 +2371,9 @@ test('recall: Up on a middle line, with a selection, with a modifier or while co
       press(chat, 'ArrowUp');
       setInput(chat, value, start, end);
     }
-    const event = press(chat, k, extra);
+    const event = press(chat, k);
     assert.equal(event.prevented, 0, name);
-    assert.equal(chat.inputElement.value, value, name);
+    assert.equal(chat.input.text, value, name);
     chat.promptWalk.end();
   }
 });
@@ -2348,16 +2382,16 @@ test('recall: an input event during a walk makes the edited text the draft (edit
   const { chat } = await openChat([savedThread('a', ['Older', 'Summarize this note'])]);
   setInput(chat, '', 0);
   press(chat, 'ArrowUp');
-  assert.equal(chat.inputElement.value, 'Summarize this note');
+  assert.equal(chat.input.text, 'Summarize this note');
   setInput(chat, 'Summarize this note in German');
   chat.onInput();
   const down = press(chat, 'ArrowDown');
   assert.equal(down.prevented, 0);
-  assert.equal(chat.inputElement.value, 'Summarize this note in German', 'Down keeps the edited text');
+  assert.equal(chat.input.text, 'Summarize this note in German', 'Down keeps the edited text');
   press(chat, 'ArrowUp');
-  assert.equal(chat.inputElement.value, 'Summarize this note', 'the next Up recalls the newest prompt');
+  assert.equal(chat.input.text, 'Summarize this note', 'the next Up recalls the newest prompt');
   press(chat, 'ArrowDown');
-  assert.equal(chat.inputElement.value, 'Summarize this note in German', 'Down past it brings back the edit');
+  assert.equal(chat.input.text, 'Summarize this note in German', 'Down past it brings back the edit');
 });
 
 test('recall: with a queued message the first Up takes back the queue, the next recalls the newest prompt, and Down brings the taken-back text back', async () => {
@@ -2367,12 +2401,12 @@ test('recall: with a queued message the first Up takes back the queue, the next 
   await chat.send('Queued one');
   setInput(chat, '', 0);
   press(chat, 'ArrowUp');
-  assert.equal(chat.inputElement.value, 'Queued one');
+  assert.equal(chat.input.text, 'Queued one');
   assert.deepEqual(chat.queue.items, []);
   press(chat, 'ArrowUp');
-  assert.equal(chat.inputElement.value, 'one', 'the newest earlier prompt');
+  assert.equal(chat.input.text, 'one', 'the newest earlier prompt');
   press(chat, 'ArrowDown');
-  assert.equal(chat.inputElement.value, 'Queued one');
+  assert.equal(chat.input.text, 'Queued one');
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
   await pending;
   await settle();
@@ -2390,7 +2424,7 @@ test('recall: sending, queuing and a new conversation end the walk', async () =>
   assert.equal(chat.promptWalk.active, false, 'send ends the walk');
   setInput(chat, '', 0);
   press(chat, 'ArrowUp');
-  assert.equal(chat.inputElement.value, 'Sent');
+  assert.equal(chat.input.text, 'Sent');
   await chat.send('Queued');
   assert.equal(chat.promptWalk.active, false, 'queuing ends the walk');
   chat.handleAbort();
@@ -2533,7 +2567,7 @@ test('switch: scenario "Switch with queued messages": they go into the input wit
   await chat.send('two');
   await chat.send('three');
   chat.switchTo('w1');
-  assert.equal(chat.inputElement.value, 'two\n\nthree');
+  assert.equal(chat.input.text, 'two\n\nthree');
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
   await flush();
@@ -2861,7 +2895,6 @@ const { RuntimeNotRunning } = loadSource('core/runtime/state.ts');
 
 /** The rendering the edit tests only count. */
 function stubRendering(chat) {
-  chat.resizeInput = () => {};
   chat.refreshTitle = () => { chat.titleRefreshes = (chat.titleRefreshes ?? 0) + 1; };
   chat.renderMessages = () => { chat.renders = (chat.renders ?? 0) + 1; };
 }
@@ -2910,7 +2943,7 @@ test('edit: the dialog names how many messages go with it; Cancel changes nothin
   const { chat, thread: t } = editableChat();
   confirmAsked.length = 0;
   confirmAnswer.value = false;
-  chat.inputElement.value = '';
+  chat.input.text = '';
   chat.saveCount = 0;
   try {
     await chat.edit('u2');
@@ -2924,7 +2957,7 @@ test('edit: the dialog names how many messages go with it; Cancel changes nothin
   assert.doesNotMatch(confirmAsked[0].message, /memory/);
   assert.equal(t.messages.length, 6);
   assert.deepEqual(chat.rewindCalls, []);
-  assert.equal(chat.inputElement.value, '');
+  assert.equal(chat.input.text, '');
   assert.equal(chat.saveCount, 0);
   assert.deepEqual(chat.broadcasts, []);
 });
@@ -2933,7 +2966,7 @@ test('edit: confirm rewinds first, then drops, saves at once, logs without text,
   notices.length = 0;
   logged.length = 0;
   const { chat, thread: t } = editableChat();
-  chat.inputElement.value = '';
+  chat.input.text = '';
   chat.saveCount = 0;
   chat.queue.add('held text', null);
   await chat.edit('u2');
@@ -2943,10 +2976,10 @@ test('edit: confirm rewinds first, then drops, saves at once, logs without text,
   assert.deepEqual(t.sessionIds, ['s1', 's2'], 'recorded sessions stay');
   assert.equal(chat.saveCount, 1, 'saved at once');
   assert.equal('newSessionNext' in t, false);
-  assert.equal(chat.inputElement.value, 'Prompt **2**');
-  assert.equal(chat.inputElement.focused, 1);
-  assert.equal(chat.inputElement.selectionStart, 'Prompt **2**'.length);
-  assert.equal(chat.inputElement.selectionEnd, 'Prompt **2**'.length);
+  assert.equal(chat.input.text, 'Prompt **2**');
+  assert.equal(chat.input.focused, 1);
+  assert.equal(chat.input.selectionStart, 'Prompt **2**'.length);
+  assert.equal(chat.input.selectionEnd, 'Prompt **2**'.length);
   assert.deepEqual(chat.broadcasts, [['t1', { reset: false }]]);
   assert.equal(chat.resets.length, 0);
   assert.deepEqual(notices, []);
@@ -2963,11 +2996,11 @@ test('edit: confirm rewinds first, then drops, saves at once, logs without text,
 test('edit: a draft in the input is named in the dialog and replaced', async () => {
   const { chat } = editableChat();
   confirmAsked.length = 0;
-  chat.inputElement.value = 'half-typed draft';
+  chat.input.text = 'half-typed draft';
   await chat.edit('u3');
   assert.match(confirmAsked[0].message, /The text in the input is replaced\./);
   assert.match(confirmAsked[0].message, /^Edit this message\? It and the 1 message after it are removed/, 'the last turn: its reply goes with it');
-  assert.equal(chat.inputElement.value, 'Prompt **3**');
+  assert.equal(chat.input.text, 'Prompt **3**');
 });
 
 test('edit: Copilot does not confirm (busy, another outcome): a notice, nothing removed, input as it was, no save', async () => {
@@ -2975,12 +3008,12 @@ test('edit: Copilot does not confirm (busy, another outcome): a notice, nothing 
     notices.length = 0;
     const { chat, thread: t } = editableChat();
     chat.rewindOutcome = outcome;
-    chat.inputElement.value = 'my draft';
+    chat.input.text = 'my draft';
     chat.saveCount = 0;
     await chat.edit('u2');
     assert.deepEqual(notices, ['Could not edit this message: Copilot did not rewind the conversation']);
     assert.equal(t.messages.length, 6);
-    assert.equal(chat.inputElement.value, 'my draft');
+    assert.equal(chat.input.text, 'my draft');
     assert.equal(chat.saveCount, 0);
     assert.deepEqual(chat.broadcasts, []);
     assert.deepEqual(chat.resets, []);
@@ -3005,7 +3038,7 @@ test('edit: Copilot not running: the notice is the one a send shows; nothing cha
   await chat.edit('u2');
   assert.deepEqual(notices, [error.message]);
   assert.equal(t.messages.length, 6);
-  assert.equal(chat.inputElement.value, '');
+  assert.equal(chat.input.text, '');
 });
 
 test('edit: a message without a record resets Copilot\'s memory: no rewind, the session is dropped, the flag is saved, the log says so', async () => {
@@ -3021,7 +3054,7 @@ test('edit: a message without a record resets Copilot\'s memory: no rewind, the 
   assert.equal(t.newSessionNext, true);
   assert.deepEqual(t.messages.map((m) => m.id), ['u1', 'a1']);
   assert.equal(chat.saveCount, 1);
-  assert.equal(chat.inputElement.value, 'Prompt **2**');
+  assert.equal(chat.input.text, 'Prompt **2**');
   assert.deepEqual(chat.broadcasts, [['t1', { reset: true }]]);
   const line = infoLines('Rewind not possible; session reset');
   assert.equal(line.length, 1);
@@ -3063,7 +3096,7 @@ test('edit: a reset edit succeeds while Copilot is stopped: the session manager 
   assert.deepEqual(notices, []);
   assert.deepEqual(t.messages.map((m) => m.id), ['u1', 'a1', 'u2', 'a2']);
   assert.equal(t.newSessionNext, true);
-  assert.equal(chat.inputElement.value, 'Prompt **3**');
+  assert.equal(chat.input.text, 'Prompt **3**');
 });
 
 test('edit: another chat view shows the conversation without the messages and changes no input; on a reset it drops its open session', () => {
@@ -3071,13 +3104,13 @@ test('edit: another chat view shows the conversation without the messages and ch
     const { chat } = createChat();
     stubRendering(chat);
     chat.openSessions.add('t1');
-    chat.inputElement.value = 'typed in the other view';
+    chat.input.text = 'typed in the other view';
     chat.messagesRemoved('t1', { reset });
     assert.equal(chat.renders, 1);
     assert.equal(chat.titleRefreshes, 1);
     assert.deepEqual(chat.resets, reset ? ['t1'] : []);
-    assert.equal(chat.inputElement.value, 'typed in the other view');
-    assert.equal(chat.inputElement.focused, 0);
+    assert.equal(chat.input.text, 'typed in the other view');
+    assert.equal(chat.input.focused, 0);
   }
   // A view showing another conversation re-renders nothing, but still drops its session on a reset.
   const { chat } = createChat();
@@ -3104,14 +3137,14 @@ test('edit: with two chat views the edit reaches the other through the plugin; o
   stubRendering(other);
   other.currentThreadId = t.id;
   other.openSessions.add(t.id);
-  other.inputElement.value = 'typed in the other view';
+  other.input.text = 'typed in the other view';
   chat.plugin.messagesRemoved = (id, options) => { chat.messagesRemoved(id, options); other.messagesRemoved(id, options); };
   delete t.messages[2].cli;
   await chat.edit('u2');
   assert.equal(other.renders, 1);
   assert.deepEqual(other.resets, [t.id], 'the other view dropped its session on the reset');
-  assert.equal(other.inputElement.value, 'typed in the other view');
-  assert.equal(chat.inputElement.value, 'Prompt **2**');
+  assert.equal(other.input.text, 'typed in the other view');
+  assert.equal(chat.input.text, 'Prompt **2**');
 });
 
 // ── message-regenerate (tasks 4.2): the Regenerate flow in the chat view ──
@@ -3165,7 +3198,7 @@ test('regenerate: after a turn ends the new reply offers it and the previous one
 test('regenerate: a click rewinds, removes both messages, saves, then sends the same text as an ordinary turn; the input and chip stay', async () => {
   logged.length = 0;
   const { chat, thread: t } = regenChat();
-  chat.inputElement.value = 'draft text';
+  chat.input.text = 'draft text';
   chat.pendingSelectionContext = { text: 'chip', sourceFile: 'N', path: 'N.md', fromLine: 1, toLine: 1 };
   chat.saveCount = 0;
   const run = chat.regenerateLastReply(t.messages.at(-1));
@@ -3178,7 +3211,7 @@ test('regenerate: a click rewinds, removes both messages, saves, then sends the 
   assert.match(chat.turns[0].prompt, /Prompt \*\*3\*\*/);
   assert.equal(t.messages[4].content, 'Prompt **3**');
   assert.equal(t.messages[4].role, 'user');
-  assert.equal(chat.inputElement.value, 'draft text');
+  assert.equal(chat.input.text, 'draft text');
   assert.deepEqual(chat.pendingSelectionContext, { text: 'chip', sourceFile: 'N', path: 'N.md', fromLine: 1, toLine: 1 });
   assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), true);
   assert.equal(infoLines('Reply regenerated').length, 1);
@@ -3210,7 +3243,7 @@ test('regenerate: text typed while the rewind runs is queued and sent after the 
   await chat.send('Thanks');
   assert.deepEqual(chat.queue.items.map((m) => m.text), ['Thanks']);
   assert.equal(chat.turns.length, 0, 'nothing is sent while the rewind runs');
-  assert.equal(chat.inputElement.value, '');
+  assert.equal(chat.input.text, '');
   rewind.resolve({ kind: 'rewound', eventsRemoved: 2 });
   await flush();
   assert.equal(chat.turns.length, 1, 'the resend started and was not queued behind its own busy state');
@@ -3555,7 +3588,7 @@ test('context chips: "Send to Copilot Chat" gives the pinned selection its path 
   chat.setContextAndFocus({ text: 'picked', sourceFile: 'Ideas', path: 'Notes/Ideas.md', fromLine: 3, toLine: 4 });
   assert.deepEqual(chat.pendingSelectionContext, { text: 'picked', sourceFile: 'Ideas', path: 'Notes/Ideas.md', fromLine: 3, toLine: 4 });
   assert.deepEqual(chipsOf(chat).items.map((i) => [i.path, i.lines]), [['Notes/Ideas.md', [3, 4]]]);
-  assert.equal(chat.inputElement.focused, 1);
+  assert.equal(chat.input.focused, 1);
 });
 
 test('context chips: the plugin\'s menu action hands the view the note\'s path and the selected lines', async () => {
