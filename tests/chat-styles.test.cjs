@@ -93,6 +93,13 @@ test('chat styles: Edit is hidden while a turn runs (copilot-turn-running on the
   assert.ok(hidden.some(({ body }) => /display:\s*none/.test(body)));
 });
 
+// message-regenerate (task 4.1): no reply offers Regenerate while a turn runs, by the same class.
+test('chat styles: Regenerate is hidden while a turn runs (copilot-turn-running on the container)', () => {
+  const hidden = rules(css).filter(({ selector }) => selector.split(',').some((s) => /\.copilot-turn-running\s+\.copilot-message-regenerate\b/.test(s)));
+  assert.ok(hidden.length > 0, 'no rule hides .copilot-message-regenerate under .copilot-turn-running');
+  assert.ok(hidden.some(({ body }) => /display:\s*none/.test(body)));
+});
+
 // fix/transcript-selectable: Obsidian sets user-select: none on the workspace; the transcript lifts it so text can be selected and copied.
 test('chat styles: the transcript re-enables text selection (user-select: text)', () => {
   const rule = rules(css).find(({ selector }) => selector === '.copilot-chat-messages');
@@ -120,4 +127,19 @@ test('chat styles: a divider is upright, only the "Resumed" label is italic (sub
   // .copilot-transcript-notice is italic; the divider must not inherit that.
   assert.match(bodyOf('.copilot-transcript-entry.copilot-transcript-divider'), /font-style:\s*normal/);
   assert.match(bodyOf('.copilot-transcript-divider.is-resumed .copilot-transcript-divider-label'), /font-style:\s*italic/);
+});
+
+// message-regenerate (task 5.1, design.md Decision 10): the "earlier turns" label is orange at full strength.
+test('chat styles: the "earlier turns" divider label takes --copilot-divider-label (orange, then warning, then muted), no literal, no red; "Resumed" stays muted', () => {
+  const all = rules(css);
+  const bodyOf = (sel) => all.filter(({ selector }) => selector === sel).map(({ body }) => body).join('\n');
+  const notResumed = bodyOf('.copilot-transcript-divider.is-not-resumed');
+  const decl = notResumed.match(/--copilot-divider-label:\s*([^;]+);/);
+  assert.ok(decl, 'no --copilot-divider-label on the not-resumed divider');
+  assert.match(decl[1], /--color-orange/);
+  assert.match(decl[1], /--text-warning/);
+  assert.doesNotMatch(decl[1], /color-mix|#[0-9a-f]{3,8}\b|rgb|hsl|red|green/i);
+  const label = bodyOf('.copilot-transcript-divider.is-not-resumed .copilot-transcript-divider-label');
+  assert.match(label, /color:\s*var\(--copilot-divider-label\)/);
+  assert.doesNotMatch(bodyOf('.copilot-transcript-divider.is-resumed .copilot-transcript-divider-label'), /color:/, '"Resumed" keeps the muted colour of the divider');
 });

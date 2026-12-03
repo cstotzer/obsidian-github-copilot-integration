@@ -276,3 +276,38 @@ test('log: no queue line holds a message text or its selection', () => {
   assert.ok(entries.length >= 6, `${entries.length} lines`);
   for (const e of entries) assert.ok(!/secret/.test(e.text), e.text);
 });
+
+// ── ChatQueue.hold (message-regenerate, design.md Decision 7) ──
+
+test('queue: hold holds a non-empty queue with no turn running and logs "Queue held" with the reason, no text', () => {
+  const { queue, entries } = queueWithLog();
+  queue.add('secret words', null);
+  queue.add('more', null);
+  queue.hold('regenerate-failed');
+  assert.equal(queue.held, true);
+  const lines = entries.filter((e) => e.text.startsWith('Queue held'));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].level, 'info');
+  assert.equal(lines[0].text, 'Queue held {"count":2,"reason":"regenerate-failed"}');
+  assert.doesNotMatch(lines[0].text, /secret/);
+});
+
+test('queue: hold does nothing on an empty queue, an already held queue, or while a turn runs', () => {
+  const empty = queueWithLog();
+  empty.queue.hold('regenerate-failed');
+  assert.equal(empty.queue.held, false);
+  assert.equal(empty.entries.filter((e) => e.text.startsWith('Queue held')).length, 0);
+
+  const held = queueWithLog();
+  held.queue.add('a', null);
+  held.queue.hold('regenerate-failed');
+  held.queue.hold('regenerate-failed');
+  assert.equal(held.entries.filter((e) => e.text.startsWith('Queue held')).length, 1, 'no second line');
+
+  const running = queueWithLog();
+  running.queue.add('a', null);
+  running.queue.turnStarted();
+  running.queue.hold('regenerate-failed');
+  assert.equal(running.queue.held, false);
+  assert.equal(running.entries.filter((e) => e.text.startsWith('Queue held')).length, 0);
+});

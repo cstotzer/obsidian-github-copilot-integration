@@ -128,3 +128,85 @@ test('editDialogText: a draft in the input adds that it is replaced', () => {
   assert.doesNotMatch(editDialogText(rewind(4), { draft: false }).body, /input/);
   assert.match(editDialogText(reset(1), { draft: true }).body, /reset\. The text in the input is replaced\./);
 });
+
+// ── forgetFrom (message-regenerate, design.md Decision 5): the step Edit and Regenerate share ──
+
+const { forgetFrom } = loadSource('ui/chat/message-edit.ts');
+const { RuntimeNotRunning } = loadSource('core/runtime/state.ts');
+const { recordingLogger } = require('./helpers/recording-log.cjs');
+
+function forgetDeps(rewind) {
+  const { logger, entries } = recordingLogger();
+  const calls = [];
+  const deps = {
+    rewind: async (t, eventId) => {
+      calls.push(['rewind', eventId, t.messages.length]);
+      const outcome = typeof rewind === 'function' ? rewind() : rewind ?? { kind: 'rewound', eventsRemoved: 7 };
+      if (outcome instanceof Error) throw outcome;
+      return outcome;
+    },
+    resetSession: (id) => calls.push(['reset', id]),
+    save: async (id) => { calls.push(['save', id]); },
+    notice: (text) => calls.push(['notice', text]),
+    log: logger.forSource('chat-session'),
+    now: () => 77,
+  };
+  return { deps, calls, entries };
+}
+
+test('forgetFrom: a rewind drops the messages from the plan on, saves, and reports session and events', async () => {
+  const t = threeTurns();
+  const { deps, calls } = forgetDeps();
+  const done = await forgetFrom(deps, t, planEdit(t, 'u2'), 'FAILED');
+  assert.deepEqual(done, { reset: null, sessionId: 's2', eventsRemoved: 7, dropped: 4 });
+  assert.deepEqual(calls, [['rewind', 'e2', 6], ['save', 't']]);
+  assert.deepEqual(t.messages.map((m) => m.id), ['u1', 'a1']);
+  assert.equal(t.updated, 77);
+  assert.equal('newSessionNext' in t, false);
+});
+
+test('forgetFrom: a failed rewind changes nothing and shows the given notice', async () => {
+  const t = threeTurns();
+  const { deps, calls } = forgetDeps({ kind: 'failed', reason: 'session-busy' });
+  assert.equal(await forgetFrom(deps, t, planEdit(t, 'u2'), 'FAILED'), null);
+  assert.deepEqual(calls, [['rewind', 'e2', 6], ['notice', 'FAILED']]);
+  assert.equal(t.messages.length, 6);
+});
+
+test('forgetFrom: Copilot not running shows the error\'s own message and changes nothing', async () => {
+  const t = threeTurns();
+  const error = new RuntimeNotRunning({ status: 'stopped' });
+  const { deps, calls } = forgetDeps(error);
+  assert.equal(await forgetFrom(deps, t, planEdit(t, 'u2'), 'FAILED'), null);
+  assert.deepEqual(calls.filter((c) => c[0] === 'notice'), [['notice', error.message]]);
+  assert.equal(t.messages.length, 6);
+});
+
+test('forgetFrom: any other rejection warns "Rewind failed" and shows the given notice', async () => {
+  const t = threeTurns();
+  const { deps, calls, entries } = forgetDeps(new Error('boom'));
+  assert.equal(await forgetFrom(deps, t, planEdit(t, 'u2'), 'FAILED'), null);
+  assert.deepEqual(calls.filter((c) => c[0] === 'notice'), [['notice', 'FAILED']]);
+  assert.equal(entries.filter((e) => e.level === 'warn' && e.text.startsWith('Rewind failed')).length, 1);
+  assert.equal(t.messages.length, 6);
+});
+
+test('forgetFrom: a reset plan makes no rewind, drops the session, marks the conversation and drops the messages', async () => {
+  const t = threeTurns();
+  delete t.messages[2].cli;
+  const { deps, calls } = forgetDeps();
+  const done = await forgetFrom(deps, t, planEdit(t, 'u2'), 'FAILED');
+  assert.deepEqual(done, { reset: { reason: 'no-record' }, sessionId: '', dropped: 4 });
+  assert.deepEqual(calls, [['reset', 't'], ['save', 't']]);
+  assert.equal(t.newSessionNext, true);
+  assert.deepEqual(t.messages.map((m) => m.id), ['u1', 'a1']);
+});
+
+test('forgetFrom: not-resumable continues as a reset with that reason', async () => {
+  const t = threeTurns();
+  const { deps, calls } = forgetDeps({ kind: 'not-resumable' });
+  const done = await forgetFrom(deps, t, planEdit(t, 'u3'), 'FAILED');
+  assert.deepEqual(done, { reset: { reason: 'not-resumable' }, sessionId: 's2', dropped: 2 });
+  assert.deepEqual(calls, [['rewind', 'e3', 6], ['reset', 't'], ['save', 't']]);
+  assert.equal(t.newSessionNext, true);
+});

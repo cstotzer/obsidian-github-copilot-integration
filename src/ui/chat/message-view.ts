@@ -17,6 +17,8 @@ export interface MessageActions {
   insert(text: string): void;
   /** Edit on a user message (message-edit): the chat view asks, rewinds and returns the text to the input. */
   edit(message: ChatMessage): void;
+  /** Regenerate on the last reply (message-regenerate): the chat view rewinds and sends the user message again. */
+  regenerate(message: ChatMessage): void;
 }
 
 /** A reply's items to show: its saved timeline, or its text for a reply without one. */
@@ -32,6 +34,7 @@ export class MessageView {
   private readonly meta: HTMLElement | null = null;
   private starting: HTMLElement | null = null;
   private actionsEl: HTMLElement | null = null;
+  private regenerateBtn: HTMLElement | null = null;
 
   constructor(
     private message: ChatMessage,
@@ -80,8 +83,31 @@ export class MessageView {
     this.el.removeClass('copilot-message-streaming');
     this.actionsEl?.remove();
     this.actionsEl = null;
+    this.regenerateBtn = null;
     if (this.meta) this.meta.textContent = formatReplyMeta(message.turn);
     if (message.content) this.addActions();
+  }
+
+  /**
+   * Offers Regenerate (message-regenerate, design.md Decision 1) after Copy and Insert, or takes it away.
+   * Only an ended reply offers it, also one without text, where it is the row's only icon. `finish()`
+   * rebuilds the icons without it, so the chat view asks again after a reply ends.
+   */
+  setRegenerate(offered: boolean): void {
+    if (offered) {
+      if (this.message.role !== 'assistant' || this.message.streaming || this.regenerateBtn) return;
+      const actionsEl = this.actionsEl ?? this.createActions();
+      // Hidden while a turn runs by the messages container's `copilot-turn-running` class.
+      this.regenerateBtn = this.iconButton(actionsEl, 'refresh-cw', 'Regenerate', () => this.actions.regenerate(this.message), 'copilot-message-regenerate');
+    } else if (this.regenerateBtn) {
+      this.regenerateBtn.remove();
+      this.regenerateBtn = null;
+      // A row made only for Regenerate goes with it.
+      if (this.actionsEl && this.actionsEl.children.length === 0) {
+        this.actionsEl.remove();
+        this.actionsEl = null;
+      }
+    }
   }
 
   /** Shows the reply's current items in its transcript. */
@@ -99,18 +125,24 @@ export class MessageView {
 
   /** Copy and, on a reply, Insert, on a user message Edit, as quiet icon buttons, first in the footer (design.md Decision 3). */
   private addActions(insert = true): void {
-    const actionsEl = createDiv({ cls: 'copilot-message-actions' });
-    this.footer.insertBefore(actionsEl, this.footer.firstChild);
-    this.actionsEl = actionsEl;
+    const actionsEl = this.createActions();
     this.iconButton(actionsEl, 'copy', 'Copy', () => this.actions.copy(this.message.content));
     if (insert) this.iconButton(actionsEl, 'file-input', 'Insert into note', () => this.actions.insert(this.message.content));
     // Hidden while a turn runs by the messages container's `copilot-turn-running` class (message-edit, Decision 9).
     if (this.message.role === 'user') this.iconButton(actionsEl, 'pencil', 'Edit', () => this.actions.edit(this.message), 'copilot-message-edit');
   }
 
-  private iconButton(parent: HTMLElement, icon: string, label: string, onClick: () => void, extraCls = ''): void {
+  private createActions(): HTMLElement {
+    const actionsEl = createDiv({ cls: 'copilot-message-actions' });
+    this.footer.insertBefore(actionsEl, this.footer.firstChild);
+    this.actionsEl = actionsEl;
+    return actionsEl;
+  }
+
+  private iconButton(parent: HTMLElement, icon: string, label: string, onClick: () => void, extraCls = ''): HTMLElement {
     const btn = parent.createEl('button', { cls: `clickable-icon copilot-message-action-btn${extraCls ? ` ${extraCls}` : ''}`, attr: { 'aria-label': label } });
     this.ctx.setIcon(btn, icon);
     btn.addEventListener('click', onClick);
+    return btn;
   }
 }
