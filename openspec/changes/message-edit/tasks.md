@@ -36,7 +36,7 @@ Every group ends with `npm test` and `npm run build:release` passing; groups tha
 
 ## 6. Docs
 
-- [ ] 6.1 Update `docs/architecture.md` (the `user-turn` event, `rewindTo` on the port, `message-edit.ts` in core and UI, `messagesRemoved`), add ADR 0028 (Accepted) to `docs/adr/README.md`. Verify: `npm test` and `npm run build:release` pass.
+- [x] 6.1 Update `docs/architecture.md` (the `user-turn` event, `rewindTo` on the port, `message-edit.ts` in core and UI, `messagesRemoved`), add ADR 0028 (Accepted) to `docs/adr/README.md`. Verify: `npm test` and `npm run build:release` pass.
 
 ## 7. Checks in Obsidian (run in VERIFY)
 
