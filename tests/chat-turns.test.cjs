@@ -64,7 +64,6 @@ const mocks = {
     Platform: { isWin: false },
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
-  './chatTypes': { VIEW_TYPE_COPILOT_CHAT: 'copilot-chat', DEFAULT_CHAT_SETTINGS: {} },
   // Recording stubs of the editor's CodeMirror modules (editor-actions): the tests that use them assert they were called.
   './ui/editor/spinner-plugin': { spinnerPlugin: editorStubs.spinnerKey },
   './ui/editor/request-position-tracker': {

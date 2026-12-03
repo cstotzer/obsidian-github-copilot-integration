@@ -55,7 +55,6 @@ const mocks = {
       forSpawnedTcp: (options) => options,
     },
   },
-  './chatTypes': { VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
   './ui/editor/spinner-plugin': {},
   './ui/editor/request-position-tracker': {
     trackSelectionRange: () => null,

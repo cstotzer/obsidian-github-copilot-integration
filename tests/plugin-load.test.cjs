@@ -47,7 +47,6 @@ const mocks = {
     PluginSettingTab: class { constructor(app, plugin) { this.app = app; this.plugin = plugin; } },
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
-  './chatTypes': { VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
   './ui/editor/spinner-plugin': { spinnerPlugin: {} },
   './ui/editor/request-position-tracker': { requestPositionTracker: {}, trackSelectionRange: () => null, getTrackedRange: () => null, releaseTrackedRange: () => {} },
   './ui/editor/inline-edit-popup': { InlineEditPopup: FakeInlineEditPopup },

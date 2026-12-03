@@ -1,13 +1,7 @@
 import { ItemView, WorkspaceLeaf, MarkdownRenderer, Notice, MarkdownView, setIcon, Keymap, Platform, getLinkpath } from 'obsidian';
 import type CopilotPlugin from './main';
 import { CHAT_SYSTEM_MESSAGE, ChatSessionManager, chatSystemMessage } from './core/chat-session/session-manager';
-import {
-  VIEW_TYPE_COPILOT_CHAT,
-  ChatMessage,
-  ChatThread,
-  CopilotChatSettings,
-  DEFAULT_CHAT_SETTINGS,
-} from './chatTypes';
+import { defaultChatData, type ChatData, type ChatMessage, type ChatThread } from './core/chat/types';
 import { RuntimeLost, type TurnResult } from './core/turn/run-turn';
 import type { Log } from './core/diagnostics/logger';
 import type { TodoItem } from './core/ports/copilot-session';
@@ -38,6 +32,8 @@ import { ChatToolbar } from './ui/chat/toolbar';
 import { HistoryModal } from './ui/chat/history-modal';
 import { RenameModal } from './ui/chat/rename-modal';
 import { confirmDialog } from './ui/settings/confirm-modal';
+
+export const VIEW_TYPE_COPILOT_CHAT = 'copilot-chat';
 
 /** Shown in the reply while a message waits for Copilot to start. */
 export const STARTING_TEXT = 'Copilot is starting…';
@@ -73,7 +69,7 @@ export class CopilotChatView extends ItemView {
   plugin: CopilotPlugin;
   sessionManager: ChatSessionManager;
   /** The shared chat data (one copy for every chat view): the conversation store's conversations and the chat options. */
-  settings: CopilotChatSettings;
+  settings: ChatData;
   /** This view's own current conversation. The saved one is the one most recently started in any view. */
   private currentThreadId: string | null = null;
 
@@ -140,7 +136,7 @@ export class CopilotChatView extends ItemView {
         plugin.conversations.recordSession(threadId, sessionId).catch((error: unknown) => this.saveFailed(threadId, error));
       },
     });
-    this.settings = { ...DEFAULT_CHAT_SETTINGS };
+    this.settings = defaultChatData();
     this.queue = new ChatQueue(plugin.logger.forSource('chat-session'));
     this.promptHistory = PromptHistory.fromThreads([]);
     this.promptWalk = new PromptWalk(this.promptHistory);
@@ -1354,4 +1350,3 @@ function pinnedOf(selection: SelectionContext): PinnedSelection {
   return { text: selection.text, name: selection.sourceFile, path: selection.path, fromLine: selection.fromLine, toLine: selection.toLine };
 }
 
-export { VIEW_TYPE_COPILOT_CHAT };

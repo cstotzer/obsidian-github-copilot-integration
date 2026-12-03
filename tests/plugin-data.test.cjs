@@ -22,7 +22,6 @@ const mocks = {
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
   './core/chat-session/session-manager': { ChatSessionManager: class {} },
-  './chatTypes': { VIEW_TYPE_COPILOT_CHAT: 'copilot-chat', DEFAULT_CHAT_SETTINGS: {} },
   './ui/editor/spinner-plugin': {},
   './ui/editor/request-position-tracker': {},
   './ui/editor/inline-edit-popup': {},

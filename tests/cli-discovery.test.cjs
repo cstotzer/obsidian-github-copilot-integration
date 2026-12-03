@@ -44,7 +44,6 @@ const mocks = {
     RuntimeConnection: { forSpawnedStdio: (options) => options, forSpawnedTcp: (options) => options },
   },
   './core/chat-session/session-manager': {},
-  './chatTypes': { VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
   './ui/editor/spinner-plugin': {},
   './ui/editor/request-position-tracker': {},
   './ui/editor/inline-edit-popup': {},
