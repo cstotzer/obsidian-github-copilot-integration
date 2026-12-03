@@ -61,7 +61,7 @@ async function loadPlugin(initial, { loadError, disk } = {}) {
 async function openChat(plugin) {
   const chat = new CopilotChatView({}, plugin);
   chat.rendered = [];
-  chat.messagesContainer = { empty() { chat.rendered = []; }, appendChild(el) { chat.rendered.push(el); } };
+  chat.messagesContainer = { toggleClass() {}, empty() { chat.rendered = []; }, appendChild(el) { chat.rendered.push(el); } };
   chat.messageViews = new Map();
   chat.modelSelect = null;
   chat.inputElement = { value: '', setCssProps() {} };

@@ -553,6 +553,11 @@
   height: var(--icon-xs);
 }
 
+/* No user message offers Edit while a reply runs (message-edit, design.md Decision 9); the chat view sets the class on the messages container. */
+.copilot-turn-running .copilot-message-edit {
+  display: none;
+}
+
 /* Queued messages (chat-queue, design.md Decision 5): last in the column, like the
    user's message but muted; a held block has a solid border and the label "Held". */
 .copilot-queue {

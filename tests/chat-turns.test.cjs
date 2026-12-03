@@ -172,7 +172,7 @@ function createChat({ threads = [], statusLine = false } = {}) {
   chat.promptHistory = PromptHistory.fromThreads([]);
   chat.promptWalk = new PromptWalk(chat.promptHistory);
   chat.currentThreadId = t.id;
-  chat.messagesContainer = { appendChild() {} };
+  chat.messagesContainer = { classes: new Set(), toggleClass(cls, on) { if (on) this.classes.add(cls); else this.classes.delete(cls); }, appendChild() {} };
   chat.inputElement = { value: '', selectionStart: 0, selectionEnd: 0, focused: 0, focus() { this.focused++; }, setCssProps() {} };
   chat.sendButton = {
     disabled: false,
@@ -211,7 +211,23 @@ function createChat({ threads = [], statusLine = false } = {}) {
   chat.updates = [];
   chat.updateMessageContent = (id, content, streaming = true) => chat.updates.push({ id, content, streaming });
   chat.turns = [];
+  // message-edit: what the edit flow reaches through the session manager and the plugin.
+  chat.app = {};
+  chat.rewindCalls = [];
+  chat.resets = [];
+  chat.openSessions = new Set();
+  chat.rewindOutcome = { kind: 'rewound', eventsRemoved: 5 };
+  chat.broadcasts = [];
+  chat.plugin.messagesRemoved = (id, options) => { chat.broadcasts.push([id, options]); chat.messagesRemoved(id, options); };
   chat.sessionManager = {
+    async rewind(threadArg, eventId) {
+      chat.rewindCalls.push({ eventId, messages: threadArg.messages.length });
+      if (chat.rewindOutcome instanceof Error) throw chat.rewindOutcome;
+      return chat.rewindOutcome;
+    },
+    resetSession(id) { chat.resets.push(id); chat.openSessions.delete(id); },
+    hasSession: (id) => chat.openSessions.has(id),
+    todos: () => [],
     sendMessage(threadArg, prompt, onEvent, signal) {
       let finish;
       const done = new Promise((resolve) => { finish = resolve; });
@@ -1217,7 +1233,7 @@ test('chat view: new content is followed only within 40 px of the bottom', () =>
   assert.equal(isNearBottom({ scrollTop: 500, scrollHeight: 1000, clientHeight: 400 }), false, 'scrolled up 100 px');
   const { chat } = createChat();
   delete chat.scrollToBottom; // the real one
-  chat.messagesContainer = { scrollTop: 100, scrollHeight: 1000, clientHeight: 400 };
+  chat.messagesContainer = { toggleClass() {}, scrollTop: 100, scrollHeight: 1000, clientHeight: 400 };
   chat.scrollToBottom();
   assert.equal(chat.messagesContainer.scrollTop, 100, 'a user who scrolled up stays');
   chat.scrollToBottom(true);
@@ -1480,7 +1496,7 @@ test('starting another conversation denies open cards, cancels the turn, closes 
   const { chat, thread: t } = createChat();
   const order = [];
   chat.modelSelect = null;
-  chat.messagesContainer = { empty() {}, appendChild() {} };
+  chat.messagesContainer = { toggleClass() {}, empty() {}, appendChild() {} };
   chat.defaultChatModel = () => 'auto';
   chat.sessionManager.denyOpenPermissions = (threadId, reason) => order.push(`deny ${threadId} ${reason}`);
   chat.sessionManager.closeSession = async (threadId, reason) => { order.push(`close ${threadId} ${reason}`); };
@@ -1504,7 +1520,7 @@ test('starting another conversation denies open cards, cancels the turn, closes 
 test('starting another conversation while a reply streams without a card cancels the turn; the reply stays with the earlier conversation and Send returns', async () => {
   const { chat, thread: t } = createChat();
   chat.modelSelect = null;
-  chat.messagesContainer = { empty() {}, appendChild() {} };
+  chat.messagesContainer = { toggleClass() {}, empty() {}, appendChild() {} };
   chat.defaultChatModel = () => 'auto';
   chat.sessionManager.denyOpenPermissions = () => {};
   chat.sessionManager.closeSession = async () => {};
@@ -1544,7 +1560,7 @@ test('status line: a turn ending in the current conversation stops with its mode
 test('status line: a turn that ends after a new conversation was started stops with the new conversation\'s model and no context use', async () => {
   const { chat, thread: t } = createChat({ statusLine: true });
   chat.modelSelect = null;
-  chat.messagesContainer = { empty() {}, appendChild() {} };
+  chat.messagesContainer = { toggleClass() {}, empty() {}, appendChild() {} };
   chat.defaultChatModel = () => 'new-model';
   chat.sessionManager.denyOpenPermissions = () => {};
   chat.sessionManager.closeSession = async () => {};
@@ -1565,7 +1581,7 @@ test('starting another conversation while idle closes the old session', async ()
   t.messages.push({ id: 'm', role: 'user', content: 'hi', timestamp: 1 });
   const order = [];
   chat.modelSelect = null;
-  chat.messagesContainer = { empty() {}, appendChild() {} };
+  chat.messagesContainer = { toggleClass() {}, empty() {}, appendChild() {} };
   chat.defaultChatModel = () => 'auto';
   chat.sessionManager.denyOpenPermissions = (threadId, reason) => order.push(`deny ${threadId} ${reason}`);
   chat.sessionManager.closeSession = async (threadId, reason) => { order.push(`close ${threadId} ${reason}`); };
@@ -2032,7 +2048,7 @@ test('queue: take back, change and Enter queues the changed text; the old text i
 function newConversationChat() {
   const { chat, thread: t } = createChat();
   chat.modelSelect = null;
-  chat.messagesContainer = { empty() {}, appendChild() {} };
+  chat.messagesContainer = { toggleClass() {}, empty() {}, appendChild() {} };
   chat.defaultChatModel = () => 'auto';
   chat.sessionManager.denyOpenPermissions = () => {};
   chat.sessionManager.closeSession = async () => {};
@@ -2079,7 +2095,7 @@ test('queue: a new conversation with an empty queue logs no take-back', async ()
  */
 function recordScrolls(chat, { nearBottom }) {
   const events = [];
-  const el = { appendChild() {}, scrollHeight: 1000, clientHeight: 400, scrollTop: nearBottom ? 600 : 100 };
+  const el = { toggleClass() {}, appendChild() {}, scrollHeight: 1000, clientHeight: 400, scrollTop: nearBottom ? 600 : 100 };
   chat.messagesContainer = el;
   // Like the real scrollToBottom: moves only when forced or within 40 px of the bottom, and records only a move.
   chat.scrollToBottom = (force = false) => {
@@ -2320,7 +2336,7 @@ test('recall: sending, queuing and a new conversation end the walk', async () =>
   await settle();
 
   chat.modelSelect = null;
-  chat.messagesContainer = { empty() {}, appendChild() {} };
+  chat.messagesContainer = { toggleClass() {}, empty() {}, appendChild() {} };
   chat.defaultChatModel = () => 'auto';
   chat.sessionManager.denyOpenPermissions = () => {};
   chat.sessionManager.closeSession = async () => {};
@@ -2362,7 +2378,7 @@ function chatWithHistory() {
   const { chat, thread: t } = createChat({ threads: [earlier] });
   const calls = [];
   chat.modelSelect = { disabled: false, value: 'auto', options: [{ value: 'auto' }, { value: 'gpt' }] };
-  chat.messagesContainer = { empty() {}, appendChild() {} };
+  chat.messagesContainer = { toggleClass() {}, empty() {}, appendChild() {} };
   chat.defaultChatModel = () => 'auto';
   chat.sessionManager.denyOpenPermissions = (id, reason) => calls.push(`deny ${id} ${reason}`);
   chat.sessionManager.closeSession = async (id, reason) => { calls.push(`close ${id} ${reason}`); };
@@ -2774,4 +2790,263 @@ test('the cleanup runs when Copilot becomes ready', () => {
   plugin.loadCatalogAfterStart = async () => {};
   plugin.onRuntimeStateChanged({ previous: { status: 'starting' }, current: { status: 'ready' } });
   assert.equal(runs, 1);
+});
+
+// ── message-edit (tasks 5.1 to 5.3): the Edit flow in the chat view ──
+
+const { RuntimeNotRunning } = loadSource('core/runtime/state.ts');
+
+/** The rendering the edit tests only count. */
+function stubRendering(chat) {
+  chat.resizeInput = () => {};
+  chat.refreshTitle = () => { chat.titleRefreshes = (chat.titleRefreshes ?? 0) + 1; };
+  chat.renderMessages = () => { chat.renders = (chat.renders ?? 0) + 1; };
+}
+
+/** A chat whose conversation holds three turns in session s2, each user message with its place in it. */
+function editableChat() {
+  const { chat, thread: t } = createChat();
+  stubRendering(chat);
+  t.sessionIds = ['s1', 's2'];
+  t.messages = [];
+  for (const n of [1, 2, 3]) {
+    t.messages.push({ id: `u${n}`, role: 'user', content: `Prompt **${n}**`, timestamp: n, cli: { sessionId: 's2', eventId: `e${n}` } });
+    t.messages.push({ id: `a${n}`, role: 'assistant', content: `Reply ${n}`, timestamp: n });
+  }
+  chat.userMessage = (id) => t.messages.find((m) => m.id === id);
+  chat.edit = (id) => chat.editSentMessage(chat.userMessage(id));
+  return { chat, thread: t };
+}
+
+const infoLines = (text) => logged.filter((e) => e.source === 'chat-session' && e.level === 'info' && e.text.startsWith(text));
+
+test('edit: no user message offers Edit while a turn runs (copilot-turn-running on the container), and again after it', async () => {
+  const { chat } = createChat();
+  const pending = chat.send('one');
+  await flush();
+  assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), true);
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+  assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), false);
+});
+
+test('edit: the handler does nothing while a turn runs: no dialog, no rewind', async () => {
+  const { chat, thread: t } = editableChat();
+  const pending = chat.send('one');
+  await flush();
+  confirmAsked.length = 0;
+  await chat.edit('u2');
+  assert.equal(confirmAsked.length, 0);
+  assert.deepEqual(chat.rewindCalls, []);
+  assert.equal(t.messages.length, 8);
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+});
+
+test('edit: the dialog names how many messages go with it; Cancel changes nothing', async () => {
+  const { chat, thread: t } = editableChat();
+  confirmAsked.length = 0;
+  confirmAnswer.value = false;
+  chat.inputElement.value = '';
+  chat.saveCount = 0;
+  try {
+    await chat.edit('u2');
+  } finally {
+    confirmAnswer.value = true;
+  }
+  assert.equal(confirmAsked.length, 1);
+  assert.equal(confirmAsked[0].title, 'Edit message');
+  assert.equal(confirmAsked[0].confirmText, 'Remove and edit');
+  assert.match(confirmAsked[0].message, /It and the 3 messages after it are removed/);
+  assert.doesNotMatch(confirmAsked[0].message, /memory/);
+  assert.equal(t.messages.length, 6);
+  assert.deepEqual(chat.rewindCalls, []);
+  assert.equal(chat.inputElement.value, '');
+  assert.equal(chat.saveCount, 0);
+  assert.deepEqual(chat.broadcasts, []);
+});
+
+test('edit: confirm rewinds first, then drops, saves at once, logs without text, and puts the text as typed into the input', async () => {
+  notices.length = 0;
+  logged.length = 0;
+  const { chat, thread: t } = editableChat();
+  chat.inputElement.value = '';
+  chat.saveCount = 0;
+  chat.queue.add('held text', null);
+  await chat.edit('u2');
+
+  assert.deepEqual(chat.rewindCalls, [{ eventId: 'e2', messages: 6 }], 'rewound while the messages were still there');
+  assert.deepEqual(t.messages.map((m) => m.id), ['u1', 'a1']);
+  assert.deepEqual(t.sessionIds, ['s1', 's2'], 'recorded sessions stay');
+  assert.equal(chat.saveCount, 1, 'saved at once');
+  assert.equal('newSessionNext' in t, false);
+  assert.equal(chat.inputElement.value, 'Prompt **2**');
+  assert.equal(chat.inputElement.focused, 1);
+  assert.equal(chat.inputElement.selectionStart, 'Prompt **2**'.length);
+  assert.equal(chat.inputElement.selectionEnd, 'Prompt **2**'.length);
+  assert.deepEqual(chat.broadcasts, [['t1', { reset: false }]]);
+  assert.equal(chat.resets.length, 0);
+  assert.deepEqual(notices, []);
+  assert.equal(chat.queue.items.length, 1, 'a queued message stays');
+  const line = infoLines('Conversation rewound');
+  assert.equal(line.length, 1);
+  assert.match(line[0].text, /"conversation":"t1"/);
+  assert.match(line[0].text, /"session":"s2"/);
+  assert.match(line[0].text, /"messages":4/);
+  assert.match(line[0].text, /"events":5/);
+  assert.doesNotMatch(line[0].text, /Prompt|Reply/);
+});
+
+test('edit: a draft in the input is named in the dialog and replaced', async () => {
+  const { chat } = editableChat();
+  confirmAsked.length = 0;
+  chat.inputElement.value = 'half-typed draft';
+  await chat.edit('u3');
+  assert.match(confirmAsked[0].message, /The text in the input is replaced\./);
+  assert.match(confirmAsked[0].message, /^Edit this message\? It and the 1 message after it are removed/, 'the last turn: its reply goes with it');
+  assert.equal(chat.inputElement.value, 'Prompt **3**');
+});
+
+test('edit: Copilot does not confirm (busy, another outcome): a notice, nothing removed, input as it was, no save', async () => {
+  for (const outcome of [{ kind: 'failed', reason: 'session-busy' }, { kind: 'failed', reason: 'turn-running' }]) {
+    notices.length = 0;
+    const { chat, thread: t } = editableChat();
+    chat.rewindOutcome = outcome;
+    chat.inputElement.value = 'my draft';
+    chat.saveCount = 0;
+    await chat.edit('u2');
+    assert.deepEqual(notices, ['Could not edit this message: Copilot did not rewind the conversation']);
+    assert.equal(t.messages.length, 6);
+    assert.equal(chat.inputElement.value, 'my draft');
+    assert.equal(chat.saveCount, 0);
+    assert.deepEqual(chat.broadcasts, []);
+    assert.deepEqual(chat.resets, []);
+    assert.equal('newSessionNext' in t, false);
+  }
+});
+
+test('edit: a rewind that throws something else gives the same notice and changes nothing', async () => {
+  notices.length = 0;
+  const { chat, thread: t } = editableChat();
+  chat.rewindOutcome = new Error('boom');
+  await chat.edit('u2');
+  assert.deepEqual(notices, ['Could not edit this message: Copilot did not rewind the conversation']);
+  assert.equal(t.messages.length, 6);
+});
+
+test('edit: Copilot not running: the notice is the one a send shows; nothing changes', async () => {
+  notices.length = 0;
+  const { chat, thread: t } = editableChat();
+  const error = new RuntimeNotRunning({ status: 'stopped' });
+  chat.rewindOutcome = error;
+  await chat.edit('u2');
+  assert.deepEqual(notices, [error.message]);
+  assert.equal(t.messages.length, 6);
+  assert.equal(chat.inputElement.value, '');
+});
+
+test('edit: a message without a record resets Copilot\'s memory: no rewind, the session is dropped, the flag is saved, the log says so', async () => {
+  logged.length = 0;
+  confirmAsked.length = 0;
+  const { chat, thread: t } = editableChat();
+  delete t.messages[2].cli;
+  chat.saveCount = 0;
+  await chat.edit('u2');
+  assert.match(confirmAsked[0].message, /Copilot's memory of this conversation is reset\./);
+  assert.deepEqual(chat.rewindCalls, []);
+  assert.deepEqual(chat.resets, ['t1']);
+  assert.equal(t.newSessionNext, true);
+  assert.deepEqual(t.messages.map((m) => m.id), ['u1', 'a1']);
+  assert.equal(chat.saveCount, 1);
+  assert.equal(chat.inputElement.value, 'Prompt **2**');
+  assert.deepEqual(chat.broadcasts, [['t1', { reset: true }]]);
+  const line = infoLines('Rewind not possible; session reset');
+  assert.equal(line.length, 1);
+  assert.match(line[0].text, /"reason":"no-record"/);
+  assert.match(line[0].text, /"messages":4/);
+  assert.equal(infoLines('Conversation rewound').length, 0);
+});
+
+test('edit: a record in an earlier session resets with the reason older-session', async () => {
+  logged.length = 0;
+  const { chat, thread: t } = editableChat();
+  t.messages[2].cli = { sessionId: 's1', eventId: 'e2' };
+  await chat.edit('u2');
+  assert.match(infoLines('Rewind not possible; session reset')[0].text, /"reason":"older-session"/);
+  assert.equal(t.newSessionNext, true);
+});
+
+test('edit: a session that cannot be resumed continues as a reset without asking again', async () => {
+  logged.length = 0;
+  confirmAsked.length = 0;
+  const { chat, thread: t } = editableChat();
+  chat.rewindOutcome = { kind: 'not-resumable' };
+  await chat.edit('u2');
+  assert.equal(confirmAsked.length, 1, 'asked once');
+  assert.deepEqual(chat.rewindCalls.length, 1);
+  assert.deepEqual(chat.resets, ['t1']);
+  assert.equal(t.newSessionNext, true);
+  assert.deepEqual(t.messages.map((m) => m.id), ['u1', 'a1']);
+  assert.match(infoLines('Rewind not possible; session reset')[0].text, /"reason":"not-resumable"/);
+});
+
+test('edit: a reset edit succeeds while Copilot is stopped: the session manager is not asked to rewind', async () => {
+  notices.length = 0;
+  const { chat, thread: t } = editableChat();
+  delete t.messages[4].cli;
+  chat.rewindOutcome = new RuntimeNotRunning({ status: 'stopped' });
+  await chat.edit('u3');
+  assert.deepEqual(chat.rewindCalls, []);
+  assert.deepEqual(notices, []);
+  assert.deepEqual(t.messages.map((m) => m.id), ['u1', 'a1', 'u2', 'a2']);
+  assert.equal(t.newSessionNext, true);
+  assert.equal(chat.inputElement.value, 'Prompt **3**');
+});
+
+test('edit: another chat view shows the conversation without the messages and changes no input; on a reset it drops its open session', () => {
+  for (const reset of [false, true]) {
+    const { chat } = createChat();
+    stubRendering(chat);
+    chat.openSessions.add('t1');
+    chat.inputElement.value = 'typed in the other view';
+    chat.messagesRemoved('t1', { reset });
+    assert.equal(chat.renders, 1);
+    assert.equal(chat.titleRefreshes, 1);
+    assert.deepEqual(chat.resets, reset ? ['t1'] : []);
+    assert.equal(chat.inputElement.value, 'typed in the other view');
+    assert.equal(chat.inputElement.focused, 0);
+  }
+  // A view showing another conversation re-renders nothing, but still drops its session on a reset.
+  const { chat } = createChat();
+  stubRendering(chat);
+  chat.openSessions.add('other');
+  chat.messagesRemoved('other', { reset: true });
+  chat.currentThreadId = 'elsewhere';
+  chat.messagesRemoved('other', { reset: false });
+  assert.equal(chat.renders ?? 0, 0);
+});
+
+test('plugin.messagesRemoved: every chat view is told, with the reset flag', () => {
+  const plugin = Object.create(Plugin.prototype);
+  const calls = [];
+  const view = (name) => ({ messagesRemoved: (id, options) => calls.push([name, id, options]) });
+  plugin.getChatViews = () => [view('v1'), view('v2')];
+  plugin.messagesRemoved('c1', { reset: true });
+  assert.deepEqual(calls, [['v1', 'c1', { reset: true }], ['v2', 'c1', { reset: true }]]);
+});
+
+test('edit: with two chat views the edit reaches the other through the plugin; only the editing view changes its input', async () => {
+  const { chat, thread: t } = editableChat();
+  const { chat: other } = createChat();
+  stubRendering(other);
+  other.currentThreadId = t.id;
+  other.openSessions.add(t.id);
+  other.inputElement.value = 'typed in the other view';
+  chat.plugin.messagesRemoved = (id, options) => { chat.messagesRemoved(id, options); other.messagesRemoved(id, options); };
+  delete t.messages[2].cli;
+  await chat.edit('u2');
+  assert.equal(other.renders, 1);
+  assert.deepEqual(other.resets, [t.id], 'the other view dropped its session on the reset');
+  assert.equal(other.inputElement.value, 'typed in the other view');
+  assert.equal(chat.inputElement.value, 'Prompt **2**');
 });

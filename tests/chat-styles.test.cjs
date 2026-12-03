@@ -85,3 +85,10 @@ test('chat styles: the reply\'s time ends where the user\'s time ends (footer pa
   assert.ok(replyFooter, 'no rule for the reply footer');
   assert.match(replyFooter.body, /padding-right:\s*var\(--size-4-3\)/);
 });
+
+// message-edit (task 5.1): no user message offers Edit while a turn runs, by a class on the messages container.
+test('chat styles: Edit is hidden while a turn runs (copilot-turn-running on the container), with no per-message state', () => {
+  const hidden = rules(css).filter(({ selector }) => selector.split(',').some((s) => /\.copilot-turn-running\s+\.copilot-message-edit\b/.test(s)));
+  assert.ok(hidden.length > 0, 'no rule hides .copilot-message-edit under .copilot-turn-running');
+  assert.ok(hidden.some(({ body }) => /display:\s*none/.test(body)));
+});
