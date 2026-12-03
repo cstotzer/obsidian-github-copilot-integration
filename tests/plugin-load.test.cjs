@@ -49,12 +49,16 @@ const mocks = {
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
   './ui/editor/spinner-plugin': { spinnerPlugin: {} },
   './ui/editor/request-position-tracker': { requestPositionTracker: {}, trackSelectionRange: () => null, getTrackedRange: () => null, releaseTrackedRange: () => {} },
-  './ui/editor/inline-edit-popup': { InlineEditPopup: FakeInlineEditPopup },
+  './inline-edit-popup': { InlineEditPopup: FakeInlineEditPopup },
   './ui/editor/inline-diff-view': { inlineDiffField: {}, showInlineDiff: async (...args) => { editorStubs.diffs.push(args.slice(1)); return 'keep'; } },
   './core/chat-session/session-manager': {},
   './chatView': { CopilotChatView: class {}, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
   fs: { existsSync: () => false, mkdirSync: () => {} },
 };
+// editor-actions.ts imports the editor modules by their own paths and main.ts by ui/editor/...; loadSource matches the specifier as written, so one stub sits under each.
+mocks['./spinner-plugin'] = mocks['./ui/editor/spinner-plugin'];
+mocks['./request-position-tracker'] = mocks['./ui/editor/request-position-tracker'];
+mocks['./inline-diff-view'] = mocks['./ui/editor/inline-diff-view'];
 const Plugin = loadSource('main.ts', mocks).default;
 const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
 
@@ -428,7 +432,6 @@ async function loadedEditorPlugin() {
   editorStubs.reset();
   const harness = createPlugin();
   const { plugin } = harness;
-  plugin.abortControllers = []; // a field initializer; the constructor does not run here
   plugin.app.workspace.updateOptions = () => {};
   await plugin.onload();
   const started = plugin.runtime;

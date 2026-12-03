@@ -72,17 +72,22 @@ const mocks = {
     getTrackedRange: (...args) => editorStubs.tracked(...args),
     releaseTrackedRange: (...args) => editorStubs.release(...args),
   },
-  './ui/editor/inline-edit-popup': {},
+  './inline-edit-popup': {},
   './ui/editor/inline-diff-view': { inlineDiffField: {}, showInlineDiff: (...args) => editorStubs.showDiff(...args) },
   fs: { existsSync: () => false, mkdirSync: () => {} },
   // conversation-delete: the delete dialog answers what `confirmAnswer` holds and records what it asked.
   './ui/settings/confirm-modal': { confirmDialog: async (app, options) => { confirmAsked.push(options); return confirmAnswer.value; } },
 };
+// editor-actions.ts imports the editor modules by their own paths and main.ts by ui/editor/...; loadSource matches the specifier as written, so one stub sits under each.
+mocks['./spinner-plugin'] = mocks['./ui/editor/spinner-plugin'];
+mocks['./request-position-tracker'] = mocks['./ui/editor/request-position-tracker'];
+mocks['./inline-diff-view'] = mocks['./ui/editor/inline-diff-view'];
 const confirmAsked = [];
 const confirmAnswer = { value: true };
 
 const turnRunner = loadSource('core/turn/run-turn.ts', mocks);
 mocks['./core/turn/run-turn'] = turnRunner;
+mocks['../../core/turn/run-turn'] = turnRunner;
 const { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_READ_WRITE, CHAT_SYSTEM_MESSAGE_READ_ONLY } = loadSource('core/chat-session/session-manager.ts', mocks);
 mocks['./core/chat-session/session-manager'] = { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE };
 const { CopilotChatView } = loadSource('chatView.ts', mocks);
@@ -693,14 +698,6 @@ function createActionPlugin() {
   const client = fakeClient();
   plugin.runtime = readyRuntime(client);
   plugin.settingsStore = storeWith({ defaultModel: 'auto', actions: [] });
-  plugin.abortControllers = [];
-  plugin.pendingDiffReview = false;
-  plugin.escapeHandler = (event) => {
-    if (event.key === 'Escape') {
-      plugin.abortControllers.forEach((ac) => ac.abort());
-      plugin.abortControllers = [];
-    }
-  };
   plugin.app = { workspace: { updateOptions: () => {} } };
   const inserted = [];
   const editor = {
@@ -762,7 +759,7 @@ test('action: Escape stops the turn on the CLI and inserts nothing', async () =>
   await flush();
   const session = client.sessions[0];
   session.emit('assistant.message_delta', { deltaContent: 'partial' });
-  plugin.escapeHandler({ key: 'Escape' });
+  plugin.editorActions.onKeydown({ key: 'Escape' });
   assert.equal(session.aborts, 1);
   session.emit('session.idle');
   await run;
@@ -1146,7 +1143,7 @@ test('action: a crash ends a running action with the notice "Copilot stopped une
   assert.ok(notices.includes(LOST), notices.join(' | '));
   assert.equal(session.aborts, 0);
   assert.equal(session.disconnected, false);
-  assert.deepEqual(plugin.abortControllers, []);
+  assert.equal(plugin.editorActions.running, 0);
 });
 
 test('main: onRuntimeLost ends the running turn of every chat view', () => {
@@ -3869,15 +3866,10 @@ test('labels: a message without any context never calls setContext', async () =>
 // Written against the flow in src/main.ts before it moves; they use the recording
 // stubs of the editor's CodeMirror modules (editorStubs) and assert those were called.
 
-/** An action plugin built through the constructor (so the real Escape handler exists) and an editor with offsets: from 2, to 14, offsetToPos(n) is line n. */
+/** An action plugin and an editor with offsets: from 2, to 14, offsetToPos(n) is line n. */
 function createEditorActionPlugin() {
   editorStubs.reset();
   const { plugin, client, editor } = createActionPlugin();
-  const real = new Plugin({}, {});
-  Object.defineProperty(real, 'logger', { value: testLogger, configurable: true });
-  real.runtime = plugin.runtime;
-  real.settingsStore = plugin.settingsStore;
-  real.app = plugin.app;
   const edits = [];
   const spinner = {
     events: [],
@@ -3891,7 +3883,7 @@ function createEditorActionPlugin() {
     replaceRange: (text, from, to) => edits.push({ text, from, to }),
     cm: { plugin: (key) => (key === editorStubs.spinnerKey ? spinner : undefined) },
   });
-  return { plugin: real, client, editor, edits, spinner };
+  return { plugin, client, editor, edits, spinner };
 }
 
 const replaceAction = { name: 'Fix', icon: '📖', system: 'sys', prompt: 'Fix it', replaceSelection: true };
@@ -3938,7 +3930,7 @@ test('action: an Escape keydown while the diff waits aborts nothing, not even an
   client.sessions[0].emit('session.idle');
   await flush();
   assert.equal(editorStubs.calls.filter((c) => c[0] === 'showInlineDiff').length, 1, 'the diff is waiting');
-  plugin.escapeHandler({ key: 'Escape' });
+  plugin.editorActions.onKeydown({ key: 'Escape' });
   await flush();
   assert.equal(client.sessions[1].aborts, 0, 'the other action was not aborted');
   review.resolve('keep');
@@ -3994,7 +3986,7 @@ test('action: the tracked range is released after a failed turn and after a canc
     const session = client.sessions[0];
     session.emit('assistant.message_delta', { deltaContent: 'partial' });
     if (end === 'failed') session.emit('session.error', { message: 'model unavailable' });
-    else plugin.escapeHandler({ key: 'Escape' });
+    else plugin.editorActions.onKeydown({ key: 'Escape' });
     session.emit('session.idle');
     await run;
     assert.deepEqual(edits, [], end);

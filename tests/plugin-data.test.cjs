@@ -24,11 +24,16 @@ const mocks = {
   './core/chat-session/session-manager': { ChatSessionManager: class {} },
   './ui/editor/spinner-plugin': {},
   './ui/editor/request-position-tracker': {},
-  './ui/editor/inline-edit-popup': {},
+  './inline-edit-popup': {},
   './ui/editor/inline-diff-view': {},
   './core/turn/run-turn': {},
   fs: { existsSync: () => false, mkdirSync: () => {} },
 };
+// editor-actions.ts imports the editor modules by their own paths and main.ts by ui/editor/...; loadSource matches the specifier as written, so one stub sits under each.
+mocks['./spinner-plugin'] = mocks['./ui/editor/spinner-plugin'];
+mocks['./request-position-tracker'] = mocks['./ui/editor/request-position-tracker'];
+mocks['./inline-diff-view'] = mocks['./ui/editor/inline-diff-view'];
+mocks['../../core/turn/run-turn'] = mocks['./core/turn/run-turn'];
 
 const { CopilotChatView } = loadSource('chatView.ts', mocks);
 mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };

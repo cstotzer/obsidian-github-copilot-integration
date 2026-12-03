@@ -61,12 +61,17 @@ const mocks = {
     getTrackedRange: () => null,
     releaseTrackedRange: () => {},
   },
-  './ui/editor/inline-edit-popup': {},
+  './inline-edit-popup': {},
   './ui/editor/inline-diff-view': {},
   // Turns are covered in turn-runner and chat-turns tests; here a turn just ends.
   './core/turn/run-turn': { runTurn: async () => ({ status: 'failed', text: '', error: 'stub turn' }) },
   fs: fsStub,
 };
+// editor-actions.ts imports the editor modules by their own paths and main.ts by ui/editor/...; loadSource matches the specifier as written, so one stub sits under each.
+mocks['./spinner-plugin'] = mocks['./ui/editor/spinner-plugin'];
+mocks['./request-position-tracker'] = mocks['./ui/editor/request-position-tracker'];
+mocks['./inline-diff-view'] = mocks['./ui/editor/inline-diff-view'];
+mocks['../../core/turn/run-turn'] = mocks['./core/turn/run-turn'];
 const { TOOL_DENIED_FEEDBACK } = loadSource('core/permissions/feedback.ts');
 const CHAT_TOOLS = ['builtin:web_fetch', 'builtin:task', 'builtin:read_agent', 'builtin:list_agents', 'builtin:write_agent', 'builtin:sql', 'mcp:*', 'custom:*'];
 const { ChatSessionManager } = loadSource('core/chat-session/session-manager.ts', mocks);
@@ -306,7 +311,6 @@ test('editor-action sessions are offered no tools and deny every request without
   });
   const { plugin } = createPlugin();
   await startReal(plugin);
-  plugin.abortControllers = [];
   plugin.app.workspace.updateOptions = () => {};
   const editor = {
     getSelection: () => 'some text',
@@ -379,7 +383,6 @@ test('a started CLI with a loaded catalog says Copilot is initialized', async ()
 test('unloading the plugin stops the CLI', async () => {
   const { plugin } = createPlugin();
   const world = await readyRuntime(plugin);
-  plugin.abortControllers = [];
   plugin.onunload();
   await settle();
   assert.ok(world.calls.includes('stop 1'));
@@ -392,7 +395,6 @@ test('unloading closes chat sessions before it stops the CLI', async () => {
   const world = await readyRuntime(plugin);
   chat.sessionManager.closeAll = async () => { order.push('sessions closed'); };
   world.created[0].stop = async () => { order.push('cli stopped'); };
-  plugin.abortControllers = [];
   plugin.onunload();
   await settle();
   assert.deepEqual(order, ['sessions closed', 'cli stopped']);

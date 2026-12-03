@@ -28,10 +28,14 @@ const mocks = {
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
   './ui/editor/spinner-plugin': {},
   './ui/editor/request-position-tracker': {},
-  './ui/editor/inline-edit-popup': {},
+  './inline-edit-popup': {},
   './ui/editor/inline-diff-view': {},
   fs: { existsSync: () => false, mkdirSync: () => {} },
 };
+// editor-actions.ts imports the editor modules by their own paths and main.ts by ui/editor/...; loadSource matches the specifier as written, so one stub sits under each.
+mocks['./spinner-plugin'] = mocks['./ui/editor/spinner-plugin'];
+mocks['./request-position-tracker'] = mocks['./ui/editor/request-position-tracker'];
+mocks['./inline-diff-view'] = mocks['./ui/editor/inline-diff-view'];
 mocks['./core/turn/run-turn'] = loadSource('core/turn/run-turn.ts', mocks);
 mocks['./core/chat-session/session-manager'] = loadSource('core/chat-session/session-manager.ts', mocks);
 const { CopilotChatView } = loadSource('chatView.ts', mocks);
