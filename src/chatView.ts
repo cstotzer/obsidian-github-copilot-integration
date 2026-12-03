@@ -28,7 +28,7 @@ import { caretOf, downAction, upAction } from './core/chat/input-keys';
 import { PromptHistory, PromptWalk, type WalkResult } from './core/chat/prompt-history';
 import { QueuedMessagesView } from './ui/chat/queued-messages';
 import { ContextChipRow } from './ui/chat/context-chips';
-import { previewContext } from './core/vault-context/context';
+import { prepareContext, previewContext } from './core/vault-context/context';
 import type { ContextSource, PinnedSelection } from './core/vault-context/items';
 import type { ActiveNoteSnapshot } from './core/ports/active-note';
 import { isRuntimeNotRunning } from './core/runtime/state';
@@ -1103,12 +1103,27 @@ export class CopilotChatView extends ItemView {
       this.updateMessageContent(assistantMessage.id, STARTING_TEXT);
     }
     try {
-      // Build prompt with context
-      const promptWithContext = await this.buildPromptWithContext(content, selectionContext);
+      // The context is read now; the prompt is built once the Copilot session is known (vault-context, Decision 4).
+      const prepared = prepareContext({
+        port: this.plugin.activeNote,
+        activeRemoved: (note) => {
+          this.trackActiveNote(note);
+          return this.removedPath === note.path;
+        },
+        pinned: selectionContext ? pinnedOf(selectionContext) : null,
+        maxPromptTokens: this.plugin.availableModels?.find((m) => m.id === currentThread.model)?.maxPromptTokens,
+        canRead: (path) => this.plugin.canReadNote(path),
+        log: this.plugin.logger.forSource('vault-context'),
+      });
 
       result = await this.sessionManager.sendMessage(
         currentThread,
-        promptWithContext,
+        (session) => {
+          const built = prepared.build(content, session);
+          // The labels go with the message once the context is prepared; a turn that fails before keeps none.
+          if (built.labels.length > 0) userMessage.context = built.labels;
+          return { text: built.text, notes: built.notes };
+        },
         (event) => {
           if (turnEnded) return;
           if (!sawOutput && event.type !== 'activity') {
@@ -1150,6 +1165,12 @@ export class CopilotChatView extends ItemView {
         this.turnThreadId = null;
       }
       this.setTurnRunning(false);
+    }
+
+    // Nothing was sent: the selection chip stays (vault-context, "The selection chip goes with the next message").
+    if (notConnected && selectionContext && !this.pendingSelectionContext) {
+      this.pendingSelectionContext = selectionContext;
+      this.refreshContextChips();
     }
 
     if (result.runtimeLost) {
@@ -1232,45 +1253,6 @@ export class CopilotChatView extends ItemView {
       if (this.sendButton) this.sendButton.disabled = true;
       new Notice('Request aborted');
     }
-  }
-
-  private async buildPromptWithContext(
-    userPrompt: string,
-    selectionContext?: SelectionContext | null,
-  ): Promise<string> {
-    const currentThread = this.getCurrentThread();
-    if (!currentThread) return userPrompt;
-
-    let finalPrompt = userPrompt;
-    const parts: string[] = [];
-
-    // Check if we should include full document context
-    const shouldIncludeContext =
-      currentThread.contextFile || this.settings.autoIncludeContext;
-
-    if (shouldIncludeContext) {
-      const activeFile = this.app.workspace.getActiveFile();
-      if (activeFile) {
-        try {
-          const content = await this.app.vault.read(activeFile);
-          parts.push(`Full document:\nFile: ${activeFile.basename}\nContent:\n"""\n${content}\n"""`);
-        } catch (error) {
-          this.plugin.logger.forSource('vault-context').error('Error reading file for context:', error);
-        }
-      }
-    }
-
-    // Include referenced selection if present
-    if (selectionContext) {
-      parts.push(`Referenced selection from "${selectionContext.sourceFile}":\n"""\n${selectionContext.text}\n"""`);
-    }
-
-    // Build final prompt with context
-    if (parts.length > 0) {
-      finalPrompt = `${parts.join('\n\n')}\n\nUser question: ${userPrompt}`;
-    }
-
-    return finalPrompt;
   }
 
   /**

@@ -213,7 +213,7 @@ function prepared({ activeNote = note(), activeRemoved = false, pinnedSel = null
   const { logger, entries } = recordingLogger();
   const context = prepareContext({
     port: port ?? { current: () => activeNote },
-    activeRemoved,
+    activeRemoved: () => activeRemoved,
     pinned: pinnedSel,
     maxPromptTokens: limit,
     canRead,

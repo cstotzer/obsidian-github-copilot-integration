@@ -2,6 +2,7 @@
 // store) and automatic note context (vault-context, in the plugin data). The
 // chat default model moved to chat-session's own section in settings version 2.
 
+import type { ContextLabel } from '../vault-context/items';
 import type { ReplyStatus, SavedItem } from './transcript/items';
 
 export type MessageRole = 'user' | 'assistant' | 'system';
@@ -26,12 +27,15 @@ export interface ChatMessage {
   turn?: ReplyTurn;
   /** Where a user message is in Copilot's session, so an edit can rewind to it (message-edit, design.md Decision 2). */
   cli?: { sessionId: string; eventId: string };
+  /** The labels of the context a user message carried: kind, name, path, how each was sent; never their content (vault-context, Decision 9). */
+  context?: ContextLabel[];
 }
 
 export interface ChatThread {
   id: string;
   messages: ChatMessage[];
   model: string;
+  /** @deprecated No longer read or written (vault-context, Decision 7); kept so saved conversations that hold it still load. */
   contextFile?: string;
   created: number;
   updated: number;

@@ -3,7 +3,7 @@
 // the input and the prompt come from the same functions on the same inputs.
 // Logs from `vault-context`, never a note's name, path or text (Decision 10).
 import type { Log } from '../diagnostics/logger';
-import type { ActiveNotePort } from '../ports/active-note';
+import type { ActiveNotePort, ActiveNoteSnapshot } from '../ports/active-note';
 import { contextBudget, planDelivery, type ContextBudget } from './budget';
 import { fingerprint } from './fingerprint';
 import { itemsFrom, labelOf, type ContextItem, type ContextLabel, type ContextSource, type PinnedSelection } from './items';
@@ -18,7 +18,8 @@ export function previewContext(source: ContextSource, maxPromptTokens: number | 
 export interface PrepareInput {
   /** Read now, at send. */
   port: Pick<ActiveNotePort, 'current'>;
-  activeRemoved: boolean;
+  /** Whether the user removed the chip of this active note (the view keeps that state). */
+  activeRemoved: (note: ActiveNoteSnapshot) => boolean;
   pinned: PinnedSelection | null;
   maxPromptTokens: number | undefined;
   canRead: (path: string) => boolean;
@@ -51,7 +52,7 @@ export function prepareContext(input: PrepareInput): PreparedContext {
   } catch (error) {
     log.error('Could not read the active note', { reason: error instanceof Error ? error.name : 'unknown' });
   }
-  const raw = itemsFrom({ activeNote, activeRemoved: input.activeRemoved, pinned: input.pinned });
+  const raw = itemsFrom({ activeNote, activeRemoved: activeNote !== null && input.activeRemoved(activeNote), pinned: input.pinned });
   const budget = contextBudget(input.maxPromptTokens);
   return {
     items: planDelivery(raw, budget, input.canRead),
