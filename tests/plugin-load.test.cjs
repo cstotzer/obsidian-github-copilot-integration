@@ -258,14 +258,27 @@ function diskWith(threads, { current = threads[0].id, settings = null, newerFile
   return pluginDisk(settings, { conversations });
 }
 
+/**
+ * The log lines of an onload(): the recording sink's until diagnostics start,
+ * then those of the file sinks main.ts opened since `firstSink` (the stub sinks
+ * replace the recording sink).
+ */
+const loggedSince = (entries, firstSink) => [
+  ...entries,
+  ...diag.sinks.slice(firstSink).flatMap((sink) => sink.records)
+    .map((r) => ({ level: r.level, source: r.source, text: r.line.split('] ').slice(1).join('] ') })),
+];
+
 /** onload() with the real stores on `disk`; returns the plugin and its recorded log lines. */
-async function loadOn(disk) {
+async function loadOn(disk, level = 'debug') {
   const { plugin, gate } = createPlugin();
-  const entries = useRecordingLogger(plugin);
+  const recorded = useRecordingLogger(plugin, level);
+  const firstSink = diag.sinks.length;
   plugin.loadSettings = function () { return Plugin.prototype.loadSettings.call(this, disk.ports); };
   await plugin.onload();
   await settle();
   await plugin.conversations.whenIdle();
+  const entries = loggedSince(recorded, firstSink);
   // While Copilot is still starting: the sessions of deleted conversations wait in the list.
   const pending = plugin.conversations.pendingSessions().map((p) => p.id);
   gate.resolve();
@@ -325,16 +338,28 @@ test('retention at load: a conversation from a newer version and a damaged file 
   await done();
 });
 
+test('retention at load: with "Log level" debug, the debug lines of the run reach the log (the level applies before the run)', async () => {
+  const disk = diskWith([aged('cur', 1), aged('old', 120, { sessionIds: ['s-old'] })], { settings: { settingsVersion: 5, logLevel: 'debug' } });
+  // The logger's own default (info) until diagnostics apply "Log level".
+  const { entries, done } = await loadOn(disk, 'info');
+  const deleted = lines(entries, 'Conversation deleted');
+  assert.equal(deleted.length, 1);
+  assert.equal(deleted[0].level, 'debug');
+  assert.match(deleted[0].text, /"id":"old"/);
+  assert.match(deleted[0].text, /"reason":"retention"/);
+  await done();
+});
+
 test('retention at load: skipped, with a debug reason, when settings are unreadable or newer, or the move held or failed', async () => {
   const cases = [
     ['settings-unreadable', (d) => { d.loadError = new Error('EACCES'); }],
-    ['settings-newer', (d) => { d.data = { settingsVersion: 99 }; }],
+    ['settings-newer', (d) => { d.data = { settingsVersion: 99, logLevel: 'debug' }; }],
     ['move-failed', (d) => {
-      d.data = { settingsVersion: 4, chatSettings: { threads: [aged('legacy', 1)], currentThreadId: 'legacy', autoIncludeContext: true } };
+      d.data = { settingsVersion: 4, logLevel: 'debug', chatSettings: { threads: [aged('legacy', 1)], currentThreadId: 'legacy', autoIncludeContext: true } };
       d.settingsStorage.backup = async () => { throw new Error('EACCES'); };
     }],
     ['move-held', (d) => {
-      d.data = { settingsVersion: 4, chatSettings: { threads: [aged('legacy', 1)], currentThreadId: 'legacy', autoIncludeContext: true } };
+      d.data = { settingsVersion: 4, logLevel: 'debug', chatSettings: { threads: [aged('legacy', 1)], currentThreadId: 'legacy', autoIncludeContext: true } };
       const load = d.settingsStorage.load;
       let n = 0;
       d.settingsStorage.load = async () => {
@@ -350,6 +375,13 @@ test('retention at load: skipped, with a debug reason, when settings are unreada
     const { plugin, entries, done } = await loadOn(disk);
     assert.ok(idsOf(plugin).includes('old'), `${reason}: nothing deleted`);
     assert.ok(disk.conversations.files.has('old'), `${reason}: file kept`);
+    // Unreadable settings give the default "Log level" (info), so that debug line is filtered out of the log;
+    // the others read "Log level" debug from the saved settings.
+    if (reason === 'settings-unreadable') {
+      assert.deepEqual(lines(entries, 'Old conversations not checked'), [], reason);
+      await done();
+      continue;
+    }
     const skipped = lines(entries, 'Old conversations not checked');
     assert.equal(skipped.length, 1, reason);
     assert.equal(skipped[0].level, 'debug');

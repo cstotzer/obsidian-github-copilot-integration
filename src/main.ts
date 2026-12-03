@@ -216,8 +216,9 @@ export default class CopilotPlugin extends Plugin {
 
   async onload() {
     await this.loadSettings();
-    await this.runRetentionAtLoad();
     this.startDiagnostics();
+    // After the log level applies, so the run's debug lines reach the log; before any chat view exists.
+    await this.runRetentionAtLoad();
     // "Environment variables" live in Obsidian's secret storage, not in data.json.
     this.useSecretStore(new ObsidianSecretStore(this.app));
     this.startVaultTools();
