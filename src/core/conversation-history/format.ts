@@ -95,6 +95,11 @@ export function readMessage(stored: ChatMessage): ChatMessage {
     if (Array.isArray(message.items)) message.items = readSavedItems(message.items);
     else delete message.items;
   }
+  // Where the message is in Copilot's session (message-edit): kept only with two non-empty strings; without it an edit resets Copilot's memory.
+  if ('cli' in message) {
+    const cli: unknown = message.cli;
+    if (!(isRecord(cli) && typeof cli.sessionId === 'string' && cli.sessionId !== '' && typeof cli.eventId === 'string' && cli.eventId !== '')) delete message.cli;
+  }
   if ('turn' in message && !(isRecord(message.turn) && typeof message.turn.status === 'string')) delete message.turn;
   if (message.streaming === true && message.role === 'assistant') {
     const note = outcomeNotice({ status: 'interrupted' });
@@ -120,6 +125,8 @@ export function readThread(value: unknown): ChatThread | null {
       delete thread.sessionIds;
     }
   }
+  // An edit reset Copilot's memory (message-edit): kept only as true.
+  if ('newSessionNext' in thread && (thread.newSessionNext as unknown) !== true) delete thread.newSessionNext;
   // The name the user gave it (conversation-list): kept only as a string.
   if ('title' in thread && typeof thread.title !== 'string') delete thread.title;
   return thread;

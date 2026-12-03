@@ -296,6 +296,32 @@ test('chat view: the button reads Send again after a completed or failed turn', 
   }
 });
 
+// message-edit (task 2.2): the user message remembers its place in Copilot's session from the first user-turn.
+test('chat view: the user message gets cli from the first user-turn of the turn; a later one is ignored; the assistant message gets none', async () => {
+  const { chat, thread: t } = createChat();
+  const pending = chat.send('one');
+  await flush();
+  const user = t.messages[0];
+  assert.equal(user.cli, undefined);
+  chat.turns[0].onEvent({ type: 'user-turn', eventId: 'e1', sessionId: 's1', at: 0 });
+  assert.deepEqual(user.cli, { sessionId: 's1', eventId: 'e1' });
+  chat.turns[0].onEvent({ type: 'user-turn', eventId: 'e2', sessionId: 's1', at: 0 });
+  assert.deepEqual(user.cli, { sessionId: 's1', eventId: 'e1' });
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+  assert.equal(t.messages[1].cli, undefined);
+  assert.deepEqual(user.cli, { sessionId: 's1', eventId: 'e1' }, 'saved with the conversation');
+});
+
+test('chat view: a turn without a user-turn leaves the message without cli', async () => {
+  const { chat, thread: t } = createChat();
+  const pending = chat.send('one');
+  await flush();
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+  assert.equal('cli' in t.messages[0], false);
+});
+
 test('chat view: output of a second turn is not added to the first message', async () => {
   const { chat, thread: t } = createChat();
   const first = chat.send('one');

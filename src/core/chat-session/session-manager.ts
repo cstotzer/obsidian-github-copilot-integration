@@ -261,6 +261,12 @@ export class ChatSessionManager {
           stats.count(event, this.log);
           if (event.type === 'permission-request' && event.toolCallId) undoNotes?.bind(event.toolCallId, thread.id);
           if (event.type === 'todos-changed') void tracker?.changed();
+          if (event.type === 'user-turn') {
+            // Only the manager knows which session runs the turn (message-edit, Decision 2); the event id only is logged.
+            this.log.debug('User turn recorded', { conversation: thread.id, session: session.id, event: event.eventId });
+            onEvent({ ...event, sessionId: session.id });
+            return;
+          }
           onEvent(event);
         },
       });

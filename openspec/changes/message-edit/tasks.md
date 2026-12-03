@@ -15,7 +15,7 @@ Every group ends with `npm test` and `npm run build:release` passing; groups tha
 ## 2. Record where each message is
 
 - [x] 2.1 In `tests/sdk-session.test.cjs` (red, then green): `mapSessionEvent` maps the main agent's `user.message` with an id to `{ type: 'user-turn', eventId }` and leaves a sub-agent's `user.message` unmapped; add `user-turn` to `TurnEventBody` and make the transcript reducer ignore it (`tests/transcript-reducer.test.cjs`). Design Decision 2. Verify: `npm run lint`, `npm run typecheck`, `npm test` and `npm run build:release` pass.
-- [ ] 2.2 `ChatMessage.cli` and `ChatThread.newSessionNext` in `src/core/chat/types.ts`; `readMessage` keeps `cli` only with two non-empty strings, `readThread` keeps `newSessionNext` only as `true` (`tests/conversation-format.test.cjs`); the session manager adds `sessionId` to `user-turn` and logs debug "User turn recorded" (event id only), and the chat view sets `cli` on the turn's user message from the first `user-turn` only (`tests/chat-session-manager.test.cjs`, `tests/chat-turns.test.cjs`, recording Log). Decision 2. Verify: `npm test` and `npm run build:release` pass.
+- [x] 2.2 `ChatMessage.cli` and `ChatThread.newSessionNext` in `src/core/chat/types.ts`; `readMessage` keeps `cli` only with two non-empty strings, `readThread` keeps `newSessionNext` only as `true` (`tests/conversation-format.test.cjs`); the session manager adds `sessionId` to `user-turn` and logs debug "User turn recorded" (event id only), and the chat view sets `cli` on the turn's user message from the first `user-turn` only (`tests/chat-session-manager.test.cjs`, `tests/chat-turns.test.cjs`, recording Log). Decision 2. Verify: `npm test` and `npm run build:release` pass.
 
 ## 3. Rewind on the port
 

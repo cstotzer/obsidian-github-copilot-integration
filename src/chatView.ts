@@ -991,6 +991,10 @@ export class CopilotChatView extends ItemView {
             sawOutput = true;
             this.updateMessageContent(assistantMessage.id, '');
           }
+          // Where the prompt sits in Copilot's session; the first one is the user's (message-edit, Decision 2).
+          if (event.type === 'user-turn' && !userMessage.cli && event.sessionId) {
+            userMessage.cli = { sessionId: event.sessionId, eventId: event.eventId };
+          }
           transcript.apply(event);
           if (event.type === 'context' && !event.agentId) {
             this.contextUse.set(currentThread.id, { currentTokens: event.currentTokens, tokenLimit: event.tokenLimit });

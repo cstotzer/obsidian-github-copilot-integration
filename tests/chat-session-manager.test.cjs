@@ -1083,3 +1083,33 @@ test('log: "Session resumed" at info with ids and model; the failed resume at wa
   assert.doesNotMatch(createdLine.text, /resumed/);
   for (const e of entries) assert.ok(!e.text.includes('SECRET PROMPT'));
 });
+
+// ── message-edit (task 2.2): the user-turn event gets its session id and a debug line ──
+
+test('user-turn: the manager adds the session\'s id and passes the event on; debug "User turn recorded" holds the event id only', async () => {
+  const { manager, sessions, entries } = setup();
+  const events = [];
+  const turn = manager.sendMessage(thread('a'), 'SECRET PROMPT TEXT', (e) => events.push(e));
+  await flush();
+  sessions[0].emit('user.message', {}, { id: 'evt-9' });
+  sessions[0].emitEvent({ type: 'idle', at: 0 });
+  await turn;
+  const userTurn = events.find((e) => e.type === 'user-turn');
+  assert.equal(userTurn.eventId, 'evt-9');
+  assert.equal(userTurn.sessionId, sessions[0].id);
+  const line = entries.find((e) => e.level === 'debug' && e.source === 'chat-session' && e.text.startsWith('User turn recorded'));
+  assert.ok(line, 'debug line');
+  assert.match(line.text, /evt-9/);
+  for (const e of entries) assert.ok(!e.text.includes('SECRET PROMPT TEXT'));
+});
+
+test('user-turn: a resumed session\'s id is the one passed on', async () => {
+  const { manager, sessions } = setup();
+  const events = [];
+  const turn = manager.sendMessage(recorded('a', ['s-old']), 'x', (e) => events.push(e));
+  await flush();
+  sessions[0].emit('user.message', {}, { id: 'evt-1' });
+  sessions[0].emitEvent({ type: 'idle', at: 0 });
+  await turn;
+  assert.equal(events.find((e) => e.type === 'user-turn').sessionId, 's-old');
+});
