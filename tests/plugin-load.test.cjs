@@ -54,7 +54,8 @@ const mocks = {
   './inline-edit-popup': { InlineEditPopup: FakeInlineEditPopup },
   './ui/editor/inline-diff-view': { inlineDiffField: {}, showInlineDiff: async (...args) => { editorStubs.diffs.push(args.slice(1)); return 'keep'; } },
   './core/chat-session/session-manager': {},
-  './chatView': { CopilotChatView: FakeChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
+  './ui/chat/chat-view': { CopilotChatView: FakeChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
+  './chat-view': { CopilotChatView: FakeChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
   fs: { existsSync: () => false, mkdirSync: () => {} },
 };
 // editor-actions.ts imports the editor modules by their own paths and main.ts by ui/editor/...; loadSource matches the specifier as written, so one stub sits under each.

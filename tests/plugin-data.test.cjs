@@ -35,8 +35,9 @@ mocks['./request-position-tracker'] = mocks['./ui/editor/request-position-tracke
 mocks['./inline-diff-view'] = mocks['./ui/editor/inline-diff-view'];
 mocks['../../core/turn/run-turn'] = mocks['./core/turn/run-turn'];
 
-const { CopilotChatView } = loadSource('chatView.ts', mocks);
-mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+const { CopilotChatView } = loadSource('ui/chat/chat-view.ts', mocks);
+mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+mocks['./chat-view'] = mocks['./ui/chat/chat-view'];
 const Plugin = loadSource('main.ts', mocks).default;
 const { useRecordingLogger } = require('./helpers/recording-log.cjs');
 

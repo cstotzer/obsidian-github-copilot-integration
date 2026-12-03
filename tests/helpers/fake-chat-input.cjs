@@ -25,7 +25,7 @@ function fakeChatInput(text = '') {
   };
 }
 
-/** The mock of './ui/chat/chat-input' for tests that load chatView.ts: mountChatInput returns a fake. */
+/** The mock of './chat-input' for tests that load chat-view.ts: mountChatInput returns a fake. */
 function chatInputMock() {
   const mounted = [];
   return {

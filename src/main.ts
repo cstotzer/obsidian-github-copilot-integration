@@ -6,7 +6,7 @@ import { dirname } from 'path';
 import { spinnerPlugin } from './ui/editor/spinner-plugin';
 import { RuntimeLost } from './core/turn/run-turn';
 import { requestPositionTracker } from './ui/editor/request-position-tracker';
-import { CopilotChatView, VIEW_TYPE_COPILOT_CHAT } from './chatView';
+import { CopilotChatView, VIEW_TYPE_COPILOT_CHAT } from './ui/chat/chat-view';
 import type { ChatViewHost } from './ui/chat/chat-view-host';
 import { EditorActions } from './ui/editor/editor-actions';
 import type { CopilotAction } from './core/actions/actions';

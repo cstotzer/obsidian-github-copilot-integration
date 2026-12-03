@@ -53,7 +53,7 @@ const mocks = {
   ...activeNoteMocks,
   // The write diff's CodeMirror view (vault-write-tools); renderer tests load the real one.
   './diff-view': { mountDiffView: () => ({ destroy() {} }) },
-  './ui/chat/chat-input': chatInputMock(),
+  './chat-input': chatInputMock(),
   obsidian: {
     Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, SuggestModal: class {}, ItemView: class {}, Notice,
     MarkdownView,
@@ -83,6 +83,7 @@ const mocks = {
 mocks['./spinner-plugin'] = mocks['./ui/editor/spinner-plugin'];
 mocks['./request-position-tracker'] = mocks['./ui/editor/request-position-tracker'];
 mocks['./inline-diff-view'] = mocks['./ui/editor/inline-diff-view'];
+mocks['../settings/confirm-modal'] = mocks['./ui/settings/confirm-modal'];
 const confirmAsked = [];
 const confirmAnswer = { value: true };
 
@@ -90,12 +91,13 @@ const turnRunner = loadSource('core/turn/run-turn.ts', mocks);
 mocks['./core/turn/run-turn'] = turnRunner;
 mocks['../../core/turn/run-turn'] = turnRunner;
 const { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_READ_WRITE, CHAT_SYSTEM_MESSAGE_READ_ONLY } = loadSource('core/chat-session/session-manager.ts', mocks);
-mocks['./core/chat-session/session-manager'] = { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE };
-const { CopilotChatView } = loadSource('chatView.ts', mocks);
+mocks['../../core/chat-session/session-manager'] = { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE };
+const { CopilotChatView } = loadSource('ui/chat/chat-view.ts', mocks);
 const { ChatQueue } = loadSource('core/chat/queue.ts', mocks);
 const { SentNotes } = loadSource('core/vault-context/sent-notes.ts', mocks);
 const { PromptHistory, PromptWalk } = loadSource('core/chat/prompt-history.ts', mocks);
-mocks['./chatView'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+mocks['./chat-view'] = mocks['./ui/chat/chat-view'];
 const Plugin = loadSource('main.ts', mocks).default;
 
 const { fakeSession } = require('./helpers/fake-session.cjs');
@@ -820,7 +822,7 @@ test('action: 5 minutes without an event stops the turn on the CLI, inserts noth
 
 const { RuntimeManager } = loadSource('core/runtime/manager.ts');
 const { fakeRuntimeWorld } = require('./helpers/fake-runtime.cjs');
-const { STARTING_TEXT } = loadSource('chatView.ts', mocks);
+const { STARTING_TEXT } = loadSource('ui/chat/chat-view.ts', mocks);
 
 /** A real runtime manager on fake ports whose sessions are fakeSession()s; `holdStart` keeps it starting. */
 function managerWorld({ holdStart = false, plan, timers } = {}) {
@@ -1327,7 +1329,7 @@ test('main: "Toggle verbose transcript" acts on the active chat view, else on th
 });
 
 test('chat view: new content is followed only within 40 px of the bottom', () => {
-  const { isNearBottom } = loadSource('chatView.ts', mocks);
+  const { isNearBottom } = loadSource('ui/chat/chat-view.ts', mocks);
   assert.equal(isNearBottom({ scrollTop: 560, scrollHeight: 1000, clientHeight: 400 }), true);
   assert.equal(isNearBottom({ scrollTop: 500, scrollHeight: 1000, clientHeight: 400 }), false, 'scrolled up 100 px');
   const { chat } = createChat();
@@ -2793,7 +2795,7 @@ test('chat view: a Markdown prompt is saved, sent and recalled exactly as typed'
 });
 
 test('chat view: nextPinned keeps the end pinned while content grows and unpins only on a move up (user-message-markdown, Decision 7)', () => {
-  const { nextPinned } = loadSource('chatView.ts', mocks);
+  const { nextPinned } = loadSource('ui/chat/chat-view.ts', mocks);
   // At the end: pinned.
   assert.equal(nextPinned(false, 0, { scrollTop: 600, scrollHeight: 1000, clientHeight: 400 }), true);
   // An embed grew below, scroll anchoring moved down: still pinned, then the observer scrolls to the end.
