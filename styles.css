@@ -510,6 +510,70 @@
 }
 
 /* The footer: actions, time and (verbose) meta on one right-aligned line. */
+/* The labels of the context a user message carried: one line, "+N" for those that do not fit (vault-context). */
+.copilot-message-context {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-1);
+  margin-top: var(--size-2-1);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.copilot-message-context-labels {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  gap: var(--size-4-1);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.copilot-message-context.is-expanded .copilot-message-context-labels {
+  flex-wrap: wrap;
+}
+
+.copilot-message-context-label {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--size-2-1);
+  max-width: 100%;
+  padding: var(--size-2-1) var(--size-4-2);
+  background: var(--background-secondary);
+  border-radius: var(--radius-m);
+  white-space: nowrap;
+}
+
+.copilot-message-context-label a.internal-link {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: inherit;
+}
+
+.copilot-message-context-icon svg,
+.copilot-message-context-delivery svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.copilot-message-context-delivery.is-left-out {
+  color: var(--text-warning);
+}
+
+.copilot-message-context-more {
+  flex: 0 0 auto;
+  padding: 0 var(--size-4-2);
+  font-size: var(--font-ui-smaller);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+}
+
+.copilot-message-context-more.is-hidden {
+  display: none;
+}
+
 .copilot-message-footer {
   display: flex;
   justify-content: flex-end;

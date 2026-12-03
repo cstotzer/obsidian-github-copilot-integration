@@ -294,6 +294,8 @@ export class CopilotChatView extends ItemView {
     });
     if (typeof ResizeObserver !== 'undefined') {
       this.userMessageResize = new ResizeObserver(() => {
+        // The labels under a user message count which of them no longer fit its line (vault-context).
+        for (const view of this.messageViews.values()) view.layoutContext();
         if (this.pinned) messagesEl.scrollTop = messagesEl.scrollHeight;
       });
     }
@@ -1121,7 +1123,10 @@ export class CopilotChatView extends ItemView {
         (session) => {
           const built = prepared.build(content, session);
           // The labels go with the message once the context is prepared; a turn that fails before keeps none.
-          if (built.labels.length > 0) userMessage.context = built.labels;
+          if (built.labels.length > 0) {
+            userMessage.context = built.labels;
+            this.messageViews.get(userMessage.id)?.setContext(built.labels);
+          }
           return { text: built.text, notes: built.notes };
         },
         (event) => {

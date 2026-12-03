@@ -5,6 +5,7 @@
 // interrupted (chat-transcript design.md Decision 7).
 
 import type { ChatMessage, ChatThread, ConversationData } from '../chat/types';
+import type { ContextLabel } from '../vault-context/items';
 import { isRecord } from '../settings/section';
 import type { SavedItem } from '../chat/transcript/items';
 import { outcomeNotice } from '../chat/transcript/reducer';
@@ -84,6 +85,24 @@ export function stopRunning(items: SavedItem[]): SavedItem[] {
   });
 }
 
+const LABEL_KINDS: readonly unknown[] = ['note', 'selection'];
+const LABEL_DELIVERIES: readonly unknown[] = ['inline', 'reference', 'unchanged', 'left-out'];
+
+/** One stored context label, or null when it is malformed; a bad line range is dropped, the label stays. */
+function readContextLabel(value: unknown): ContextLabel | null {
+  if (!isRecord(value)) return null;
+  const { kind, name, path, lines, delivery } = value;
+  if (!LABEL_KINDS.includes(kind) || typeof name !== 'string' || typeof path !== 'string' || !LABEL_DELIVERIES.includes(delivery)) return null;
+  const validLines = Array.isArray(lines) && lines.length === 2 && lines.every((n) => typeof n === 'number' && Number.isInteger(n) && n >= 1);
+  return {
+    kind: kind as ContextLabel['kind'],
+    name,
+    path,
+    ...(validLines ? { lines: [lines[0], lines[1]] as [number, number] } : {}),
+    delivery: delivery as ContextLabel['delivery'],
+  };
+}
+
 /**
  * One stored message: its saved timeline read item by item (malformed items
  * dropped, unknown kinds kept), and a reply saved while it still ran shown as
@@ -99,6 +118,12 @@ export function readMessage(stored: ChatMessage): ChatMessage {
   if ('cli' in message) {
     const cli: unknown = message.cli;
     if (!(isRecord(cli) && typeof cli.sessionId === 'string' && cli.sessionId !== '' && typeof cli.eventId === 'string' && cli.eventId !== '')) delete message.cli;
+  }
+  // The labels of the context a user message carried (vault-context): only well-formed ones are kept; none left, no field.
+  if ('context' in message) {
+    const labels = Array.isArray(message.context) ? message.context.map(readContextLabel).filter((label): label is ContextLabel => label !== null) : [];
+    if (labels.length > 0) message.context = labels;
+    else delete message.context;
   }
   if ('turn' in message && !(isRecord(message.turn) && typeof message.turn.status === 'string')) delete message.turn;
   if (message.streaming === true && message.role === 'assistant') {

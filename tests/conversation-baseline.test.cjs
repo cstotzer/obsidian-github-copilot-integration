@@ -78,7 +78,7 @@ async function openChat(plugin) {
   chat.modelSelect = null;
   chat.inputElement = { value: '', setCssProps() {} };
   chat.sendButton = { setText() {}, setAttribute() {}, addClass() {}, removeClass() {} };
-  chat.renderMessage = (message) => ({ el: { message }, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate() {} });
+  chat.renderMessage = (message) => ({ el: { message }, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate() {}, setContext() {}, layoutContext() {} });
   chat.renderReply = () => {};
   chat.scrollToBottom = () => {};
   chat.updateMessageContent = () => {};

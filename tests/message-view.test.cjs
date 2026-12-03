@@ -279,3 +279,83 @@ test('message view: a streaming reply never offers Regenerate; after finish() th
   v.finish(reply());
   assert.equal(el.findAll('copilot-message-regenerate').length, 0, 'finish rebuilds the icons without it');
 });
+
+// ── context-items (task 4.4): the label line under a sent user message ──
+
+const userMessage = (extra = {}) => ({ id: 'u', role: 'user', content: 'Explain this', timestamp: 0, ...extra });
+const labelOf = (extra = {}) => ({ kind: 'note', name: 'Plan', path: 'Projects/Plan.md', delivery: 'inline', ...extra });
+const lineOf = (el) => el.find('copilot-message-context');
+const chipsIn = (el) => el.findAll('copilot-message-context-label');
+
+test('message view: a user message with two labels shows them on one line under its text, above the footer', () => {
+  const { el } = view(userMessage({ context: [labelOf(), labelOf({ kind: 'selection', name: 'Ideas', path: 'Ideas.md', lines: [10, 14] })] }));
+  const line = lineOf(el);
+  assert.ok(line, 'the label line');
+  const chips = chipsIn(el);
+  assert.equal(chips.length, 2);
+  assert.equal(chips[0].findAll('internal-link')[0].textContent, 'Plan');
+  assert.equal(chips[1].findAll('internal-link')[0].textContent, 'Ideas · lines 10-14');
+  assert.ok(chips[1].classes.has('is-selection'));
+  assert.deepEqual(chips.map((c) => c.find('copilot-message-context-icon').icon), ['file-text', 'text-select']);
+  const kids = el.children.map((c) => c.className);
+  assert.ok(kids.indexOf('copilot-message-context') < kids.indexOf('copilot-message-footer'), 'above the footer');
+  assert.ok(kids.indexOf('copilot-message-prompt copilot-message-content markdown-rendered') < kids.indexOf('copilot-message-context'), 'under the text');
+});
+
+test('message view: a label is a note link to its path, so a click opens the note', () => {
+  const { el } = view(userMessage({ context: [labelOf()] }));
+  const link = chipsIn(el)[0].find('internal-link');
+  assert.equal(link.getAttribute('data-href'), 'Projects/Plan.md');
+});
+
+test('message view: the delivery shows as an icon with a tooltip; inline shows none', () => {
+  const { el } = view(userMessage({ context: [labelOf(), labelOf({ delivery: 'reference' }), labelOf({ delivery: 'unchanged' }), labelOf({ delivery: 'left-out' })] }));
+  const marks = el.findAll('copilot-message-context-delivery');
+  assert.deepEqual(marks.map((m) => m.getAttribute('aria-label')), ['Sent as a reference', 'Unchanged, not sent again', 'Left out: too large']);
+  assert.equal(chipsIn(el)[0].findAll('copilot-message-context-delivery').length, 0);
+});
+
+test('message view: a reply, a message without labels and one with an empty list show no label line', () => {
+  assert.equal(lineOf(view(reply({ context: [labelOf()] })).el), null);
+  assert.equal(lineOf(view(userMessage()).el), null);
+  assert.equal(lineOf(view(userMessage({ context: [] })).el), null);
+});
+
+test('message view: setContext puts the line in place once the labels are known, replaces it and removes it', () => {
+  const { v, el } = view(userMessage());
+  assert.equal(lineOf(el), null);
+  v.setContext([labelOf()]);
+  assert.equal(chipsIn(el).length, 1);
+  v.setContext([labelOf(), labelOf({ name: 'Ideas' })]);
+  assert.equal(el.findAll('copilot-message-context').length, 1, 'one line, replaced');
+  assert.equal(chipsIn(el).length, 2);
+  assert.ok(el.find('copilot-message-prompt'), 'the text is not rendered again');
+  v.setContext(undefined);
+  assert.equal(lineOf(el), null);
+});
+
+test('message view: the "+N" control counts the labels that do not fit and "show" expands the line', () => {
+  const { v, el } = view(userMessage({ context: [labelOf(), labelOf({ name: 'Ideas' }), labelOf({ name: 'Journal' })] }));
+  const labelsEl = el.find('copilot-message-context-labels');
+  const more = el.find('copilot-message-context-more');
+  assert.ok(more.classes.has('is-hidden'), 'everything fits: no control');
+  // The layout: a 100 px line, three 40 px labels; the third one is cut off.
+  labelsEl.clientWidth = 100;
+  labelsEl.children.forEach((chip, i) => { chip.offsetLeft = i * 44; chip.offsetWidth = 40; });
+  v.layoutContext();
+  assert.equal(more.classes.has('is-hidden'), false);
+  assert.equal(more.textContent, '+1');
+  assert.equal(more.getAttribute('aria-label'), 'Show 1 more');
+  more.click();
+  assert.ok(lineOf(el).classes.has('is-expanded'), 'every label shows');
+  assert.equal(more.textContent, 'Show less');
+  v.layoutContext();
+  assert.ok(lineOf(el).classes.has('is-expanded'), 'a resize does not collapse it');
+  more.click();
+  assert.equal(lineOf(el).classes.has('is-expanded'), false);
+  assert.equal(more.textContent, '+1');
+  // The pane gets wider: all fit, the control goes.
+  labelsEl.clientWidth = 300;
+  v.layoutContext();
+  assert.ok(more.classes.has('is-hidden'));
+});

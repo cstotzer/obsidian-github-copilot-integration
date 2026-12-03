@@ -212,7 +212,8 @@ function createChat({ threads = [], statusLine = false } = {}) {
     edit: (id) => chat.editQueued(id),
     play: (id) => chat.playQueued(id),
   };
-  chat.renderMessage = () => ({ el: {}, regenerate: false, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate(on) { this.regenerate = on; } });
+  // The message view fake records what the label line shows (vault-context): `labelCalls` holds each setContext(labels).
+  chat.renderMessage = (message) => ({ el: {}, message, regenerate: false, labelCalls: [], render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate(on) { this.regenerate = on; }, setContext(labels) { this.labelCalls.push(labels); }, layoutContext() {} });
   chat.scrollToBottom = () => {};
   chat.saveCount = 0;
   chat.saveConversation = async () => { chat.saveCount++; };
@@ -1758,7 +1759,7 @@ test('chat view: an undo note reaches the agent with the next message, but not t
   const shown = [];
   chat.renderMessage = (message) => {
     shown.push(message);
-    return { el: {}, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate() {} };
+    return { el: {}, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate() {}, setContext() {}, layoutContext() {} };
   };
 
   undoNotes.bind('c1', t.id);
@@ -3658,11 +3659,13 @@ test('send path: Regenerate resends with the note in full after its rewind or re
   const first = chat.send('four');
   await flush();
   await completeTurn(chat, 0, first);
+  await new Promise((resolve) => setTimeout(resolve, 3)); // message ids are Date.now(): keep them apart
   const second = chat.send('five');
   await flush();
   assert.ok(chat.turns[1].prompt.includes('[Note 1, unchanged]'));
   await completeTurn(chat, 1, second);
   t.messages.at(-2).cli = { sessionId: 's2', eventId: 'e9' }; // set by the user-turn event in a real turn
+  await new Promise((resolve) => setTimeout(resolve, 3));
   const run = chat.regenerateLastReply(lastReply(t));
   await flush();
   assert.equal(chat.turns.length, 3);
@@ -3736,4 +3739,47 @@ test('send path: the selection of a turn that did reach Copilot does not come ba
   await flush();
   await completeTurn(chat, 0, pending);
   assert.equal(chat.pendingSelectionContext, null);
+});
+
+// ── context-items (task 4.4): the labels appear on the shown message once the builder ran ──
+
+test('labels: the user message is shown without labels and gets them once the context is prepared', async () => {
+  const { chat, thread: t } = createChat();
+  activeNote(chat, 'Plan', 'plan text');
+  const shown = [];
+  const render = chat.renderMessage;
+  chat.renderMessage = (message) => { const view = render(message); shown.push({ message, view, labelsWhenShown: message.context }); return view; };
+  const pending = chat.send('Explain this');
+  await flush();
+  const user = shown.find((s) => s.message.role === 'user');
+  assert.equal(user.labelsWhenShown, undefined, 'shown at once, without labels');
+  assert.deepEqual(user.view.labelCalls, [[{ kind: 'note', name: 'Plan', path: 'Plan.md', delivery: 'inline' }]], 'the label line is rendered in place once the builder ran');
+  assert.deepEqual(t.messages[0].context, [{ kind: 'note', name: 'Plan', path: 'Plan.md', delivery: 'inline' }]);
+  await completeTurn(chat, 0, pending);
+});
+
+test('labels: a turn that fails before the builder runs leaves the message without labels, in the view and in the saved conversation', async () => {
+  const { chat, thread: t } = createChat();
+  activeNote(chat, 'Plan', 'plan text');
+  const views = [];
+  const render = chat.renderMessage;
+  chat.renderMessage = (message) => { const view = render(message); views.push(view); return view; };
+  // Copilot is not running: the manager rejects before it opens a session, so the builder never runs.
+  chat.sessionManager.sendMessage = async () => { throw new RuntimeNotRunning({ status: 'stopped' }); };
+  await chat.send('Explain this');
+  assert.equal('context' in t.messages[0], false);
+  assert.ok(views.every((v) => v.labelCalls.length === 0));
+  assert.ok(!JSON.stringify(t).includes('"context"'));
+});
+
+test('labels: a message without any context never calls setContext', async () => {
+  const { chat } = createChat();
+  activeNote(chat, null);
+  const views = [];
+  const render = chat.renderMessage;
+  chat.renderMessage = (message) => { const view = render(message); views.push(view); return view; };
+  const pending = chat.send('Hello');
+  await flush();
+  assert.ok(views.every((v) => v.labelCalls.length === 0));
+  await completeTurn(chat, 0, pending);
 });
