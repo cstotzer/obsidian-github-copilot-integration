@@ -23,9 +23,12 @@ import { undoNoticeText } from './core/vault-tools/journal';
 import { effectiveFolders } from './core/vault-tools/scope';
 import { VaultTools } from './core/vault-tools/service';
 import { ObsidianVault } from './adapters/obsidian/vault';
+import { ObsidianActiveNote, selectionLines } from './adapters/obsidian/active-note';
+import type { ActiveNotePort } from './core/ports/active-note';
 import { vaultToolsSettingsSection } from './ui/settings/vault-tools-section';
 import type { ChatData, ChatOptions } from './core/chat/types';
 import type { ConversationStorage } from './core/ports/conversation-storage';
+import type { CatalogModel } from './core/ports/copilot-runtime';
 import type { SettingsStorage } from './core/ports/settings-storage';
 import { ConversationStore, type ConversationLoadReport } from './core/conversation-history/store';
 import { openStores, type MoveOutcome } from './core/conversation-history/open';
@@ -176,7 +179,8 @@ export default class CopilotPlugin extends Plugin {
   /** The vault tools of chat sessions (vault-tools); null before onload(). */
   vaultTools: VaultTools | null = null;
   private obsidianVault?: ObsidianVault;
-  availableModels: { id: string; name: string }[] = [];
+  private obsidianActiveNote?: ObsidianActiveNote;
+  availableModels: CatalogModel[] = [];
   private abortControllers: AbortController[] = [];
   private escapeHandler: (event: KeyboardEvent) => void;
   private activeInlineEditPopup: InlineEditPopup | null = null;
@@ -192,6 +196,14 @@ export default class CopilotPlugin extends Plugin {
   get consoleSink(): ConsoleSink {
     return (this.diagnosticsConsole ??= new ConsoleSink());
   }
+
+  /** The active Markdown note and its selection, for the chat's context items (vault-context). */
+  get activeNote(): ActiveNotePort {
+    return (this.obsidianActiveNote ??= new ObsidianActiveNote(this.app));
+  }
+
+  /** Whether the agent's read tool may read the note at `path`: a too-large context item goes as a reference only then (vault-context). */
+  canReadNote = (path: string): boolean => this.vaultTools?.canReadNote(path) ?? false;
 
   /** The vault behind the vault tools (vault-tools); reads Obsidian's vault only when used. */
   get vaultPort(): ObsidianVault {
@@ -335,7 +347,7 @@ export default class CopilotPlugin extends Plugin {
               .setTitle('Send to Copilot Chat')
               .setIcon('message-square')
               .onClick(() => {
-                void this.sendSelectionToChat(selection, view);
+                void this.sendSelectionToChat(selection, view, selectionLines(editor));
               });
           });
         }
@@ -678,7 +690,7 @@ export default class CopilotPlugin extends Plugin {
     popup.show();
   }
 
-  private async sendSelectionToChat(selection: string, view: MarkdownView): Promise<void> {
+  private async sendSelectionToChat(selection: string, view: MarkdownView, lines: { fromLine: number; toLine: number }): Promise<void> {
     await this.activateChatView();
 
     const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_COPILOT_CHAT);
@@ -686,7 +698,7 @@ export default class CopilotPlugin extends Plugin {
 
     const chatView = leaves[0].view as CopilotChatView;
     const fileName = view.file?.basename || 'unknown';
-    chatView.setContextAndFocus(selection, fileName);
+    chatView.setContextAndFocus({ text: selection, sourceFile: fileName, path: view.file?.path ?? '', ...lines });
   }
 
   private registerActionCommands() {

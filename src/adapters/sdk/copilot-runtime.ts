@@ -351,11 +351,17 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
 
   async listModels(): Promise<ModelInfo[]> {
     const models = await this.requireClient().listModels();
-    return models.map((model) => ({
-      id: model.id,
-      name: model.name,
-      disabledByPolicy: model.policy?.state === 'disabled',
-    }));
+    return models.map((model) => {
+      // `capabilities` is experimental in the SDK: read it defensively; a missing or odd value gives no limit.
+      const limit: unknown = (model as { capabilities?: { limits?: { max_prompt_tokens?: unknown } } }).capabilities?.limits?.max_prompt_tokens;
+      const maxPromptTokens = typeof limit === 'number' && Number.isFinite(limit) && limit > 0 ? limit : undefined;
+      return {
+        id: model.id,
+        name: model.name,
+        disabledByPolicy: model.policy?.state === 'disabled',
+        ...(maxPromptTokens !== undefined ? { maxPromptTokens } : {}),
+      };
+    });
   }
 
   private async waitForExit(): Promise<void> {

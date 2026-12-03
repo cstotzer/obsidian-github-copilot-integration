@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { useRecordingLogger } = require('./helpers/recording-log.cjs');
 const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
+const { activeNoteMocks } = require('./helpers/active-note-stub.cjs');
 const { storeWith } = require('./helpers/settings-store.cjs');
 const { attachRuntime, readyRuntime, settle } = require('./helpers/plugin-runtime.cjs');
 const { fakeLauncherDeps } = require('./helpers/fake-launcher.cjs');
@@ -41,6 +42,7 @@ const fsStub = {
 const diag = diagnosticsStubs();
 const mocks = {
   ...diag.mocks,
+  ...activeNoteMocks,
   // The write diff's CodeMirror view (vault-write-tools); renderer tests load the real one.
   './diff-view': { mountDiffView: () => ({ destroy() {} }) },
   obsidian: {
@@ -125,6 +127,34 @@ async function startReal(plugin) {
   await plugin.runtime.start();
   await settle();
 }
+
+// context-items task 3.1: the model's prompt limit reaches the catalog (vault-context, design.md Decision 6).
+test('the catalog keeps a model\'s prompt limit and drops one that is not a positive number', async () => {
+  const caps = (max_prompt_tokens) => ({ capabilities: { limits: { max_prompt_tokens } } });
+  nextClient = sdkClient({
+    listModels: async () => [
+      { id: 'big', name: 'Big', ...caps(128000) },
+      { id: 'none', name: 'None' },
+      { id: 'zero', name: 'Zero', ...caps(0) },
+      { id: 'nan', name: 'NaN', ...caps(NaN) },
+      { id: 'text', name: 'Text', ...caps('128000') },
+      { id: 'negative', name: 'Negative', ...caps(-1) },
+      { id: 'no-limits', name: 'No limits', capabilities: {} },
+      { id: 'off', name: 'Off', policy: { state: 'disabled' }, ...caps(1000) },
+    ],
+  });
+  const { plugin } = createPlugin();
+  await startReal(plugin);
+  assert.deepEqual(plugin.availableModels, [
+    { id: 'big', name: 'Big', maxPromptTokens: 128000 },
+    { id: 'none', name: 'None' },
+    { id: 'zero', name: 'Zero' },
+    { id: 'nan', name: 'NaN' },
+    { id: 'text', name: 'Text' },
+    { id: 'negative', name: 'Negative' },
+    { id: 'no-limits', name: 'No limits' },
+  ]);
+});
 
 test('a failed startup catalog fetch can be retried and updates open chat', async () => {
   notices.length = 0;

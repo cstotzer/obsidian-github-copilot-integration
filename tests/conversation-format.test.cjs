@@ -207,3 +207,57 @@ test('message-edit: newSessionNext is kept only as true', () => {
     assert.equal('newSessionNext' in readThread(thread('1', { newSessionNext: value })), false, String(value));
   }
 });
+
+// ── context-items (task 4.4): the labels of a user message's context (vault-context, Decision 9) ──
+
+const label = (extra = {}) => ({ kind: 'note', name: 'Plan', path: 'Projects/Plan.md', delivery: 'inline', ...extra });
+const readLabels = (context) => readThread(thread('1', { messages: [message('m1', 'user', 'hi', { context })] })).messages[0];
+
+test('context labels: valid labels round-trip through a saved conversation; the format stays 1', () => {
+  const labels = [label(), label({ kind: 'selection', name: 'Ideas', path: 'Ideas.md', lines: [10, 14], delivery: 'reference' })];
+  const t = thread('1', { messages: [message('m1', 'user', 'Explain', { context: labels })] });
+  const written = JSON.parse(serializeConversation(t));
+  assert.equal(written.formatVersion, CONVERSATION_FORMAT);
+  assert.equal(CONVERSATION_FORMAT, 1);
+  const parsed = parseConversation('1', JSON.stringify(written));
+  assert.deepEqual(parsed.thread.messages[0].context, labels);
+});
+
+test('context labels: every delivery and both kinds are accepted', () => {
+  for (const delivery of ['inline', 'reference', 'unchanged', 'left-out']) {
+    assert.equal(readLabels([label({ delivery })]).context[0].delivery, delivery);
+  }
+  assert.equal(readLabels([label({ kind: 'selection' })]).context[0].kind, 'selection');
+});
+
+test('context labels: a malformed label is dropped and the others stay', () => {
+  const bad = [null, 'x', 3, {}, label({ kind: 'canvas' }), label({ delivery: 'sometimes' }), label({ name: 5 }), label({ path: null })];
+  const read = readLabels([...bad, label()]);
+  assert.deepEqual(read.context, [label()]);
+});
+
+test('context labels: a bad line range is dropped, the label stays', () => {
+  for (const lines of [[1], [1, 2, 3], ['a', 'b'], [0, 4], [1.5, 2], 'x', null]) {
+    const read = readLabels([label({ kind: 'selection', lines })]);
+    assert.deepEqual(read.context, [label({ kind: 'selection' })], JSON.stringify(lines));
+  }
+});
+
+test('context labels: an empty or non-array value drops the field; the message still shows', () => {
+  for (const context of [[], 'x', 5, {}, null, [null, 7]]) {
+    const read = readLabels(context);
+    assert.equal('context' in read, false, JSON.stringify(context));
+    assert.equal(read.content, 'hi');
+  }
+});
+
+test('context labels: a conversation saved before labels existed shows its messages without them', () => {
+  const read = readThread(thread('1'));
+  assert.equal('context' in read.messages[0], false);
+  assert.deepEqual(read, thread('1'));
+});
+
+test('context labels: unknown keys inside a label are not kept, the known ones are', () => {
+  const read = readLabels([{ ...label(), content: 'SECRET NOTE TEXT', extra: 1 }]);
+  assert.deepEqual(read.context, [label()]);
+});

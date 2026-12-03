@@ -18,8 +18,17 @@ import type { AgentDefinition, PluginTool, SessionOptions } from '../ports/copil
 import { RuntimeNotRunning, isRuntimeNotRunning } from '../runtime/state';
 import type { TurnEvent } from '../turn/events';
 import { runTurn, type RunTurnOptions, type TurnResult } from '../turn/run-turn';
+import { SentNotes, type SentNote, type SentNotesView } from '../vault-context/sent-notes';
 import { rewindResult } from './message-edit';
 import { TodoTracker } from './todos';
+
+/**
+ * Builds a turn's prompt once its Copilot session is known (vault-context,
+ * design.md Decision 4): `sent` tells what the session already holds of each
+ * note. `notes` are the notes the prompt sends in full; they are recorded
+ * when the CLI confirms the prompt.
+ */
+export type PromptBuilder = (session: { id: string; sent: SentNotesView }) => { text: string; notes: readonly SentNote[] };
 
 /** Tells the agent that notes are Obsidian Flavored Markdown (obsidian-markdown-guidance); goes before the link sentence in both chat system messages. */
 export const CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION =
@@ -133,6 +142,8 @@ export class ChatSessionManager {
   private readonly closing = new Map<string, Promise<void>>();
   /** Conversations with a turn running in this manager (message-edit: a rewind is refused then). */
   private readonly running = new Set<string>();
+  /** What each Copilot session last received of each note (vault-context, Decision 4); in memory only. */
+  private readonly sentNotes = new SentNotes();
   private readonly now: () => number;
 
   /**
@@ -248,7 +259,7 @@ export class ChatSessionManager {
    */
   async sendMessage(
     thread: ChatThread,
-    content: string,
+    content: string | PromptBuilder,
     onEvent: (event: TurnEvent) => void,
     signal?: AbortSignal,
   ): Promise<TurnResult> {
@@ -272,7 +283,9 @@ export class ChatSessionManager {
       // Undo notes queued until now (also during an earlier turn) go before this prompt, once.
       const undoNotes = this.options.undoNotes;
       const notes = undoNotes?.take(thread.id) ?? null;
-      const prompt = notes ? `${notes}\n\n${content}` : content;
+      // The prompt is built now that the session is known: what it holds decides what the context carries.
+      const built = typeof content === 'string' ? { text: content, notes: [] } : content({ id: session.id, sent: this.sentNotes });
+      const prompt = notes ? `${notes}\n\n${built.text}` : built.text;
 
       const result = await runTurn(session, prompt, {
         inactivityMs: this.options.inactivityMs,
@@ -283,6 +296,10 @@ export class ChatSessionManager {
           stats.count(event, this.log);
           if (event.type === 'permission-request' && event.toolCallId) undoNotes?.bind(event.toolCallId, thread.id);
           if (event.type === 'todos-changed') void tracker?.changed();
+          // The CLI holds the prompt now: the session holds the notes it sent in full (Decision 4).
+          if (event.type === 'user-turn') this.sentNotes.record(session.id, built.notes);
+          // A compacted conversation may no longer hold them.
+          if (event.type === 'compaction' && event.phase === 'end') this.sentNotes.forgetSession(session.id);
           if (event.type === 'user-turn') {
             // Only the manager knows which session runs the turn (message-edit, Decision 2); the event id only is logged.
             this.log.debug('User turn recorded', { conversation: thread.id, session: session.id, event: event.eventId });
@@ -300,6 +317,7 @@ export class ChatSessionManager {
       // The CLI stopped unexpectedly: its sessions are gone, so forget this one
       // without disconnect(), which would wait on a dead connection.
       if (result.runtimeLost) {
+        this.sentNotes.forgetSession(session.id);
         this.forget(thread.id);
       } else if (result.cancelConfirmed === false) {
         // The CLI did not confirm the end of the turn: the session may still be
@@ -337,6 +355,8 @@ export class ChatSessionManager {
       if (answer.cleanupWarning !== undefined) {
         this.log.warn('Rewind cleanup failed', { conversation: thread.id, session: session.id, outcome: answer.cleanupWarning, ...(answer.error !== undefined ? { error: answer.error } : {}) });
       }
+      // The rewound turns may have held notes: the session is not known to hold them any more.
+      this.sentNotes.forgetSession(session.id);
       return {
         kind: 'rewound',
         ...(answer.eventsRemoved !== undefined ? { eventsRemoved: answer.eventsRemoved } : {}),
@@ -405,6 +425,7 @@ export class ChatSessionManager {
    * stopped unexpectedly (runtime-crash-recovery, Decision 3).
    */
   forgetAllSessions(): void {
+    this.sentNotes.forgetAll();
     this.activeSessions.clear();
     this.todoTrackers.clear();
     this.pluginToolNames.clear();
@@ -421,6 +442,8 @@ export class ChatSessionManager {
    * unconfirmed cancel, and its next session is a new one even when no session is open here.
    */
   resetSession(threadId: string): void {
+    const open = this.activeSessions.get(threadId);
+    if (open) this.sentNotes.forgetSession(open.id);
     this.dropSession(threadId);
     this.fresh.add(threadId);
   }

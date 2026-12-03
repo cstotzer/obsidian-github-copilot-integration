@@ -325,18 +325,6 @@
   background: var(--background-primary);
 }
 
-.copilot-chat-context {
-  font-size: var(--font-ui-smaller);
-  color: var(--text-muted);
-  flex: 0 1 auto;
-  max-width: 35%;
-  min-width: 0;
-  text-align: right;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 /* The current conversation's title; click to rename (conversation-list). */
 .copilot-chat-toolbar .copilot-chat-title {
   flex: 1;
@@ -522,6 +510,72 @@
 }
 
 /* The footer: actions, time and (verbose) meta on one right-aligned line. */
+/* The labels of the context a user message carried: one line, "+N" for those that do not fit (vault-context). */
+.copilot-message-context {
+  display: flex;
+  align-items: center;
+  flex: 1 1 10em;
+  gap: var(--size-4-1);
+  min-width: 0;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.copilot-message-context-labels {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  gap: var(--size-4-1);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.copilot-message-context.is-expanded .copilot-message-context-labels {
+  flex-wrap: wrap;
+}
+
+.copilot-message-context-label {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--size-2-1);
+  max-width: 100%;
+  white-space: nowrap;
+}
+
+.copilot-message-context-label a.internal-link {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--link-color);
+}
+
+.copilot-message-context-label a.internal-link:hover {
+  color: var(--link-color-hover);
+}
+
+.copilot-message-context-icon svg,
+.copilot-message-context-delivery svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.copilot-message-context-delivery.is-left-out {
+  color: var(--text-warning);
+}
+
+.copilot-message-context-more {
+  flex: 0 0 auto;
+  padding: 0 var(--size-4-2);
+  font-size: var(--font-ui-smaller);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+}
+
+.copilot-message-context-more.is-hidden {
+  display: none;
+}
+
 .copilot-message-footer {
   display: flex;
   justify-content: flex-end;
@@ -660,36 +714,60 @@
   align-items: stretch;
 }
 
-.copilot-chat-selection-context {
-  width: 100%;
+/* The context chips above the input: the active note, a selection, the restore chip (vault-context). */
+.copilot-context-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--size-4-1);
-  padding: var(--size-2-2) var(--size-4-2);
+  width: 100%;
+}
+
+.copilot-context-row.is-hidden {
+  display: none;
+}
+
+.copilot-context-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-2-1);
+  max-width: 100%;
+  min-width: 0;
+  padding: var(--size-2-1) var(--size-4-2);
   background: var(--background-secondary);
   border-radius: var(--radius-m);
   font-size: var(--font-ui-smaller);
   color: var(--text-muted);
 }
 
-.copilot-chat-selection-context.is-hidden {
-  display: none;
+.copilot-context-chip.is-reference {
+  color: var(--text-normal);
 }
 
-.copilot-chat-selection-label {
-  flex: 1;
+.copilot-context-chip.is-left-out {
+  color: var(--text-warning);
+  border: 1px solid var(--text-warning);
+}
+
+.copilot-context-chip.is-restore {
+  border: 1px dashed var(--background-modifier-border);
+  background: transparent;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.copilot-context-label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* The chip's close button: a quiet icon button (clickable-icon). */
-.copilot-chat-selection-dismiss {
+.copilot-context-remove {
   flex-shrink: 0;
   padding: var(--size-2-1);
 }
 
-.copilot-chat-selection-dismiss svg {
+.copilot-context-remove svg {
   width: var(--icon-xs);
   height: var(--icon-xs);
 }

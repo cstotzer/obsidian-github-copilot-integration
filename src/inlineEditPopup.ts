@@ -1,3 +1,4 @@
+import type { CatalogModel } from './core/ports/copilot-runtime';
 import { EditorView } from '@codemirror/view';
 
 export type InlineEditMode = 'replace' | 'append';
@@ -16,7 +17,7 @@ export class InlineEditPopup {
     editorView: EditorView,
     selectionFrom: number,
     selectionTo: number,
-    availableModels: { id: string; name: string }[],
+    availableModels: CatalogModel[],
     defaultModel: string,
     onSubmit: (instruction: string, mode: InlineEditMode, model: string) => void,
     onDismiss: () => void,

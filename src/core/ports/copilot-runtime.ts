@@ -105,6 +105,15 @@ export interface ModelInfo {
   id: string;
   name: string;
   disabledByPolicy: boolean;
+  /** The model's prompt limit in tokens, when the catalog gives one (vault-context, context budget). */
+  maxPromptTokens?: number;
+}
+
+/** A model of the catalog as the chat and the inline edit list it. */
+export interface CatalogModel {
+  id: string;
+  name: string;
+  maxPromptTokens?: number;
 }
 
 export type RuntimeConnectionStatus = 'idle' | 'starting' | 'ready' | 'stopped' | 'failed';

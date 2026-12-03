@@ -1312,3 +1312,142 @@ test('newSessionNext: after the reset session is recorded, the following message
   await sendAndIdle(manager, sessions, t, 'two', events);
   assert.equal(events.some((e) => e.type === 'session-not-resumed' || e.type === 'session-resumed'), false);
 });
+
+// ── context-items (task 3.3): the prompt builder and the sent-notes memory ──
+
+const { prepareContext } = loadSource('core/vault-context/context.ts');
+const quietLog = { error() {}, warn() {}, info() {}, debug() {} };
+
+/** A PromptBuilder for the note "Plan" with `text`; records the session ids it was called with. */
+function planBuilder(text, calls = []) {
+  return (session) => {
+    calls.push(session.id);
+    const built = prepareContext({
+      port: { current: () => ({ path: 'Plan.md', name: 'Plan', text, selection: null }) },
+      activeRemoved: () => false, pinned: null, maxPromptTokens: 128_000, canRead: () => true, log: quietLog,
+    }).build('Q', session);
+    return { text: built.text, notes: built.notes };
+  };
+}
+
+/** Runs one turn to its end; `userTurn` false ends it without the CLI confirming the prompt. */
+async function runTurn(manager, sessions, t, prompt, { userTurn = true, index = sessions.length } = {}) {
+  const turn = manager.sendMessage(t, prompt, () => {});
+  await flush();
+  const session = sessions[index] ?? sessions.at(-1);
+  if (userTurn) session.emit('user.message', {}, { id: `evt-${Math.random()}` });
+  session.emitEvent({ type: 'idle', at: 0 });
+  await turn;
+  return session;
+}
+const sentOf = (session) => session.sent.at(-1);
+
+test('sent notes: a string prompt is sent as it is', async () => {
+  const { manager, sessions } = setup();
+  const session = await runTurn(manager, sessions, thread('a'), 'plain text', { index: 0 });
+  assert.equal(sentOf(session), 'plain text');
+});
+
+test('sent notes: the builder runs once the session is open, and its text is the prompt', async () => {
+  const { manager, sessions } = setup();
+  const calls = [];
+  const turn = manager.sendMessage(thread('a'), planBuilder('plan text', calls), () => {});
+  await flush();
+  assert.deepEqual(calls, [sessions[0].id]);
+  sessions[0].emitEvent({ type: 'idle', at: 0 });
+  await turn;
+  assert.ok(sentOf(sessions[0]).includes('plan text'));
+  assert.ok(sentOf(sessions[0]).endsWith('User question: Q'));
+});
+
+test('sent notes: the second turn in the same session sees the note as unchanged; a changed text is sent in full', async () => {
+  const { manager, sessions } = setup();
+  const t = thread('a');
+  const session = await runTurn(manager, sessions, t, planBuilder('plan text'), { index: 0 });
+  await runTurn(manager, sessions, t, planBuilder('plan text'), { index: 0 });
+  assert.equal(sessions.length, 1);
+  assert.ok(!sentOf(session).includes('plan text'));
+  assert.ok(sentOf(session).includes('[Note 1, unchanged]'));
+  await runTurn(manager, sessions, t, planBuilder('plan text, edited'), { index: 0 });
+  assert.ok(sentOf(session).includes('plan text, edited'));
+});
+
+test('sent notes: a turn that fails before the CLI confirms the prompt records nothing', async () => {
+  const { manager, sessions } = setup();
+  const t = thread('a');
+  const session = await runTurn(manager, sessions, t, planBuilder('plan text'), { index: 0, userTurn: false });
+  await runTurn(manager, sessions, t, planBuilder('plan text'), { index: 0 });
+  assert.ok(sentOf(session).includes('plan text'), 'in full again');
+  assert.ok(!sentOf(session).includes('unchanged'));
+});
+
+test('sent notes: another conversation, a session reset by an edit and a failed resume start without a record', async () => {
+  const { manager, sessions, runtime } = setup();
+  await runTurn(manager, sessions, thread('a'), planBuilder('plan text'), { index: 0 });
+  // A new conversation has its own session.
+  const other = await runTurn(manager, sessions, thread('b'), planBuilder('plan text'), { index: 1 });
+  assert.ok(sentOf(other).includes('plan text'));
+  // An edit reset the conversation: its next session is new.
+  const reset = { ...thread('c'), newSessionNext: true };
+  const fresh = await runTurn(manager, sessions, reset, planBuilder('plan text'), { index: 2 });
+  assert.ok(sentOf(fresh).includes('plan text'));
+  // A resume that fails falls back to a new session.
+  runtime.resumeError = new Error('gone');
+  const resumed = await runTurn(manager, sessions, recorded('d', ['s-old']), planBuilder('plan text'), { index: 3 });
+  assert.ok(sentOf(resumed).includes('plan text'));
+});
+
+test('sent notes: after a successful rewind the note goes in full; a failed rewind keeps the record', async () => {
+  const { manager, sessions } = setup();
+  const t = thread('a');
+  const session = await runTurn(manager, sessions, t, planBuilder('plan text'), { index: 0 });
+  session.rewindAnswer = { outcome: 'failure', reason: 'x' };
+  await manager.rewind(t, 'evt-1');
+  await runTurn(manager, sessions, t, planBuilder('plan text'), { index: 0 });
+  assert.ok(sentOf(session).includes('[Note 1, unchanged]'), 'a rewind that failed removed nothing');
+  session.rewindAnswer = { outcome: 'success', eventsRemoved: 2 };
+  assert.equal((await manager.rewind(t, 'evt-1')).kind, 'rewound');
+  await runTurn(manager, sessions, t, planBuilder('plan text'), { index: 0 });
+  assert.ok(sentOf(session).includes('plan text') && !sentOf(session).includes('unchanged'));
+});
+
+test('sent notes: after a reset the next session has no record', async () => {
+  const { manager, sessions } = setup();
+  const t = thread('a');
+  await runTurn(manager, sessions, t, planBuilder('plan text'), { index: 0 });
+  manager.resetSession('a');
+  const next = await runTurn(manager, sessions, t, planBuilder('plan text'), { index: 1 });
+  assert.ok(sentOf(next).includes('plan text'));
+});
+
+test('sent notes: after Copilot reports that it compacted the conversation the note goes in full', async () => {
+  const { manager, sessions } = setup();
+  const t = thread('a');
+  const session = await runTurn(manager, sessions, t, planBuilder('plan text'), { index: 0 });
+  // A compaction that only started changes nothing.
+  const start = manager.sendMessage(t, planBuilder('plan text'), () => {});
+  await flush();
+  session.emit('user.message', {}, { id: 'e1' });
+  session.emitEvent({ type: 'compaction', phase: 'start' });
+  session.emitEvent({ type: 'idle', at: 0 });
+  await start;
+  assert.ok(sentOf(session).includes('unchanged'));
+  const end = manager.sendMessage(t, planBuilder('plan text'), () => {});
+  await flush();
+  session.emit('user.message', {}, { id: 'e2' });
+  session.emitEvent({ type: 'compaction', phase: 'end', success: true });
+  session.emitEvent({ type: 'idle', at: 0 });
+  await end;
+  await runTurn(manager, sessions, t, planBuilder('plan text'), { index: 0 });
+  assert.ok(sentOf(session).includes('plan text') && !sentOf(session).includes('unchanged'));
+});
+
+test('sent notes: when the CLI stops unexpectedly the records are forgotten', async () => {
+  const { manager, sessions } = setup();
+  const t = thread('a');
+  const session = await runTurn(manager, sessions, t, planBuilder('plan text'), { index: 0 });
+  manager.forgetAllSessions();
+  // Resuming the same Copilot session id: nothing is known about what it holds.
+  const resumed = await runTurn(manager, sessions, { ...t, sessionIds: [session.id] }, planBuilder('plan text'), { index: 1 });
+  assert.ok(sentOf(resumed).includes('plan text'));
+});

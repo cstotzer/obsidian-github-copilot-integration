@@ -5,6 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
+const { activeNoteMocks } = require('./helpers/active-note-stub.cjs');
 const { pluginDisk } = require('./helpers/plugin-disk.cjs');
 const { serializeConversation, serializeIndex } = loadSource('core/conversation-history/format.ts');
 
@@ -12,6 +13,7 @@ const notices = [];
 const diag = diagnosticsStubs();
 const mocks = {
   ...diag.mocks,
+  ...activeNoteMocks,
   // The write diff's CodeMirror view (vault-write-tools); renderer tests load the real one.
   './diff-view': { mountDiffView: () => ({ destroy() {} }) },
   obsidian: {

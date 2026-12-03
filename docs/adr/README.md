@@ -35,3 +35,4 @@ Decisions that span more than one capability or constrain future changes. Per-ch
 | [0026](0026-a-conversation-resumes-its-last-copilot-session.md) | A conversation resumes its last Copilot session | Proposed |
 | [0027](0027-a-deleted-conversations-sessions-are-deleted-now-or-at-the-next-start.md) | A deleted conversation's Copilot sessions are deleted, now or at the next start | Proposed |
 | [0028](0028-editing-a-message-rewinds-the-conversations-copilot-session-in-place.md) | Editing a message rewinds the conversation's Copilot session in place | Accepted |
+| [0029](0029-chat-context-is-a-list-of-items-with-one-delivery-rule.md) | Chat context is a list of items with one delivery rule | Accepted |

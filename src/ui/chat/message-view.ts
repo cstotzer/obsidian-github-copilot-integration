@@ -5,6 +5,8 @@
 // after it, Edit (message-edit).
 
 import type { ChatMessage } from '../../core/chat/types';
+import type { ContextLabel } from '../../core/vault-context/items';
+import { ContextLabelLine } from './context-labels';
 import type { TranscriptItem } from '../../core/chat/transcript/items';
 import type { RenderContext } from './context';
 import { formatReplyMeta, formatTime } from './format';
@@ -35,6 +37,8 @@ export class MessageView {
   private starting: HTMLElement | null = null;
   private actionsEl: HTMLElement | null = null;
   private regenerateBtn: HTMLElement | null = null;
+  /** The labels of the context a user message carried, on the footer line, left of the time (vault-context). */
+  private contextLine: ContextLabelLine | null = null;
 
   constructor(
     private message: ChatMessage,
@@ -59,6 +63,7 @@ export class MessageView {
 
     // One line: the actions, the time and, on a reply, the meta (design.md Decision 1).
     this.footer = this.el.createDiv({ cls: 'copilot-message-footer' });
+    if (message.role === 'user') this.setContext(message.context);
     this.footer.createSpan({ cls: 'copilot-message-time', text: formatTime(message.timestamp) });
     if (message.role === 'assistant') {
       // Verbose shows the reply's duration and tokens (by the view's verbose class).
@@ -68,6 +73,24 @@ export class MessageView {
       // Copy gives the text as typed, not as rendered (user-message-markdown, Decision 4); Edit follows it (message-edit).
       this.addActions(false);
     }
+  }
+
+  /**
+   * Shows the labels of the context this user message carried under its text, or removes the line
+   * (none, or a message from before labels existed). The rest of the message is not re-rendered.
+   */
+  setContext(labels: readonly ContextLabel[] | undefined): void {
+    this.contextLine?.el.remove();
+    this.contextLine = null;
+    if (this.message.role !== 'user' || !labels || labels.length === 0) return;
+    this.contextLine = new ContextLabelLine(labels, this.ctx);
+    this.footer.insertBefore(this.contextLine.el, this.footer.firstChild);
+    this.contextLine.layout();
+  }
+
+  /** Recounts the labels that do not fit on the line; the chat view calls it when the message's size changed. */
+  layoutContext(): void {
+    this.contextLine?.layout();
   }
 
   /** While the reply waits or streams: its status line ("Copilot is starting…"; empty clears it). */
@@ -134,7 +157,7 @@ export class MessageView {
 
   private createActions(): HTMLElement {
     const actionsEl = createDiv({ cls: 'copilot-message-actions' });
-    this.footer.insertBefore(actionsEl, this.footer.firstChild);
+    this.footer.insertBefore(actionsEl, this.contextLine ? this.contextLine.el.nextSibling : this.footer.firstChild);
     this.actionsEl = actionsEl;
     return actionsEl;
   }

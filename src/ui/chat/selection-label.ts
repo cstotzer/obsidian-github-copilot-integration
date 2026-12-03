@@ -4,7 +4,7 @@ import type { SelectionContext } from '../../core/chat/queue';
 
 const PREVIEW_CHARS = 60;
 
-export function selectionLabel(selection: SelectionContext): string {
+export function selectionLabel(selection: Pick<SelectionContext, 'text' | 'sourceFile'>): string {
   const preview = selection.text.length > PREVIEW_CHARS
     ? selection.text.slice(0, PREVIEW_CHARS) + '...'
     : selection.text;

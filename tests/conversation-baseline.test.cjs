@@ -13,6 +13,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
+const { activeNoteMocks } = require('./helpers/active-note-stub.cjs');
 const { pluginDisk } = require('./helpers/plugin-disk.cjs');
 
 class Notice { constructor() {} }
@@ -20,6 +21,7 @@ class Notice { constructor() {} }
 const diag = diagnosticsStubs();
 const mocks = {
   ...diag.mocks,
+  ...activeNoteMocks,
   obsidian: {
     Plugin: class {}, Modal: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, SuggestModal: class {}, ItemView: class {}, Notice, Setting: class {},
   },
@@ -76,7 +78,7 @@ async function openChat(plugin) {
   chat.modelSelect = null;
   chat.inputElement = { value: '', setCssProps() {} };
   chat.sendButton = { setText() {}, setAttribute() {}, addClass() {}, removeClass() {} };
-  chat.renderMessage = (message) => ({ el: { message }, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate() {} });
+  chat.renderMessage = (message) => ({ el: { message }, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate() {}, setContext() {}, layoutContext() {} });
   chat.renderReply = () => {};
   chat.scrollToBottom = () => {};
   chat.updateMessageContent = () => {};
