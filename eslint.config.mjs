@@ -108,5 +108,20 @@ export default defineConfig(
       '@typescript-eslint/no-restricted-imports': ['error', { ...sdkBan, paths: [...sdkBan.paths, sinkLibraryBan] }],
     },
   },
-  // src/main.ts (composition root) and the flat modules in src/: unrestricted.
+  // src/main.ts (the composition root) is unrestricted. It is the only .ts file
+  // that may sit directly in src/; the folder-boundaries rule also keeps every
+  // other folder from importing it.
+  {
+    files: ['src/*.ts'],
+    ignores: ['src/main.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'Program',
+          message: 'Only src/main.ts may sit directly in src/. Put this file in src/core/ (no outside systems), src/adapters/<system>/ or src/ui/ (ADR 0011).',
+        },
+      ],
+    },
+  },
 );

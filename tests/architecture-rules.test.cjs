@@ -48,6 +48,7 @@ const FORBIDDEN = {
     "const required = require('./other');",
     "import { createStream } from 'rotating-file-stream';",
     "console.log('not through the logger');",
+    "import { main } from '../main';",
   ],
   'src/adapters/a/forbidden.ts': [
     "import { view } from '../../ui/allowed';",
@@ -59,6 +60,7 @@ const FORBIDDEN = {
     "export * from '../../ui';",
     "const lazy = import('../b/thing');",
     "type B = import('../b/thing').Other;",
+    "import { main } from '../../main';",
   ],
   // The first real adapter folder (runtime-manager): the SDK is its own system.
   'src/adapters/sdk/forbidden.ts': [
@@ -92,6 +94,11 @@ const FORBIDDEN = {
     "export * from '../adapters/b/thing';",
     "type T = import('../adapters/a/own').Thing2;",
     "import { createStream } from 'rotating-file-stream';",
+    "import { main } from '../main';",
+  ],
+  // The lint guard: only src/main.ts may sit directly in src/.
+  'src/flat.ts': [
+    'export const flat = 1;',
   ],
 };
 
@@ -101,9 +108,8 @@ const ALLOWED = [
   'src/adapters/a/allowed.ts',
   'src/adapters/a/own.ts',
   'src/adapters/b/thing.ts',
-  // May import the SDK, core, and a flat module in src/ (a file directly in src/, such as main.ts).
+  // May import the SDK and core.
   'src/adapters/sdk/allowed.ts',
-  'src/session-policy.ts',
   'src/ui/allowed.ts',
   'src/main.ts',
 ];

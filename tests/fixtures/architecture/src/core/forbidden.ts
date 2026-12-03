@@ -23,3 +23,4 @@ const lazy = import('./other');
 const required = require('./other');
 import { createStream } from 'rotating-file-stream';
 console.log('not through the logger');
+import { main } from '../main';
