@@ -19,7 +19,7 @@ Through entry points that survive the move: `plugin.executeAction` and the comma
 
 ## 3. Core functions
 
-- [ ] 3.1 Add `src/core/actions/run.ts` with `appendedText`, `actionPrompt`, `inlineEditAction`, `actionCommandId` and the `InlineEditMode` type (design.md Q1), and `tests/editor-actions-run.test.cjs` with fakes: a blank reply gives `''`; the reply is trimmed and set between line breaks; the first occurrence of the selection is removed (known gap, pinned as is); the prompt with and without a selection; the inline-edit action per mode with the exact system prompt; the slug of a name with spaces, emoji and punctuation. Switch `src/main.ts` and `inline-edit-popup.ts` to them and delete `processText` from `main.ts`. Verify: the new tests and group 1 pass; `npm run lint` (no Obsidian, CodeMirror or Node in `src/core/`); `npm run build:release`.
+- [x] 3.1 Add `src/core/actions/run.ts` with `appendedText`, `actionPrompt`, `inlineEditAction`, `actionCommandId` and the `InlineEditMode` type (design.md Q1), and `tests/editor-actions-run.test.cjs` with fakes: a blank reply gives `''`; the reply is trimmed and set between line breaks; the first occurrence of the selection is removed (known gap, pinned as is); the prompt with and without a selection; the inline-edit action per mode with the exact system prompt; the slug of a name with spaces, emoji and punctuation. Switch `src/main.ts` and `inline-edit-popup.ts` to them and delete `processText` from `main.ts`. Verify: the new tests and group 1 pass; `npm run lint` (no Obsidian, CodeMirror or Node in `src/core/`); `npm run build:release`.
 
 ## 4. EditorActions
 

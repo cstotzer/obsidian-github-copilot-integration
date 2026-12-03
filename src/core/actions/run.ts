@@ -1,0 +1,40 @@
+// Editor actions (editor-actions): the pure parts of running an action, apart
+// from the editor, the session and the notices.
+
+import type { CopilotAction } from './actions';
+
+/** How inline edit puts its result in the note: replacing the selection, or below it. */
+export type InlineEditMode = 'replace' | 'append';
+
+/** What the editor shows and inserts below the selection for the reply `reply`; the selection's first occurrence is dropped from it. Empty for a blank reply. */
+export function appendedText(reply: string, selection: string): string {
+  if (!reply.trim()) return '';
+  const cleanText = reply.trim();
+  return ['\n', cleanText.replace(selection, '').trim(), '\n'].join('');
+}
+
+/** The message an action sends: its prompt, then the selection after a blank line. */
+export function actionPrompt(action: CopilotAction, selection: string): string {
+  return action.prompt + (selection ? '\n\n' + selection : '');
+}
+
+/** The action behind one inline edit: the user's instruction as the prompt, with the fixed system prompt. */
+export function inlineEditAction(instruction: string, mode: InlineEditMode, model: string): CopilotAction {
+  return {
+    name: 'Inline edit',
+    icon: '✏️',
+    system: [
+      'You are an AI assistant editing text inline. You output RAW CONTENT ONLY.',
+      'When outputting code, always wrap it in a fenced Markdown code block with the correct language identifier (e.g. ```python).',
+      'NEVER include introductory text, explanations, preamble, or commentary like "Here is..." or "Sure, here\'s...". Output ONLY the raw content that will be inserted directly into the document.',
+    ].join('\n'),
+    prompt: instruction,
+    replaceSelection: mode === 'replace',
+    model: model,
+  };
+}
+
+/** The command id of an action: `copilot-` and its name in lower case, runs of other characters as one hyphen. */
+export function actionCommandId(action: CopilotAction): string {
+  return 'copilot-' + action.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+}

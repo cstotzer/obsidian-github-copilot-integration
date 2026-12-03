@@ -13,8 +13,9 @@ import {
   releaseTrackedRange,
 } from './ui/editor/request-position-tracker';
 import { CopilotChatView, VIEW_TYPE_COPILOT_CHAT } from './chatView';
-import { InlineEditPopup, InlineEditMode } from './ui/editor/inline-edit-popup';
+import { InlineEditPopup } from './ui/editor/inline-edit-popup';
 import type { CopilotAction } from './core/actions/actions';
+import { actionCommandId, actionPrompt, appendedText, inlineEditAction, type InlineEditMode } from './core/actions/run';
 import { actionsSection, type ActionSettings } from './core/actions/settings';
 import { chatSection } from './core/chat/settings';
 import { chatSessionSection, type ChatSessionSettings } from './core/chat-session/settings';
@@ -666,18 +667,7 @@ export default class CopilotPlugin extends Plugin {
         popup.dismiss();
         this.activeInlineEditPopup = null;
 
-        const action: CopilotAction = {
-          name: 'Inline edit',
-          icon: '✏️',
-          system: [
-            'You are an AI assistant editing text inline. You output RAW CONTENT ONLY.',
-            'When outputting code, always wrap it in a fenced Markdown code block with the correct language identifier (e.g. ```python).',
-            'NEVER include introductory text, explanations, preamble, or commentary like "Here is..." or "Sure, here\'s...". Output ONLY the raw content that will be inserted directly into the document.',
-          ].join('\n'),
-          prompt: instruction,
-          replaceSelection: mode === 'replace',
-          model: model,
-        };
+        const action = inlineEditAction(instruction, mode, model);
         void this.executeAction(editor, action);
       },
       () => {
@@ -703,9 +693,8 @@ export default class CopilotPlugin extends Plugin {
 
   private registerActionCommands() {
     for (const action of this.settingsStore.get('actions').actions) {
-      const id = 'copilot-' + action.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
       this.addCommand({
-        id,
+        id: actionCommandId(action),
         name: action.icon + ' ' + action.name,
         editorCallback: (editor: Editor) => this.executeAction(editor, action),
       });
@@ -767,7 +756,7 @@ export default class CopilotPlugin extends Plugin {
       if (!spinner) return;
       spinner.processText(
         updatedString,
-        (text: string) => this.processText(text, selection || ''),
+        (text: string) => appendedText(text, selection || ''),
         cursorOffsetTo,
       );
       this.app.workspace.updateOptions();
@@ -794,7 +783,7 @@ export default class CopilotPlugin extends Plugin {
       // Stream into the decoration (not the document). Escape aborts the
       // controller, which cancels the turn on the CLI.
       let streamedText = '';
-      result = await runTurn(session, action.prompt + (selection ? '\n\n' + selection : ''), {
+      result = await runTurn(session, actionPrompt(action, selection), {
         signal: abortController.signal,
         onDelta: (delta) => {
           streamedText += delta;
@@ -880,7 +869,7 @@ export default class CopilotPlugin extends Plugin {
               const insertOffset = mappedRange.insertAfter;
               const insertPos = editor.offsetToPos(insertOffset);
               const isLastLine = editor.lastLine() === insertPos.line;
-              const text = this.processText(finalText, selection || '');
+              const text = appendedText(finalText, selection || '');
               editor.replaceRange(isLastLine ? '\n' + text : text, {
                 ch: 0,
                 line: insertPos.line + 1,
@@ -895,12 +884,6 @@ export default class CopilotPlugin extends Plugin {
         endActivity();
       }
     }
-  }
-
-  private processText(text: string, selectedText: string): string {
-    if (!text.trim()) return '';
-    const cleanText = text.trim();
-    return ['\n', cleanText.replace(selectedText, '').trim(), '\n'].join('');
   }
 
   /**

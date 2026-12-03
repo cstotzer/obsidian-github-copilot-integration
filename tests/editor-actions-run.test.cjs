@@ -1,0 +1,58 @@
+// editor-actions: the pure parts of running an action (src/core/actions/run.ts).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+
+const { appendedText, actionPrompt, inlineEditAction, actionCommandId } = loadSource('core/actions/run.ts');
+
+const action = (overrides = {}) => ({ name: 'Summarize', icon: '🍭', system: 'sys', prompt: 'Summarize it.', ...overrides });
+
+test('appendedText: a blank reply gives an empty string', () => {
+  assert.equal(appendedText('', 'selection'), '');
+  assert.equal(appendedText(' \n\t ', 'selection'), '');
+});
+
+test('appendedText: the reply is trimmed and set between line breaks', () => {
+  assert.equal(appendedText('  The summary.\n', ''), '\nThe summary.\n');
+  assert.equal(appendedText('The summary.', 'selected'), '\nThe summary.\n');
+});
+
+test('appendedText: the first occurrence of the selection is removed from the reply (known gap: pinned as it is)', () => {
+  assert.equal(appendedText('abc quoted abc', 'abc'), '\nquoted abc\n');
+  assert.equal(appendedText('Intro: the selected text, again.', 'the selected text'), '\nIntro: , again.\n');
+});
+
+test('actionPrompt: the prompt alone without a selection, the prompt and the selection after a blank line with one', () => {
+  assert.equal(actionPrompt(action(), ''), 'Summarize it.');
+  assert.equal(actionPrompt(action(), 'Some text'), 'Summarize it.\n\nSome text');
+});
+
+test('inlineEditAction: append mode keeps the instruction, the model and the fixed system prompt', () => {
+  const result = inlineEditAction('Make it shorter', 'append', 'model-x');
+  assert.deepEqual(result, {
+    name: 'Inline edit',
+    icon: '✏️',
+    system: [
+      'You are an AI assistant editing text inline. You output RAW CONTENT ONLY.',
+      'When outputting code, always wrap it in a fenced Markdown code block with the correct language identifier (e.g. ```python).',
+      'NEVER include introductory text, explanations, preamble, or commentary like "Here is..." or "Sure, here\'s...". Output ONLY the raw content that will be inserted directly into the document.',
+    ].join('\n'),
+    prompt: 'Make it shorter',
+    replaceSelection: false,
+    model: 'model-x',
+  });
+});
+
+test('inlineEditAction: replace mode sets replaceSelection', () => {
+  const result = inlineEditAction('Rewrite', 'replace', 'auto');
+  assert.equal(result.replaceSelection, true);
+  assert.equal(result.prompt, 'Rewrite');
+  assert.equal(result.model, 'auto');
+});
+
+test('actionCommandId: the name in lower case, runs of other characters as one hyphen', () => {
+  assert.equal(actionCommandId(action({ name: 'Fix spelling and grammar' })), 'copilot-fix-spelling-and-grammar');
+  assert.equal(actionCommandId(action({ name: 'Summarize' })), 'copilot-summarize');
+  assert.equal(actionCommandId(action({ name: '✨ Make it  pop!!' })), 'copilot--make-it-pop-');
+  assert.equal(actionCommandId(action({ name: 'A/B test (v2)' })), 'copilot-a-b-test-v2-');
+});
