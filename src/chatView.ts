@@ -553,6 +553,11 @@ export class CopilotChatView extends ItemView {
     void this.saveConversation(thread.id);
   }
 
+  /** The conversations this view holds: the one it shows and the one of its running turn (conversation-retention, Decision 6). */
+  heldConversationIds(): string[] {
+    return [this.currentThreadId, this.turnThreadId].filter((id): id is string => typeof id === 'string');
+  }
+
   /**
    * Conversation `id` is about to be deleted (conversation-delete, design.md
    * Decision 4): when this view shows it, it leaves it like a switch and shows

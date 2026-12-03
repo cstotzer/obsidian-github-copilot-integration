@@ -8,6 +8,8 @@ const { useRecordingLogger } = require('./helpers/recording-log.cjs');
 const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
 const { storeWith } = require('./helpers/settings-store.cjs');
 const { fakeRuntimeWorld, deferred } = require('./helpers/fake-runtime.cjs');
+const { pluginDisk } = require('./helpers/plugin-disk.cjs');
+const { memoryConversationStorage } = require('./helpers/memory-conversation-storage.cjs');
 
 const notices = [];
 class Notice {
@@ -236,4 +238,124 @@ test('undo-last-agent-edit: registered without a hotkey; nothing to undo, then t
   gate.resolve();
   await settle();
   await plugin.runtime.shutdown();
+});
+
+// ── conversation-retention: the run at load (design.md Decisions 6 and 8) ─────
+
+const DAY = 86_400_000;
+const { serializeConversation, serializeIndex } = loadSource('core/conversation-history/format.ts');
+const aged = (id, days, extra = {}) => {
+  const t = Date.now() - days * DAY;
+  return { id, model: 'auto', created: t, updated: t, messages: [{ id: `${id}-m`, role: 'user', content: `text ${id}`, timestamp: t }], ...extra };
+};
+
+/** A disk whose conversation folder holds `threads`, `current` being the saved current one. */
+function diskWith(threads, { current = threads[0].id, settings = null, newerFiles = {} } = {}) {
+  const conversations = memoryConversationStorage({
+    files: { ...Object.fromEntries(threads.map((t) => [t.id, serializeConversation(t)])), ...newerFiles },
+    index: serializeIndex({ threads, currentThreadId: current }),
+  });
+  return pluginDisk(settings, { conversations });
+}
+
+/** onload() with the real stores on `disk`; returns the plugin and its recorded log lines. */
+async function loadOn(disk) {
+  const { plugin, gate } = createPlugin();
+  const entries = useRecordingLogger(plugin);
+  plugin.loadSettings = function () { return Plugin.prototype.loadSettings.call(this, disk.ports); };
+  await plugin.onload();
+  await settle();
+  await plugin.conversations.whenIdle();
+  // While Copilot is still starting: the sessions of deleted conversations wait in the list.
+  const pending = plugin.conversations.pendingSessions().map((p) => p.id);
+  gate.resolve();
+  await settle();
+  const done = async () => { await plugin.runtime.shutdown(); };
+  return { plugin, entries, done, pending };
+}
+const idsOf = (plugin) => plugin.conversations.data.threads.map((t) => t.id);
+const lines = (entries, text) => entries.filter((e) => e.text.startsWith(text));
+
+test('retention at load: a conversation 120 days old is deleted and its sessions are pending; one 30 days old stays', async () => {
+  const disk = diskWith([aged('cur', 1), aged('old', 120, { sessionIds: ['s-old'] }), aged('young', 30)]);
+  const { plugin, entries, done, pending } = await loadOn(disk);
+  assert.deepEqual(idsOf(plugin), ['cur', 'young']);
+  assert.ok(!disk.conversations.files.has('old'), 'the file is gone');
+  assert.deepEqual(pending, ['s-old']);
+  assert.deepEqual(JSON.parse(disk.conversations.index).conversations.map((c) => c.id), ['cur', 'young']);
+  const info = lines(entries, 'Old conversations deleted');
+  assert.equal(info.length, 1);
+  assert.match(info[0].text, /"trigger":"load"/);
+  assert.ok(!JSON.stringify(entries).includes('text old'), 'no message text in the log');
+  await done();
+});
+
+test('retention at load: a vault without the key gets 90 days', async () => {
+  const disk = diskWith([aged('cur', 1), aged('old', 100)]);
+  const { plugin, done } = await loadOn(disk);
+  assert.equal(plugin.settingsStore.get('conversationHistory').conversationRetentionDays, 90);
+  assert.deepEqual(idsOf(plugin), ['cur']);
+  await done();
+});
+
+test('retention at load: Never keeps every conversation', async () => {
+  const disk = diskWith([aged('cur', 1), aged('old', 730)], { settings: { settingsVersion: 5, conversationRetentionDays: 0 } });
+  const { plugin, entries, done } = await loadOn(disk);
+  assert.deepEqual(idsOf(plugin), ['cur', 'old']);
+  assert.deepEqual(lines(entries, 'Old conversations deleted'), []);
+  await done();
+});
+
+test('retention at load: the saved current conversation stays at any age', async () => {
+  const disk = diskWith([aged('cur', 200), aged('old', 200)], { current: 'cur' });
+  const { plugin, done } = await loadOn(disk);
+  assert.deepEqual(idsOf(plugin), ['cur']);
+  await done();
+});
+
+test('retention at load: a conversation from a newer version and a damaged file are unchanged on disk', async () => {
+  const newerText = JSON.stringify({ ...JSON.parse(serializeConversation(aged('newer', 60))), formatVersion: 99 });
+  const damaged = '{ not json';
+  const disk = diskWith([aged('cur', 1)], { newerFiles: { newer: newerText, damaged } });
+  disk.settingsStorage.load = async () => ({ settingsVersion: 5, conversationRetentionDays: 30 });
+  const { plugin, done } = await loadOn(disk);
+  assert.equal(disk.conversations.files.get('newer'), newerText);
+  assert.equal(disk.conversations.files.get('damaged'), damaged);
+  assert.ok(idsOf(plugin).includes('newer'));
+  await done();
+});
+
+test('retention at load: skipped, with a debug reason, when settings are unreadable or newer, or the move held or failed', async () => {
+  const cases = [
+    ['settings-unreadable', (d) => { d.loadError = new Error('EACCES'); }],
+    ['settings-newer', (d) => { d.data = { settingsVersion: 99 }; }],
+    ['move-failed', (d) => {
+      d.data = { settingsVersion: 4, chatSettings: { threads: [aged('legacy', 1)], currentThreadId: 'legacy', autoIncludeContext: true } };
+      d.settingsStorage.backup = async () => { throw new Error('EACCES'); };
+    }],
+    ['move-held', (d) => {
+      d.data = { settingsVersion: 4, chatSettings: { threads: [aged('legacy', 1)], currentThreadId: 'legacy', autoIncludeContext: true } };
+      const load = d.settingsStorage.load;
+      let n = 0;
+      d.settingsStorage.load = async () => {
+        const data = await load();
+        if (++n === 2) data.chatSettings.threads.push(aged('unseen', 1));
+        return data;
+      };
+    }],
+  ];
+  for (const [reason, arrange] of cases) {
+    const disk = diskWith([aged('cur', 1), aged('old', 200)]);
+    arrange(disk);
+    const { plugin, entries, done } = await loadOn(disk);
+    assert.ok(idsOf(plugin).includes('old'), `${reason}: nothing deleted`);
+    assert.ok(disk.conversations.files.has('old'), `${reason}: file kept`);
+    const skipped = lines(entries, 'Old conversations not checked');
+    assert.equal(skipped.length, 1, reason);
+    assert.equal(skipped[0].level, 'debug');
+    assert.match(skipped[0].text, new RegExp(`"reason":"${reason}"`));
+    assert.match(skipped[0].text, /"trigger":"load"/);
+    assert.deepEqual(lines(entries, 'Old conversations deleted'), [], reason);
+    await done();
+  }
 });
