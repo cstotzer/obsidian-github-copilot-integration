@@ -2895,7 +2895,6 @@ const { RuntimeNotRunning } = loadSource('core/runtime/state.ts');
 
 /** The rendering the edit tests only count. */
 function stubRendering(chat) {
-  chat.resizeInput = () => {};
   chat.refreshTitle = () => { chat.titleRefreshes = (chat.titleRefreshes ?? 0) + 1; };
   chat.renderMessages = () => { chat.renders = (chat.renders ?? 0) + 1; };
 }
