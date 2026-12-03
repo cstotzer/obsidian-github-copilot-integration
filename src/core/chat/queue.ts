@@ -101,6 +101,17 @@ export class ChatQueue {
     return null;
   }
 
+  /**
+   * Holds a non-empty queue that is not held while no turn runs (message-regenerate, design.md
+   * Decision 7): text queued while a regenerate waited for Copilot, which then sent nothing. Logs
+   * "Queue held" with the reason; does nothing on an empty or held queue or while a turn runs.
+   */
+  hold(reason: string): void {
+    if (this.messages.length === 0 || this.isHeld || this.running) return;
+    this.isHeld = true;
+    this.log.info('Queue held', { count: this.messages.length, reason });
+  }
+
   /** Removes and returns a held message to send now; only while held and no turn runs. */
   play(id: string): QueuedMessage | null {
     if (!this.isHeld || this.running) return null;
