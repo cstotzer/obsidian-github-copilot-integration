@@ -529,6 +529,78 @@ test('chat view: when the active note cannot be read, the message is still sent 
   await pending;
 });
 
+// context-items task 1.1: baseline for the vault-context requirements the change touches, written against the code before it.
+
+/** An active-note fake: the workspace's file and what the vault reads from it. */
+function activeNote(chat, notes, active) {
+  chat.settings.autoIncludeContext = true;
+  chat.app = { workspace: { getActiveFile: () => (active.name ? { basename: active.name, path: `${active.name}.md` } : null) }, vault: { read: async (f) => notes[f.basename] } };
+}
+
+test('context baseline: a message with an active note carries its name and text, then the user question', async () => {
+  const { chat } = createChat();
+  activeNote(chat, { Meeting: 'Agenda: budget' }, { name: 'Meeting' });
+  const pending = chat.send('Summarize this note');
+  await flush();
+  assert.equal(chat.turns[0].prompt, 'Full document:\nFile: Meeting\nContent:\n"""\nAgenda: budget\n"""\n\nUser question: Summarize this note');
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+});
+
+test('context baseline: without an active note the message is sent as typed', async () => {
+  const { chat } = createChat();
+  activeNote(chat, {}, { name: null });
+  const pending = chat.send('Hello');
+  await flush();
+  assert.equal(chat.turns[0].prompt, 'Hello');
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+});
+
+test('context baseline: the toolbar shows the active note\'s name, and nothing without one', () => {
+  const { chat } = createChat();
+  const shown = { text: null, emptied: 0 };
+  const container = { empty() { shown.emptied++; shown.text = null; }, setText(text) { shown.text = text; } };
+  const active = { name: 'Meeting' };
+  activeNote(chat, {}, active);
+  chat.updateContextIndicator(container);
+  assert.equal(shown.text, '\u{1F4C4} Meeting');
+  active.name = null;
+  chat.updateContextIndicator(container);
+  assert.equal(shown.text, null);
+});
+
+test('context baseline: the selection goes with the next message only, and the next one carries none', async () => {
+  const { chat } = createChat();
+  chat.selectionContextChip = chipFake();
+  chat.pendingSelectionContext = { text: 'picked', sourceFile: 'Plan' };
+  const first = chat.send('one');
+  await flush();
+  assert.match(chat.turns[0].prompt, /Referenced selection from "Plan":\n"""\npicked\n"""/);
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await first;
+  const second = chat.send('two');
+  await flush();
+  assert.equal(chat.turns[1].prompt, 'two');
+  chat.turns[1].finish({ status: 'completed', text: 'ok' });
+  await second;
+});
+
+test('context baseline: the saved user message holds only the typed text, not the note or the selection', async () => {
+  const { chat, thread: t } = createChat();
+  activeNote(chat, { Meeting: 'secret agenda' }, { name: 'Meeting' });
+  chat.selectionContextChip = chipFake();
+  chat.pendingSelectionContext = { text: 'secret words', sourceFile: 'Plan' };
+  const pending = chat.send('Explain this');
+  await flush();
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+  const user = t.messages[0];
+  assert.equal(user.content, 'Explain this');
+  const saved = JSON.stringify(t);
+  assert.ok(!saved.includes('secret agenda') && !saved.includes('secret words'));
+});
+
 // chat-queue task 1.1: baseline for the send path that moves out of
 // handleSendMessage(), written against the code before the move.
 
