@@ -24,11 +24,6 @@ The plugin SHALL offer the setting "Delete conversations after", with the values
 - **WHEN** Obsidian starts with this version for the first time
 - **THEN** "Delete conversations after" shows 90 days, and that conversation is deleted without a dialog
 
-#### Scenario: An edit counts as activity
-- **GIVEN** the limit is 30 days, and a conversation's last reply was 40 days ago, but 10 days ago the user confirmed an edit in it that removed messages
-- **WHEN** Obsidian starts
-- **THEN** the history still lists that conversation
-
 #### Scenario: Raising the limit deletes nothing
 - **GIVEN** the limit is 90 days
 - **WHEN** the user sets it to 365 days
@@ -39,6 +34,42 @@ The plugin SHALL offer the setting "Delete conversations after", with the values
 - **WHEN** Obsidian starts
 - **THEN** the log holds one info line that names two deleted conversations and the limit of 90 days, and no title or message text
 - **AND** a start with no conversation older than the limit adds no such line
+
+### Requirement: The retention limit measures age from a conversation's last activity
+A conversation's last activity SHALL be the latest of: the end of its last reply, the last edit or regenerate that removed messages from it, and its newest message, even one whose reply never ended. Renaming a conversation SHALL NOT count as activity.
+
+#### Scenario: An edit counts as activity
+- **GIVEN** the limit is 30 days, and a conversation's last reply was 40 days ago, but 10 days ago the user confirmed an edit in it that removed messages
+- **WHEN** Obsidian starts
+- **THEN** the history still lists that conversation
+
+#### Scenario: An interrupted reply counts as activity
+- **GIVEN** the limit is 30 days, and a conversation's last finished reply was 40 days ago, but 10 days ago the user sent a message in it and Obsidian quit before the reply ended
+- **WHEN** Obsidian starts
+- **THEN** the history still lists that conversation
+
+### Requirement: The retention limit is skipped on unreadable, newer or unmoved settings
+The retention limit SHALL NOT delete any conversation at load when the plugin's saved settings could not be read or were saved by a newer version of the plugin, or when the move of conversations out of the settings file has not finished. When the user changes the limit while the plugin cannot save its settings, it SHALL NOT delete any conversation, and the setting SHALL show the saved value again.
+
+#### Scenario: The settings file cannot be read
+- **GIVEN** the plugin's saved settings file cannot be read, and a conversation that is not current had its last reply 200 days ago
+- **WHEN** Obsidian starts
+- **THEN** no conversation is deleted, and the history still lists that conversation
+
+#### Scenario: The settings were saved by a newer version
+- **GIVEN** the plugin's saved settings were written by a newer version of the plugin, and a conversation that is not current had its last reply 200 days ago
+- **WHEN** Obsidian starts
+- **THEN** no conversation is deleted, and the history still lists that conversation
+
+#### Scenario: The move of conversations out of the settings file has not finished
+- **GIVEN** the settings file still holds conversations that the move to the conversations folder could not finish, and a conversation that is not current had its last reply 200 days ago
+- **WHEN** Obsidian starts
+- **THEN** no conversation is deleted, and the history still lists that conversation
+
+#### Scenario: The limit is changed while the settings cannot be saved
+- **GIVEN** the plugin's saved settings were written by a newer version of the plugin, the limit shows Never, and a conversation not on screen had its last reply 200 days ago
+- **WHEN** the user sets the limit to 30 days
+- **THEN** no dialog is shown, no conversation is deleted, and the setting shows Never again
 
 ### Requirement: The retention limit spares conversations in use and ones it cannot write
 The retention limit SHALL NOT delete the conversation a chat view shows, a conversation with a running reply, or the saved current conversation, however old it is. It SHALL NOT delete or change a conversation that could not be read or that a newer version of the plugin saved.
@@ -69,7 +100,7 @@ When the user picks a value of "Delete conversations after" that would delete co
 #### Scenario: Lower the limit with old conversations
 - **GIVEN** the limit is Never, and three conversations not on screen had their last reply more than 180 days ago
 - **WHEN** the user sets the limit to 180 days
-- **THEN** a dialog asks "Delete 3 conversations now?"
+- **THEN** a dialog says that 3 conversations will be deleted
 - **AND** after the user confirms, the history no longer lists the three conversations and the setting shows 180 days
 
 #### Scenario: Cancel the dialog
