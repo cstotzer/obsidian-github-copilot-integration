@@ -113,3 +113,11 @@ test('chat styles: the dividers are calm (subtle-dividers): straight lines, a mu
   assert.match(bodyOf(/\.is-not-resumed$/), /--color-orange|--text-warning/, 'not-resumed uses the warning tone');
   assert.ok(!css.includes('copilot-transcript-divider-wave'), 'no wave class is left');
 });
+
+test('chat styles: a divider is upright, only the "Resumed" label is italic (subtle-dividers, design.md Decision 1)', () => {
+  const all = rules(css);
+  const bodyOf = (sel) => all.filter(({ selector }) => selector === sel).map(({ body }) => body).join('\n');
+  // .copilot-transcript-notice is italic; the divider must not inherit that.
+  assert.match(bodyOf('.copilot-transcript-entry.copilot-transcript-divider'), /font-style:\s*normal/);
+  assert.match(bodyOf('.copilot-transcript-divider.is-resumed .copilot-transcript-divider-label'), /font-style:\s*italic/);
+});

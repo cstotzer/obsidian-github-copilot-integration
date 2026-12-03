@@ -1032,6 +1032,7 @@
   padding-left: 0;
   min-height: var(--copilot-first-line);
   font-size: var(--font-ui-smaller);
+  font-style: normal;
   color: var(--text-muted);
 }
 
