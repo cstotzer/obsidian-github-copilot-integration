@@ -97,8 +97,8 @@ export class CopilotChatView extends ItemView {
   private removedPath: string | null = null;
   /** The active note the chips last saw, to tell when another note became active. */
   private lastActivePath: string | null = null;
-  /** Stops listening to the active note's changes. */
-  private stopActiveNote: (() => void) | null = null;
+  /** Stops listening to the active note's changes and to "Allowed folders". */
+  private stopContextListeners: (() => void) | null = null;
   private modelSelect: HTMLSelectElement | null = null;
   /** Verbose transcript in this view (not saved). */
   private verbose = false;
@@ -235,14 +235,20 @@ export class CopilotChatView extends ItemView {
       this.renderMessages();
     }
 
-    // The chips follow the active note and its selection (vault-context).
-    this.stopActiveNote = this.plugin.activeNote.onChange(() => this.refreshContextChips());
+    // The chips follow the active note and its selection, and "Allowed folders", which decides
+    // whether a too-large note goes as a reference or is left out (vault-context).
+    const stopNote = this.plugin.activeNote.onChange(() => this.refreshContextChips());
+    const stopScope = this.plugin.settingsStore.subscribe('vaultTools', () => this.refreshContextChips());
+    this.stopContextListeners = () => {
+      stopNote();
+      stopScope();
+    };
     this.refreshContextChips();
   }
 
   async onClose(): Promise<void> {
-    this.stopActiveNote?.();
-    this.stopActiveNote = null;
+    this.stopContextListeners?.();
+    this.stopContextListeners = null;
     this.userMessageResize?.disconnect();
     this.userMessageResize = null;
     // Save this view's conversation and, while a turn runs, the turn's (conversation-store, Decision 1).

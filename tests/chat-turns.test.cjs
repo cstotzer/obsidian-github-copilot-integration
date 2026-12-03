@@ -201,7 +201,7 @@ function createChat({ threads = [], statusLine = false } = {}) {
   chat.chipRow = { renders: [], render(state) { this.renders.push(state); }, get last() { return this.renders.at(-1); } };
   chat.removedPath = null;
   chat.lastActivePath = null;
-  chat.stopActiveNote = null;
+  chat.stopContextListeners = null;
   chat.abortController = null;
   // The queue (chat-queue): the real model, and a fake view that records each render.
   chat.queue = new ChatQueue(chatLog);
@@ -2231,6 +2231,8 @@ async function openChat(threads) {
   const { chat, thread: t } = createChat({ threads });
   const data = chat.settings;
   chat.plugin.chatData = data;
+  // "Allowed folders" decides reference or left out, so the chips follow the vault-tools section (vault-context).
+  chat.plugin.settingsStore = storeWith({});
   chat.app = { workspace: { on: () => ({}) } };
   chat.registerEvent = () => {};
   chat.buildUI = () => {};
@@ -3432,6 +3434,29 @@ test('context chips: the chip row shows the active Markdown note, and follows th
   chat.statusLine = null;
   await chat.onClose();
   assert.equal(port.listeners, 0, 'onClose stops listening');
+});
+
+test('context chips: a saved change of "Allowed folders" redraws the chips, so a too-large note shows as left out before the send', async () => {
+  const { chat } = await openChat([]);
+  chat.settings.autoIncludeContext = true;
+  let allowed = true;
+  chat.plugin.canReadNote = () => allowed;
+  chat.plugin.activeNote.note = noteSnapshot({ text: 'x'.repeat(20_000) }); // over the 16,000-character item cap without a limit
+  chat.plugin.activeNote.fire();
+  assert.equal(chipsOf(chat).items[0].delivery, 'reference');
+  allowed = false;
+  const store = chat.plugin.settingsStore;
+  store.get('vaultTools').vaultToolsFolders = ['Projects'];
+  await store.save('vaultTools');
+  assert.equal(chipsOf(chat).items[0].delivery, 'left-out', 'the chip shows the note as left out at once');
+  chat.sessionManager.closeAll = async () => {};
+  chat.userMessageResize = null;
+  chat.statusLine = null;
+  await chat.onClose();
+  const renders = chat.chipRow.renders.length;
+  store.get('vaultTools').vaultToolsFolders = [];
+  await store.save('vaultTools');
+  assert.equal(chat.chipRow.renders.length, renders, 'onClose stops listening to the settings');
 });
 
 test('context chips: a canvas or any file that is not a Markdown note gives no chip (the port returns none)', async () => {
