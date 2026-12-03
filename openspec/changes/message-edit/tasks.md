@@ -60,3 +60,7 @@ Every group ends with `npm test` and `npm run build:release` passing; groups tha
   - (g) pass: with a second chat view (main area) and the sidebar view on the same conversation, an edit in the main view re-rendered the sidebar view without the removed messages and left its input empty (`message-edit-g-main-view.png`, `message-edit-c-after-confirm.png`).
   - Console: 0 errors; the only warning is the expected "Rewind failed" of the session-busy case.
   - (human) The look of the Edit icon and the dialog is Christoph's.
+
+## Accepted warnings
+
+- W1 (VERIFY-1): chat-controls "The user's message offers Edit" says no user message offers Edit while a turn runs in the conversation, but a second chat view on the same conversation still shows Edit while another view runs a turn. Confirming there fails safely (notice, warn "Rewind failed" with `session-busy`, nothing removed), as design.md Decision 7 plans. Accepted by Christoph on 2026-12-03 ("accept W1", 01:33Z). Reason: it fails safely and was planned in the design.
