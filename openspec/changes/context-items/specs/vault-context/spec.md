@@ -185,7 +185,7 @@ The active note SHALL be sent in full, not as unchanged, when the session cannot
 - **THEN** the prompt carries the text of "Plan"
 
 ### Requirement: A message keeps the labels of its context
-The user's message SHALL be shown, and saved, with the text the user typed and with the labels of its context items: kind, name, path and how each was sent. The note content and the selection text SHALL NOT be shown with the message or saved. The labels SHALL show under the message on one line, as many as fit, with a control that shows the rest. A message saved without labels SHALL show none.
+The user's message SHALL be shown and saved with the typed text and the labels of its context items (kind, name, path, how each was sent), never with note content or selection text. The labels SHALL show under the message on one line, with a control that shows the rest. The message SHALL show at once and its labels once its context is prepared; a turn that fails or is cancelled before that SHALL leave the message without labels. A message saved without labels SHALL show none.
 
 #### Scenario: Message with note and selection
 - **GIVEN** the note "Plan" is active and a selection chip holds a paragraph from "Ideas"
@@ -202,6 +202,12 @@ The user's message SHALL be shown, and saved, with the text the user typed and w
 - **GIVEN** a sent message has more labels than fit on one line under it
 - **WHEN** the user clicks the control that shows the rest
 - **THEN** every label shows
+
+#### Scenario: The turn fails before the context is prepared
+- **GIVEN** the note "Plan" is active and Copilot is not running
+- **WHEN** the user sends "Explain this"
+- **THEN** the message shows without labels
+- **AND** the saved conversation holds "Explain this" without labels
 
 #### Scenario: A message from an earlier version
 - **GIVEN** a conversation saved before labels existed
