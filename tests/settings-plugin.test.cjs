@@ -72,13 +72,12 @@ async function openChat(plugin) {
   const chat = new CopilotChatView({}, plugin.chatViewHost());
   chat.rendered = [];
   chat.messagesContainer = { toggleClass() {}, empty() { chat.rendered = []; }, appendChild(el) { chat.rendered.push(el); } };
-  chat.messageViews = new Map();
   chat.modelSelect = null;
   chat.input = fakeChatInput();
   chat.sendButton = { setText() {}, setAttribute() {}, addClass() {}, removeClass() {} };
-  chat.renderMessage = (message) => ({ el: { message }, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate() {}, setContext() {}, layoutContext() {} });
-  chat.scrollToBottom = () => {};
-  chat.updateMessageContent = () => {};
+  chat.messageList.renderMessage = (message) => ({ el: { message }, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate() {}, setContext() {}, layoutContext() {} });
+  chat.messageList.scrollToBottom = () => {};
+  chat.messageList.updateMessageContent = () => {};
   chat.turns = [];
   chat.sessionManager = {
     sendMessage(thread, prompt, onEvent) {
@@ -97,7 +96,7 @@ async function openChat(plugin) {
 
 async function sendAndComplete(chat, text, reply) {
   chat.input.text = text;
-  const pending = chat.handleSendMessage();
+  const pending = chat.sendFlow.sendInput();
   await tick();
   const turn = chat.turns[chat.turns.length - 1];
   turn.finish({ status: 'completed', text: reply });
@@ -146,7 +145,7 @@ test('version 1: the chat default model is carried over into the plugin options'
   assert.equal(plugin.settingsStore.get('chatSession').defaultChatModel, 'gpt-x');
   assert.equal(file.writes, 1, 'the move is the one write on load');
   const chat = await openChat(plugin);
-  chat.createNewThread();
+  chat.conversations.createNew();
   await settle();
   const data = file.data;
   assert.equal(file.saved.threads[1].model, 'gpt-x', 'the new conversation uses it');
@@ -196,7 +195,7 @@ test('data from a newer version loads, is reported once, and no save writes it; 
   await changeOption(plugin, 'runtime', 'cliPath', '/changed');
   assert.equal(plugin.settingsStore.get('runtime').cliPath, '/changed', 'the change applies in this session');
   const chat = await openChat(plugin);
-  chat.renderMessages();
+  chat.messageList.renderAll();
   assert.deepEqual(chat.rendered.map((el) => el.message.content), ['old']);
   await sendAndComplete(chat, 'hi', 'reply');
   await settle();
@@ -244,7 +243,7 @@ test('a data.json that is not valid JSON in the plugin folder: defaults, a notic
   plugin.availableModels = [];
   plugin.runtime = null;
   const chat = await openChat(plugin);
-  chat.createNewThread(); // what the chat view does when it opens without conversations
+  chat.conversations.createNew(); // what the chat view does when it opens without conversations
   await settle();
   await changeOption(plugin, 'runtime', 'cliPath', '/x');
   assert.equal(saves, 0);
@@ -258,7 +257,7 @@ test('A malformed conversation is left out of the move', async () => {
   const saved = { settingsVersion: 4, chatSettings: chatData({ threads: [conversation('a', [message('1', 'user', 'hi')]), broken, conversation('c')], currentThreadId: 'a' }) };
   const { plugin, file } = await loadPlugin(saved);
   const chat = await openChat(plugin);
-  chat.renderMessages();
+  chat.messageList.renderAll();
   assert.deepEqual(chat.rendered.map((el) => el.message.content), ['hi']);
   await sendAndComplete(chat, 'more', 'ok');
   assert.deepEqual(file.saved.threads.map((t) => t.id), ['a', 'c'], 'the two valid conversations are saved apart from the data file');
@@ -273,7 +272,7 @@ test('a malformed message is dropped and the others are shown in order', async (
   const messages = [message('1', 'user', 'a'), message('2', 'robot', 'x'), message('3', 'assistant', 'b'), message('4', 'user', 'c')];
   const { plugin } = await loadPlugin({ chatSettings: chatData({ threads: [conversation('t', messages)], currentThreadId: 't' }) });
   const chat = await openChat(plugin);
-  chat.renderMessages();
+  chat.messageList.renderAll();
   assert.deepEqual(chat.rendered.map((el) => el.message.content), ['a', 'b', 'c']);
 });
 
@@ -294,9 +293,9 @@ test('chat data that is not an object: automatic note context is on, the saved c
   const { plugin, file } = await loadPlugin(undefined, { disk });
   const chat = await openChat(plugin);
   assert.equal(chat.settings.autoIncludeContext, true);
-  chat.renderMessages();
+  chat.messageList.renderAll();
   assert.deepEqual(chat.rendered.map((el) => el.message.content), ['still here'], 'the chat shows the saved conversation');
-  chat.createNewThread();
+  chat.conversations.createNew();
   await settle();
   assert.equal(file.saved.threads.find((t) => t.id !== 'k').model, 'auto');
   assert.equal(file.conversations.files.get('k'), keptText, 'the saved conversation is unchanged');
@@ -310,7 +309,7 @@ test('two chat views: a new conversation in one and a reply in the other are bot
   const first = await openChat(plugin);
   const second = await openChat(plugin);
 
-  first.createNewThread();
+  first.conversations.createNew();
   await settle();
   const turn = await sendAndComplete(second, 'hello', 'reply in the second view');
   assert.equal(turn.thread.id, 'a', 'the second view sends to its own conversation');
@@ -330,14 +329,14 @@ test('after a restart the chat shows the conversation started last', async () =>
   const { plugin, file } = await loadPlugin({ chatSettings: chatData({ threads: [conversation('a', [message('1', 'user', 'old')])], currentThreadId: 'a' }) });
   const first = await openChat(plugin);
   const second = await openChat(plugin);
-  first.createNewThread();
+  first.conversations.createNew();
   await settle();
   await second.onClose(); // e.g. the second view closes
   const newId = file.saved.currentThreadId;
 
   const { plugin: restarted } = await loadPlugin(undefined, { disk: file });
   const chat = await openChat(restarted);
-  chat.renderMessages();
+  chat.messageList.renderAll();
   assert.deepEqual(chat.rendered, [], 'the new, empty conversation is shown');
   assert.equal(restarted.chatData.threads.length, 2);
   assert.equal(restarted.chatData.currentThreadId, newId);
@@ -349,11 +348,11 @@ test('closing a chat view saves its conversation and the running turn\'s, each o
   const { plugin, file } = await loadPlugin({ chatSettings: chatData({ threads: [conversation('a'), conversation('b')], currentThreadId: 'a' }) });
   const chat = await openChat(plugin);
   file.conversations.calls.length = 0;
-  chat.turnThreadId = 'b';
+  chat.run.startTurn('b');
   await chat.onClose();
   assert.deepEqual(file.conversations.written.sort(), ['a', 'b']);
   file.conversations.calls.length = 0;
-  chat.turnThreadId = 'a';
+  chat.run.startTurn('a');
   await chat.onClose();
   assert.deepEqual(file.conversations.written, ['a']);
 });

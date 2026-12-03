@@ -1,0 +1,198 @@
+// The messages of the shown conversation (chat-view-split, design.md Q1): one
+// MessageView per message, the queued block kept last, which reply offers
+// Regenerate, and the scroll that follows new content only while the user is
+// near the end (chat-transcript, design.md Decision 5; user-message-markdown,
+// Decision 7). A plain class the chat view builds; the DOM handles come from
+// its deps, read per call, so a replaced handle reaches it.
+import { Notice } from 'obsidian';
+import type { ChatMessage, ChatThread } from '../../core/chat/types';
+import type { ContextLabel } from '../../core/vault-context/items';
+import type { TranscriptItem } from '../../core/chat/transcript/items';
+import { regenerableReplyId } from '../../core/chat-session/message-regenerate';
+import type { RenderContext } from './context';
+import { MessageView } from './message-view';
+
+/** How close to the bottom the messages must be for the chat to follow new content. */
+export const FOLLOW_BOTTOM_PX = 40;
+
+/**
+ * Whether the messages stay pinned to their end after a scroll event
+ * (user-message-markdown, Decision 7): at the end they are; a move up away
+ * from it unpins; anything else (content growing, scroll anchoring) keeps the state.
+ */
+export function nextPinned(pinned: boolean, lastTop: number, el: { scrollTop: number; scrollHeight: number; clientHeight: number }): boolean {
+  if (isNearBottom(el)) return true;
+  if (el.scrollTop < lastTop) return false;
+  return pinned;
+}
+
+/** Whether a scrolled element shows its end, give or take FOLLOW_BOTTOM_PX. */
+export function isNearBottom(el: { scrollTop: number; scrollHeight: number; clientHeight: number }): boolean {
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_BOTTOM_PX;
+}
+
+export interface MessageListDeps {
+  /** The messages element `buildUI` made; null before it. */
+  el(): HTMLElement | null;
+  /** The queued messages' element, which stays the last child. */
+  queueEl(): HTMLElement | undefined;
+  currentThread(): ChatThread | null;
+  renderContext(): RenderContext;
+  /** Listens to `type` on `el` for the life of the view (Obsidian's `registerDomEvent`). */
+  listen<K extends keyof HTMLElementEventMap>(el: HTMLElement, type: K, handler: (event: HTMLElementEventMap[K]) => void): void;
+  /** Insert on a reply. */
+  insert(text: string): void;
+  /** Edit on a user message. */
+  edit(message: ChatMessage): Promise<void>;
+  /** Regenerate on the last reply. */
+  regenerate(message: ChatMessage): Promise<void>;
+}
+
+export class MessageList {
+  /** Each shown message, by message id. */
+  views: Map<string, MessageView> = new Map();
+  /** Whether the messages show their end: set by each scroll, so growth below does not unset it (user-message-markdown, Decision 7). */
+  pinned = true;
+  /** Watches user messages, whose embeds load after they are shown, and keeps a pinned view at the bottom. */
+  resize: ResizeObserver | null = null;
+
+  constructor(private readonly deps: MessageListDeps) {}
+
+  /** Starts following the scroll of the messages element `el`, which `buildUI` just made. */
+  attach(el: HTMLElement): void {
+    // A user who scrolls away is not pulled back when a user message grows (user-message-markdown, Decision 7).
+    // Only a move up, away from the end, unpins: growth and scroll anchoring never move up.
+    let lastTop = el.scrollTop;
+    this.deps.listen(el, 'scroll', () => {
+      this.pinned = nextPinned(this.pinned, lastTop, el);
+      lastTop = el.scrollTop;
+    });
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resize = new ResizeObserver(() => {
+        // The labels under a user message count which of them no longer fit its line (vault-context).
+        for (const view of this.views.values()) view.layoutContext();
+        if (this.pinned) el.scrollTop = el.scrollHeight;
+      });
+    }
+  }
+
+  /** Stops watching the user messages (the view is closing). */
+  detach(): void {
+    this.resize?.disconnect();
+    this.resize = null;
+  }
+
+  /** Destroys the message views (the view is closing). */
+  destroy(): void {
+    for (const view of this.views.values()) view.destroy();
+    this.views.clear();
+  }
+
+  /** Draws the shown conversation's messages again, from the start. */
+  renderAll(): void {
+    const el = this.deps.el();
+    if (!el) return;
+
+    el.empty();
+    this.resize?.disconnect();
+    for (const view of this.views.values()) view.destroy();
+    this.views.clear();
+    const queueEl = this.deps.queueEl();
+    if (queueEl) el.appendChild(queueEl);
+
+    const currentThread = this.deps.currentThread();
+    if (!currentThread) return;
+
+    for (const message of currentThread.messages) this.show(message);
+    this.refreshRegenerate();
+
+    this.scrollToBottom(true);
+  }
+
+  /** Only the reply `regenerableReplyId` names offers Regenerate; every other one loses it (message-regenerate, Decision 1). */
+  refreshRegenerate(): void {
+    const id = regenerableReplyId(this.deps.currentThread());
+    for (const [messageId, view] of this.views) view.setRegenerate(messageId === id);
+  }
+
+  /** Builds a message's view (src/ui/chat/message-view.ts); Copy and Insert act through this list's deps. */
+  renderMessage(message: ChatMessage): MessageView {
+    return new MessageView(message, this.deps.renderContext(), {
+      copy: (text) => {
+        void navigator.clipboard.writeText(text).then(() => {
+          new Notice('Copied to clipboard');
+        });
+      },
+      insert: (text) => this.deps.insert(text),
+      edit: (message) => void this.deps.edit(message),
+      regenerate: (message) => void this.deps.regenerate(message),
+    });
+  }
+
+  /** Adds a message to the end of the shown conversation. */
+  show(message: ChatMessage): void {
+    const el = this.deps.el();
+    if (!el) return;
+    const view = this.renderMessage(message);
+    this.views.get(message.id)?.destroy();
+    this.views.set(message.id, view);
+    // Above the queued messages, which stay last.
+    const queueEl = this.deps.queueEl();
+    if (queueEl) el.insertBefore(view.el, queueEl);
+    else el.appendChild(view.el);
+    if (message.role === 'user') this.resize?.observe(view.el);
+  }
+
+  /**
+   * While a reply waits or streams: shows `content` as its status line
+   * ("Copilot is starting…"; empty clears it). When it is final
+   * (`isStreaming` false): ends the streaming look and adds Copy and Insert
+   * when the reply has text of its own.
+   */
+  updateMessageContent(messageId: string, content: string, isStreaming = true): void {
+    const view = this.views.get(messageId);
+    if (!view) return;
+
+    if (isStreaming) view.setStarting(content);
+    else view.finish(this.deps.currentThread()?.messages.find((m) => m.id === messageId));
+
+    this.scrollToBottom();
+  }
+
+  /** Shows a reply's current items in its transcript view. */
+  renderReply(messageId: string, items: readonly TranscriptItem[]): void {
+    this.views.get(messageId)?.render(items);
+    this.scrollToBottom();
+  }
+
+  /** The labels of the context a user message carried, under that message. */
+  setContext(messageId: string, labels: ContextLabel[]): void {
+    this.views.get(messageId)?.setContext(labels);
+  }
+
+  /** Switches every message between compact and verbose. */
+  setVerbose(verbose: boolean): void {
+    for (const view of this.views.values()) view.setVerbose(verbose);
+  }
+
+  /**
+   * Follows new content only while the user is near the bottom (within
+   * FOLLOW_BOTTOM_PX), so a user who scrolled up is not pulled down
+   * (chat-transcript, design.md Decision 5). `force` scrolls anyway: a sent
+   * message and a reopened conversation start at the bottom.
+   */
+  scrollToBottom(force = false): void {
+    const el = this.deps.el();
+    if (!el) return;
+    if (force || isNearBottom(el)) {
+      el.scrollTop = el.scrollHeight;
+      this.pinned = true;
+    }
+  }
+
+  /** Whether the messages show their end now. */
+  nearBottom(): boolean {
+    const el = this.deps.el();
+    return !!el && isNearBottom(el);
+  }
+}

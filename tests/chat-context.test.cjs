@@ -1,0 +1,112 @@
+// ChatContext (chat-view-split, design.md Q1), without the chat view.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+const { activeNoteStub, noteSnapshot } = require('./helpers/active-note-stub.cjs');
+const { recordingLogger } = require('./helpers/recording-log.cjs');
+const { fakeChatInput } = require('./helpers/fake-chat-input.cjs');
+
+const { ChatContext } = loadSource('ui/chat/chat-context.ts');
+
+function setup({ autoIncludeContext = true, note = null } = {}) {
+  const activeNote = activeNoteStub(note);
+  const data = { autoIncludeContext };
+  const { logger } = recordingLogger();
+  const scope = new Set();
+  const input = fakeChatInput();
+  const chipRow = { renders: [], render(state) { this.renders.push(state); }, get last() { return this.renders.at(-1); } };
+  const context = new ChatContext(
+    { activeNote: () => activeNote, canReadNote: () => true, models: () => [{ id: 'auto', name: 'Auto', maxPromptTokens: 128_000 }], onVaultToolsChange: (listener) => { scope.add(listener); return () => scope.delete(listener); }, log: (source) => logger.forSource(source) },
+    { data: () => data, currentModel: () => 'auto', chipRow: () => chipRow, input: () => input },
+  );
+  return { context, activeNote, data, chipRow, input, scope };
+}
+
+test('chat context: with "autoIncludeContext" off a newly active note starts removed, and its restore chip shows', () => {
+  const { context, chipRow, activeNote } = setup({ autoIncludeContext: false, note: noteSnapshot() });
+  context.refresh();
+  assert.equal(context.removedPath, 'Plan.md');
+  assert.deepEqual(chipRow.last.items, []);
+  assert.equal(chipRow.last.removedActive, 'Plan');
+  activeNote.note = noteSnapshot({ path: 'Other.md', name: 'Other' });
+  context.refresh();
+  assert.equal(context.removedPath, 'Other.md', 'every newly active note starts removed');
+});
+
+test('chat context: × removes the chip while the note stays active, and another note brings it back', () => {
+  const { context, chipRow, activeNote } = setup({ note: noteSnapshot() });
+  context.refresh();
+  assert.equal(chipRow.last.items.length, 1);
+  context.removeActive();
+  assert.equal(chipRow.last.items.length, 0);
+  assert.equal(chipRow.last.removedActive, 'Plan');
+  context.refresh();
+  assert.equal(chipRow.last.removedActive, 'Plan', 'the removal lasts');
+  activeNote.note = noteSnapshot({ path: 'Other.md', name: 'Other' });
+  context.refresh();
+  assert.equal(chipRow.last.items.length, 1);
+  assert.equal(chipRow.last.removedActive, null);
+  context.removeActive();
+  context.restoreActive();
+  assert.equal(chipRow.last.items.length, 1);
+});
+
+test('chat context: prepare reports the removal through trackActiveNote', () => {
+  const { context, activeNote } = setup({ autoIncludeContext: false, note: noteSnapshot() });
+  // Nothing refreshed yet: prepare sees the note, tracks it (removed, as the option is off) and leaves it out.
+  const prepared = context.prepare(null, 'auto');
+  const built = prepared.build('hi', { id: 's1', sent: { has: () => false, wasSent: () => false, forgetSession() {}, record() {} } });
+  assert.equal(context.lastActivePath, 'Plan.md');
+  assert.equal(context.removedPath, 'Plan.md');
+  assert.deepEqual(built.labels, []);
+  assert.equal(activeNote.note.path, 'Plan.md');
+});
+
+test('chat context: pin sets the selection, redraws and focuses the input', () => {
+  const { context, chipRow, input } = setup();
+  const selection = { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 2 };
+  context.pin(selection);
+  assert.equal(context.selection, selection);
+  assert.equal(input.focused, 1);
+  assert.equal(chipRow.last.items.length, 1);
+  assert.equal(chipRow.last.items[0].origin, 'pinned');
+});
+
+test('chat context: takeSelection returns the selection and clears the chip; restoreSelection brings it back only without one', () => {
+  const { context, chipRow } = setup();
+  const first = { text: 'one', sourceFile: 'A', path: 'A.md', fromLine: 1, toLine: 1 };
+  const second = { text: 'two', sourceFile: 'B', path: 'B.md', fromLine: 1, toLine: 1 };
+  context.selection = first;
+  assert.equal(context.takeSelection(), first);
+  assert.equal(context.selection, null);
+  assert.equal(chipRow.last.items.length, 0);
+  context.restoreSelection(first);
+  assert.equal(context.selection, first);
+  context.restoreSelection(second);
+  assert.equal(context.selection, first, 'the input keeps its own selection');
+});
+
+test('chat context: start listens to the active note and to the folder scope, stop ends both', () => {
+  const { context, chipRow, activeNote, scope } = setup({ note: noteSnapshot() });
+  context.start();
+  assert.equal(activeNote.listeners, 1);
+  assert.equal(scope.size, 1);
+  const drawn = chipRow.renders.length;
+  assert.ok(drawn >= 1, 'start draws the chips');
+  activeNote.fire();
+  assert.equal(chipRow.renders.length, drawn + 1);
+  context.stop();
+  assert.equal(activeNote.listeners, 0);
+  assert.equal(scope.size, 0);
+  context.stop();
+});
+
+test('chat context: without a chip row refresh does nothing, and without an input pin sets nothing', () => {
+  const context = new ChatContext(
+    { activeNote: () => { throw new Error('not read'); }, canReadNote: () => true, models: () => [], onVaultToolsChange: () => () => {}, log: () => ({}) },
+    { data: () => ({ autoIncludeContext: true }), currentModel: () => undefined, chipRow: () => null, input: () => null },
+  );
+  context.refresh();
+  context.pin({ text: 'x', sourceFile: 'A', path: 'A.md', fromLine: 1, toLine: 1 });
+  assert.equal(context.selection, null);
+});

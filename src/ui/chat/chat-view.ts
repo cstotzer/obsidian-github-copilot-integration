@@ -1,67 +1,28 @@
-import { ItemView, WorkspaceLeaf, MarkdownRenderer, Notice, MarkdownView, setIcon, Keymap, Platform, getLinkpath } from 'obsidian';
+import { ItemView, WorkspaceLeaf, MarkdownRenderer, Notice, setIcon } from 'obsidian';
 import type { ChatViewHost } from './chat-view-host';
 import { CHAT_SYSTEM_MESSAGE, ChatSessionManager, chatSystemMessage } from '../../core/chat-session/session-manager';
-import { defaultChatData, type ChatData, type ChatMessage, type ChatThread } from '../../core/chat/types';
-import { RuntimeLost, type TurnResult } from '../../core/turn/run-turn';
+import { ChatRunState, type RunChange } from '../../core/chat/run-state';
+import { defaultChatData, type ChatData } from '../../core/chat/types';
 import type { Log } from '../../core/diagnostics/logger';
 import type { TodoItem } from '../../core/ports/copilot-session';
-import type { TranscriptItem } from '../../core/chat/transcript/items';
-import type { ReplyOutcome } from '../../core/chat/transcript/reducer';
-import { ReplyTranscript } from '../../core/chat/transcript/reply-transcript';
-import { browserTimers, type NoteResolver, type RenderContext, type UndoHost } from './context';
+import { browserTimers, type RenderContext, type UndoHost } from './context';
 import { undoHostFor } from './undo-host';
 import { mountChatInput, type ChatInput } from './chat-input';
-import { vaultPathCandidates, type NoteLinkKind } from '../../core/chat/note-links';
-import { MessageView } from './message-view';
-import { editMessage } from './message-edit';
-import { regenerateReply } from './message-regenerate';
-import { regenerableReplyId } from '../../core/chat-session/message-regenerate';
+import { NoteActions } from './note-actions';
+import { ChatContext } from './chat-context';
 import { StatusLine, type ContextUse } from './status-line';
 import { TodoList } from './todo-list';
-import { ChatQueue, takeBackText, turnEnding, type QueuedMessage, type SelectionContext, type TurnEnding } from '../../core/chat/queue';
-import { downAction, upAction } from '../../core/chat/input-keys';
-import { PromptHistory, PromptWalk, type WalkResult } from '../../core/chat/prompt-history';
+import type { SelectionContext } from '../../core/chat/queue';
 import { QueuedMessagesView } from './queued-messages';
+import { PromptInput } from './prompt-input';
+import { MessageList } from './message-list';
+import { Conversations } from './conversations';
+import { SendFlow } from './send-flow';
 import { ContextChipRow } from './context-chips';
-import { prepareContext, previewContext } from '../../core/vault-context/context';
-import type { ContextSource, PinnedSelection } from '../../core/vault-context/items';
-import type { ActiveNoteSnapshot } from '../../core/ports/active-note';
-import { isRuntimeNotRunning } from '../../core/runtime/state';
-import { conversationTitle } from '../../core/conversation-history/titles';
 import { ChatToolbar } from './toolbar';
-import { HistoryModal } from './history-modal';
-import { RenameModal } from './rename-modal';
 import { confirmDialog } from '../settings/confirm-modal';
 
 export const VIEW_TYPE_COPILOT_CHAT = 'copilot-chat';
-
-/** Shown in the reply while a message waits for Copilot to start. */
-export const STARTING_TEXT = 'Copilot is starting…';
-
-/** How close to the bottom the messages must be for the chat to follow new content. */
-export const FOLLOW_BOTTOM_PX = 40;
-
-/**
- * Whether the messages stay pinned to their end after a scroll event
- * (user-message-markdown, Decision 7): at the end they are; a move up away
- * from it unpins; anything else (content growing, scroll anchoring) keeps the state.
- */
-export function nextPinned(pinned: boolean, lastTop: number, el: { scrollTop: number; scrollHeight: number; clientHeight: number }): boolean {
-  if (isNearBottom(el)) return true;
-  if (el.scrollTop < lastTop) return false;
-  return pinned;
-}
-
-/** Whether a scrolled element shows its end, give or take FOLLOW_BOTTOM_PX. */
-export function isNearBottom(el: { scrollTop: number; scrollHeight: number; clientHeight: number }): boolean {
-  return el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_BOTTOM_PX;
-}
-
-/** How a turn's result ends the reply (chat-transcript, design.md Decision 3). */
-export function replyOutcome(result: TurnResult): ReplyOutcome {
-  if (result.runtimeLost) return { status: 'stopped-unexpectedly', error: result.error };
-  return { status: result.status, ...(result.error !== undefined ? { error: result.error } : {}) };
-}
 
 // ── Copilot Chat View ──────────────────────────────────────────────────────────
 
@@ -70,33 +31,15 @@ export class CopilotChatView extends ItemView {
   sessionManager: ChatSessionManager;
   /** The shared chat data (one copy for every chat view): the conversation store's conversations and the chat options. */
   settings: ChatData;
-  /** This view's own current conversation. The saved one is the one most recently started in any view. */
-  private currentThreadId: string | null = null;
+  /** What this view runs: its current conversation (the saved one is the one most recently started in any view), the running turn and a waiting regenerate. */
+  readonly run = new ChatRunState();
 
   private messagesContainer: HTMLElement | null = null;
   /** The message input (a CodeMirror editor, src/ui/chat/chat-input.ts); null before onOpen and when it could not be created. */
   private input: ChatInput | null = null;
   private sendButton: HTMLButtonElement | null = null;
-  /** Each shown message, by message id. */
-  private messageViews: Map<string, MessageView> = new Map();
-  /** Whether the messages show their end: set by each scroll, so growth below does not unset it (user-message-markdown, Decision 7). */
-  private pinned = true;
-  /** A regenerate waits for Copilot, from the click until its resend has started: typed text is queued (message-regenerate, Decision 7). */
-  private regenerateBusy = false;
-  /** A turn runs in this view; with `regenerateBusy` it hides Edit and Regenerate. */
-  private turnActive = false;
-  /** Watches user messages, whose embeds load after they are shown, and keeps a pinned view at the bottom. */
-  private userMessageResize: ResizeObserver | null = null;
-  private abortController: AbortController | null = null;
-  private pendingSelectionContext: SelectionContext | null = null;
   /** The chips above the input: the active note, a selection, the restore chip (vault-context). */
   private chipRow: ContextChipRow | null = null;
-  /** The path of the active note whose chip the user removed; the removal lasts while that note stays active (vault-context, Decision 7). Not saved. */
-  private removedPath: string | null = null;
-  /** The active note the chips last saw, to tell when another note became active. */
-  private lastActivePath: string | null = null;
-  /** Stops listening to the active note's changes and to "Allowed folders". */
-  private stopContextListeners: (() => void) | null = null;
   private modelSelect: HTMLSelectElement | null = null;
   /** Verbose transcript in this view (not saved). */
   private verbose = false;
@@ -106,15 +49,20 @@ export class CopilotChatView extends ItemView {
   /** The last context use the CLI reported, per conversation, in this session. */
   private contextUse: Map<string, ContextUse> = new Map();
   private renderCtx: RenderContext | null = null;
-  /** The thread of the running turn; approval card answers go to its session. */
-  private turnThreadId: string | null = null;
-  /** Messages typed while a turn runs (chat-queue); sent one by one after a completed turn. */
-  private queue: ChatQueue;
   /** The queued blocks below the messages (chat-queue). */
   private queueView: QueuedMessagesView | null = null;
-  /** The prompts Up and Down recall (prompt-recall); rebuilt from the saved conversations in onOpen(). */
-  private promptHistory: PromptHistory;
-  private promptWalk: PromptWalk;
+  /** Note links and Insert (note-actions.ts). */
+  readonly notes: NoteActions;
+  /** The active note, the chips and the pinned selection (chat-context.ts). */
+  readonly context: ChatContext;
+  /** The input's keys, taking the queue back and the prompts Up and Down recall (prompt-input.ts). */
+  readonly prompt: PromptInput;
+  /** The shown messages and their scroll (message-list.ts). */
+  readonly messageList: MessageList;
+  /** The conversations of this view: the shown one, new, switch, delete, rename, save (conversations.ts). */
+  readonly conversations: Conversations;
+  /** Sending, the queue, Stop, Edit and Regenerate (send-flow.ts). */
+  readonly sendFlow: SendFlow;
 
   constructor(leaf: WorkspaceLeaf, host: ChatViewHost) {
     super(leaf);
@@ -133,13 +81,86 @@ export class CopilotChatView extends ItemView {
       },
       // A conversation records its Copilot sessions (conversation-store, Decision 8).
       onSessionCreated: (threadId, sessionId) => {
-        host.conversations().recordSession(threadId, sessionId).catch((error: unknown) => this.saveFailed(threadId, error));
+        host.conversations().recordSession(threadId, sessionId).catch((error: unknown) => this.conversations.saveFailed(threadId, error));
       },
     });
     this.settings = defaultChatData();
-    this.queue = new ChatQueue(host.log('chat-session'));
-    this.promptHistory = PromptHistory.fromThreads([]);
-    this.promptWalk = new PromptWalk(this.promptHistory);
+    this.notes = new NoteActions(host, { app: () => this.app, hoverParent: this, hoverSource: VIEW_TYPE_COPILOT_CHAT });
+    this.context = new ChatContext(host, {
+      data: () => this.settings,
+      currentModel: () => this.conversations.current()?.model,
+      chipRow: () => this.chipRow,
+      input: () => this.input,
+    });
+    this.prompt = new PromptInput(host, {
+      input: () => this.input,
+      queueLength: () => this.sendFlow.queue.items.length,
+      takeAllQueued: (trigger) => this.sendFlow.queue.takeAll(trigger),
+      takeQueued: (id) => this.sendFlow.queue.take(id, 'edit'),
+      renderQueue: () => this.sendFlow.renderQueue(),
+      send: () => { void this.sendFlow.sendInput(); },
+      abort: () => this.sendFlow.abort(),
+      hasSelection: () => this.context.selection !== null,
+      restoreSelection: (selection) => this.context.restoreSelection(selection),
+    });
+    this.messageList = new MessageList({
+      el: () => this.messagesContainer,
+      queueEl: () => this.queueView?.el,
+      currentThread: () => this.conversations.current(),
+      renderContext: () => this.renderContext(),
+      listen: (el, type, handler) => this.registerDomEvent(el, type, handler),
+      insert: (text) => this.notes.insert(text),
+      edit: (message) => this.sendFlow.edit(message),
+      regenerate: (message) => this.sendFlow.regenerate(message),
+    });
+    this.conversations = new Conversations(host, this.run, {
+      data: () => this.settings,
+      sessions: () => this.sessionManager,
+      app: () => this.app,
+      defaultModel: () => this.defaultChatModel(),
+      modelName: (id) => this.modelName(id),
+      shown: (thread) => {
+        this.messageList.renderAll();
+        this.updateModelSelectValue();
+        this.todoList?.render(this.sessionManager.todos(thread.id));
+        this.updateIdleStatus();
+        this.context.refresh();
+      },
+      takeBackQueue: (trigger) => this.prompt.takeBack(this.sendFlow.queue.takeAll(trigger)),
+      endWalk: () => this.prompt.endWalk(),
+      abort: () => this.sendFlow.abort(),
+      renderMessages: () => this.messageList.renderAll(),
+      renderTodos: (id) => this.todoList?.render(this.sessionManager.todos(id)),
+      setTitle: (text) => this.toolbar?.setTitle(text),
+    });
+    this.sendFlow = new SendFlow(host, this.run, {
+      sessions: () => this.sessionManager,
+      input: () => this.input,
+      messagesReady: () => this.messagesContainer !== null,
+      queueView: () => this.queueView,
+      currentThread: () => this.conversations.current(),
+      takeSelection: () => this.context.takeSelection(),
+      restoreSelection: (selection) => this.context.restoreSelection(selection),
+      prepareContext: (selection, model) => this.context.prepare(selection, model),
+      endWalk: () => this.prompt.endWalk(),
+      recordPrompt: (text) => this.prompt.record(text),
+      put: (text) => this.prompt.put(text),
+      hasDraft: () => (this.input?.text.trim() ?? '') !== '',
+      show: (message) => this.messageList.show(message),
+      refreshRegenerate: () => this.messageList.refreshRegenerate(),
+      renderReply: (id, items) => this.messageList.renderReply(id, items),
+      updateMessageContent: (id, content, streaming) => this.messageList.updateMessageContent(id, content, streaming),
+      setContextLabels: (id, labels) => this.messageList.setContext(id, labels),
+      scrollToBottom: (force) => this.messageList.scrollToBottom(force),
+      nearBottom: () => this.messageList.nearBottom(),
+      save: (id) => this.conversations.save(id),
+      refreshTitle: () => this.conversations.refreshTitle(),
+      statusLine: () => this.statusLine,
+      idleStatus: () => this.idleStatus(),
+      recordContextUse: (id, use) => { this.contextUse.set(id, use); },
+      confirm: (options) => confirmDialog(this.app, options),
+    });
+    this.run.onChange((change) => this.renderRunState(change));
   }
 
   private get log(): Log {
@@ -159,7 +180,7 @@ export class CopilotChatView extends ItemView {
         permissions: {
           // Cards exist only in the running reply, so their answers go to its thread.
           answer: (requestId, answer) => {
-            if (this.turnThreadId) this.sessionManager.answerPermission(this.turnThreadId, requestId, answer);
+            if (this.run.turnThreadId) this.sessionManager.answerPermission(this.run.turnThreadId, requestId, answer);
           },
           chatInputBusy: () => {
             const input = this.input;
@@ -167,7 +188,7 @@ export class CopilotChatView extends ItemView {
           },
           log: this.host.log('tool-permissions'),
         },
-        notes: this.noteResolver(),
+        notes: this.notes.resolver(),
         undo: this.undoHost(),
       };
     }
@@ -179,26 +200,6 @@ export class CopilotChatView extends ItemView {
     const journal = this.host.vaultTools()?.journal;
     if (!journal) return undefined;
     return undoHostFor(journal, (text) => { new Notice(text); });
-  }
-
-  /**
-   * Finds notes from the vault root (note-links, design.md Decision 2): link
-   * text through the metadata cache, tool paths through the vault's files.
-   * Reads `this.app` on each call, so it follows renames and deletions.
-   */
-  private noteResolver(): NoteResolver {
-    return {
-      resolveNote: (linktext) => this.app.metadataCache.getFirstLinkpathDest(getLinkpath(linktext), '')?.path ?? null,
-      vaultPathOf: (path) => {
-        const adapter = this.app.vault.adapter as { getBasePath?: () => string };
-        const basePath = typeof adapter.getBasePath === 'function' ? adapter.getBasePath() : null;
-        for (const candidate of vaultPathCandidates(path, basePath, Platform.isWin ? 'win32' : 'other')) {
-          const file = this.app.vault.getFileByPath(candidate);
-          if (file) return file.path;
-        }
-        return null;
-      },
-    };
   }
 
   getViewType(): string {
@@ -218,51 +219,37 @@ export class CopilotChatView extends ItemView {
     await this.loadSettings();
 
     // The prompts Up and Down recall, from every saved conversation (prompt-recall, design.md Decision 1).
-    this.promptHistory = PromptHistory.fromThreads(this.settings.threads);
-    this.promptWalk = new PromptWalk(this.promptHistory);
-    this.log.debug('Prompt history built', { entries: this.promptHistory.entries.length });
+    this.prompt.loadHistory(this.settings.threads);
 
     // Build UI
     this.buildUI();
 
     // Create initial thread if none exists
     if (this.settings.threads.length === 0) {
-      this.createNewThread();
-    } else if (this.currentThreadId) {
+      this.conversations.createNew();
+    } else if (this.run.currentThreadId) {
       // Restore current thread
-      this.renderMessages();
+      this.messageList.renderAll();
     }
 
-    // The chips follow the active note and its selection, and "Allowed folders", which decides
-    // whether a too-large note goes as a reference or is left out (vault-context).
-    const stopNote = this.host.activeNote().onChange(() => this.refreshContextChips());
-    const stopScope = this.host.onVaultToolsChange(() => this.refreshContextChips());
-    this.stopContextListeners = () => {
-      stopNote();
-      stopScope();
-    };
-    this.refreshContextChips();
+    // The chips follow the active note, its selection and "Allowed folders" (vault-context).
+    this.context.start();
   }
 
   async onClose(): Promise<void> {
-    this.stopContextListeners?.();
-    this.stopContextListeners = null;
-    this.userMessageResize?.disconnect();
-    this.userMessageResize = null;
+    this.context.stop();
+    this.messageList.detach();
     // Save this view's conversation and, while a turn runs, the turn's (conversation-store, Decision 1).
-    const toSave = new Set([this.currentThreadId, this.turnThreadId].filter((id): id is string => id !== null));
-    await Promise.all([...toSave].map((id) => this.saveConversation(id)));
+    const toSave = new Set(this.run.heldThreadIds());
+    await Promise.all([...toSave].map((id) => this.conversations.save(id)));
 
     // Deny open approval cards and close the sessions, then cancel the turn.
     await this.sessionManager.closeAll();
 
     // Abort any in-flight requests
-    if (this.abortController) {
-      this.abortController.abort();
-    }
+    this.run.abortTurn();
 
-    for (const view of this.messageViews.values()) view.destroy();
-    this.messageViews.clear();
+    this.messageList.destroy();
     this.statusLine?.destroy();
     this.input?.destroy();
     this.input = null;
@@ -275,7 +262,7 @@ export class CopilotChatView extends ItemView {
 
     // Toolbar: New conversation, History, the title, verbose (conversation-list, Decision 8)
     this.toolbar = new ChatToolbar(container.createDiv(), { setIcon }, {
-      newConversation: () => this.createNewThread(),
+      newConversation: () => this.conversations.createNew(),
       openHistory: () => this.openHistory(),
       rename: () => this.openRename(),
       toggleVerbose: () => this.toggleVerbose(),
@@ -285,30 +272,17 @@ export class CopilotChatView extends ItemView {
     // Messages container
     this.messagesContainer = container.createDiv({ cls: 'copilot-chat-messages' });
     // MarkdownRenderer draws [[links]] as a.internal-link; a custom view opens them itself (note-links, design.md Decision 5).
-    this.registerDomEvent(this.messagesContainer, 'click', (event) => this.openNoteLink(event));
+    this.registerDomEvent(this.messagesContainer, 'click', (event) => this.notes.open(event));
     this.registerDomEvent(this.messagesContainer, 'auxclick', (event) => {
-      if (event.button === 1) this.openNoteLink(event);
+      if (event.button === 1) this.notes.open(event);
     });
-    this.registerDomEvent(this.messagesContainer, 'mouseover', (event) => this.previewNoteLink(event));
-    // A user who scrolls away is not pulled back when a user message grows (user-message-markdown, Decision 7).
-    const messagesEl = this.messagesContainer;
-    // Only a move up, away from the end, unpins: growth and scroll anchoring never move up.
-    let lastTop = messagesEl.scrollTop;
-    this.registerDomEvent(messagesEl, 'scroll', () => {
-      this.pinned = nextPinned(this.pinned, lastTop, messagesEl);
-      lastTop = messagesEl.scrollTop;
-    });
-    if (typeof ResizeObserver !== 'undefined') {
-      this.userMessageResize = new ResizeObserver(() => {
-        // The labels under a user message count which of them no longer fit its line (vault-context).
-        for (const view of this.messageViews.values()) view.layoutContext();
-        if (this.pinned) messagesEl.scrollTop = messagesEl.scrollHeight;
-      });
-    }
+    this.registerDomEvent(this.messagesContainer, 'mouseover', (event) => this.notes.preview(event));
+    // The scroll follows new content only near the end; a user message that grows keeps a pinned view there.
+    this.messageList.attach(this.messagesContainer);
     // The queued messages, always the last child of the messages (chat-queue).
     this.queueView = new QueuedMessagesView(this.messagesContainer.createDiv(), this.renderContext(), {
-      edit: (id) => this.editQueued(id),
-      play: (id) => this.playQueued(id),
+      edit: (id) => this.prompt.editQueued(id),
+      play: (id) => this.sendFlow.play(id),
     });
 
     // The agent's todo list and the status line, between the messages and the input
@@ -321,15 +295,9 @@ export class CopilotChatView extends ItemView {
 
     // The context chips (vault-context): empty and hidden until there is one.
     this.chipRow = new ContextChipRow(inputContainer.createDiv(), { setIcon }, {
-      removeActive: () => {
-        this.removedPath = this.lastActivePath;
-        this.refreshContextChips();
-      },
-      restoreActive: () => {
-        this.removedPath = null;
-        this.refreshContextChips();
-      },
-      removePinned: () => this.clearSelectionContext(),
+      removeActive: () => this.context.removeActive(),
+      restoreActive: () => this.context.restoreActive(),
+      removePinned: () => this.context.clearSelection(),
     });
 
     // Input row (editor + send button side by side)
@@ -340,12 +308,12 @@ export class CopilotChatView extends ItemView {
     this.input = mountChatInput(inputRow, {
       placeholder: 'Type a message...',
       keys: {
-        enter: () => this.onInputKey('Enter'),
-        escape: () => { this.onInputKey('Escape'); },
-        up: () => this.onInputKey('ArrowUp'),
-        down: () => this.onInputKey('ArrowDown'),
+        enter: () => this.prompt.onKey('Enter'),
+        escape: () => { this.prompt.onKey('Escape'); },
+        up: () => this.prompt.onKey('ArrowUp'),
+        down: () => this.prompt.onKey('ArrowDown'),
       },
-      onEdit: () => this.onInput(),
+      onEdit: () => this.prompt.onEdit(),
       log: this.log,
     });
 
@@ -354,94 +322,23 @@ export class CopilotChatView extends ItemView {
       cls: 'mod-cta copilot-chat-send',
       text: 'Send',
     });
-    this.sendButton.addEventListener('click', () => this.handleSendButtonClick());
+    this.sendButton.addEventListener('click', () => this.sendFlow.onSendButton());
 
     // Model selector row (below input)
     const modelRow = inputContainer.createDiv({ cls: 'copilot-chat-model-row' });
     this.modelSelect = modelRow.createEl('select', { cls: 'copilot-model-select' });
     this.populateModelSelect();
     this.modelSelect.addEventListener('change', () => {
-      const currentThread = this.getCurrentThread();
+      const currentThread = this.conversations.current();
       if (currentThread && this.modelSelect) {
         currentThread.model = this.modelSelect.value;
         void this.sessionManager.closeSession(currentThread.id);
-        void this.saveConversation(currentThread.id);
+        void this.conversations.save(currentThread.id);
         this.updateIdleStatus();
-        this.refreshContextChips();
+        this.context.refresh();
       }
     });
-    this.refreshContextChips();
-  }
-
-  /**
-   * The chat input's keys, called from its keymap outside a composition and
-   * without modifiers where that matters (chat-input.ts). True: the key is
-   * handled and the editor does nothing more. Up and Down are decided by
-   * upAction() and downAction() (chat-queue Decision 4, prompt-recall Decision 3).
-   */
-  private onInputKey(key: 'Enter' | 'Escape' | 'ArrowUp' | 'ArrowDown'): boolean {
-    if (key === 'Enter') {
-      void this.handleSendMessage();
-      return true;
-    }
-    if (key === 'Escape') {
-      this.handleAbort();
-      return false;
-    }
-    const input = this.input;
-    if (!input) return false;
-    const caret = input.caret();
-    if (key === 'ArrowUp') {
-      const action = upAction(caret, this.queue.items.length);
-      if (action === 'take-back-queue') {
-        this.takeBack(this.queue.takeAll('up'));
-        return true;
-      }
-      if (action === 'recall-older') return this.applyRecall(this.promptWalk.older(input.text));
-      return false;
-    }
-    return downAction(caret) === 'recall-newer' ? this.applyRecall(this.promptWalk.newer()) : false;
-  }
-
-  /** Writes a recalled prompt or the draft into the input, caret at the end; `'default'` leaves the key alone. True: handled. */
-  private applyRecall(result: WalkResult): boolean {
-    const input = this.input;
-    if (!input || result === 'default') return false;
-    if (result !== 'unchanged') input.setText(result.text);
-    return true;
-  }
-
-  /** The input's text was edited by the user: end a prompt walk so the text is the draft. */
-  private onInput(): void {
-    if (this.promptWalk.active) this.promptWalk.end();
-  }
-
-  /**
-   * Puts taken-back queued messages into the input, before its text, with the
-   * caret at the end. Without a chip in the input, the first taken-back
-   * selection comes back (design.md D-d).
-   */
-  private takeBack(messages: readonly QueuedMessage[]): void {
-    const input = this.input;
-    if (input && messages.length > 0) {
-      this.promptWalk.end();
-      input.setText(takeBackText(messages, input.text));
-      if (!this.pendingSelectionContext) {
-        const selection = messages.find((m) => m.selection)?.selection;
-        if (selection) {
-          this.pendingSelectionContext = selection;
-          this.refreshContextChips();
-        }
-      }
-      input.focus();
-    }
-    this.renderQueue();
-  }
-
-  /** Edit: moves one queued message into the input. */
-  private editQueued(id: string): void {
-    const message = this.queue.take(id, 'edit');
-    this.takeBack(message ? [message] : []);
+    this.context.refresh();
   }
 
   populateModelSelect(): void {
@@ -457,12 +354,12 @@ export class CopilotChatView extends ItemView {
     this.updateModelSelectValue();
     this.updateIdleStatus();
     // A catalog that arrives later gives the budget of the conversation's model (vault-context).
-    this.refreshContextChips();
+    this.context.refresh();
   }
 
   private updateModelSelectValue(): void {
     if (!this.modelSelect) return;
-    const currentThread = this.getCurrentThread();
+    const currentThread = this.conversations.current();
     const preferred = currentThread?.model || this.defaultChatModel();
     // Use preferred model if available, otherwise fall back to first available
     const isAvailable = Array.from(this.modelSelect.options).some((o) => o.value === preferred);
@@ -475,7 +372,7 @@ export class CopilotChatView extends ItemView {
       if (currentThread && currentThread.model !== this.modelSelect.value) {
         currentThread.model = this.modelSelect.value;
         void this.sessionManager.closeSession(currentThread.id);
-        void this.saveConversation(currentThread.id);
+        void this.conversations.save(currentThread.id);
       }
     }
   }
@@ -487,53 +384,8 @@ export class CopilotChatView extends ItemView {
    */
   async resetSessions(): Promise<void> {
     const closing = this.sessionManager.closeAll();
-    this.handleAbort();
+    this.sendFlow.abort();
     await closing;
-  }
-
-  /** The active note now; null when none is open or it cannot be read (the send logs that). */
-  private activeNoteNow(): ActiveNoteSnapshot | null {
-    try {
-      return this.host.activeNote().current();
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Tells when another note became active: the removal of the chip ends then, and with
-   * "autoIncludeContext" off every newly active note starts removed (vault-context, Decision 7).
-   */
-  private trackActiveNote(note: ActiveNoteSnapshot | null): void {
-    const path = note?.path ?? null;
-    if (path === this.lastActivePath) return;
-    this.lastActivePath = path;
-    this.removedPath = path !== null && !this.settings.autoIncludeContext ? path : null;
-  }
-
-  /** What the view hands core: the active note, its removal and the pinned selection. */
-  private contextSource(note: ActiveNoteSnapshot | null, pinned: SelectionContext | null): ContextSource {
-    return {
-      activeNote: note,
-      activeRemoved: note !== null && this.removedPath === note.path,
-      pinned: pinned ? pinnedOf(pinned) : null,
-    };
-  }
-
-  /** The prompt limit of the shown conversation's model, when the catalog has it. */
-  private maxPromptTokens(): number | undefined {
-    const model = this.getCurrentThread()?.model;
-    return this.host.models().find((m) => m.id === model)?.maxPromptTokens;
-  }
-
-  /** Redraws the chips from the active note, the pinned selection and the shown conversation's model. */
-  private refreshContextChips(): void {
-    if (!this.chipRow) return;
-    const note = this.activeNoteNow();
-    this.trackActiveNote(note);
-    const source = this.contextSource(note, this.pendingSelectionContext);
-    const items = previewContext(source, this.maxPromptTokens(), (path) => this.host.canReadNote(path));
-    this.chipRow.render({ items, removedActive: source.activeRemoved && note ? note.name : null });
   }
 
   /** "Default chat model" (chat-session), read when needed so a change applies to the next conversation. */
@@ -541,773 +393,84 @@ export class CopilotChatView extends ItemView {
     return this.host.chatSession().defaultChatModel;
   }
 
-  private getCurrentThread(): ChatThread | null {
-    if (!this.currentThreadId) return null;
-    return this.settings.threads.find((t) => t.id === this.currentThreadId) || null;
-  }
-
-  private createNewThread(): void {
-    // A current conversation without messages is the new one (conversation-delete, Decision 6).
-    const current = this.getCurrentThread();
-    if (current && current.messages.length === 0) {
-      this.show(current);
-      new Notice('New conversation started');
-      return;
-    }
-    this.leaveCurrent('new-conversation');
-    this.addEmptyThread();
-    new Notice('New conversation started');
-  }
-
-  /** Adds an empty conversation, shows it and saves it. */
-  private addEmptyThread(): void {
-    const thread: ChatThread = {
-      id: Date.now().toString(),
-      messages: [],
-      model: this.defaultChatModel(),
-      created: Date.now(),
-      updated: Date.now(),
-    };
-    this.settings.threads.push(thread);
-    this.show(thread);
-    void this.saveConversation(thread.id);
-  }
-
   /** The conversations this view holds: the one it shows and the one of its running turn (conversation-retention, Decision 6). */
   heldConversationIds(): string[] {
-    return [this.currentThreadId, this.turnThreadId].filter((id): id is string => typeof id === 'string');
+    return this.run.heldThreadIds();
   }
 
-  /**
-   * Conversation `id` is about to be deleted (conversation-delete, design.md
-   * Decision 4): when this view shows it, it leaves it like a switch and shows
-   * the most recently used other conversation with messages, or a new empty
-   * one. Resolves once this view's session of it is closed.
-   */
-  async conversationDeleting(id: string): Promise<void> {
-    if (this.currentThreadId === id) {
-      this.leaveCurrent('switch');
-      const next = this.host.conversations().summaries().find((summary) => summary.id !== id);
-      const thread = next ? this.settings.threads.find((t) => t.id === next.id) : undefined;
-      if (thread) this.show(thread);
-      else this.addEmptyThread();
-    }
-    await this.sessionManager.closeSession(id, 'left');
-    await this.sessionManager.whenClosed(id);
-  }
-
-  /** Asks, then deletes conversation `id` (conversation-delete, Decision 4). Resolves true when it was deleted. */
-  async confirmDelete(id: string): Promise<boolean> {
-    const thread = this.settings.threads.find((t) => t.id === id);
-    if (!thread) return false;
-    const confirmed = await confirmDialog(this.app, {
-      title: 'Delete conversation',
-      message: `Delete "${conversationTitle(thread)}"? Its messages and its Copilot sessions are deleted. This cannot be undone.`,
-      confirmText: 'Delete',
-    });
-    if (!confirmed) return false;
-    return this.host.deleteConversation(id);
+  /** Conversation `id` is about to be deleted: leaves it when this view shows it (conversation-delete, Decision 4). */
+  conversationDeleting(id: string): Promise<void> {
+    return this.conversations.deleting(id);
   }
 
   /** The command "Delete current conversation" (conversation-delete, Decision 5). */
-  async deleteCurrent(): Promise<void> {
-    const thread = this.getCurrentThread();
-    if (!thread) return;
-    if (thread.messages.length === 0) {
-      new Notice('This conversation has no messages to delete');
-      return;
-    }
-    await this.confirmDelete(thread.id);
+  deleteCurrent(): Promise<void> {
+    return this.conversations.deleteCurrent();
   }
 
-  /**
-   * Leaves the current conversation (chat-session, "Starting another
-   * conversation ends the running turn"; conversation-list, Decision 6).
-   */
-  private leaveCurrent(trigger: 'new-conversation' | 'switch'): void {
-    // Queued messages, waiting or held, go into the input and are not sent (chat-queue, Decision 9).
-    this.takeBack(this.queue.takeAll(trigger));
-    this.promptWalk.end();
-    // Leaving a conversation denies its open approval cards, cancels its turn
-    // and closes its session, which ends its session approvals (tool-permissions).
-    const previous = this.getCurrentThread();
-    if (previous) {
-      this.sessionManager.denyOpenPermissions(previous.id, 'left');
-      this.handleAbort();
-      void this.sessionManager.closeSession(previous.id, 'left');
-    }
-  }
-
-  /** Makes `thread` this view's and the saved current conversation, and shows it. */
-  private show(thread: ChatThread): void {
-    this.currentThreadId = thread.id;
-    this.settings.currentThreadId = thread.id;
-
-    this.renderMessages();
-    this.updateModelSelectValue();
-    this.todoList?.render(this.sessionManager.todos(thread.id));
-    this.updateIdleStatus();
-    this.refreshContextChips();
-    this.refreshTitle();
-  }
-
-  /**
-   * Shows the earlier conversation `id` in this view (conversation-list,
-   * Decision 6): the current one changes nothing; one that is gone shows a
-   * notice. The next message goes into it, in a new session.
-   */
-  switchTo(id: string): void {
-    if (id === this.currentThreadId) return;
-    const thread = this.settings.threads.find((t) => t.id === id);
-    if (!thread) {
-      new Notice('That conversation is no longer available');
-      return;
-    }
-    this.leaveCurrent('switch');
-    this.show(thread);
-    this.host.conversations().saveIndex().catch((error: unknown) => this.saveFailed(id, error));
-    this.historyLog.info('Switched conversation', { id, messages: thread.messages.length });
-  }
-
-  /** Shows the current conversation's title in the toolbar (also after another view renamed it). */
-  refreshTitle(): void {
-    const thread = this.getCurrentThread();
-    this.toolbar?.setTitle(thread ? conversationTitle(thread) : '');
+  /** Messages of conversation `id` were removed by an edit (message-edit, Decision 7). */
+  messagesRemoved(id: string, options: { reset: boolean }): void {
+    this.conversations.messagesRemoved(id, options);
   }
 
   /** Opens the history list for this view (conversation-list, Decision 1). */
   openHistory(): void {
-    // eslint-disable-next-line @typescript-eslint/no-this-alias -- the getter reads this view's current id at render time
-    const view = this;
-    new HistoryModal(this.app, {
-      summaries: () => this.host.conversations().summaries(),
-      get currentId() { return view.currentThreadId; },
-      modelName: (id) => this.modelName(id),
-      choose: (id) => this.switchTo(id),
-      delete: (id) => this.confirmDelete(id),
-    }).open();
+    this.conversations.openHistory();
   }
 
   /** Opens the rename dialog for the current conversation (conversation-list, Decision 7). */
   openRename(): void {
-    const thread = this.getCurrentThread();
-    if (!thread) return;
-    new RenameModal(this.app, conversationTitle(thread), (name) => void this.rename(thread.id, name)).open();
+    this.conversations.openRename();
   }
 
-  /** Renames conversation `id`; every chat view shows the new title. Never rejects. */
-  async rename(id: string, name: string): Promise<void> {
-    let renamed: boolean;
-    try {
-      renamed = await this.host.conversations().rename(id, name);
-    } catch (error) {
-      this.saveFailed(id, error);
-      this.host.refreshChatTitles();
-      return;
-    }
-    if (!renamed) {
-      new Notice('This conversation was saved by a newer version and cannot be renamed');
-      return;
-    }
-    this.host.refreshChatTitles();
-  }
-
-  /** The conversation-history log (conversation-list, Decision 10). */
-  private get historyLog(): Log {
-    return this.host.log('conversation-history');
-  }
-
-  private renderMessages(): void {
-    if (!this.messagesContainer) return;
-
-    this.messagesContainer.empty();
-    this.userMessageResize?.disconnect();
-    for (const view of this.messageViews.values()) view.destroy();
-    this.messageViews.clear();
-    if (this.queueView) this.messagesContainer.appendChild(this.queueView.el);
-
-    const currentThread = this.getCurrentThread();
-    if (!currentThread) return;
-
-    for (const message of currentThread.messages) this.showMessage(message);
-    this.refreshRegenerate();
-
-    this.scrollToBottom(true);
-  }
-
-  /** Only the reply `regenerableReplyId` names offers Regenerate; every other one loses it (message-regenerate, Decision 1). */
-  private refreshRegenerate(): void {
-    const id = regenerableReplyId(this.getCurrentThread());
-    for (const [messageId, view] of this.messageViews) view.setRegenerate(messageId === id);
-  }
-
-  /** Builds a message's view (src/ui/chat/message-view.ts); Copy and Insert act through this view. */
-  private renderMessage(message: ChatMessage): MessageView {
-    return new MessageView(message, this.renderContext(), {
-      copy: (text) => {
-        void navigator.clipboard.writeText(text).then(() => {
-          new Notice('Copied to clipboard');
-        });
-      },
-      insert: (text) => this.insertIntoDocument(text),
-      edit: (message) => void this.editSentMessage(message),
-      regenerate: (message) => void this.regenerateLastReply(message),
-    });
-  }
-
-  /** Whether a turn runs or a regenerate waits for Copilot: no Edit or Regenerate then, and typed text is queued. */
-  private isBusy(): boolean {
-    return this.queue.turnRunning || this.regenerateBusy;
-  }
-
-  /** Regenerate on the last reply (message-regenerate): the flow is in src/ui/chat/message-regenerate.ts. */
-  private async regenerateLastReply(message: ChatMessage): Promise<void> {
-    const thread = this.getCurrentThread();
-    if (!thread) return;
-    await regenerateReply({
-      confirm: (options) => confirmDialog(this.app, options),
-      turnRunning: () => this.isBusy(),
-      rewind: (t, eventId) => this.sessionManager.rewind(t, eventId),
-      resetSession: (id) => this.sessionManager.resetSession(id),
-      save: (id) => this.saveConversation(id),
-      messagesRemoved: (id, options) => this.host.messagesRemoved(id, options),
-      notice: (text) => { new Notice(text); },
-      log: this.log,
-      // Not sendOrQueue: the resend starts its turn at once and is not queued behind its own busy state (Decision 7).
-      send: (text) => { void this.sendText(text, null); },
-      busy: (on) => this.setRegenerateBusy(on),
-    }, thread, message.id);
+  /** Shows the current conversation's title in the toolbar (also after another view renamed it). */
+  refreshTitle(): void {
+    this.conversations.refreshTitle();
   }
 
   /**
-   * The regenerate's busy state. When it ends without a turn running, nothing was sent: text typed
-   * meanwhile is held (Play), as after any turn that does not complete (Decision 7).
+   * The run state changed (design.md Q3). A turn starting or ending: while it runs the button is a
+   * Stop button and the model select is disabled; no user message offers Edit and no reply Regenerate
+   * (message-edit, Decision 9). Stop: the button stays disabled until the turn has ended (the CLI
+   * confirmed the cancel), then the turn's end restores Send. A regenerate waiting sets only the class.
    */
-  private setRegenerateBusy(on: boolean): void {
-    this.regenerateBusy = on;
-    this.updateRunningClass();
-    if (on || this.queue.turnRunning) return;
-    const wasHeld = this.queue.held;
-    this.queue.hold('regenerate-failed');
-    if (!wasHeld && this.queue.held) this.renderQueueAndFollow();
-  }
-
-  private updateRunningClass(): void {
-    this.messagesContainer?.toggleClass('copilot-turn-running', this.turnActive || this.regenerateBusy);
-  }
-
-  /** Edit on a user message (message-edit, Decision 9): the flow is in src/ui/chat/message-edit.ts. */
-  private async editSentMessage(message: ChatMessage): Promise<void> {
-    const thread = this.getCurrentThread();
-    if (!thread) return;
-    await editMessage({
-      confirm: (options) => confirmDialog(this.app, options),
-      hasDraft: () => (this.input?.text.trim() ?? '') !== '',
-      turnRunning: () => this.isBusy(),
-      rewind: (t, eventId) => this.sessionManager.rewind(t, eventId),
-      resetSession: (id) => this.sessionManager.resetSession(id),
-      save: (id) => this.saveConversation(id),
-      messagesRemoved: (id, options) => this.host.messagesRemoved(id, options),
-      setInput: (text) => this.putInInput(text),
-      notice: (text) => { new Notice(text); },
-      log: this.log,
-    }, thread, message.id);
-  }
-
-  /**
-   * Puts `text` into the input as typed, replacing what was there, with focus and the caret at the end
-   * (message-edit, Decision 8). The selection chip stays as it is.
-   */
-  private putInInput(text: string): void {
-    const input = this.input;
-    if (!input) return;
-    this.promptWalk.end();
-    input.setText(text);
-    input.focus();
-  }
-
-  /**
-   * Messages of conversation `id` were removed by an edit (message-edit, Decision 7): this view shows it
-   * without them, and on a reset drops its open session of it. Only the editing view changes its input.
-   */
-  messagesRemoved(id: string, options: { reset: boolean }): void {
-    if (options.reset && this.sessionManager.hasSession(id)) this.sessionManager.resetSession(id);
-    if (this.currentThreadId !== id) return;
-    this.renderMessages();
-    this.refreshTitle();
-    this.todoList?.render(this.sessionManager.todos(id));
-  }
-
-  /** Adds a message to the end of the shown conversation. */
-  private showMessage(message: ChatMessage): void {
-    if (!this.messagesContainer) return;
-    const view = this.renderMessage(message);
-    this.messageViews.get(message.id)?.destroy();
-    this.messageViews.set(message.id, view);
-    // Above the queued messages, which stay last.
-    const queueEl = this.queueView?.el;
-    if (queueEl) this.messagesContainer.insertBefore(view.el, queueEl);
-    else this.messagesContainer.appendChild(view.el);
-    if (message.role === 'user') this.userMessageResize?.observe(view.el);
-  }
-
-  /**
-   * The note Insert writes into: the active one; while the chat has focus, the
-   * note last active in the main area; else any loaded note. A tab Obsidian
-   * has not loaded yet (a deferred view) has no editor and is skipped.
-   */
-  private insertTarget(): MarkdownView | null {
-    const workspace = this.app.workspace;
-    const active = workspace.getActiveViewOfType(MarkdownView);
-    if (active) return active;
-    const recent = workspace.getMostRecentLeaf(workspace.rootSplit)?.view;
-    if (recent instanceof MarkdownView) return recent;
-    for (const leaf of workspace.getLeavesOfType('markdown')) {
-      if (leaf.view instanceof MarkdownView) return leaf.view;
-    }
-    return null;
-  }
-
-  private insertIntoDocument(content: string): void {
-    const markdownView = this.insertTarget();
-    if (!markdownView) {
-      new Notice('No document open. Please open a markdown file.');
-      return;
-    }
-
-    const editor = markdownView.editor;
-    const cursor = editor.getCursor();
-
-    // Insert content at cursor position
-    editor.replaceRange('\n' + content + '\n', cursor);
-
-    new Notice('Content inserted into document');
-  }
-
-  /**
-   * While a reply waits or streams: shows `content` as its status line
-   * ("Copilot is starting…"; empty clears it). When it is final
-   * (`isStreaming` false): ends the streaming look and adds Copy and Insert
-   * when the reply has text of its own.
-   */
-  private updateMessageContent(messageId: string, content: string, isStreaming = true): void {
-    const view = this.messageViews.get(messageId);
-    if (!view) return;
-
-    if (isStreaming) view.setStarting(content);
-    else view.finish(this.getCurrentThread()?.messages.find((m) => m.id === messageId));
-
-    this.scrollToBottom();
-  }
-
-  /**
-   * The note link an event happened on (note-links, design.md Decision 5): a
-   * link first (a link inside an embed wins), else an embed. A link with
-   * `data-tool-path` is a tool row's path.
-   */
-  private noteLinkOf(event: MouseEvent): { el: HTMLElement; linktext: string; kind: NoteLinkKind } | null {
-    const target = event.target as HTMLElement | null;
-    const link = target?.closest?.('a.internal-link') as HTMLElement | null;
-    if (link) {
-      const linktext = link.getAttribute('data-href') ?? link.getAttribute('href');
-      return linktext ? { el: link, linktext, kind: link.hasAttribute('data-tool-path') ? 'tool-path' : 'wikilink' } : null;
-    }
-    const embed = target?.closest?.('.internal-embed[src]') as HTMLElement | null;
-    const src = embed?.getAttribute('src');
-    return embed && src ? { el: embed, linktext: src, kind: 'embed' } : null;
-  }
-
-  /**
-   * Opens a clicked note link from the vault root, as reading view does: a
-   * missing note is created by `openLinkText`. Ctrl/Cmd or a middle click
-   * opens a new tab. A tool path opens only an existing file; when it is gone
-   * a notice says so.
-   */
-  private openNoteLink(event: MouseEvent): void {
-    const link = this.noteLinkOf(event);
-    if (!link) return;
-    event.preventDefault();
-    let linktext = link.linktext;
-    if (link.kind === 'tool-path') {
-      const path = this.renderContext().notes?.vaultPathOf(link.linktext);
-      if (!path) {
-        new Notice(`File not found: ${link.linktext}`);
-        this.log.debug('Tool path not found', { path: link.linktext });
-        return;
+  private renderRunState(change: RunChange): void {
+    if (change === 'turn-started' || change === 'turn-ended') {
+      const running = change === 'turn-started';
+      if (this.sendButton) {
+        this.sendButton.setText(running ? 'Stop' : 'Send');
+        this.sendButton.setAttribute('aria-label', running ? 'Stop the reply' : 'Send message');
+        if (running) {
+          this.sendButton.removeClass('mod-cta');
+        } else {
+          this.sendButton.addClass('mod-cta');
+        }
+        this.sendButton.disabled = false;
       }
-      linktext = path;
+      if (this.modelSelect) this.modelSelect.disabled = running;
+    } else if (change === 'stop-requested') {
+      if (this.sendButton) this.sendButton.disabled = true;
     }
-    const newTab = Keymap.isModEvent(event);
-    this.log.debug('Note link opened', { kind: link.kind, newTab: !!newTab, linktext });
-    this.app.workspace.openLinkText(linktext, '', newTab).catch((error: unknown) => {
-      this.log.error('Could not open note', { linktext }, error);
-    });
-  }
-
-  /** Page preview for a hovered note link, from the vault root (the 'Page preview' core plugin decides whether to show it). */
-  private previewNoteLink(event: MouseEvent): void {
-    const link = this.noteLinkOf(event);
-    if (!link) return;
-    this.app.workspace.trigger('hover-link', {
-      event,
-      source: VIEW_TYPE_COPILOT_CHAT,
-      hoverParent: this,
-      targetEl: link.el,
-      linktext: link.linktext,
-      sourcePath: '',
-    });
-  }
-
-  /** Shows a reply's current items in its transcript view. */
-  private renderReply(messageId: string, items: readonly TranscriptItem[]): void {
-    this.messageViews.get(messageId)?.render(items);
-    this.scrollToBottom();
+    if (change === 'current-thread') return;
+    this.messagesContainer?.toggleClass('copilot-turn-running', this.run.running);
   }
 
   /**
-   * Reads the input. While a turn runs, including a cancel the CLI has not
-   * confirmed yet, the text is queued (chat-queue); else it is sent.
-   */
-  private async handleSendMessage(): Promise<void> {
-    if (!this.input || !this.messagesContainer) return;
-
-    const content = this.input.text.trim();
-    if (!content) return;
-
-    // A busy view queues the text, so it needs no conversation; else there must be one.
-    if (!this.isBusy() && !this.getCurrentThread()) {
-      new Notice('No active conversation');
-      return;
-    }
-
-    // Capture and clear selection context before sending
-    const selectionContext = this.pendingSelectionContext;
-    this.clearSelectionContext();
-
-    // Clear input; the prompt walk ends
-    this.promptWalk.end();
-    this.input.clear();
-
-    await this.sendOrQueue(content, selectionContext);
-  }
-
-  /**
-   * One turn at a time: while a turn runs, or a regenerate waits for Copilot, the text is queued and
-   * the queue sends it after the turn has ended (chat-queue); else it is sent.
-   */
-  private async sendOrQueue(text: string, selection: SelectionContext | null): Promise<void> {
-    if (this.isBusy()) {
-      this.queue.add(text, selection);
-      this.renderQueueAndFollow();
-      return;
-    }
-    await this.sendText(text, selection);
-  }
-
-  /**
-   * The one send path for a typed, a queued and a played message: runs its
-   * turn, then, after a completed turn, the next queued message (chat-queue,
-   * design.md Decision 2).
-   */
-  private async sendText(text: string, selection: SelectionContext | null): Promise<void> {
-    let next: { text: string; selection: SelectionContext | null } | null = { text, selection };
-    while (next) {
-      const currentThread = this.getCurrentThread();
-      if (!currentThread) return;
-      const ending = await this.runTurnFor(currentThread, next.text, next.selection);
-      const wasHeld = this.queue.held;
-      next = this.queue.turnEnded(ending); // logs "Sending queued message"
-      // The queue became held: bring the held blocks into view, as when a message is queued.
-      if (!wasHeld && this.queue.held) this.renderQueueAndFollow();
-      else this.renderQueue();
-    }
-  }
-
-  /** Sends one held message now (Play); only while no turn runs. */
-  private playQueued(id: string): void {
-    if (!this.getCurrentThread()) return;
-    const message = this.queue.play(id);
-    this.renderQueue();
-    if (message) void this.sendText(message.text, message.selection);
-  }
-
-  /**
-   * Redraws the queue and, when the messages were near the bottom before the
-   * redraw, scrolls to the bottom after it (design.md Decision 6): a queued
-   * block is taller than the follow margin, so measuring afterwards would never
-   * follow. A user who has scrolled up is not pulled down.
-   */
-  private renderQueueAndFollow(): void {
-    const el = this.messagesContainer;
-    const follow = !!el && isNearBottom(el);
-    this.renderQueue();
-    if (follow) this.scrollToBottom(true);
-  }
-
-  private renderQueue(): void {
-    this.queueView?.render(this.queue.items, { held: this.queue.held, turnRunning: this.queue.turnRunning });
-  }
-
-  /** One turn: the user message and reply, the prompt with context read now, the send and the save. */
-  private async runTurnFor(currentThread: ChatThread, content: string, selectionContext: SelectionContext | null): Promise<TurnEnding> {
-    this.setTurnRunning(true);
-    this.queue.turnStarted();
-    this.renderQueue();
-
-    // Add user message
-    const userMessage: ChatMessage = {
-      id: Date.now().toString(),
-      role: 'user',
-      content,
-      timestamp: Date.now(),
-    };
-
-    currentThread.messages.push(userMessage);
-    // Every sent prompt, typed, queued or played, can be recalled (prompt-recall, design.md Decision 1).
-    this.promptHistory.record(content);
-    this.showMessage(userMessage);
-    // The first prompt gives an unnamed conversation its title (conversation-list, Decision 2).
-    if (currentThread.id === this.currentThreadId) this.refreshTitle();
-
-    // Create assistant message placeholder
-    const assistantMessage: ChatMessage = {
-      id: (Date.now() + 1).toString(),
-      role: 'assistant',
-      content: '',
-      timestamp: Date.now(),
-      streaming: true,
-    };
-
-    currentThread.messages.push(assistantMessage);
-    this.showMessage(assistantMessage);
-    // No reply offers Regenerate while this one streams.
-    this.refreshRegenerate();
-
-    this.scrollToBottom(true);
-
-    // This turn's controller; Escape aborts it, and only this turn clears it.
-    const controller = new AbortController();
-    this.abortController = controller;
-    this.turnThreadId = currentThread.id;
-
-    // The reply's timeline, built from the turn's events (chat-transcript).
-    const transcript = new ReplyTranscript(this.log);
-    assistantMessage.items = [];
-    const started = Date.now();
-    this.statusLine?.start(started);
-
-    let result: TurnResult;
-    let turnEnded = false;
-    let notConnected = false;
-    let sawOutput = false;
-    // Until the first output, say that the message waits for Copilot to start:
-    // while starting, with a start queued, or during a Reconnect (runtime.waiting).
-    if (this.host.runtime()?.waiting) {
-      this.updateMessageContent(assistantMessage.id, STARTING_TEXT);
-    }
-    try {
-      // The context is read now; the prompt is built once the Copilot session is known (vault-context, Decision 4).
-      const prepared = prepareContext({
-        port: this.host.activeNote(),
-        activeRemoved: (note) => {
-          this.trackActiveNote(note);
-          return this.removedPath === note.path;
-        },
-        pinned: selectionContext ? pinnedOf(selectionContext) : null,
-        maxPromptTokens: this.host.models().find((m) => m.id === currentThread.model)?.maxPromptTokens,
-        canRead: (path) => this.host.canReadNote(path),
-        log: this.host.log('vault-context'),
-      });
-
-      result = await this.sessionManager.sendMessage(
-        currentThread,
-        (session) => {
-          const built = prepared.build(content, session);
-          // The labels go with the message once the context is prepared; a turn that fails before keeps none.
-          if (built.labels.length > 0) {
-            userMessage.context = built.labels;
-            this.messageViews.get(userMessage.id)?.setContext(built.labels);
-          }
-          return { text: built.text, notes: built.notes };
-        },
-        (event) => {
-          if (turnEnded) return;
-          if (!sawOutput && event.type !== 'activity') {
-            sawOutput = true;
-            this.updateMessageContent(assistantMessage.id, '');
-          }
-          // Where the prompt sits in Copilot's session; the first one is the user's (message-edit, Decision 2).
-          if (event.type === 'user-turn' && !userMessage.cli && event.sessionId) {
-            userMessage.cli = { sessionId: event.sessionId, eventId: event.eventId };
-          }
-          transcript.apply(event);
-          if (event.type === 'context' && !event.agentId) {
-            this.contextUse.set(currentThread.id, { currentTokens: event.currentTokens, tokenLimit: event.tokenLimit });
-          }
-          if (event.type === 'intent') this.statusLine?.setIntent(transcript.state.intent);
-          // The reply text and a compact copy of the timeline stay current, so a save during the turn keeps them.
-          assistantMessage.content = transcript.replyText;
-          const saved = transcript.savedItemsIfDue();
-          if (saved) assistantMessage.items = saved;
-          this.renderReply(assistantMessage.id, transcript.tree());
-        },
-        controller.signal
-      );
-    } catch (error) {
-      // Errors before the turn started: Stop while waiting for Copilot to start,
-      // Copilot not running (the message says why and points to Reconnect), or
-      // a session that could not be created.
-      if (error instanceof Error && error.name === 'AbortError') {
-        result = { status: 'cancelled', text: '', cancelConfirmed: true };
-      } else {
-        notConnected = isRuntimeNotRunning(error);
-        const message = error instanceof Error ? error.message : 'Unknown error';
-        result = { status: 'failed', text: '', error: message };
-      }
-    } finally {
-      turnEnded = true;
-      if (this.abortController === controller) {
-        this.abortController = null;
-        this.turnThreadId = null;
-      }
-      this.setTurnRunning(false);
-    }
-
-    // Nothing was sent: the selection chip stays (vault-context, "The selection chip goes with the next message").
-    if (notConnected && selectionContext && !this.pendingSelectionContext) {
-      this.pendingSelectionContext = selectionContext;
-      this.refreshContextChips();
-    }
-
-    if (result.runtimeLost) {
-      // The runtime manager logged the crash at error; the reply says what happened.
-      this.log.warn('Reply ended:', result.error);
-    } else if (result.status === 'failed' || result.status === 'inactive') {
-      this.log.error('Error sending message:', result.error);
-      new Notice(`Error: ${result.error ?? 'Unknown error'}`);
-    }
-
-    // The message is final now: no later output reaches it. Running blocks
-    // stop, the note for how the turn ended is added, and the reply text is
-    // only the agent's own text (Copy and Insert use it).
-    const outcome = replyOutcome(result);
-    transcript.finish(outcome, result.text);
-    const { tokens } = transcript.state;
-    assistantMessage.content = transcript.replyText;
-    assistantMessage.items = transcript.savedItems();
-    assistantMessage.turn = {
-      status: outcome.status,
-      durationMs: Date.now() - started,
-      ...(tokens.input ? { inputTokens: tokens.input } : {}),
-      ...(tokens.output ? { outputTokens: tokens.output } : {}),
-    };
-    assistantMessage.streaming = false;
-    this.renderReply(assistantMessage.id, transcript.tree());
-    this.updateMessageContent(assistantMessage.id, assistantMessage.content, false);
-    this.refreshRegenerate();
-    // The idle state of the conversation on screen, which may no longer be this turn's (turn-end-fixes, Decision 1).
-    this.statusLine?.stop(...this.idleStatus());
-    currentThread.updated = Date.now();
-    await this.saveConversation(currentThread.id);
-    return turnEnding(result, notConnected);
-  }
-
-  /** The button reads Send while idle and Stop while a turn runs. */
-  private handleSendButtonClick(): void {
-    if (this.abortController) {
-      this.handleAbort();
-    } else {
-      void this.handleSendMessage();
-    }
-  }
-
-  /** While a turn runs the button is a Stop button and the model select is disabled. */
-  private setTurnRunning(running: boolean): void {
-    if (this.sendButton) {
-      this.sendButton.setText(running ? 'Stop' : 'Send');
-      this.sendButton.setAttribute('aria-label', running ? 'Stop the reply' : 'Send message');
-      if (running) {
-        this.sendButton.removeClass('mod-cta');
-      } else {
-        this.sendButton.addClass('mod-cta');
-      }
-      this.sendButton.disabled = false;
-    }
-    if (this.modelSelect) this.modelSelect.disabled = running;
-    // No user message offers Edit and no reply Regenerate while a turn runs (message-edit, Decision 9).
-    this.turnActive = running;
-    this.updateRunningClass();
-  }
-
-  /**
-   * The CLI stopped unexpectedly (runtime-crash-recovery, Decision 3): ends the
-   * running reply at once with `reason` (it keeps its text and is not sent
-   * again), and forgets the sessions, which belonged to the CLI that is gone.
+   * The CLI stopped unexpectedly (runtime-crash-recovery, Decision 3): ends the running reply at once
+   * with `reason` and forgets the sessions, which belonged to the CLI that is gone.
    */
   endRunningTurn(reason: string): void {
-    if (this.abortController && !this.abortController.signal.aborted) {
-      this.abortController.abort(new RuntimeLost(reason));
-    }
-    this.sessionManager.forgetAllSessions();
-  }
-
-  private handleAbort(): void {
-    // Only ask the turn to stop. The button stays disabled until the turn has
-    // ended (the CLI confirmed the cancel), then setTurnRunning restores Send.
-    if (this.abortController && !this.abortController.signal.aborted) {
-      this.abortController.abort();
-      if (this.sendButton) this.sendButton.disabled = true;
-      new Notice('Request aborted');
-    }
-  }
-
-  /**
-   * Follows new content only while the user is near the bottom (within
-   * FOLLOW_BOTTOM_PX), so a user who scrolled up is not pulled down
-   * (chat-transcript, design.md Decision 5). `force` scrolls anyway: a sent
-   * message and a reopened conversation start at the bottom.
-   */
-  private scrollToBottom(force = false): void {
-    const el = this.messagesContainer;
-    if (!el) return;
-    if (force || isNearBottom(el)) {
-      el.scrollTop = el.scrollHeight;
-      this.pinned = true;
-    }
+    this.sendFlow.endRunningTurn(reason);
   }
 
   public setContextAndFocus(selection: SelectionContext): void {
-    if (!this.input) return;
-
-    this.pendingSelectionContext = selection;
-    this.refreshContextChips();
-    this.input.focus();
-  }
-
-  private clearSelectionContext(): void {
-    this.pendingSelectionContext = null;
-    this.refreshContextChips();
+    this.context.pin(selection);
   }
 
   /** Takes the plugin's shared chat data; this view starts on the saved current conversation. */
   async loadSettings(): Promise<void> {
     this.settings = this.host.chatData();
-    this.currentThreadId = this.settings.currentThreadId;
-  }
-
-  /** Saves one conversation and the list (conversation-store); never rejects. */
-  async saveConversation(threadId: string): Promise<void> {
-    try {
-      await this.host.conversations().save(threadId);
-    } catch (error) {
-      this.saveFailed(threadId, error);
-    }
-  }
-
-  /** A conversation save failed: logged each time; the plugin shows one notice per run (design.md Decision 11). */
-  private saveFailed(threadId: string, error: unknown): void {
-    this.host.log('conversation-history').error('Could not save the conversation', { id: threadId }, error);
-    this.host.reportConversationSaveFailure();
+    this.run.setCurrentThread(this.settings.currentThreadId);
   }
 
   /** Switches this view between compact and verbose (chat-transcript); not saved. */
@@ -1315,7 +478,7 @@ export class CopilotChatView extends ItemView {
     this.verbose = !this.verbose;
     this.renderContext().verbose = this.verbose;
     this.containerEl.toggleClass('is-verbose', this.verbose);
-    for (const view of this.messageViews.values()) view.setVerbose(this.verbose);
+    this.messageList.setVerbose(this.verbose);
     this.log.debug(`Verbose transcript ${this.verbose ? 'on' : 'off'}`);
   }
 
@@ -1325,7 +488,7 @@ export class CopilotChatView extends ItemView {
 
   /** A conversation's todo list changed; shown when it is this view's conversation. */
   private showTodos(threadId: string, items: TodoItem[] | null): void {
-    if (threadId === this.currentThreadId) this.todoList?.render(items);
+    if (threadId === this.run.currentThreadId) this.todoList?.render(items);
   }
 
   /** The model's name from the catalog, else its id. */
@@ -1335,7 +498,7 @@ export class CopilotChatView extends ItemView {
 
   /** The current conversation's model name and context use, for the idle status line. */
   private idleStatus(): [model: string, context: ContextUse | undefined] {
-    const thread = this.getCurrentThread();
+    const thread = this.conversations.current();
     return [thread ? this.modelName(thread.model) : '', thread ? this.contextUse.get(thread.id) : undefined];
   }
 
@@ -1343,10 +506,5 @@ export class CopilotChatView extends ItemView {
   private updateIdleStatus(): void {
     this.statusLine?.showIdle(...this.idleStatus());
   }
-}
-
-/** The selection chip's selection as core's pinned item. */
-function pinnedOf(selection: SelectionContext): PinnedSelection {
-  return { text: selection.text, name: selection.sourceFile, path: selection.path, fromLine: selection.fromLine, toLine: selection.toLine };
 }
 

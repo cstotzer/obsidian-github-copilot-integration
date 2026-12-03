@@ -1,0 +1,204 @@
+// The chat view wired as Obsidian runs it (chat-view-split, tasks.md 1.1): the
+// real onOpen and buildUI on the fake DOM, driven through the built elements
+// and the fake chat input's keys, as a user would. The assertions say what the
+// chat does, not which class does it, so they hold when the view is split.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
+const { activeNoteMocks, activeNoteStub, noteSnapshot } = require('./helpers/active-note-stub.cjs');
+const { recordingLogger } = require('./helpers/recording-log.cjs');
+const { chatInputMock } = require('./helpers/fake-chat-input.cjs');
+const { fakeChatHost } = require('./helpers/fake-chat-host.cjs');
+const { fakeSession } = require('./helpers/fake-session.cjs');
+const { FakeElement, setIcon, createDiv } = require('./helpers/fake-dom.cjs');
+
+// MessageView builds its element with Obsidian's global createDiv.
+globalThis.createDiv = createDiv;
+// The status line's elapsed timer runs on window timers; unref'd so a turn left open ends the process.
+globalThis.window = {
+  setTimeout: (fn, ms) => { const handle = setTimeout(fn, ms); handle.unref(); return handle; },
+  clearTimeout: (handle) => clearTimeout(handle),
+};
+
+const notices = [];
+class Notice {
+  constructor(message) { notices.push(message); }
+}
+
+const diag = diagnosticsStubs();
+const inputMock = chatInputMock();
+const mocks = {
+  ...diag.mocks,
+  ...activeNoteMocks,
+  './chat-input': inputMock,
+  obsidian: {
+    Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, SuggestModal: class {}, ItemView: class {}, Notice,
+    MarkdownView: class {},
+    MarkdownRenderer: { render: async (app, markdown, el) => { el.setText(markdown); } },
+    setIcon,
+    Keymap: { isModEvent: (event) => (event.button === 1 || event.metaKey ? 'tab' : false) },
+    getLinkpath: (linktext) => linktext.split('#')[0],
+    Platform: { isWin: false },
+  },
+  '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
+  fs: { existsSync: () => false, mkdirSync: () => {} },
+  '../settings/confirm-modal': { confirmDialog: async () => true },
+};
+const turnRunner = loadSource('core/turn/run-turn.ts', mocks);
+mocks['../../core/turn/run-turn'] = turnRunner;
+mocks['../../core/chat-session/session-manager'] = loadSource('core/chat-session/session-manager.ts', mocks);
+const { CopilotChatView } = loadSource('ui/chat/chat-view.ts', mocks);
+
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+const settle = async () => { for (let i = 0; i < 10; i++) await flush(); };
+
+/** A chat view opened as Obsidian does: onOpen builds the real DOM on a fake container. */
+async function openView({ note = null } = {}) {
+  const { logger } = recordingLogger();
+  const client = {
+    sessions: [],
+    async createSession() { const s = fakeSession(); client.sessions.push(s); return s; },
+  };
+  const runtime = { state: { status: 'ready' }, activity: 0, beginActivity() { return () => {}; }, createSession: () => client.createSession() };
+  const activeNote = activeNoteStub(note);
+  const opened = [];
+  const host = fakeChatHost({
+    runtime,
+    logger,
+    activeNote,
+    availableModels: [{ id: 'auto', name: 'Auto' }],
+    conversations: { save: async () => {}, saveIndex: async () => {}, recordSession: async () => {}, summaries: () => [] },
+    chatData: { threads: [], currentThreadId: null, autoIncludeContext: true },
+  });
+  const view = new CopilotChatView({}, host);
+  const containerEl = new FakeElement('div');
+  containerEl.createDiv();
+  containerEl.createDiv();
+  view.containerEl = containerEl;
+  view.app = { workspace: { openLinkText: async (...args) => { opened.push(args); }, trigger() {} }, metadataCache: {}, vault: { adapter: {} } };
+  view.registerDomEvent = (el, type, handler) => el.addEventListener(type, handler);
+  await view.onOpen();
+  const content = containerEl.children[1];
+  const input = inputMock.mounted.at(-1);
+  return {
+    view, client, activeNote, opened, content, input,
+    sendButton: content.find('copilot-chat-send'),
+    messages: content.find('copilot-chat-messages'),
+    type(text) { input.text = text; },
+    enter() { return input.options.keys.enter(); },
+    escape() { return input.options.keys.escape(); },
+    /** Ends every turn still open. */
+    async finish() {
+      for (const session of client.sessions) session.emit('session.idle');
+      await settle();
+    },
+  };
+}
+
+test('wiring: Enter sends, the button reads Stop, and a completed turn restores Send', async () => {
+  const ui = await openView();
+  assert.equal(ui.sendButton.ownText, 'Send');
+  ui.type('hello');
+  ui.enter();
+  await settle();
+  assert.equal(ui.client.sessions.length, 1);
+  assert.equal(ui.sendButton.ownText, 'Stop');
+  assert.equal(ui.input.text, '');
+  ui.client.sessions[0].emit('session.idle');
+  await settle();
+  assert.equal(ui.sendButton.ownText, 'Send');
+});
+
+test('wiring: Escape stops the turn with the notice and the button waits for the CLI', async () => {
+  notices.length = 0;
+  const ui = await openView();
+  ui.type('hello');
+  ui.enter();
+  await settle();
+  ui.escape();
+  assert.ok(notices.includes('Request aborted'));
+  assert.equal(ui.sendButton.disabled, true);
+  ui.client.sessions[0].emit('session.idle');
+  await settle();
+  assert.equal(ui.sendButton.disabled, false);
+  assert.equal(ui.sendButton.ownText, 'Send');
+});
+
+test('wiring: Enter during a turn queues, and Edit puts the text back in the input', async () => {
+  const ui = await openView();
+  ui.type('one');
+  ui.enter();
+  await settle();
+  ui.type('two');
+  ui.enter();
+  await settle();
+  assert.equal(ui.client.sessions.length, 1);
+  const block = ui.messages.find('copilot-queued-message');
+  assert.ok(block, 'the queued block is shown');
+  assert.ok(block.find('copilot-queued-text').ownText.includes('two'));
+  ui.messages.find('copilot-queued-edit').click();
+  assert.equal(ui.input.text, 'two');
+  assert.equal(ui.messages.findAll('copilot-queued-message').length, 0);
+  await ui.finish();
+});
+
+test('wiring: after a turn that did not complete, Play sends the held message', async () => {
+  const ui = await openView();
+  ui.type('one');
+  ui.enter();
+  await settle();
+  ui.type('two');
+  ui.enter();
+  await settle();
+  ui.escape();
+  ui.client.sessions[0].emit('session.idle');
+  await settle();
+  assert.ok(ui.messages.find('is-held'), 'the queued message is held');
+  const sent = ui.client.sessions.reduce((n, s) => n + s.sent.length, 0);
+  assert.equal(sent, 1, 'nothing more was sent');
+  ui.messages.find('copilot-queued-play').click();
+  await settle();
+  assert.equal(ui.client.sessions.reduce((n, s) => n + s.sent.length, 0), 2);
+  assert.ok(ui.client.sessions.at(-1).sent.at(-1).includes('two'));
+  await ui.finish();
+});
+
+test('wiring: the toolbar\'s New conversation shows an empty conversation', async () => {
+  notices.length = 0;
+  const ui = await openView();
+  ui.type('hello');
+  ui.enter();
+  await settle();
+  ui.client.sessions[0].emit('session.idle');
+  await settle();
+  assert.equal(ui.view.settings.threads[0].messages.length, 2);
+  const before = ui.view.settings.threads.length;
+  ui.content.find('clickable-icon').click();
+  await settle();
+  assert.ok(notices.includes('New conversation started'));
+  assert.equal(ui.view.settings.threads.length, before + 1);
+  assert.equal(ui.view.settings.threads.at(-1).messages.length, 0);
+});
+
+test('wiring: the chip of the active note shows and its × removes it', async () => {
+  const ui = await openView({ note: noteSnapshot() });
+  const row = ui.content.find('copilot-context-row');
+  assert.equal(row.findAll('copilot-context-chip').length, 1);
+  row.find('copilot-context-remove').click();
+  assert.equal(row.findAll('copilot-context-chip').filter((c) => !c.classes.has('is-restore')).length, 0);
+  assert.equal(row.findAll('is-restore').length, 1, 'the restore chip is shown');
+  row.find('is-restore').click();
+  assert.equal(row.findAll('copilot-context-chip').filter((c) => !c.classes.has('is-restore')).length, 1);
+});
+
+test('wiring: a click on a note link in the messages opens it', async () => {
+  const ui = await openView();
+  const link = new FakeElement('a', { cls: 'internal-link', attr: { 'data-href': 'Plan' } });
+  ui.messages.appendChild(link);
+  let prevented = 0;
+  ui.messages.dispatch('click', { target: link, preventDefault() { prevented++; } });
+  await settle();
+  assert.equal(prevented, 1);
+  assert.deepEqual(ui.opened, [['Plan', '', false]]);
+});

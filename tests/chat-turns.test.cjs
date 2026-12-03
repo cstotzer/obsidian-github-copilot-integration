@@ -93,9 +93,7 @@ mocks['../../core/turn/run-turn'] = turnRunner;
 const { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_READ_WRITE, CHAT_SYSTEM_MESSAGE_READ_ONLY } = loadSource('core/chat-session/session-manager.ts', mocks);
 mocks['../../core/chat-session/session-manager'] = { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE };
 const { CopilotChatView } = loadSource('ui/chat/chat-view.ts', mocks);
-const { ChatQueue } = loadSource('core/chat/queue.ts', mocks);
 const { SentNotes } = loadSource('core/vault-context/sent-notes.ts', mocks);
-const { PromptHistory, PromptWalk } = loadSource('core/chat/prompt-history.ts', mocks);
 mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
 mocks['./chat-view'] = mocks['./ui/chat/chat-view'];
 const Plugin = loadSource('main.ts', mocks).default;
@@ -201,15 +199,12 @@ function recordingStatusLine() {
  * (prompt-recall); openChat() runs onOpen() to build the history from them.
  */
 function createChat({ threads = [], statusLine = false } = {}) {
-  const chat = Object.create(CopilotChatView.prototype);
-  const t = thread();
   // vault-context: the active note port, the scope check for references and the catalog.
-  chat.host = fakeChatHost({ runtime: readyRuntime(fakeClient()), logger: testLogger, activeNote: activeNoteStub(null), canReadNote: () => true, availableModels: [] });
+  const host = fakeChatHost({ runtime: readyRuntime(fakeClient()), logger: testLogger, activeNote: activeNoteStub(null), canReadNote: () => true, availableModels: [] });
+  const chat = new CopilotChatView({}, host);
+  const t = thread();
   chat.settings = { threads: [...threads, t], currentThreadId: t.id, defaultChatModel: 'auto', autoIncludeContext: false };
-  // What onOpen() builds (prompt-recall); openChat() rebuilds them from the saved threads.
-  chat.promptHistory = PromptHistory.fromThreads([]);
-  chat.promptWalk = new PromptWalk(chat.promptHistory);
-  chat.currentThreadId = t.id;
+  chat.run.setCurrentThread(t.id);
   chat.messagesContainer = { classes: new Set(), toggleClass(cls, on) { if (on) this.classes.add(cls); else this.classes.delete(cls); }, appendChild() {} };
   chat.input = fakeChatInput();
   chat.sendButton = {
@@ -224,35 +219,28 @@ function createChat({ threads = [], statusLine = false } = {}) {
   };
   chat.modelSelect = { disabled: false };
   // The shown messages (chat-transcript-layout); renderMessage is stubbed, so no message views are made.
-  chat.messageViews = new Map();
   chat.contextUse = new Map();
   chat.statusLine = statusLine ? recordingStatusLine() : null;
   chat.todoList = null;
   chat.verbose = false;
   chat.renderCtx = null;
-  chat.pendingSelectionContext = null;
   // The chip row (vault-context): a fake that records each render.
   chat.chipRow = { renders: [], render(state) { this.renders.push(state); }, get last() { return this.renders.at(-1); } };
-  chat.removedPath = null;
-  chat.lastActivePath = null;
-  chat.stopContextListeners = null;
-  chat.abortController = null;
-  // The queue (chat-queue): the real model, and a fake view that records each render.
-  chat.queue = new ChatQueue(chatLog);
+  // The queue view (chat-queue): a fake that records each render; the queue itself is the send flow's real one.
   chat.queueView = {
     renders: [],
     render(items, state) { this.renders.push({ texts: items.map((m) => m.text), ...state }); },
     get last() { return this.renders.at(-1); },
-    edit: (id) => chat.editQueued(id),
-    play: (id) => chat.playQueued(id),
+    edit: (id) => chat.prompt.editQueued(id),
+    play: (id) => chat.sendFlow.play(id),
   };
   // The message view fake records what the label line shows (vault-context): `labelCalls` holds each setContext(labels).
-  chat.renderMessage = (message) => ({ el: {}, message, regenerate: false, labelCalls: [], render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate(on) { this.regenerate = on; }, setContext(labels) { this.labelCalls.push(labels); }, layoutContext() {} });
-  chat.scrollToBottom = () => {};
+  chat.messageList.renderMessage = (message) => ({ el: {}, message, regenerate: false, labelCalls: [], render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate(on) { this.regenerate = on; }, setContext(labels) { this.labelCalls.push(labels); }, layoutContext() {} });
+  chat.messageList.scrollToBottom = () => {};
   chat.saveCount = 0;
-  chat.saveConversation = async () => { chat.saveCount++; };
+  chat.conversations.save = async () => { chat.saveCount++; };
   chat.updates = [];
-  chat.updateMessageContent = (id, content, streaming = true) => chat.updates.push({ id, content, streaming });
+  chat.messageList.updateMessageContent = (id, content, streaming = true) => chat.updates.push({ id, content, streaming });
   chat.turns = [];
   // message-edit: what the edit flow reaches through the session manager and the plugin.
   chat.app = {};
@@ -290,7 +278,7 @@ function createChat({ threads = [], statusLine = false } = {}) {
   };
   chat.send = async (text) => {
     chat.input.text = text;
-    const pending = chat.handleSendMessage();
+    const pending = chat.sendFlow.sendInput();
     await flush();
     return pending;
   };
@@ -305,7 +293,7 @@ test('chat view: after Escape no new turn starts until the turn has ended', asyn
   assert.equal(chat.turns.length, 1);
   assert.equal(chat.modelSelect.disabled, true);
 
-  chat.handleAbort();
+  chat.sendFlow.abort();
   assert.equal(chat.turns[0].signal.aborted, true);
   assert.equal(chat.sendButton.disabled, true, 'disabled while the CLI confirms');
 
@@ -327,18 +315,18 @@ test('chat view: the button reads Stop during a turn and a click cancels it', as
   notices.length = 0;
   const { chat, thread: t } = createChat();
   chat.input.text = 'one';
-  chat.handleSendButtonClick();
+  chat.sendFlow.onSendButton();
   await flush();
   assert.equal(chat.turns.length, 1, 'clicking the idle button sends');
   assert.equal(chat.sendButton.text, 'Stop');
   assert.equal(chat.sendButton.disabled, false, 'Stop can be clicked');
   assert.equal(chat.sendButton.classes.has('mod-cta'), false);
 
-  chat.handleSendButtonClick();
+  chat.sendFlow.onSendButton();
   assert.equal(chat.turns[0].signal.aborted, true, 'clicking Stop aborts the turn');
   assert.equal(chat.turns.length, 1, 'clicking Stop does not send');
   assert.equal(chat.sendButton.disabled, true, 'disabled while the cancel is pending');
-  chat.handleSendButtonClick();
+  chat.sendFlow.onSendButton();
   assert.equal(chat.turns.length, 1);
 
   chat.turns[0].finish({ status: 'cancelled', text: 'part', cancelConfirmed: true });
@@ -464,7 +452,7 @@ test('chat view: Copy puts the reply\'s Markdown source on the clipboard; Insert
   const { chat } = createChat();
   const originalCreateDiv = globalThis.createDiv;
   globalThis.createDiv = createDiv;
-  delete chat.renderMessage; // the real one, on the fake DOM
+  delete chat.messageList.renderMessage; // the real one, on the fake DOM
   chat.addChild = () => {};
   const copied = [];
   const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
@@ -474,7 +462,7 @@ test('chat view: Copy puts the reply\'s Markdown source on the clipboard; Insert
   chat.app = { workspace: { getActiveViewOfType: () => ({ editor }), getLeavesOfType: () => [] } };
   try {
     const message = { id: 'm', role: 'assistant', content: '# Title\n\n- one\n- two', timestamp: 0 };
-    const messageEl = chat.renderMessage(message).el;
+    const messageEl = chat.messageList.renderMessage(message).el;
     const [copy, insert] = messageEl.findAll('copilot-message-action-btn');
     copy.click();
     await flush();
@@ -500,7 +488,7 @@ test('chat view: Insert from the focused chat goes to the last active note, not 
     getMostRecentLeaf: () => ({ view: note }),
     getLeavesOfType: () => [deferred, { view: note }],
   } };
-  chat.insertIntoDocument('text');
+  chat.notes.insert('text');
   assert.deepEqual(inserted, [{ text: '\ntext\n', at: { line: 1, ch: 0 } }]);
 });
 
@@ -515,7 +503,7 @@ test('chat view: Insert skips tabs that are not loaded when no note was active l
     getMostRecentLeaf: () => null,
     getLeavesOfType: () => [{ view: {} }, { view: note }],
   } };
-  chat.insertIntoDocument('text');
+  chat.notes.insert('text');
   assert.deepEqual(inserted, ['\ntext\n']);
 });
 
@@ -523,7 +511,7 @@ test('chat view: Insert without an open note inserts nothing and says so', () =>
   notices.length = 0;
   const { chat } = createChat();
   chat.app = { workspace: { getActiveViewOfType: () => null, getMostRecentLeaf: () => null, getLeavesOfType: () => [] } };
-  chat.insertIntoDocument('text');
+  chat.notes.insert('text');
   assert.ok(notices.some((n) => /no document open/i.test(n)));
 });
 
@@ -556,7 +544,7 @@ test('chat view: an inactive turn shows the inactivity message', async () => {
 test('chat view: a session that cannot be created fails the turn with "Failed to create session"', async () => {
   notices.length = 0;
   const { chat, thread: t } = createChat();
-  chat.host = fakeChatHost({ runtime: readyRuntime({ createSession: async () => { throw new Error('not signed in'); } }), logger: testLogger });
+  chat.host.values.runtime = readyRuntime({ createSession: async () => { throw new Error('not signed in'); } });
   chat.sessionManager = new ChatSessionManager(() => chat.host.values.runtime, chatLog);
   await chat.send('one');
   assert.equal(t.messages[1].content, '');
@@ -611,7 +599,7 @@ test('context baseline: without an active note the message is sent as typed', as
 
 test('context baseline: the selection goes with the next message only, and the next one carries none', async () => {
   const { chat } = createChat();
-  chat.pendingSelectionContext = { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 3, toLine: 4 };
+  chat.context.selection = { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 3, toLine: 4 };
   const first = chat.send('one');
   await flush();
   assert.equal(chat.turns[0].prompt, `${FRAMING}\n\n[Selection 1] "Plan" (Plan.md, lines 3-4)\n----- begin selection 1 -----\npicked\n----- end selection 1 -----\n\nUser question: one`);
@@ -627,7 +615,7 @@ test('context baseline: the selection goes with the next message only, and the n
 test('context baseline: the saved user message holds only the typed text, not the note or the selection', async () => {
   const { chat, thread: t } = createChat();
   activeNote(chat, 'Meeting', 'secret agenda');
-  chat.pendingSelectionContext = { text: 'secret words', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
+  chat.context.selection = { text: 'secret words', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
   const pending = chat.send('Explain this');
   await flush();
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
@@ -647,7 +635,7 @@ test('chat view: a typed message reads the active note when it is sent, not when
   activeNote(chat, 'A', 'note A');
   chat.input.text = 'hello';
   activeNote(chat, 'B', 'note B');
-  const pending = chat.handleSendMessage();
+  const pending = chat.sendFlow.sendInput();
   await flush();
   assert.equal(chat.turns.length, 1);
   assert.ok(chat.turns[0].prompt.includes(noteBlock(1, 'B', 'note B')));
@@ -658,10 +646,10 @@ test('chat view: a typed message reads the active note when it is sent, not when
 
 test('chat view: the selection chip is captured and cleared on send, and its selection reaches the prompt', async () => {
   const { chat } = createChat();
-  chat.pendingSelectionContext = { text: 'selected words', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
+  chat.context.selection = { text: 'selected words', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
   const pending = chat.send('explain');
   await flush();
-  assert.equal(chat.pendingSelectionContext, null, 'the chip is cleared');
+  assert.equal(chat.context.selection, null, 'the chip is cleared');
   assert.deepEqual(chat.chipRow.last.items, [], 'the chip row shows no selection');
   assert.ok(chat.turns[0].prompt.includes('[Selection 1] "Plan" (Plan.md, lines 1-1)'));
   assert.ok(chat.turns[0].prompt.endsWith('User question: explain'));
@@ -674,7 +662,7 @@ test('chat view: the selection chip is captured and cleared on send, and its sel
 test('log: a session that cannot be created and the failed send are logged at error from chat-session', async () => {
   logged.length = 0;
   const { chat } = createChat();
-  chat.host = fakeChatHost({ runtime: readyRuntime({ createSession: async () => { throw new Error('not signed in'); } }), logger: testLogger });
+  chat.host.values.runtime = readyRuntime({ createSession: async () => { throw new Error('not signed in'); } });
   chat.sessionManager = new ChatSessionManager(() => chat.host.values.runtime, chatLog);
   await chat.send('one');
   assert.ok(logged.some((e) => e.level === 'error' && e.source === 'chat-session' && e.text.startsWith('Failed to create Copilot session: Error: not signed in')));
@@ -823,7 +811,7 @@ test('action: 5 minutes without an event stops the turn on the CLI, inserts noth
 
 const { RuntimeManager } = loadSource('core/runtime/manager.ts');
 const { fakeRuntimeWorld } = require('./helpers/fake-runtime.cjs');
-const { STARTING_TEXT } = loadSource('ui/chat/chat-view.ts', mocks);
+const { STARTING_TEXT } = loadSource('ui/chat/send-flow.ts', mocks);
 
 /** A real runtime manager on fake ports whose sessions are fakeSession()s; `holdStart` keeps it starting. */
 function managerWorld({ holdStart = false, plan, timers } = {}) {
@@ -848,7 +836,7 @@ function managerWorld({ holdStart = false, plan, timers } = {}) {
 
 function chatOn(manager) {
   const { chat, thread: t } = createChat();
-  chat.host = fakeChatHost({ runtime: manager, logger: testLogger });
+  chat.host.values.runtime = manager;
   chat.sessionManager = new ChatSessionManager(() => manager, chatLog);
   return { chat, thread: t };
 }
@@ -881,12 +869,12 @@ test('chat view: Stop while waiting for the start sends nothing and the chat is 
   const { chat, thread: t } = chatOn(manager);
   const pending = chat.send('hello');
   await flush();
-  chat.handleSendButtonClick(); // the button reads Stop
+  chat.sendFlow.onSendButton(); // the button reads Stop
   await pending;
   assert.equal(t.messages[1].content, '');
   assert.equal(noteOf(t.messages[1]), 'Cancelled');
   assert.equal(chat.sendButton.text, 'Send');
-  assert.equal(chat.abortController, null);
+  assert.equal(chat.run.hasTurn, false);
   world.created[0].startGate.resolve();
   await flush();
   assert.equal(sessions.length, 0, 'the message was not sent');
@@ -1236,7 +1224,7 @@ test('chat view: cancel while a tool runs: the tool is stopped, earlier blocks k
   onEvent(ev('tool-start', { toolCallId: 'done', toolName: 'view' }));
   onEvent(ev('tool-complete', { toolCallId: 'done', success: true }));
   onEvent(ev('tool-start', { toolCallId: 'busy', toolName: 'bash' }));
-  chat.handleAbort(); // runTurn passes no events after this (turn-runner tests); the CLI confirms the end
+  chat.sendFlow.abort(); // runTurn passes no events after this (turn-runner tests); the CLI confirms the end
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
   const items = t.messages[1].items;
@@ -1262,14 +1250,14 @@ test('chat view: a reply with only a note shows no Copy or Insert; a reply with 
   const original = globalThis.createDiv;
   globalThis.createDiv = createDiv;
   try {
-    delete chat.renderMessage; // the real one, on the fake DOM
+    delete chat.messageList.renderMessage; // the real one, on the fake DOM
     chat.app = {};
     chat.addChild = () => {};
     const noteOnly = { id: 'n', role: 'assistant', content: '', timestamp: 0, items: [{ kind: 'notice', id: 'x', notice: 'cancelled', text: 'Cancelled', at: 0 }] };
     const withText = { id: 'w', role: 'assistant', content: 'Para', timestamp: 0, items: [{ kind: 'text', id: 'a', markdown: 'Para', streaming: false, at: 0 }, { kind: 'notice', id: 'y', notice: 'cancelled', text: 'Cancelled', at: 0 }] };
     t.messages.push(noteOnly, withText);
-    const noteEl = chat.renderMessage(noteOnly).el;
-    const textEl = chat.renderMessage(withText).el;
+    const noteEl = chat.messageList.renderMessage(noteOnly).el;
+    const textEl = chat.messageList.renderMessage(withText).el;
     assert.equal(noteEl.findAll('copilot-message-action-btn').length, 0);
     assert.equal(textEl.findAll('copilot-message-action-btn').length, 2);
     assert.match(noteEl.textContent, /Cancelled/);
@@ -1283,11 +1271,11 @@ test('chat view: a reply with only a note shows no Copy or Insert; a reply with 
 test('log: a save that fails is logged at error as "Could not save the conversation" and reported to the plugin', async () => {
   logged.length = 0;
   const { chat, thread: t } = createChat();
-  delete chat.saveConversation; // the real one
+  delete chat.conversations.save; // the real one
   let reported = 0;
   chat.host.values.conversations = { save: async () => { throw new Error('disk full'); } };
   chat.host.values.reportConversationSaveFailure = () => { reported++; };
-  await chat.saveConversation(t.id);
+  await chat.conversations.save(t.id);
   const line = logged.find((e) => e.text.startsWith('Could not save the conversation'));
   assert.equal(line.level, 'error');
   assert.equal(line.source, 'conversation-history');
@@ -1302,7 +1290,7 @@ test('verbose: the toggle switches this view only, logs at debug, and a new view
   const other = createChat().chat;
   chat.containerEl = new (require('./helpers/fake-dom.cjs').FakeElement)();
   const rendered = [];
-  chat.messageViews.set('r', { setVerbose: (v) => rendered.push(v) });
+  chat.messageList.views.set('r', { setVerbose: (v) => rendered.push(v) });
   chat.toggleVerbose();
   assert.equal(chat.isVerbose, true);
   assert.equal(other.isVerbose, false);
@@ -1330,15 +1318,15 @@ test('main: "Toggle verbose transcript" acts on the active chat view, else on th
 });
 
 test('chat view: new content is followed only within 40 px of the bottom', () => {
-  const { isNearBottom } = loadSource('ui/chat/chat-view.ts', mocks);
+  const { isNearBottom } = loadSource('ui/chat/message-list.ts', mocks);
   assert.equal(isNearBottom({ scrollTop: 560, scrollHeight: 1000, clientHeight: 400 }), true);
   assert.equal(isNearBottom({ scrollTop: 500, scrollHeight: 1000, clientHeight: 400 }), false, 'scrolled up 100 px');
   const { chat } = createChat();
-  delete chat.scrollToBottom; // the real one
+  delete chat.messageList.scrollToBottom; // the real one
   chat.messagesContainer = { toggleClass() {}, scrollTop: 100, scrollHeight: 1000, clientHeight: 400 };
-  chat.scrollToBottom();
+  chat.messageList.scrollToBottom();
   assert.equal(chat.messagesContainer.scrollTop, 100, 'a user who scrolled up stays');
-  chat.scrollToBottom(true);
+  chat.messageList.scrollToBottom(true);
   assert.equal(chat.messagesContainer.scrollTop, 1000, 'a sent message scrolls anyway');
 });
 
@@ -1375,14 +1363,14 @@ test('chat view: a clicked note link opens from the vault root; Cmd/Ctrl or a mi
   const external = p.createEl('a', { cls: 'external-link', text: 'Obsidian', attr: { href: 'https://obsidian.md' } });
   let prevented = 0;
   const click = (target, extra = {}) => ({ target, button: 0, preventDefault: () => { prevented++; }, ...extra });
-  chat.openNoteLink(click(inner));
-  chat.openNoteLink(click(link, { metaKey: true }));
-  chat.openNoteLink(click(link, { button: 1 }));
-  chat.openNoteLink(click(missing));
-  chat.openNoteLink(click(embed));
-  chat.openNoteLink(click(embedText));
-  chat.openNoteLink(click(elsewhere));
-  chat.openNoteLink(click(external));
+  chat.notes.open(click(inner));
+  chat.notes.open(click(link, { metaKey: true }));
+  chat.notes.open(click(link, { button: 1 }));
+  chat.notes.open(click(missing));
+  chat.notes.open(click(embed));
+  chat.notes.open(click(embedText));
+  chat.notes.open(click(elsewhere));
+  chat.notes.open(click(external));
   assert.deepEqual(opened, [
     ['Meeting notes#Agenda', '', false],
     ['Meeting notes#Agenda', '', 'tab'],
@@ -1400,10 +1388,10 @@ test('chat view: a clicked note link opens from the vault root; Cmd/Ctrl or a mi
   assert.match(debug[4].text, /"kind":"embed","newTab":false,"linktext":"Plan"/);
 
   const hover = click(link);
-  chat.previewNoteLink(hover);
-  chat.previewNoteLink(click(embedText));
-  chat.previewNoteLink(click(elsewhere));
-  chat.previewNoteLink(click(external));
+  chat.notes.preview(hover);
+  chat.notes.preview(click(embedText));
+  chat.notes.preview(click(elsewhere));
+  chat.notes.preview(click(external));
   assert.equal(triggered.length, 2);
   const [name, info] = triggered[0];
   assert.equal(name, 'hover-link');
@@ -1416,7 +1404,7 @@ test('chat view: a tool-path link opens its vault file; when the file is gone a 
   const { chat, files, opened } = linkChat(['Projects/Plan.md']);
   const link = new FakeElement('p').createEl('a', { cls: 'internal-link', text: '…/Projects/Plan.md', attr: { 'data-href': 'Projects/Plan.md', 'data-tool-path': '' } });
   logged.length = 0;
-  chat.openNoteLink({ target: link, button: 0, metaKey: true, preventDefault() {} });
+  chat.notes.open({ target: link, button: 0, metaKey: true, preventDefault() {} });
   assert.deepEqual(opened, [['Projects/Plan.md', '', 'tab']]);
   assert.match(logged.find((e) => e.text.startsWith('Note link opened')).text, /"kind":"tool-path","newTab":true,"linktext":"Projects\/Plan.md"/);
 
@@ -1424,7 +1412,7 @@ test('chat view: a tool-path link opens its vault file; when the file is gone a 
   notices.length = 0;
   logged.length = 0;
   let prevented = 0;
-  chat.openNoteLink({ target: link, button: 0, preventDefault: () => { prevented++; } });
+  chat.notes.open({ target: link, button: 0, preventDefault: () => { prevented++; } });
   assert.equal(opened.length, 1, 'nothing more opened, so nothing created');
   assert.equal(prevented, 1);
   assert.deepEqual(notices, ['File not found: Projects/Plan.md']);
@@ -1440,7 +1428,7 @@ test('chat view: openLinkText rejecting logs "Could not open note" at error with
   chat.app.workspace.openLinkText = async () => { throw new Error('nope'); };
   const link = new FakeElement('p').createEl('a', { cls: 'internal-link', text: 'Plan', attr: { 'data-href': 'Plan' } });
   logged.length = 0;
-  chat.openNoteLink({ target: link, button: 0, preventDefault() {} });
+  chat.notes.open({ target: link, button: 0, preventDefault() {} });
   await flush();
   const errors = logged.filter((e) => e.level === 'error');
   assert.equal(errors.length, 1);
@@ -1468,8 +1456,8 @@ test('chat view: a link in the user\'s message is found as a reply link is: same
     const replyLink = reply.createEl('a', { cls: 'internal-link', text: 'the plan', attr: { 'data-href': 'Plan#Agenda', href: 'Plan#Agenda', target: '_blank', rel: 'noopener nofollow' } });
     for (const el of [userLink, replyLink]) {
       assert.equal(el.closest('a.internal-link'), el);
-      chat.openNoteLink({ target: el, button: 0, preventDefault() {} });
-      chat.previewNoteLink({ target: el });
+      chat.notes.open({ target: el, button: 0, preventDefault() {} });
+      chat.notes.preview({ target: el });
     }
     assert.deepEqual(opened, [['Plan#Agenda', '', false], ['Plan#Agenda', '', false]]);
     const infos = triggered.map(([, info]) => [info.linktext, info.hoverParent, info.sourcePath]);
@@ -1607,13 +1595,13 @@ test('starting another conversation denies open cards, cancels the turn, closes 
   await flush();
   const { signal } = chat.turns[0];
   signal.addEventListener('abort', () => order.push('turn cancelled'));
-  chat.createNewThread();
+  chat.conversations.createNew();
   assert.deepEqual(order, [`deny ${t.id} left`, 'turn cancelled', `close ${t.id} left`]);
-  assert.notEqual(chat.currentThreadId, t.id);
-  assert.deepEqual(chat.getCurrentThread().messages, []);
+  assert.notEqual(chat.run.currentThreadId, t.id);
+  assert.deepEqual(chat.conversations.current().messages, []);
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
-  assert.deepEqual(chat.getCurrentThread().messages, [], 'the old reply does not reach the new conversation');
+  assert.deepEqual(chat.conversations.current().messages, [], 'the old reply does not reach the new conversation');
   assert.equal(t.messages.at(-1).turn.status, 'cancelled', 'the earlier turn is marked as cancelled');
 });
 
@@ -1630,16 +1618,16 @@ test('starting another conversation while a reply streams without a card cancels
   const pending = chat.send('one');
   await flush();
   chat.turns[0].onDelta('partial text');
-  chat.createNewThread();
+  chat.conversations.createNew();
   assert.equal(chat.turns[0].signal.aborted, true, 'the turn is cancelled');
-  assert.deepEqual(chat.getCurrentThread().messages, [], 'the new conversation is empty');
+  assert.deepEqual(chat.conversations.current().messages, [], 'the new conversation is empty');
   chat.turns[0].finish({ status: 'cancelled', text: 'partial text', cancelConfirmed: true });
   await pending;
   const reply = t.messages.at(-1);
   assert.equal(reply.turn.status, 'cancelled');
   assert.equal(reply.content, 'partial text', 'the reply keeps its text');
   assert.ok(chat.settings.threads.includes(t), 'saved with the earlier conversation');
-  assert.deepEqual(chat.getCurrentThread().messages, []);
+  assert.deepEqual(chat.conversations.current().messages, []);
   assert.equal(chat.sendButton.text, 'Send');
   assert.equal(chat.sendButton.disabled, false);
 });
@@ -1670,8 +1658,8 @@ test('status line: a turn that ends after a new conversation was started stops w
   const pending = chat.send('one');
   await flush();
   chat.turns[0].onEvent({ type: 'context', currentTokens: 5120, tokenLimit: 128000, at: 0 });
-  chat.createNewThread();
-  assert.notEqual(chat.currentThreadId, t.id);
+  chat.conversations.createNew();
+  assert.notEqual(chat.run.currentThreadId, t.id);
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
   assert.deepEqual(chat.statusLine.stops.at(-1), ['stop', 'new-model', undefined]);
@@ -1688,7 +1676,7 @@ test('starting another conversation while idle closes the old session', async ()
   chat.sessionManager.denyOpenPermissions = (threadId, reason) => order.push(`deny ${threadId} ${reason}`);
   chat.sessionManager.closeSession = async (threadId, reason) => { order.push(`close ${threadId} ${reason}`); };
   chat.sessionManager.todos = () => [];
-  chat.createNewThread();
+  chat.conversations.createNew();
   assert.deepEqual(order, [`deny ${t.id} left`, `close ${t.id} left`]);
 });
 
@@ -1762,7 +1750,7 @@ test('approval cards: the chat input is busy only while it is focused and holds 
 test('input keys: Enter sends the typed text and clears the input', async () => {
   const { chat, thread: t } = createChat();
   chat.input.text = 'Hello';
-  chat.onInputKey('Enter');
+  chat.prompt.onKey('Enter');
   await flush();
   assert.equal(chat.turns.length, 1);
   assert.equal(chat.input.text, '');
@@ -1774,10 +1762,10 @@ test('input keys: Enter sends the typed text and clears the input', async () => 
 test('input keys: Enter on whitespace sends and queues nothing', async () => {
   const { chat } = createChat();
   chat.input.text = '  \n ';
-  chat.onInputKey('Enter');
+  chat.prompt.onKey('Enter');
   await flush();
   assert.equal(chat.turns.length, 0);
-  assert.deepEqual(chat.queue.items, []);
+  assert.deepEqual(chat.sendFlow.queue.items, []);
 });
 
 test('input keys: Enter while a turn runs queues; Escape stops the running turn', async () => {
@@ -1785,11 +1773,11 @@ test('input keys: Enter while a turn runs queues; Escape stops the running turn'
   const pending = chat.send('one');
   await flush();
   chat.input.text = 'Next';
-  chat.onInputKey('Enter');
+  chat.prompt.onKey('Enter');
   await flush();
-  assert.deepEqual(chat.queue.items.map((m) => m.text), ['Next']);
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['Next']);
   assert.equal(chat.turns.length, 1);
-  chat.onInputKey('Escape');
+  chat.prompt.onKey('Escape');
   assert.equal(chat.turns[0].signal.aborted, true);
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
@@ -1799,7 +1787,7 @@ test('input focus: setContextAndFocus focuses the input and sets the chip', () =
   const { chat } = createChat();
   chat.setContextAndFocus({ text: 'sel', path: 'a.md', from: { line: 0, ch: 0 }, to: { line: 0, ch: 3 } });
   assert.ok(chat.input.focused > 0);
-  assert.ok(chat.pendingSelectionContext);
+  assert.ok(chat.context.selection);
 });
 
 // ── vault-tools: the chat view passes the plugin's vault tools and system message (vault-read-tools, tasks 4.3 and 4.4) ──
@@ -1834,10 +1822,10 @@ test('chat view: an undo note reaches the agent with the next message, but not t
   for (let i = 0; i < 10; i++) await flush();
   const undoNotes = new UndoNotes({ log: testLogger.forSource('vault-tools'), conversationExists: () => true });
   const { chat, thread: t } = createChat();
-  chat.host = fakeChatHost({ runtime: manager, logger: testLogger });
+  chat.host.values.runtime = manager;
   chat.sessionManager = new ChatSessionManager(() => manager, chatLog, { undoNotes });
   const shown = [];
-  chat.renderMessage = (message) => {
+  chat.messageList.renderMessage = (message) => {
     shown.push(message);
     return { el: {}, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate() {}, setContext() {}, layoutContext() {} };
   };
@@ -1875,21 +1863,21 @@ test('queue: Enter while a turn runs queues the message, clears the input and st
   await chat.send('  First  ');
   assert.equal(chat.turns.length, 1, 'no second turn');
   assert.equal(chat.input.text, '');
-  assert.deepEqual(chat.queue.items.map((m) => m.text), ['First']);
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['First']);
   assert.deepEqual(chat.queueView.last, { texts: ['First'], held: false, turnRunning: true });
   assert.deepEqual(userTexts(t), ['one'], 'a queued message is not in the conversation');
 
-  chat.handleAbort();
+  chat.sendFlow.abort();
   await chat.send('Second');
   assert.equal(chat.turns.length, 1, 'no turn during an unconfirmed cancel');
-  assert.deepEqual(chat.queue.items.map((m) => m.text), ['First', 'Second']);
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['First', 'Second']);
   assert.equal(chat.sendButton.text, 'Stop', 'the button stays Stop');
 
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
   await settle();
   assert.equal(chat.turns.length, 1, 'the cancelled turn holds the queue');
-  assert.equal(chat.queue.held, true);
+  assert.equal(chat.sendFlow.queue.held, true);
 });
 
 test('queue: a blank input queues nothing while a turn runs', async () => {
@@ -1897,7 +1885,7 @@ test('queue: a blank input queues nothing while a turn runs', async () => {
   const pending = chat.send('one');
   await flush();
   await chat.send('   ');
-  assert.deepEqual(chat.queue.items, []);
+  assert.deepEqual(chat.sendFlow.queue.items, []);
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
   await pending;
   assert.equal(chat.turns.length, 1);
@@ -1917,7 +1905,7 @@ test('queue: after a completed turn "First" and then "Second" are sent as separa
   assert.equal(chat.turns.length, 2);
   assert.equal(chat.turns[1].prompt, 'First');
   assert.deepEqual(userTexts(t), ['one', 'First'], '"First" joins the conversation when its turn starts');
-  assert.deepEqual(chat.queue.items.map((m) => m.text), ['Second']);
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['Second']);
   assert.deepEqual(chat.queueView.last, { texts: ['Second'], held: false, turnRunning: true });
 
   chat.turns[1].finish({ status: 'completed', text: 'reply First' });
@@ -1938,7 +1926,7 @@ test('queue: after a completed turn "First" and then "Second" are sent as separa
 
 test('queue: a cancelled, failed or inactive turn and a lost runtime hold the queue; nothing more is sent', async () => {
   const endings = {
-    cancel: (chat) => { chat.handleAbort(); chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true }); },
+    cancel: (chat) => { chat.sendFlow.abort(); chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true }); },
     failed: (chat) => chat.turns[0].finish({ status: 'failed', text: '', error: 'x', cancelConfirmed: true }),
     inactive: (chat) => chat.turns[0].finish({ status: 'inactive', text: '', error: turnRunner.INACTIVITY_MESSAGE, cancelConfirmed: true }),
     'runtime-lost': (chat) => { chat.endRunningTurn(LOST); chat.turns[0].finish({ status: 'failed', text: '', error: LOST, cancelConfirmed: false, runtimeLost: true }); },
@@ -1954,7 +1942,7 @@ test('queue: a cancelled, failed or inactive turn and a lost runtime hold the qu
     await pending;
     await settle();
     assert.equal(chat.turns.length, 1, name);
-    assert.equal(chat.queue.held, true, name);
+    assert.equal(chat.sendFlow.queue.held, true, name);
     assert.deepEqual(chat.queueView.last, { texts: ['secret-queued'], held: true, turnRunning: false }, name);
     assert.deepEqual(userTexts(t), ['one'], `${name}: the saved conversation holds no queued message`);
     const reason = name === 'cancel' ? 'cancelled' : name;
@@ -1987,7 +1975,7 @@ test('queue: a queued message whose turn fails because Copilot is not running ho
   assert.equal(calls, 2, 'Second is not sent');
   assert.deepEqual(userTexts(t), ['one', 'First']);
   assert.match(noteOf(t.messages[3]), /^Error: Copilot isn't running/);
-  assert.equal(chat.queue.held, true);
+  assert.equal(chat.sendFlow.queue.held, true);
   assert.deepEqual(chat.queueView.last, { texts: ['Second'], held: true, turnRunning: false });
   assert.ok(logged.some((e) => e.level === 'info' && e.text === 'Queue held {"count":1,"reason":"not-connected"}'));
 });
@@ -1999,23 +1987,23 @@ async function heldChat() {
   await flush();
   await chat.send('A');
   await chat.send('B');
-  chat.handleAbort();
+  chat.sendFlow.abort();
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
   await settle();
-  assert.equal(chat.queue.held, true);
+  assert.equal(chat.sendFlow.queue.held, true);
   return { chat, thread: t };
 }
 
 test('queue: Play sends exactly that held message; the other stays held after it completes; no Play while it runs', async () => {
   const { chat, thread: t } = await heldChat();
-  const [a, b] = chat.queue.items;
-  chat.playQueued(b.id);
+  const [a, b] = chat.sendFlow.queue.items;
+  chat.sendFlow.play(b.id);
   await settle();
   assert.equal(chat.turns.length, 2);
   assert.equal(chat.turns[1].prompt, 'B');
   assert.deepEqual(chat.queueView.last, { texts: ['A'], held: true, turnRunning: true }, 'no Play while a turn runs');
-  chat.playQueued(a.id);
+  chat.sendFlow.play(a.id);
   await settle();
   assert.equal(chat.turns.length, 2, 'Play does nothing while a turn runs');
   chat.turns[1].finish({ status: 'completed', text: 'ok' });
@@ -2036,7 +2024,7 @@ test('queue: Enter while idle with a held queue sends only the typed message', a
   await settle();
   assert.equal(chat.turns.length, 2);
   assert.deepEqual(userTexts(t), ['one', 'typed']);
-  assert.deepEqual(chat.queue.items.map((m) => m.text), ['A', 'B']);
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['A', 'B']);
 });
 
 test('queue: the selection chip goes with the queued message; the active note is read when it is sent', async () => {
@@ -2045,10 +2033,10 @@ test('queue: the selection chip goes with the queued message; the active note is
   activeNote(chat, 'A', 'note A');
   const pending = chat.send('one');
   await flush();
-  chat.pendingSelectionContext = { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
+  chat.context.selection = { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
   await chat.send('queued');
-  assert.deepEqual(chat.queue.items[0].selection, { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 });
-  assert.equal(chat.pendingSelectionContext, null, 'the input loses the chip');
+  assert.deepEqual(chat.sendFlow.queue.items[0].selection, { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 });
+  assert.equal(chat.context.selection, null, 'the input loses the chip');
   assert.deepEqual(chat.chipRow.last.items.filter((i) => i.origin === 'pinned'), [], 'the chip row shows no selection');
   activeNote(chat, 'B', 'note B');
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
@@ -2075,7 +2063,7 @@ async function queuedChat({ selection = null } = {}) {
   const pending = chat.send('one');
   await flush();
   await chat.send('First');
-  chat.pendingSelectionContext = selection;
+  chat.context.selection = selection;
   await chat.send('Second');
   return { chat, thread: t, pending };
 }
@@ -2085,12 +2073,12 @@ test('queue: Up on the first line takes back every queued message before the typ
   const { chat, pending } = await queuedChat();
   chat.input.text = 'Typed';
   chat.input.selectionStart = chat.input.selectionEnd = 0;
-  assert.equal(chat.onInputKey('ArrowUp'), true);
+  assert.equal(chat.prompt.onKey('ArrowUp'), true);
   assert.equal(chat.input.text, 'First\n\nSecond\n\nTyped');
   assert.equal(chat.input.selectionStart, chat.input.text.length);
   assert.equal(chat.input.selectionEnd, chat.input.text.length);
   assert.ok(chat.input.focused > 0, 'the input is focused');
-  assert.deepEqual(chat.queue.items, []);
+  assert.deepEqual(chat.sendFlow.queue.items, []);
   assert.deepEqual(chat.queueView.last, { texts: [], held: false, turnRunning: true });
   assert.ok(logged.some((e) => e.level === 'debug' && e.text === 'Queued messages taken back {"count":2,"trigger":"up"}'));
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
@@ -2110,11 +2098,11 @@ test('queue: Up on a middle line or with a selection keeps its normal behaviour 
     input.text = value;
     input.selectionStart = start;
     input.selectionEnd = end;
-    assert.equal(chat.onInputKey('ArrowUp'), false, name);
+    assert.equal(chat.prompt.onKey('ArrowUp'), false, name);
     assert.equal(input.text, value, name);
-    assert.equal(chat.queue.items.length, 2, name);
+    assert.equal(chat.sendFlow.queue.items.length, 2, name);
   }
-  chat.handleAbort();
+  chat.sendFlow.abort();
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
 });
@@ -2122,13 +2110,13 @@ test('queue: Up on a middle line or with a selection keeps its normal behaviour 
 test('queue: Edit on the second of two moves only it into the input', async () => {
   logged.length = 0;
   const { chat, pending } = await queuedChat();
-  chat.editQueued(chat.queue.items[1].id);
+  chat.prompt.editQueued(chat.sendFlow.queue.items[1].id);
   assert.equal(chat.input.text, 'Second');
-  assert.deepEqual(chat.queue.items.map((m) => m.text), ['First']);
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['First']);
   assert.deepEqual(chat.queueView.last, { texts: ['First'], held: false, turnRunning: true });
   assert.ok(chat.input.focused > 0);
   assert.ok(logged.some((e) => e.text === 'Queued messages taken back {"count":1,"trigger":"edit"}'));
-  chat.handleAbort();
+  chat.sendFlow.abort();
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
 });
@@ -2137,22 +2125,22 @@ test('queue: a take-back restores the first taken-back selection when the input 
   const plan = { text: 'from plan', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
   {
     const { chat, pending } = await queuedChat({ selection: plan });
-    assert.equal(chat.pendingSelectionContext, null);
+    assert.equal(chat.context.selection, null);
     chat.input.text = '';
-    chat.onInputKey('ArrowUp');
-    assert.deepEqual(chat.pendingSelectionContext, plan, 'the queued selection comes back');
+    chat.prompt.onKey('ArrowUp');
+    assert.deepEqual(chat.context.selection, plan, 'the queued selection comes back');
     assert.equal(chat.chipRow.last.items.length, 1, 'the chip is shown');
-    chat.handleAbort();
+    chat.sendFlow.abort();
     chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
     await pending;
   }
   {
     const { chat, pending } = await queuedChat({ selection: plan });
     const own = { text: 'mine', sourceFile: 'Own', path: 'Own.md', fromLine: 1, toLine: 1 };
-    chat.pendingSelectionContext = own;
-    chat.editQueued(chat.queue.items[1].id);
-    assert.deepEqual(chat.pendingSelectionContext, own, 'the input keeps its own selection');
-    chat.handleAbort();
+    chat.context.selection = own;
+    chat.prompt.editQueued(chat.sendFlow.queue.items[1].id);
+    assert.deepEqual(chat.context.selection, own, 'the input keeps its own selection');
+    chat.sendFlow.abort();
     chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
     await pending;
   }
@@ -2164,13 +2152,13 @@ test('queue: take back, change and Enter queues the changed text; the old text i
   await flush();
   await chat.send('Frist');
   chat.input.selectionStart = chat.input.selectionEnd = 0;
-  chat.onInputKey('ArrowUp');
+  chat.prompt.onKey('ArrowUp');
   assert.equal(chat.input.text, 'Frist');
-  assert.deepEqual(chat.queue.items, []);
+  assert.deepEqual(chat.sendFlow.queue.items, []);
   chat.input.text = 'First';
-  chat.onInputKey('Enter');
+  chat.prompt.onKey('Enter');
   await flush();
-  assert.deepEqual(chat.queue.items.map((m) => m.text), ['First']);
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['First']);
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
   await settle();
   chat.turns[1].finish({ status: 'completed', text: 'ok' });
@@ -2199,17 +2187,17 @@ test('queue: a new conversation during a turn puts the queued messages into the 
   await flush();
   await chat.send('secret-first');
   await chat.send('secret-second');
-  chat.createNewThread();
+  chat.conversations.createNew();
   assert.equal(chat.input.text, 'secret-first\n\nsecret-second');
-  assert.deepEqual(chat.queue.items, []);
+  assert.deepEqual(chat.sendFlow.queue.items, []);
   assert.deepEqual(chat.queueView.last.texts, [], 'no queued block');
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
   await settle();
   assert.equal(chat.turns.length, 1, 'neither is sent');
-  assert.equal(chat.queue.held, false, 'nothing is held');
+  assert.equal(chat.sendFlow.queue.held, false, 'nothing is held');
   assert.deepEqual(userTexts(t), ['one']);
-  assert.deepEqual(chat.getCurrentThread().messages, []);
+  assert.deepEqual(chat.conversations.current().messages, []);
   const taken = logged.filter((e) => e.text.startsWith('Queued messages taken back'));
   assert.deepEqual(taken.map((e) => [e.source, e.level, e.text]), [['chat-session', 'debug', 'Queued messages taken back {"count":2,"trigger":"new-conversation"}']]);
   assert.ok(!logged.some((e) => e.text.includes('secret-')));
@@ -2218,7 +2206,7 @@ test('queue: a new conversation during a turn puts the queued messages into the 
 test('queue: a new conversation with an empty queue logs no take-back', async () => {
   logged.length = 0;
   const { chat } = newConversationChat();
-  chat.createNewThread();
+  chat.conversations.createNew();
   assert.ok(!logged.some((e) => e.text.startsWith('Queued messages taken back')));
 });
 
@@ -2234,7 +2222,7 @@ function recordScrolls(chat, { nearBottom }) {
   const el = { toggleClass() {}, appendChild() {}, scrollHeight: 1000, clientHeight: 400, scrollTop: nearBottom ? 600 : 100 };
   chat.messagesContainer = el;
   // Like the real scrollToBottom: moves only when forced or within 40 px of the bottom, and records only a move.
-  chat.scrollToBottom = (force = false) => {
+  chat.messageList.scrollToBottom = (force = false) => {
     if (!force && el.scrollHeight - el.scrollTop - el.clientHeight > 40) return;
     el.scrollTop = el.scrollHeight - el.clientHeight;
     events.push(force ? 'scroll:forced' : 'scroll');
@@ -2256,7 +2244,7 @@ async function queueTwo(nearBottom) {
 }
 
 async function stop(chat, pending) {
-  chat.handleAbort();
+  chat.sendFlow.abort();
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
   await settle();
@@ -2311,7 +2299,7 @@ async function openChat(threads) {
   chat.app = { workspace: { on: () => ({}) } };
   chat.registerEvent = () => {};
   chat.buildUI = () => {};
-  chat.renderMessages = () => {};
+  chat.messageList.renderAll = () => {};
   await chat.onOpen();
   return { chat, thread: t };
 }
@@ -2324,13 +2312,13 @@ function setInput(chat, value, start = value.length, end = start) {
 /** Presses a key in the input; returns the event. */
 function press(chat, k) {
   const event = key(k);
-  event.prevented = chat.onInputKey(k) ? 1 : 0;
+  event.prevented = chat.prompt.onKey(k) ? 1 : 0;
   return event;
 }
 
 test('recall: on open the history holds the saved prompts; Up in the empty input recalls the newest (recall after a restart)', async () => {
   const { chat } = await openChat([savedThread('a', ['Older']), savedThread('b', ['Summarize this note'], 2000)]);
-  assert.deepEqual(chat.promptHistory.entries, ['Summarize this note', 'Older']);
+  assert.deepEqual(chat.prompt.history.entries, ['Summarize this note', 'Older']);
   setInput(chat, '', 0);
   const event = press(chat, 'ArrowUp');
   assert.equal(event.prevented, 1);
@@ -2344,23 +2332,23 @@ test('recall: a sent message is recorded once, for typed, queued and played mess
   const pending = chat.send('typed');
   await flush();
   await chat.send('queued');
-  assert.deepEqual(chat.promptHistory.entries, ['typed', 'Saved'], 'a queued message is recorded when it is sent, not when it is queued');
+  assert.deepEqual(chat.prompt.history.entries, ['typed', 'Saved'], 'a queued message is recorded when it is sent, not when it is queued');
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
   await settle();
   assert.equal(chat.turns[1].prompt, 'queued');
   // Hold the queue: "played" waits behind a cancelled turn.
   await chat.send('played');
-  chat.handleAbort();
+  chat.sendFlow.abort();
   chat.turns[1].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
   await settle();
-  assert.equal(chat.queue.held, true);
-  assert.deepEqual(chat.promptHistory.entries, ['queued', 'typed', 'Saved']);
-  chat.playQueued(chat.queue.items[0].id);
+  assert.equal(chat.sendFlow.queue.held, true);
+  assert.deepEqual(chat.prompt.history.entries, ['queued', 'typed', 'Saved']);
+  chat.sendFlow.play(chat.sendFlow.queue.items[0].id);
   await settle();
   chat.turns[2].finish({ status: 'completed', text: 'ok' });
   await settle();
-  assert.deepEqual(chat.promptHistory.entries, ['played', 'queued', 'typed', 'Saved']);
+  assert.deepEqual(chat.prompt.history.entries, ['played', 'queued', 'typed', 'Saved']);
 });
 
 test('recall: Up on the first line recalls; Down past the newest restores the draft; Up after the oldest swallows the key and keeps the text', async () => {
@@ -2408,7 +2396,7 @@ test('recall: Up on a middle line or with a selection keeps its normal behaviour
     const event = press(chat, k);
     assert.equal(event.prevented, 0, name);
     assert.equal(chat.input.text, value, name);
-    chat.promptWalk.end();
+    chat.prompt.walk.end();
   }
 });
 
@@ -2418,7 +2406,7 @@ test('recall: an input event during a walk makes the edited text the draft (edit
   press(chat, 'ArrowUp');
   assert.equal(chat.input.text, 'Summarize this note');
   setInput(chat, 'Summarize this note in German');
-  chat.onInput();
+  chat.prompt.onEdit();
   const down = press(chat, 'ArrowDown');
   assert.equal(down.prevented, 0);
   assert.equal(chat.input.text, 'Summarize this note in German', 'Down keeps the edited text');
@@ -2436,7 +2424,7 @@ test('recall: with a queued message the first Up takes back the queue, the next 
   setInput(chat, '', 0);
   press(chat, 'ArrowUp');
   assert.equal(chat.input.text, 'Queued one');
-  assert.deepEqual(chat.queue.items, []);
+  assert.deepEqual(chat.sendFlow.queue.items, []);
   press(chat, 'ArrowUp');
   assert.equal(chat.input.text, 'one', 'the newest earlier prompt');
   press(chat, 'ArrowDown');
@@ -2452,16 +2440,16 @@ test('recall: sending, queuing and a new conversation end the walk', async () =>
   setInput(chat, '', 0);
   press(chat, 'ArrowUp');
   press(chat, 'ArrowUp');
-  assert.equal(chat.promptWalk.active, true);
+  assert.equal(chat.prompt.walk.active, true);
   const pending = chat.send('Sent');
   await flush();
-  assert.equal(chat.promptWalk.active, false, 'send ends the walk');
+  assert.equal(chat.prompt.walk.active, false, 'send ends the walk');
   setInput(chat, '', 0);
   press(chat, 'ArrowUp');
   assert.equal(chat.input.text, 'Sent');
   await chat.send('Queued');
-  assert.equal(chat.promptWalk.active, false, 'queuing ends the walk');
-  chat.handleAbort();
+  assert.equal(chat.prompt.walk.active, false, 'queuing ends the walk');
+  chat.sendFlow.abort();
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
   await settle();
@@ -2472,13 +2460,13 @@ test('recall: sending, queuing and a new conversation end the walk', async () =>
   chat.sessionManager.denyOpenPermissions = () => {};
   chat.sessionManager.closeSession = async () => {};
   chat.sessionManager.todos = () => [];
-  chat.renderMessages = () => {};
+  chat.messageList.renderAll = () => {};
   setInput(chat, '', 0);
-  chat.queue.takeAll('edit');
+  chat.sendFlow.queue.takeAll('edit');
   press(chat, 'ArrowUp');
-  assert.equal(chat.promptWalk.active, true);
-  chat.createNewThread();
-  assert.equal(chat.promptWalk.active, false, 'a new conversation ends the walk');
+  assert.equal(chat.prompt.walk.active, true);
+  chat.conversations.createNew();
+  assert.equal(chat.prompt.walk.active, false, 'a new conversation ends the walk');
 });
 
 test('recall: one "Prompt history built" debug line per open with the entry count, none per key press, never a prompt text', async () => {
@@ -2490,7 +2478,7 @@ test('recall: one "Prompt history built" debug line per open with the entry coun
   press(chat, 'ArrowUp');
   press(chat, 'ArrowUp');
   press(chat, 'ArrowDown');
-  chat.onInput();
+  chat.prompt.onEdit();
   assert.equal(lines().length, 1, 'no line per key press');
   assert.ok(!logged.some((e) => e.text.includes('secret-')), 'no prompt text in the log');
 });
@@ -2521,15 +2509,15 @@ function chatWithHistory() {
   };
   chat.host.values.refreshChatTitles = () => calls.push('refresh titles');
   chat.shown = [];
-  chat.showMessage = (message) => chat.shown.push(message.id);
+  chat.messageList.show = (message) => chat.shown.push(message.id);
   return { chat, current: t, earlier, calls };
 }
 
 test('switch: scenario "Switch to an earlier conversation": its messages and model are shown, it becomes current and the list is saved', () => {
   logged.length = 0;
   const { chat, earlier, calls } = chatWithHistory();
-  chat.switchTo('w1');
-  assert.equal(chat.currentThreadId, 'w1');
+  chat.conversations.switchTo('w1');
+  assert.equal(chat.run.currentThreadId, 'w1');
   assert.equal(chat.settings.currentThreadId, 'w1', 'the saved current conversation');
   assert.deepEqual(chat.shown, ['a', 'b'], 'its messages, in order');
   assert.equal(chat.modelSelect.value, 'gpt', 'its model in the picker');
@@ -2548,7 +2536,7 @@ test('switch: scenario "Switch to an earlier conversation": its messages and mod
 
 test('switch: a message sent next goes into the switched-to conversation', async () => {
   const { chat, earlier } = chatWithHistory();
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   const pending = chat.send('Next point');
   await flush();
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
@@ -2559,10 +2547,10 @@ test('switch: a message sent next goes into the switched-to conversation', async
 test('switch: picking the conversation already shown changes nothing; one that is gone shows a notice', () => {
   notices.length = 0;
   const { chat, calls } = chatWithHistory();
-  chat.switchTo('t1');
+  chat.conversations.switchTo('t1');
   assert.deepEqual(calls, []);
-  chat.switchTo('gone');
-  assert.equal(chat.currentThreadId, 't1');
+  chat.conversations.switchTo('gone');
+  assert.equal(chat.run.currentThreadId, 't1');
   assert.deepEqual(calls, []);
   assert.ok(notices.includes('That conversation is no longer available'));
 });
@@ -2572,7 +2560,7 @@ test('switch: scenario "Switch while a reply streams": the turn is cancelled and
   const pending = chat.send('one');
   await flush();
   chat.turns[0].onDelta('partial');
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   assert.equal(chat.turns[0].signal.aborted, true, 'the turn is cancelled');
   chat.turns[0].finish({ status: 'cancelled', text: 'partial', cancelConfirmed: true });
   await pending;
@@ -2587,7 +2575,7 @@ test('switch: scenario "Switch while a card waits": the card\'s call is denied b
   const pending = chat.send('one');
   await flush();
   chat.turns[0].signal.addEventListener('abort', () => calls.push('turn cancelled'));
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   assert.deepEqual(calls.slice(0, 3), ['deny t1 left', 'turn cancelled', 'close t1 left']);
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
@@ -2600,7 +2588,7 @@ test('switch: scenario "Switch with queued messages": they go into the input wit
   await flush();
   await chat.send('two');
   await chat.send('three');
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   assert.equal(chat.input.text, 'two\n\nthree');
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
@@ -2611,21 +2599,21 @@ test('switch: scenario "Switch with queued messages": they go into the input wit
 
 test('switch: scenario "Two chat views": the other view keeps its own conversation', () => {
   const { chat } = chatWithHistory();
-  const other = Object.create(Object.getPrototypeOf(chat));
+  const other = new CopilotChatView({}, chat.host);
   other.settings = chat.settings;
-  other.currentThreadId = 't1';
-  chat.switchTo('w1');
-  assert.equal(other.currentThreadId, 't1');
-  assert.equal(other.getCurrentThread().id, 't1');
+  other.run.setCurrentThread('t1');
+  chat.conversations.switchTo('w1');
+  assert.equal(other.run.currentThreadId, 't1');
+  assert.equal(other.conversations.current().id, 't1');
 });
 
 test('title: the toolbar shows the title on New conversation, after a switch, and once the first message of a new conversation is sent', async () => {
   const { chat } = chatWithHistory();
   chat.refreshTitle();
   assert.equal(chat.toolbar.title, 'New conversation', 'the empty current conversation');
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   assert.equal(chat.toolbar.title, 'Weekly review');
-  chat.createNewThread();
+  chat.conversations.createNew();
   assert.equal(chat.toolbar.title, 'New conversation');
   const pending = chat.send('Plan the garden\nwith details');
   await flush();
@@ -2636,9 +2624,9 @@ test('title: the toolbar shows the title on New conversation, after a switch, an
 
 test('rename: scenario "Rename a conversation": the name is saved through the store and every chat view refreshes its title', async () => {
   const { chat, calls } = chatWithHistory();
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   calls.length = 0;
-  await chat.rename('w1', 'Review notes');
+  await chat.conversations.rename('w1', 'Review notes');
   assert.deepEqual(calls, ['rename w1 Review notes', 'refresh titles']);
   chat.refreshTitle();
   assert.equal(chat.toolbar.title, 'Review notes');
@@ -2647,9 +2635,9 @@ test('rename: scenario "Rename a conversation": the name is saved through the st
 test('rename: scenario "Remove the given name": an empty name brings back the derived title', async () => {
   const { chat, earlier } = chatWithHistory();
   earlier.title = 'Review notes';
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   assert.equal(chat.toolbar.title, 'Review notes');
-  await chat.rename('w1', '');
+  await chat.conversations.rename('w1', '');
   chat.refreshTitle();
   assert.equal(chat.toolbar.title, 'Weekly review');
 });
@@ -2658,13 +2646,13 @@ test('rename: a conversation saved by a newer version is not renamed and a notic
   notices.length = 0;
   const { chat, calls } = chatWithHistory();
   chat.host.values.conversations.rename = async () => false;
-  await chat.rename('t1', 'x');
+  await chat.conversations.rename('t1', 'x');
   assert.ok(notices.includes('This conversation was saved by a newer version and cannot be renamed'));
   assert.ok(!calls.includes('refresh titles'));
   const failures = [];
-  chat.saveFailed = (id, error) => failures.push([id, error.message]);
+  chat.conversations.saveFailed = (id, error) => failures.push([id, error.message]);
   chat.host.values.conversations.rename = async () => { throw new Error('disk full'); };
-  await chat.rename('t1', 'y');
+  await chat.conversations.rename('t1', 'y');
   assert.deepEqual(failures, [['t1', 'disk full']]);
 });
 
@@ -2702,7 +2690,7 @@ function resumeChat({ resumeError = null } = {}) {
       (th.sessionIds ??= []).push(sessionId);
     },
   });
-  chat.renderReply = () => {};
+  chat.messageList.renderReply = () => {};
   return { chat, current, earlier, calls, runtime };
 }
 
@@ -2718,7 +2706,7 @@ async function sendIdle(chat, runtime, text) {
 
 test('resume: switching to an earlier conversation opens nothing; its next message resumes its last session', async () => {
   const { chat, earlier, runtime } = resumeChat();
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   await flush();
   assert.deepEqual(runtime.resumed, [], 'viewing opens nothing');
   assert.deepEqual(runtime.created, []);
@@ -2732,7 +2720,7 @@ test('resume: switching to an earlier conversation opens nothing; its next messa
 
 test('resumed divider (resume-dividers): the reply that resumed starts with the "Resumed" notice; the next reply has none', async () => {
   const { chat, earlier, runtime } = resumeChat();
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   await sendIdle(chat, runtime, 'one');
   const first = earlier.messages.at(-1);
   assert.equal(first.items[0].kind, 'notice');
@@ -2747,7 +2735,7 @@ test('resumed divider (resume-dividers): the reply that resumed starts with the 
 
 test('resume: a model change and the next message resume the session with the new model', async () => {
   const { chat, earlier, runtime } = resumeChat();
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   await sendIdle(chat, runtime, 'one');
   // What the model picker's change handler does.
   earlier.model = 'auto';
@@ -2759,7 +2747,7 @@ test('resume: a model change and the next message resume the session with the ne
 
 test('resume: a session that is gone gives a reply starting with the line, and the new session is recorded', async () => {
   const { chat, earlier, runtime } = resumeChat({ resumeError: new Error('Session not found: s-old') });
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   const session = await sendIdle(chat, runtime, 'hello');
   assert.notEqual(session.id, 's-old');
   assert.deepEqual(earlier.sessionIds, ['s-old', session.id]);
@@ -2773,7 +2761,7 @@ test('resume: a session that is gone gives a reply starting with the line, and t
 
 test('resume: after the view\'s sessions are closed (a restart of the view), the next message resumes and the ids stay unchanged', async () => {
   const { chat, earlier, runtime } = resumeChat();
-  chat.switchTo('w1');
+  chat.conversations.switchTo('w1');
   await sendIdle(chat, runtime, 'one');
   await chat.sessionManager.closeAll();
   await sendIdle(chat, runtime, 'two');
@@ -2790,13 +2778,13 @@ test('chat view: a Markdown prompt is saved, sent and recalled exactly as typed'
   assert.equal(t.messages[0].role, 'user');
   assert.equal(t.messages[0].content, 'Use **bold** here');
   assert.match(chat.turns[0].prompt, /Use \*\*bold\*\* here/);
-  assert.equal(chat.promptHistory.entries[0], 'Use **bold** here');
+  assert.equal(chat.prompt.history.entries[0], 'Use **bold** here');
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
   await pending;
 });
 
 test('chat view: nextPinned keeps the end pinned while content grows and unpins only on a move up (user-message-markdown, Decision 7)', () => {
-  const { nextPinned } = loadSource('ui/chat/chat-view.ts', mocks);
+  const { nextPinned } = loadSource('ui/chat/message-list.ts', mocks);
   // At the end: pinned.
   assert.equal(nextPinned(false, 0, { scrollTop: 600, scrollHeight: 1000, clientHeight: 400 }), true);
   // An embed grew below, scroll anchoring moved down: still pinned, then the observer scrolls to the end.
@@ -2806,13 +2794,93 @@ test('chat view: nextPinned keeps the end pinned while content grows and unpins 
   assert.equal(nextPinned(false, 300, { scrollTop: 300, scrollHeight: 1400, clientHeight: 400 }), false);
 });
 
+test('chat view: the observer buildUI makes scrolls a pinned list to its end and leaves a list the user scrolled up (user-message-markdown, Decision 7)', () => {
+  const { FakeElement } = require('./helpers/fake-dom.cjs');
+  const observers = [];
+  const originalObserver = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class { constructor(callback) { this.callback = callback; this.observed = []; observers.push(this); } observe(el) { this.observed.push(el); } disconnect() {} };
+  try {
+    const view = new CopilotChatView({}, fakeChatHost({ runtime: readyRuntime(fakeClient()), logger: testLogger, activeNote: activeNoteStub(null), availableModels: [] }));
+    view.app = {};
+    view.containerEl = new FakeElement('div');
+    view.containerEl.createDiv();
+    view.containerEl.createDiv();
+    view.registerDomEvent = (el, type, handler) => el.addEventListener(type, handler);
+    view.buildUI();
+    const el = view.containerEl.children[1].find('copilot-chat-messages');
+    assert.equal(observers.length, 1);
+    const grow = () => observers[0].callback();
+    // Pinned (the start): content grew, the list follows it to the end.
+    el.scrollHeight = 1000; el.clientHeight = 400; el.scrollTop = 0;
+    grow();
+    assert.equal(el.scrollTop, 1000);
+    el.dispatch('scroll');
+    // The user scrolls up: growth later leaves the list where it is.
+    el.scrollTop = 300;
+    el.dispatch('scroll');
+    el.scrollHeight = 1400;
+    grow();
+    assert.equal(el.scrollTop, 300);
+    // Back at the end: pinned again.
+    el.scrollTop = 1000;
+    el.dispatch('scroll');
+    el.scrollHeight = 1600;
+    grow();
+    assert.equal(el.scrollTop, 1600);
+  } finally {
+    globalThis.ResizeObserver = originalObserver;
+  }
+});
+
+test('chat view: a message sent while a completed turn\'s final save is pending is queued and starts no turn (chat-queue)', async () => {
+  const { chat } = createChat();
+  let releaseSave;
+  chat.conversations.save = () => new Promise((resolve) => { releaseSave = resolve; });
+  const first = chat.send('one');
+  await flush();
+  chat.turns[0].finish({ status: 'completed', text: 'ok' });
+  await flush();
+  assert.equal(chat.sendFlow.queue.turnRunning, true, 'the turn is still running: its save has not finished');
+  await chat.send('two');
+  assert.equal(chat.turns.length, 1, 'no second turn');
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['two']);
+  releaseSave();
+  await flush();
+  assert.equal(chat.turns.length, 2, 'the queued message follows once the save has finished');
+  assert.match(chat.turns[1].prompt, /two/);
+  chat.conversations.save = async () => {};
+  chat.turns[1].finish({ status: 'completed', text: 'ok' });
+  await first;
+});
+
+test('regenerate: its busy state sets the running class and leaves the button as it is; when it ends with no turn the queue is held', async () => {
+  const { chat, thread: t } = regenChat();
+  const rewind = deferredRewind(chat);
+  const run = chat.sendFlow.regenerate(t.messages.at(-1));
+  await flush();
+  assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), true);
+  assert.equal(chat.sendButton.text, 'Send');
+  assert.deepEqual(chat.sendButton.attributes, {}, 'no aria-label is set');
+  assert.equal(chat.sendButton.classes.has('mod-cta'), true);
+  assert.equal(chat.modelSelect.disabled, false);
+  await chat.send('typed meanwhile');
+  assert.equal(chat.sendFlow.queue.held, false);
+  rewind.resolve({ kind: 'failed', reason: 'session-busy' });
+  await run;
+  await flush();
+  assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), false);
+  assert.equal(chat.sendButton.text, 'Send');
+  assert.deepEqual(chat.sendButton.attributes, {});
+  assert.equal(chat.sendFlow.queue.held, true);
+});
+
 // ── conversation-delete (design.md Decisions 4, 5 and 6) ──────────────────────
 
 test('new conversation: a current conversation without messages is kept; nothing is added or left', () => {
   const { chat, current, calls } = chatWithHistory();
   const before = chat.settings.threads.length;
-  chat.createNewThread();
-  assert.equal(chat.currentThreadId, current.id);
+  chat.conversations.createNew();
+  assert.equal(chat.run.currentThreadId, current.id);
   assert.equal(chat.settings.threads.length, before, 'no conversation added');
   assert.deepEqual(calls.filter((c) => c.startsWith('deny') || c.startsWith('close')), [], 'nothing to leave');
 });
@@ -2825,7 +2893,7 @@ function deletingChat() {
   current.updated = 9;
   chat.host.values.conversations.summaries = () => chat.settings.threads.filter((t) => t.messages.length > 0).sort((a, b) => b.updated - a.updated).map((t) => ({ id: t.id }));
   chat.host.values.deleteConversation = async (id) => { calls.push(`delete ${id}`); return true; };
-  chat.saveConversation = async (id) => { calls.push(`save ${id}`); };
+  chat.conversations.save = async (id) => { calls.push(`save ${id}`); };
   chat.sessionManager.whenClosed = async (id) => { calls.push(`closed ${id}`); };
   return { ...setup, current, earlier };
 }
@@ -2833,7 +2901,7 @@ function deletingChat() {
 test('delete on screen: the view leaves it like a switch, shows the most recently used other conversation, and waits for the close', async () => {
   const { chat, current, calls } = deletingChat();
   await chat.conversationDeleting(current.id);
-  assert.equal(chat.currentThreadId, 'w1', 'the other conversation with messages');
+  assert.equal(chat.run.currentThreadId, 'w1', 'the other conversation with messages');
   assert.equal(chat.settings.currentThreadId, 'w1');
   assert.ok(calls.indexOf(`deny ${current.id} left`) < calls.indexOf(`close ${current.id} left`));
   assert.equal(calls.at(-1), `closed ${current.id}`, 'resolves after the disconnect settled');
@@ -2843,7 +2911,7 @@ test('delete on screen: with no other conversation, a new empty one is shown and
   const { chat, current, earlier, calls } = deletingChat();
   chat.settings.threads.splice(chat.settings.threads.indexOf(earlier), 1);
   await chat.conversationDeleting(current.id);
-  const shown = chat.getCurrentThread();
+  const shown = chat.conversations.current();
   assert.notEqual(shown.id, current.id);
   assert.deepEqual(shown.messages, []);
   assert.ok(calls.includes(`save ${shown.id}`));
@@ -2852,7 +2920,7 @@ test('delete on screen: with no other conversation, a new empty one is shown and
 test('delete elsewhere: a view that shows another conversation only closes its session of the deleted one', async () => {
   const { chat, current, calls } = deletingChat();
   await chat.conversationDeleting('w1');
-  assert.equal(chat.currentThreadId, current.id, 'still on its conversation');
+  assert.equal(chat.run.currentThreadId, current.id, 'still on its conversation');
   assert.deepEqual(calls.filter((c) => c.includes('w1')), ['close w1 left', 'closed w1']);
 });
 
@@ -2860,14 +2928,14 @@ test('confirmDelete: asks with the title and a Delete button; Cancel deletes not
   const { chat, calls } = deletingChat();
   confirmAsked.length = 0;
   confirmAnswer.value = false;
-  assert.equal(await chat.confirmDelete('w1'), false);
+  assert.equal(await chat.conversations.confirmDelete('w1'), false);
   assert.equal(confirmAsked[0].title, 'Delete conversation');
   assert.equal(confirmAsked[0].confirmText, 'Delete');
   assert.match(confirmAsked[0].message, /"Weekly review"/);
   assert.match(confirmAsked[0].message, /cannot be undone/);
   assert.equal(calls.some((c) => c.startsWith('delete')), false);
   confirmAnswer.value = true;
-  assert.equal(await chat.confirmDelete('w1'), true);
+  assert.equal(await chat.conversations.confirmDelete('w1'), true);
   assert.ok(calls.includes('delete w1'));
 });
 
@@ -2929,8 +2997,8 @@ const { RuntimeNotRunning } = loadSource('core/runtime/state.ts');
 
 /** The rendering the edit tests only count. */
 function stubRendering(chat) {
-  chat.refreshTitle = () => { chat.titleRefreshes = (chat.titleRefreshes ?? 0) + 1; };
-  chat.renderMessages = () => { chat.renders = (chat.renders ?? 0) + 1; };
+  chat.conversations.refreshTitle = () => { chat.titleRefreshes = (chat.titleRefreshes ?? 0) + 1; };
+  chat.messageList.renderAll = () => { chat.renders = (chat.renders ?? 0) + 1; };
 }
 
 /** A chat whose conversation holds three turns in session s2, each user message with its place in it. */
@@ -2944,7 +3012,7 @@ function editableChat() {
     t.messages.push({ id: `a${n}`, role: 'assistant', content: `Reply ${n}`, timestamp: n });
   }
   chat.userMessage = (id) => t.messages.find((m) => m.id === id);
-  chat.edit = (id) => chat.editSentMessage(chat.userMessage(id));
+  chat.edit = (id) => chat.sendFlow.edit(chat.userMessage(id));
   return { chat, thread: t };
 }
 
@@ -3002,7 +3070,7 @@ test('edit: confirm rewinds first, then drops, saves at once, logs without text,
   const { chat, thread: t } = editableChat();
   chat.input.text = '';
   chat.saveCount = 0;
-  chat.queue.add('held text', null);
+  chat.sendFlow.queue.add('held text', null);
   await chat.edit('u2');
 
   assert.deepEqual(chat.rewindCalls, [{ eventId: 'e2', messages: 6 }], 'rewound while the messages were still there');
@@ -3017,7 +3085,7 @@ test('edit: confirm rewinds first, then drops, saves at once, logs without text,
   assert.deepEqual(chat.broadcasts, [['t1', { reset: false }]]);
   assert.equal(chat.resets.length, 0);
   assert.deepEqual(notices, []);
-  assert.equal(chat.queue.items.length, 1, 'a queued message stays');
+  assert.equal(chat.sendFlow.queue.items.length, 1, 'a queued message stays');
   const line = infoLines('Conversation rewound');
   assert.equal(line.length, 1);
   assert.match(line[0].text, /"conversation":"t1"/);
@@ -3151,7 +3219,7 @@ test('edit: another chat view shows the conversation without the messages and ch
   stubRendering(chat);
   chat.openSessions.add('other');
   chat.messagesRemoved('other', { reset: true });
-  chat.currentThreadId = 'elsewhere';
+  chat.run.setCurrentThread('elsewhere');
   chat.messagesRemoved('other', { reset: false });
   assert.equal(chat.renders ?? 0, 0);
 });
@@ -3169,7 +3237,7 @@ test('edit: with two chat views the edit reaches the other through the plugin; o
   const { chat, thread: t } = editableChat();
   const { chat: other } = createChat();
   stubRendering(other);
-  other.currentThreadId = t.id;
+  other.run.setCurrentThread(t.id);
   other.openSessions.add(t.id);
   other.input.text = 'typed in the other view';
   chat.host.values.messagesRemoved = (id, options) => { chat.messagesRemoved(id, options); other.messagesRemoved(id, options); };
@@ -3186,12 +3254,12 @@ test('edit: with two chat views the edit reaches the other through the plugin; o
 /** An editable chat whose message rendering is the real one, so the Regenerate icon's wiring shows. */
 function regenChat() {
   const { chat, thread: t } = editableChat();
-  delete chat.renderMessages;
+  delete chat.messageList.renderAll;
   chat.messagesContainer.empty = () => {};
-  chat.renderMessages();
+  chat.messageList.renderAll();
   return { chat, thread: t };
 }
-const offers = (chat) => [...chat.messageViews].filter(([, v]) => v.regenerate).map(([id]) => id);
+const offers = (chat) => [...chat.messageList.views].filter(([, v]) => v.regenerate).map(([id]) => id);
 const lastReply = (t) => t.messages.at(-1);
 /** A rewind the test finishes itself. */
 function deferredRewind(chat) {
@@ -3211,10 +3279,10 @@ test('regenerate: only the last reply offers it, also after a restore (renderMes
 test('regenerate: a conversation that ends with a user message, or an empty one, offers none', () => {
   const { chat, thread: t } = regenChat();
   t.messages.pop();
-  chat.renderMessages();
+  chat.messageList.renderAll();
   assert.deepEqual(offers(chat), []);
   t.messages = [];
-  chat.renderMessages();
+  chat.messageList.renderAll();
   assert.deepEqual(offers(chat), []);
 });
 
@@ -3233,9 +3301,9 @@ test('regenerate: a click rewinds, removes both messages, saves, then sends the 
   logged.length = 0;
   const { chat, thread: t } = regenChat();
   chat.input.text = 'draft text';
-  chat.pendingSelectionContext = { text: 'chip', sourceFile: 'N', path: 'N.md', fromLine: 1, toLine: 1 };
+  chat.context.selection = { text: 'chip', sourceFile: 'N', path: 'N.md', fromLine: 1, toLine: 1 };
   chat.saveCount = 0;
-  const run = chat.regenerateLastReply(t.messages.at(-1));
+  const run = chat.sendFlow.regenerate(t.messages.at(-1));
   await flush();
   assert.deepEqual(chat.rewindCalls, [{ eventId: 'e3', messages: 6 }]);
   assert.deepEqual(chat.broadcasts, [['t1', { reset: false }]]);
@@ -3246,7 +3314,7 @@ test('regenerate: a click rewinds, removes both messages, saves, then sends the 
   assert.equal(t.messages[4].content, 'Prompt **3**');
   assert.equal(t.messages[4].role, 'user');
   assert.equal(chat.input.text, 'draft text');
-  assert.deepEqual(chat.pendingSelectionContext, { text: 'chip', sourceFile: 'N', path: 'N.md', fromLine: 1, toLine: 1 });
+  assert.deepEqual(chat.context.selection, { text: 'chip', sourceFile: 'N', path: 'N.md', fromLine: 1, toLine: 1 });
   assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), true);
   assert.equal(infoLines('Reply regenerated').length, 1);
   chat.turns[0].finish({ status: 'completed', text: 'again' });
@@ -3260,7 +3328,7 @@ test('regenerate: Edit and Regenerate do nothing while a turn runs', async () =>
   const pending = chat.send('four');
   await flush();
   const before = t.messages.length;
-  await chat.regenerateLastReply(t.messages.at(-1));
+  await chat.sendFlow.regenerate(t.messages.at(-1));
   assert.deepEqual(chat.rewindCalls, []);
   assert.equal(t.messages.length, before);
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
@@ -3270,20 +3338,20 @@ test('regenerate: Edit and Regenerate do nothing while a turn runs', async () =>
 test('regenerate: text typed while the rewind runs is queued and sent after the regenerated turn, never between', async () => {
   const { chat, thread: t } = regenChat();
   const rewind = deferredRewind(chat);
-  const run = chat.regenerateLastReply(t.messages.at(-1));
+  const run = chat.sendFlow.regenerate(t.messages.at(-1));
   await flush();
   assert.equal(rewind.calls, 1);
   assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), true, 'busy hides Edit and Regenerate');
   await chat.send('Thanks');
-  assert.deepEqual(chat.queue.items.map((m) => m.text), ['Thanks']);
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['Thanks']);
   assert.equal(chat.turns.length, 0, 'nothing is sent while the rewind runs');
   assert.equal(chat.input.text, '');
   rewind.resolve({ kind: 'rewound', eventsRemoved: 2 });
   await flush();
   assert.equal(chat.turns.length, 1, 'the resend started and was not queued behind its own busy state');
   assert.match(chat.turns[0].prompt, /Prompt \*\*3\*\*/);
-  assert.deepEqual(chat.queue.items.map((m) => m.text), ['Thanks'], 'still queued behind the running turn');
-  assert.equal(chat.queue.held, false);
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['Thanks'], 'still queued behind the running turn');
+  assert.equal(chat.sendFlow.queue.held, false);
   chat.turns[0].finish({ status: 'completed', text: 'again' });
   await flush();
   assert.equal(chat.turns.length, 2, '"Thanks" follows the regenerated turn');
@@ -3297,7 +3365,7 @@ test('regenerate: text typed while the rewind runs, then no send (failed rewind)
   logged.length = 0;
   const { chat, thread: t } = regenChat();
   const rewind = deferredRewind(chat);
-  const run = chat.regenerateLastReply(t.messages.at(-1));
+  const run = chat.sendFlow.regenerate(t.messages.at(-1));
   await flush();
   await chat.send('Thanks again');
   rewind.resolve({ kind: 'failed', reason: 'session-busy' });
@@ -3305,15 +3373,15 @@ test('regenerate: text typed while the rewind runs, then no send (failed rewind)
   await flush();
   assert.equal(chat.turns.length, 0);
   assert.equal(t.messages.length, 6);
-  assert.equal(chat.queue.held, true);
+  assert.equal(chat.sendFlow.queue.held, true);
   assert.deepEqual(chat.queueView.last, { texts: ['Thanks again'], held: true, turnRunning: false });
   assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), false);
   const line = infoLines('Queue held');
   assert.equal(line.length, 1);
   assert.match(line[0].text, /"reason":"regenerate-failed"/);
   assert.doesNotMatch(line[0].text, /Thanks/);
-  const played = chat.queue.items[0].id;
-  chat.playQueued(played);
+  const played = chat.sendFlow.queue.items[0].id;
+  chat.sendFlow.play(played);
   await flush();
   assert.equal(chat.turns.length, 1, 'Play sends it');
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
@@ -3323,28 +3391,28 @@ test('regenerate: a failed rewind with nothing typed leaves nothing held and sho
   notices.length = 0;
   const { chat, thread: t } = regenChat();
   chat.rewindOutcome = { kind: 'failed', reason: 'session-busy' };
-  await chat.regenerateLastReply(t.messages.at(-1));
+  await chat.sendFlow.regenerate(t.messages.at(-1));
   assert.deepEqual(notices, ['Could not regenerate this reply: Copilot did not rewind the conversation']);
-  assert.equal(chat.queue.held, false);
+  assert.equal(chat.sendFlow.queue.held, false);
   assert.equal(t.messages.length, 6);
   assert.deepEqual(offers(chat), ['a3'], 'the reply still offers it');
 });
 
 test('regenerate: a message held before the click stays held, also after the regenerated turn completes', async () => {
   const { chat, thread: t } = regenChat();
-  chat.queue.add('held one', null);
-  chat.queue.turnStarted();
-  chat.queue.turnEnded('cancelled');
-  assert.equal(chat.queue.held, true);
-  const run = chat.regenerateLastReply(t.messages.at(-1));
+  chat.sendFlow.queue.add('held one', null);
+  chat.sendFlow.queue.turnStarted();
+  chat.sendFlow.queue.turnEnded('cancelled');
+  assert.equal(chat.sendFlow.queue.held, true);
+  const run = chat.sendFlow.regenerate(t.messages.at(-1));
   await flush();
   assert.equal(chat.turns.length, 1);
   chat.turns[0].finish({ status: 'completed', text: 'again' });
   await run;
   await flush();
   assert.equal(chat.turns.length, 1, 'the held message is not sent');
-  assert.equal(chat.queue.held, true);
-  assert.deepEqual(chat.queue.items.map((m) => m.text), ['held one']);
+  assert.equal(chat.sendFlow.queue.held, true);
+  assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['held one']);
 });
 
 test('regenerate: a reset of a conversation with earlier turns asks first; Cancel changes nothing', async () => {
@@ -3353,7 +3421,7 @@ test('regenerate: a reset of a conversation with earlier turns asks first; Cance
   delete t.messages[4].cli;
   confirmAnswer.value = false;
   try {
-    await chat.regenerateLastReply(t.messages.at(-1));
+    await chat.sendFlow.regenerate(t.messages.at(-1));
   } finally {
     confirmAnswer.value = true;
   }
@@ -3368,7 +3436,7 @@ test('regenerate: a reset of a conversation with earlier turns asks first; Cance
 test('regenerate: a confirmed reset resends in a new session', async () => {
   const { chat, thread: t } = regenChat();
   delete t.messages[4].cli;
-  const run = chat.regenerateLastReply(t.messages.at(-1));
+  const run = chat.sendFlow.regenerate(t.messages.at(-1));
   await flush();
   assert.deepEqual(chat.resets.includes('t1'), true);
   assert.equal(t.newSessionNext, true);
@@ -3380,16 +3448,16 @@ test('regenerate: a confirmed reset resends in a new session', async () => {
 test('regenerate: another chat view shows the conversation without the removed reply and offers it on the new last reply', async () => {
   const { chat, thread: t } = regenChat();
   const { chat: other } = createChat();
-  other.currentThreadId = t.id;
+  other.run.setCurrentThread(t.id);
   other.settings = chat.settings;
   stubRendering(other);
-  delete other.renderMessages;
+  delete other.messageList.renderAll;
   other.messagesContainer.empty = () => {};
   other.openSessions.add(t.id);
   chat.host.values.messagesRemoved = (id, options) => { chat.messagesRemoved(id, options); other.messagesRemoved(id, options); };
-  const run = chat.regenerateLastReply(t.messages.at(-1));
+  const run = chat.sendFlow.regenerate(t.messages.at(-1));
   await flush();
-  assert.deepEqual([...other.messageViews.keys()].slice(0, 4), ['u1', 'a1', 'u2', 'a2']);
+  assert.deepEqual([...other.messageList.views.keys()].slice(0, 4), ['u1', 'a1', 'u2', 'a2']);
   chat.turns[0].finish({ status: 'completed', text: 'again' });
   await run;
 });
@@ -3399,7 +3467,7 @@ test('regenerate: typed sends are unchanged when nothing runs (sendOrQueue)', as
   const pending = chat.send('plain');
   await flush();
   assert.equal(chat.turns.length, 1);
-  assert.deepEqual(chat.queue.items, []);
+  assert.deepEqual(chat.sendFlow.queue.items, []);
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
   await pending;
 });
@@ -3409,10 +3477,10 @@ test('regenerate: typed sends are unchanged when nothing runs (sendOrQueue)', as
 test('heldConversationIds: the shown conversation and the one of a running turn; nothing else', () => {
   const { chat, thread } = createChat();
   assert.deepEqual(chat.heldConversationIds(), [thread.id]);
-  chat.turnThreadId = 'running';
+  const signal = chat.run.startTurn('running');
   assert.deepEqual(chat.heldConversationIds(), [thread.id, 'running']);
-  chat.currentThreadId = null;
-  chat.turnThreadId = null;
+  chat.run.setCurrentThread(null);
+  chat.run.endTurn(signal);
   assert.deepEqual(chat.heldConversationIds(), []);
 });
 
@@ -3497,7 +3565,7 @@ test('context chips: the chip row shows the active Markdown note, and follows th
   port.fire();
   assert.deepEqual(chipsOf(chat), { items: [], removedActive: null }, 'all notes closed');
   chat.sessionManager.closeAll = async () => {};
-  chat.userMessageResize = null;
+  chat.messageList.resize = null;
   chat.statusLine = null;
   await chat.onClose();
   assert.equal(port.listeners, 0, 'onClose stops listening');
@@ -3517,7 +3585,7 @@ test('context chips: a saved change of "Allowed folders" redraws the chips, so a
   await store.save('vaultTools');
   assert.equal(chipsOf(chat).items[0].delivery, 'left-out', 'the chip shows the note as left out at once');
   chat.sessionManager.closeAll = async () => {};
-  chat.userMessageResize = null;
+  chat.messageList.resize = null;
   chat.statusLine = null;
   await chat.onClose();
   const renders = chat.chipRow.renders.length;
@@ -3530,7 +3598,7 @@ test('context chips: a canvas or any file that is not a Markdown note gives no c
   const { chat } = await openChat([]);
   chat.settings.autoIncludeContext = true;
   chat.host.values.activeNote.note = null; // the adapter returns null for Board.canvas
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.deepEqual(chipsOf(chat).items, []);
 });
 
@@ -3538,7 +3606,7 @@ test('context chips: a note that cannot be read gives no chip and does not break
   const { chat } = await openChat([]);
   chat.settings.autoIncludeContext = true;
   chat.host.values.activeNote.error = new Error('EIO');
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.deepEqual(chipsOf(chat).items, []);
 });
 
@@ -3546,7 +3614,7 @@ test('context chips: the selection in the active note shows as a selection item 
   const { chat } = await openChat([]);
   chat.settings.autoIncludeContext = true;
   chat.host.values.activeNote.note = noteSnapshot({ selection: { text: 'lines', fromLine: 10, toLine: 14 } });
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.deepEqual(chipsOf(chat).items.map((i) => [i.kind, i.lines]), [['selection', [10, 14]]]);
 });
 
@@ -3555,20 +3623,20 @@ test('context chips: removing the chip leaves a restore chip; the removal lasts 
   chat.settings.autoIncludeContext = true;
   const port = chat.host.values.activeNote;
   port.note = noteSnapshot({ path: 'Diary.md', name: 'Diary' });
-  chat.refreshContextChips();
-  chat.lastActivePath = 'Diary.md';
+  chat.context.refresh();
+  chat.context.lastActivePath = 'Diary.md';
   // The close button's action, as buildUI wires it.
-  chat.removedPath = chat.lastActivePath;
-  chat.refreshContextChips();
+  chat.context.removedPath = chat.context.lastActivePath;
+  chat.context.refresh();
   assert.deepEqual(chipsOf(chat), { items: [], removedActive: 'Diary' });
   port.fire();
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.deepEqual(chipsOf(chat), { items: [], removedActive: 'Diary' }, 'still removed while Diary stays active');
   port.note = noteSnapshot({ path: 'Plan.md', name: 'Plan' });
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.deepEqual(itemNames(chat), ['active:Plan'], 'another note shows as usual');
   port.note = noteSnapshot({ path: 'Diary.md', name: 'Diary' });
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.deepEqual(itemNames(chat), ['active:Diary'], 'returning to the first note shows it again');
 });
 
@@ -3578,13 +3646,13 @@ test('context chips: the real chip row\'s close and restore buttons remove and r
   const { ContextChipRow } = loadSource('ui/chat/context-chips.ts', mocks);
   const el = require('./helpers/fake-dom.cjs').createDiv();
   const row = new ContextChipRow(el, { setIcon: require('./helpers/fake-dom.cjs').setIcon }, {
-    removeActive: () => { chat.removedPath = chat.lastActivePath; chat.refreshContextChips(); },
-    restoreActive: () => { chat.removedPath = null; chat.refreshContextChips(); },
-    removePinned: () => chat.clearSelectionContext(),
+    removeActive: () => { chat.context.removedPath = chat.context.lastActivePath; chat.context.refresh(); },
+    restoreActive: () => { chat.context.removedPath = null; chat.context.refresh(); },
+    removePinned: () => chat.context.clearSelection(),
   });
   chat.chipRow = row;
   chat.host.values.activeNote.note = noteSnapshot({ path: 'Diary.md', name: 'Diary' });
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.deepEqual(el.findAll('copilot-context-label').map((l) => l.textContent), ['Diary']);
   el.find('copilot-context-remove').click();
   assert.equal(el.find('is-restore').textContent, '+ Diary');
@@ -3598,10 +3666,10 @@ test('context chips: with "autoIncludeContext" off every newly active note start
   chat.settings.autoIncludeContext = false;
   chat.chipRow = { renders: [], render(state) { this.renders.push(state); }, get last() { return this.renders.at(-1); } };
   chat.host.values.activeNote.note = noteSnapshot({ path: 'A.md', name: 'A' });
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.deepEqual(chipsOf(chat), { items: [], removedActive: 'A' });
-  chat.removedPath = null; // the restore chip
-  chat.refreshContextChips();
+  chat.context.removedPath = null; // the restore chip
+  chat.context.refresh();
   assert.deepEqual(itemNames(chat), ['active:A']);
 });
 
@@ -3609,18 +3677,18 @@ test('context chips: the pinned selection shows after the note and leaves when i
   const { chat } = createChat();
   chat.settings.autoIncludeContext = true;
   chat.host.values.activeNote.note = noteSnapshot();
-  chat.pendingSelectionContext = { text: 'picked', sourceFile: 'Ideas', path: 'Ideas.md', fromLine: 3, toLine: 4 };
-  chat.refreshContextChips();
+  chat.context.selection = { text: 'picked', sourceFile: 'Ideas', path: 'Ideas.md', fromLine: 3, toLine: 4 };
+  chat.context.refresh();
   assert.deepEqual(itemNames(chat), ['active:Plan', 'pinned:Ideas']);
-  chat.clearSelectionContext();
+  chat.context.clearSelection();
   assert.deepEqual(itemNames(chat), ['active:Plan']);
-  assert.equal(chat.pendingSelectionContext, null);
+  assert.equal(chat.context.selection, null);
 });
 
 test('context chips: "Send to Copilot Chat" gives the pinned selection its path and lines, and focuses the input', () => {
   const { chat } = createChat();
   chat.setContextAndFocus({ text: 'picked', sourceFile: 'Ideas', path: 'Notes/Ideas.md', fromLine: 3, toLine: 4 });
-  assert.deepEqual(chat.pendingSelectionContext, { text: 'picked', sourceFile: 'Ideas', path: 'Notes/Ideas.md', fromLine: 3, toLine: 4 });
+  assert.deepEqual(chat.context.selection, { text: 'picked', sourceFile: 'Ideas', path: 'Notes/Ideas.md', fromLine: 3, toLine: 4 });
   assert.deepEqual(chipsOf(chat).items.map((i) => [i.path, i.lines]), [['Notes/Ideas.md', [3, 4]]]);
   assert.equal(chat.input.focused, 1);
 });
@@ -3639,10 +3707,10 @@ test('context chips: a long note shows as a reference once the conversation\'s m
   chat.settings.autoIncludeContext = true;
   t.model = 'small';
   chat.host.values.activeNote.note = noteSnapshot({ text: 'x'.repeat(20_000) });
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.equal(chipsOf(chat).items[0].delivery, 'reference', 'no limit known: 32,000 characters, items up to 16,000');
   chat.host.values.availableModels = [{ id: 'small', name: 'Small', maxPromptTokens: 128_000 }];
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.equal(chipsOf(chat).items[0].delivery, 'inline');
 });
 
@@ -3651,10 +3719,10 @@ test('context chips: the scope decides between a reference and left out', () => 
   chat.settings.autoIncludeContext = true;
   chat.host.values.activeNote.note = noteSnapshot({ text: 'x'.repeat(70_000) });
   chat.host.values.availableModels = [{ id: 'auto', name: 'Auto', maxPromptTokens: 128_000 }];
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.equal(chipsOf(chat).items[0].delivery, 'reference');
   chat.host.values.canReadNote = () => false;
-  chat.refreshContextChips();
+  chat.context.refresh();
   assert.equal(chipsOf(chat).items[0].delivery, 'left-out');
 });
 
@@ -3668,11 +3736,11 @@ test('context chips: switching conversations refreshes the chips with the shown 
   chat.modelSelect = { disabled: false, value: 'auto', options: [{ value: 'auto' }, { value: 'small' }] };
   chat.messagesContainer = { toggleClass() {}, empty() {}, appendChild() {} };
   chat.defaultChatModel = () => 'auto';
-  chat.renderMessages = () => {};
-  chat.refreshTitle = () => {};
-  chat.show(chat.settings.threads[0]);
+  chat.messageList.renderAll = () => {};
+  chat.conversations.refreshTitle = () => {};
+  chat.conversations.show(chat.settings.threads[0]);
   assert.equal(chipsOf(chat).items[0].delivery, 'inline', 'the small model has a 128,000 character budget');
-  chat.show(chat.settings.threads[1]);
+  chat.conversations.show(chat.settings.threads[1]);
   assert.equal(chipsOf(chat).items[0].delivery, 'reference', 'the other conversation has no limit: 16,000 per item');
 });
 
@@ -3688,15 +3756,15 @@ async function completeTurn(chat, index, pending) {
 test('send path: after the chip is removed two messages carry no note, and the restore chip brings it back', async () => {
   const { chat } = createChat();
   activeNote(chat, 'Diary', 'dear diary');
-  chat.refreshContextChips();
-  chat.removedPath = chat.lastActivePath; // the close button
+  chat.context.refresh();
+  chat.context.removedPath = chat.context.lastActivePath; // the close button
   for (let i = 0; i < 2; i++) {
     const pending = chat.send(`question ${i}`);
     await flush();
     assert.equal(chat.turns[i].prompt, `question ${i}`);
     await completeTurn(chat, i, pending);
   }
-  chat.removedPath = null; // the restore chip
+  chat.context.removedPath = null; // the restore chip
   const pending = chat.send('with the note');
   await flush();
   assert.ok(chat.turns[2].prompt.includes(noteBlock(1, 'Diary', 'dear diary')));
@@ -3758,7 +3826,7 @@ test('send path: Regenerate resends with the note in full after its rewind or re
   await completeTurn(chat, 1, second);
   t.messages.at(-2).cli = { sessionId: 's2', eventId: 'e9' }; // set by the user-turn event in a real turn
   await new Promise((resolve) => setTimeout(resolve, 3));
-  const run = chat.regenerateLastReply(lastReply(t));
+  const run = chat.sendFlow.regenerate(lastReply(t));
   await flush();
   assert.equal(chat.turns.length, 3);
   assert.ok(chat.turns[2].prompt.includes('plan text'), 'the rewind or reset made the session forget the note');
@@ -3795,7 +3863,7 @@ test('send path: a reference outside the folders the agent may read is left out 
 test('send path: the user message gets the labels of its context, without any content', async () => {
   const { chat, thread: t } = createChat();
   activeNote(chat, 'Plan', 'secret plan text');
-  chat.pendingSelectionContext = { text: 'secret words', sourceFile: 'Ideas', path: 'Ideas.md', fromLine: 3, toLine: 4 };
+  chat.context.selection = { text: 'secret words', sourceFile: 'Ideas', path: 'Ideas.md', fromLine: 3, toLine: 4 };
   const pending = chat.send('Explain this');
   await flush();
   assert.deepEqual(t.messages[0].context, [
@@ -3817,20 +3885,20 @@ test('send path: a message without context has no labels', async () => {
 
 test('send path: when Copilot is not connected nothing is sent and the selection chip stays', async () => {
   const { chat } = createChat();
-  chat.pendingSelectionContext = { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
+  chat.context.selection = { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
   chat.sessionManager.sendMessage = async () => { throw new RuntimeNotRunning({ status: 'stopped' }); };
   await chat.send('hello');
-  assert.deepEqual(chat.pendingSelectionContext, { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 });
+  assert.deepEqual(chat.context.selection, { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 });
   assert.equal(chipsOf(chat).items.filter((i) => i.origin === 'pinned').length, 1);
 });
 
 test('send path: the selection of a turn that did reach Copilot does not come back', async () => {
   const { chat } = createChat();
-  chat.pendingSelectionContext = { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
+  chat.context.selection = { text: 'picked', sourceFile: 'Plan', path: 'Plan.md', fromLine: 1, toLine: 1 };
   const pending = chat.send('hello');
   await flush();
   await completeTurn(chat, 0, pending);
-  assert.equal(chat.pendingSelectionContext, null);
+  assert.equal(chat.context.selection, null);
 });
 
 // ── context-items (task 4.4): the labels appear on the shown message once the builder ran ──
@@ -3839,8 +3907,8 @@ test('labels: the user message is shown without labels and gets them once the co
   const { chat, thread: t } = createChat();
   activeNote(chat, 'Plan', 'plan text');
   const shown = [];
-  const render = chat.renderMessage;
-  chat.renderMessage = (message) => { const view = render(message); shown.push({ message, view, labelsWhenShown: message.context }); return view; };
+  const render = chat.messageList.renderMessage;
+  chat.messageList.renderMessage = (message) => { const view = render(message); shown.push({ message, view, labelsWhenShown: message.context }); return view; };
   const pending = chat.send('Explain this');
   await flush();
   const user = shown.find((s) => s.message.role === 'user');
@@ -3854,8 +3922,8 @@ test('labels: a turn that fails before the builder runs leaves the message witho
   const { chat, thread: t } = createChat();
   activeNote(chat, 'Plan', 'plan text');
   const views = [];
-  const render = chat.renderMessage;
-  chat.renderMessage = (message) => { const view = render(message); views.push(view); return view; };
+  const render = chat.messageList.renderMessage;
+  chat.messageList.renderMessage = (message) => { const view = render(message); views.push(view); return view; };
   // Copilot is not running: the manager rejects before it opens a session, so the builder never runs.
   chat.sessionManager.sendMessage = async () => { throw new RuntimeNotRunning({ status: 'stopped' }); };
   await chat.send('Explain this');
@@ -3868,8 +3936,8 @@ test('labels: a message without any context never calls setContext', async () =>
   const { chat } = createChat();
   activeNote(chat, null);
   const views = [];
-  const render = chat.renderMessage;
-  chat.renderMessage = (message) => { const view = render(message); views.push(view); return view; };
+  const render = chat.messageList.renderMessage;
+  chat.messageList.renderMessage = (message) => { const view = render(message); views.push(view); return view; };
   const pending = chat.send('Hello');
   await flush();
   assert.ok(views.every((v) => v.labelCalls.length === 0));
