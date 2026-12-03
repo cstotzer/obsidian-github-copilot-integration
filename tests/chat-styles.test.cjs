@@ -92,3 +92,10 @@ test('chat styles: Edit is hidden while a turn runs (copilot-turn-running on the
   assert.ok(hidden.length > 0, 'no rule hides .copilot-message-edit under .copilot-turn-running');
   assert.ok(hidden.some(({ body }) => /display:\s*none/.test(body)));
 });
+
+// fix/transcript-selectable: Obsidian sets user-select: none on the workspace; the transcript lifts it so text can be selected and copied.
+test('chat styles: the transcript re-enables text selection (user-select: text)', () => {
+  const rule = rules(css).find(({ selector }) => selector === '.copilot-chat-messages');
+  assert.ok(rule, 'no .copilot-chat-messages rule');
+  assert.match(rule.body, /user-select:\s*text/);
+});
