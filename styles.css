@@ -660,6 +660,64 @@
   align-items: stretch;
 }
 
+/* The context chips above the input: the active note, a selection, the restore chip (vault-context). */
+.copilot-context-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-4-1);
+  width: 100%;
+}
+
+.copilot-context-row.is-hidden {
+  display: none;
+}
+
+.copilot-context-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-2-1);
+  max-width: 100%;
+  min-width: 0;
+  padding: var(--size-2-1) var(--size-4-2);
+  background: var(--background-secondary);
+  border-radius: var(--radius-m);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.copilot-context-chip.is-reference {
+  color: var(--text-normal);
+}
+
+.copilot-context-chip.is-left-out {
+  color: var(--text-warning);
+  border: 1px solid var(--text-warning);
+}
+
+.copilot-context-chip.is-restore {
+  border: 1px dashed var(--background-modifier-border);
+  background: transparent;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.copilot-context-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.copilot-context-remove {
+  flex-shrink: 0;
+  padding: var(--size-2-1);
+}
+
+.copilot-context-remove svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
 .copilot-chat-selection-context {
   width: 100%;
   display: flex;

@@ -31,8 +31,12 @@ export interface ContextSource {
   pinned: PinnedSelection | null;
 }
 
+/** Where an item comes from: the active note (or its live selection), or the selection pinned by "Send to Copilot Chat". */
+export type ItemOrigin = 'active' | 'pinned';
+
 export interface ContextItem {
   kind: ItemKind;
+  origin: ItemOrigin;
   name: string;
   path: string;
   /** For a selection: the first and last line, 1-based. */
@@ -69,20 +73,20 @@ export function itemsFrom(source: ContextSource): ContextItem[] {
     if (selection) {
       const duplicate = pinned && pinned.path === note.path && pinned.text === selection.text;
       if (!duplicate) {
-        items.push(item('selection', note.name, note.path, selection.text, [selection.fromLine, selection.toLine]));
+        items.push(item('active', 'selection', note.name, note.path, selection.text, [selection.fromLine, selection.toLine]));
       }
     } else {
-      items.push(item('note', note.name, note.path, note.text));
+      items.push(item('active', 'note', note.name, note.path, note.text));
     }
   }
   if (pinned) {
-    items.push(item('selection', pinned.name, pinned.path, pinned.text, [pinned.fromLine, pinned.toLine]));
+    items.push(item('pinned', 'selection', pinned.name, pinned.path, pinned.text, [pinned.fromLine, pinned.toLine]));
   }
   return items;
 }
 
-function item(kind: ItemKind, name: string, path: string, text: string, lines?: [number, number]): ContextItem {
-  return { kind, name, path, ...(lines ? { lines } : {}), text, chars: text.length, delivery: 'inline', readable: true };
+function item(origin: ItemOrigin, kind: ItemKind, name: string, path: string, text: string, lines?: [number, number]): ContextItem {
+  return { kind, origin, name, path, ...(lines ? { lines } : {}), text, chars: text.length, delivery: 'inline', readable: true };
 }
 
 export function labelOf(item: ContextItem): ContextLabel {

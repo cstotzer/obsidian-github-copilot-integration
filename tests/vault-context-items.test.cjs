@@ -23,7 +23,7 @@ const never = () => false;
 
 test('items: the active note is one note item with its size in characters', () => {
   const items = itemsFrom(source());
-  assert.deepEqual(items, [{ kind: 'note', name: 'Plan', path: 'Projects/Plan.md', text: 'plan text', chars: 9, delivery: 'inline', readable: true }]);
+  assert.deepEqual(items, [{ kind: 'note', origin: 'active', name: 'Plan', path: 'Projects/Plan.md', text: 'plan text', chars: 9, delivery: 'inline', readable: true }]);
 });
 
 test('items: a live selection replaces the full note and carries its lines', () => {
@@ -37,7 +37,7 @@ test('items: a live selection replaces the full note and carries its lines', () 
 
 test('items: the pinned selection follows the active note', () => {
   const items = itemsFrom(source({ pinned: pinned() }));
-  assert.deepEqual(items.map((i) => [i.kind, i.name]), [['note', 'Plan'], ['selection', 'Ideas']]);
+  assert.deepEqual(items.map((i) => [i.kind, i.origin, i.name]), [['note', 'active', 'Plan'], ['selection', 'pinned', 'Ideas']]);
   assert.deepEqual(items[1].lines, [3, 4]);
 });
 
