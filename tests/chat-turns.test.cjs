@@ -99,6 +99,7 @@ const { PromptHistory, PromptWalk } = loadSource('core/chat/prompt-history.ts', 
 mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
 mocks['./chat-view'] = mocks['./ui/chat/chat-view'];
 const Plugin = loadSource('main.ts', mocks).default;
+const { sendSelectionToChat } = loadSource('ui/chat/send-selection.ts', mocks);
 
 const { fakeSession } = require('./helpers/fake-session.cjs');
 
@@ -3629,7 +3630,7 @@ test('context chips: the plugin\'s menu action hands the view the note\'s path a
   const plugin = Object.create(Plugin.prototype);
   plugin.chatViews.activate = async () => {};
   plugin.app = { workspace: { getLeavesOfType: () => [{ view: { setContextAndFocus: (s) => handed.push(s) } }] } };
-  await plugin.sendSelectionToChat('words', { file: { basename: 'Ideas', path: 'Notes/Ideas.md' } }, { fromLine: 10, toLine: 14 });
+  await sendSelectionToChat(plugin.chatViews, 'words', { file: { basename: 'Ideas', path: 'Notes/Ideas.md' } }, { fromLine: 10, toLine: 14 });
   assert.deepEqual(handed, [{ text: 'words', sourceFile: 'Ideas', path: 'Notes/Ideas.md', fromLine: 10, toLine: 14 }]);
 });
 

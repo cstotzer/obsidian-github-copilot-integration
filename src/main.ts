@@ -1,4 +1,4 @@
-import { Editor, FileSystemAdapter, MarkdownView, Menu, Plugin, Notice, type EventRef } from 'obsidian';
+import { Editor, FileSystemAdapter, Plugin, Notice } from 'obsidian';
 import type { CopilotSession } from './core/ports/copilot-session';
 import { existsSync } from 'fs';
 import { homedir } from 'os';
@@ -8,6 +8,7 @@ import { RuntimeLost } from './core/turn/run-turn';
 import { requestPositionTracker } from './ui/editor/request-position-tracker';
 import { CopilotChatView, VIEW_TYPE_COPILOT_CHAT } from './ui/chat/chat-view';
 import { ChatViews } from './ui/chat/chat-views';
+import { sendSelectionMenu, type WorkspaceWithEditorMenu } from './ui/chat/send-selection';
 import type { ChatViewHost } from './ui/chat/chat-view-host';
 import { EditorActions } from './ui/editor/editor-actions';
 import type { CopilotAction } from './core/actions/actions';
@@ -61,15 +62,6 @@ import { ToolRuleRegistry } from './core/permissions/rules';
 import { ObsidianSecretStore } from './adapters/obsidian/secret-store';
 import type { SecretStore } from './core/ports/environment';
 import { parseEnvironmentLines } from './core/runtime/environment';
-
-// ── Utilities ──────────────────────────────────────────────────────────────────
-
-type WorkspaceWithEditorMenu = {
-  on(
-    name: 'editor-menu',
-    callback: (menu: Menu, editor: Editor, view: MarkdownView) => void,
-  ): EventRef;
-};
 
 // ── Settings ───────────────────────────────────────────────────────────────────
 
@@ -328,19 +320,7 @@ export default class CopilotPlugin extends Plugin {
 
     // Right-click context menu: send selection to chat
     this.registerEvent(
-      (this.app.workspace as unknown as WorkspaceWithEditorMenu).on('editor-menu', (menu, editor, view) => {
-        const selection = editor.getSelection();
-        if (selection) {
-          menu.addItem((item) => {
-            item
-              .setTitle('Send to Copilot Chat')
-              .setIcon('message-square')
-              .onClick(() => {
-                void this.sendSelectionToChat(selection, view, selectionLines(editor));
-              });
-          });
-        }
-      })
+      (this.app.workspace as unknown as WorkspaceWithEditorMenu).on('editor-menu', sendSelectionMenu(this.chatViews, selectionLines))
     );
 
     // Register individual action commands
@@ -552,15 +532,6 @@ export default class CopilotPlugin extends Plugin {
       .finally(() => {
         void diagnostics?.close();
       });
-  }
-
-  private async sendSelectionToChat(selection: string, view: MarkdownView, lines: { fromLine: number; toLine: number }): Promise<void> {
-    await this.chatViews.activate();
-
-    const chatView = this.chatViews.firstLeafView();
-    if (!chatView) return;
-    const fileName = view.file?.basename || 'unknown';
-    chatView.setContextAndFocus({ text: selection, sourceFile: fileName, path: view.file?.path ?? '', ...lines });
   }
 
   /** Runs `action` on the selection of `editor` (editor-actions); the flow lives in EditorActions. */
