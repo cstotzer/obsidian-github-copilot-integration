@@ -80,14 +80,13 @@ async function openChat(plugin) {
     chat.messagesContainer = { toggleClass() {}, empty() { chat.rendered = []; }, appendChild(el) { chat.rendered.push(el); } };
   };
   chat.rendered = [];
-  chat.messageViews = new Map();
   chat.modelSelect = null;
   chat.input = fakeChatInput();
   chat.sendButton = { setText() {}, setAttribute() {}, addClass() {}, removeClass() {} };
-  chat.renderMessage = (message) => ({ el: { message }, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate() {}, setContext() {}, layoutContext() {} });
-  chat.renderReply = () => {};
-  chat.scrollToBottom = () => {};
-  chat.updateMessageContent = () => {};
+  chat.messageList.renderMessage = (message) => ({ el: { message }, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate() {}, setContext() {}, layoutContext() {} });
+  chat.messageList.renderReply = () => {};
+  chat.messageList.scrollToBottom = () => {};
+  chat.messageList.updateMessageContent = () => {};
   chat.turns = [];
   chat.sessionManager = {
     sendMessage(thread, prompt, onEvent) {

@@ -6,23 +6,21 @@ import { defaultChatData, type ChatData, type ChatMessage, type ChatThread } fro
 import { RuntimeLost, type TurnResult } from '../../core/turn/run-turn';
 import type { Log } from '../../core/diagnostics/logger';
 import type { TodoItem } from '../../core/ports/copilot-session';
-import type { TranscriptItem } from '../../core/chat/transcript/items';
 import { finishReply, newTurnMessages, turnErrorResult } from '../../core/chat/turn-messages';
 import { ReplyTranscript } from '../../core/chat/transcript/reply-transcript';
 import { browserTimers, type RenderContext, type UndoHost } from './context';
 import { undoHostFor } from './undo-host';
 import { mountChatInput, type ChatInput } from './chat-input';
-import { MessageView } from './message-view';
 import { NoteActions } from './note-actions';
 import { ChatContext } from './chat-context';
 import { editMessage } from './message-edit';
 import { regenerateReply } from './message-regenerate';
-import { regenerableReplyId } from '../../core/chat-session/message-regenerate';
 import { StatusLine, type ContextUse } from './status-line';
 import { TodoList } from './todo-list';
 import { ChatQueue, turnEnding, type SelectionContext, type TurnEnding } from '../../core/chat/queue';
 import { QueuedMessagesView } from './queued-messages';
 import { PromptInput } from './prompt-input';
+import { MessageList } from './message-list';
 import { ContextChipRow } from './context-chips';
 import { conversationTitle } from '../../core/conversation-history/titles';
 import { ChatToolbar } from './toolbar';
@@ -34,25 +32,6 @@ export const VIEW_TYPE_COPILOT_CHAT = 'copilot-chat';
 
 /** Shown in the reply while a message waits for Copilot to start. */
 export const STARTING_TEXT = 'Copilot is starting…';
-
-/** How close to the bottom the messages must be for the chat to follow new content. */
-export const FOLLOW_BOTTOM_PX = 40;
-
-/**
- * Whether the messages stay pinned to their end after a scroll event
- * (user-message-markdown, Decision 7): at the end they are; a move up away
- * from it unpins; anything else (content growing, scroll anchoring) keeps the state.
- */
-export function nextPinned(pinned: boolean, lastTop: number, el: { scrollTop: number; scrollHeight: number; clientHeight: number }): boolean {
-  if (isNearBottom(el)) return true;
-  if (el.scrollTop < lastTop) return false;
-  return pinned;
-}
-
-/** Whether a scrolled element shows its end, give or take FOLLOW_BOTTOM_PX. */
-export function isNearBottom(el: { scrollTop: number; scrollHeight: number; clientHeight: number }): boolean {
-  return el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_BOTTOM_PX;
-}
 
 // ── Copilot Chat View ──────────────────────────────────────────────────────────
 
@@ -68,12 +47,6 @@ export class CopilotChatView extends ItemView {
   /** The message input (a CodeMirror editor, src/ui/chat/chat-input.ts); null before onOpen and when it could not be created. */
   private input: ChatInput | null = null;
   private sendButton: HTMLButtonElement | null = null;
-  /** Each shown message, by message id. */
-  private messageViews: Map<string, MessageView> = new Map();
-  /** Whether the messages show their end: set by each scroll, so growth below does not unset it (user-message-markdown, Decision 7). */
-  private pinned = true;
-  /** Watches user messages, whose embeds load after they are shown, and keeps a pinned view at the bottom. */
-  private userMessageResize: ResizeObserver | null = null;
   /** The chips above the input: the active note, a selection, the restore chip (vault-context). */
   private chipRow: ContextChipRow | null = null;
   private modelSelect: HTMLSelectElement | null = null;
@@ -95,6 +68,8 @@ export class CopilotChatView extends ItemView {
   readonly context: ChatContext;
   /** The input's keys, taking the queue back and the prompts Up and Down recall (prompt-input.ts). */
   readonly prompt: PromptInput;
+  /** The shown messages and their scroll (message-list.ts). */
+  readonly messageList: MessageList;
 
   constructor(leaf: WorkspaceLeaf, host: ChatViewHost) {
     super(leaf);
@@ -135,6 +110,16 @@ export class CopilotChatView extends ItemView {
       abort: () => this.handleAbort(),
       hasSelection: () => this.context.selection !== null,
       restoreSelection: (selection) => this.context.restoreSelection(selection),
+    });
+    this.messageList = new MessageList({
+      el: () => this.messagesContainer,
+      queueEl: () => this.queueView?.el,
+      currentThread: () => this.getCurrentThread(),
+      renderContext: () => this.renderContext(),
+      listen: (el, type, handler) => this.registerDomEvent(el, type, handler),
+      insert: (text) => this.notes.insert(text),
+      edit: (message) => this.editSentMessage(message),
+      regenerate: (message) => this.regenerateLastReply(message),
     });
     this.run.onChange((change) => this.renderRunState(change));
   }
@@ -205,7 +190,7 @@ export class CopilotChatView extends ItemView {
       this.createNewThread();
     } else if (this.run.currentThreadId) {
       // Restore current thread
-      this.renderMessages();
+      this.messageList.renderAll();
     }
 
     // The chips follow the active note, its selection and "Allowed folders" (vault-context).
@@ -214,8 +199,7 @@ export class CopilotChatView extends ItemView {
 
   async onClose(): Promise<void> {
     this.context.stop();
-    this.userMessageResize?.disconnect();
-    this.userMessageResize = null;
+    this.messageList.detach();
     // Save this view's conversation and, while a turn runs, the turn's (conversation-store, Decision 1).
     const toSave = new Set(this.run.heldThreadIds());
     await Promise.all([...toSave].map((id) => this.saveConversation(id)));
@@ -226,8 +210,7 @@ export class CopilotChatView extends ItemView {
     // Abort any in-flight requests
     this.run.abortTurn();
 
-    for (const view of this.messageViews.values()) view.destroy();
-    this.messageViews.clear();
+    this.messageList.destroy();
     this.statusLine?.destroy();
     this.input?.destroy();
     this.input = null;
@@ -255,21 +238,8 @@ export class CopilotChatView extends ItemView {
       if (event.button === 1) this.notes.open(event);
     });
     this.registerDomEvent(this.messagesContainer, 'mouseover', (event) => this.notes.preview(event));
-    // A user who scrolls away is not pulled back when a user message grows (user-message-markdown, Decision 7).
-    const messagesEl = this.messagesContainer;
-    // Only a move up, away from the end, unpins: growth and scroll anchoring never move up.
-    let lastTop = messagesEl.scrollTop;
-    this.registerDomEvent(messagesEl, 'scroll', () => {
-      this.pinned = nextPinned(this.pinned, lastTop, messagesEl);
-      lastTop = messagesEl.scrollTop;
-    });
-    if (typeof ResizeObserver !== 'undefined') {
-      this.userMessageResize = new ResizeObserver(() => {
-        // The labels under a user message count which of them no longer fit its line (vault-context).
-        for (const view of this.messageViews.values()) view.layoutContext();
-        if (this.pinned) messagesEl.scrollTop = messagesEl.scrollHeight;
-      });
-    }
+    // The scroll follows new content only near the end; a user message that grows keeps a pinned view there.
+    this.messageList.attach(this.messagesContainer);
     // The queued messages, always the last child of the messages (chat-queue).
     this.queueView = new QueuedMessagesView(this.messagesContainer.createDiv(), this.renderContext(), {
       edit: (id) => this.prompt.editQueued(id),
@@ -486,7 +456,7 @@ export class CopilotChatView extends ItemView {
     this.run.setCurrentThread(thread.id);
     this.settings.currentThreadId = thread.id;
 
-    this.renderMessages();
+    this.messageList.renderAll();
     this.updateModelSelectValue();
     this.todoList?.render(this.sessionManager.todos(thread.id));
     this.updateIdleStatus();
@@ -560,44 +530,6 @@ export class CopilotChatView extends ItemView {
     return this.host.log('conversation-history');
   }
 
-  private renderMessages(): void {
-    if (!this.messagesContainer) return;
-
-    this.messagesContainer.empty();
-    this.userMessageResize?.disconnect();
-    for (const view of this.messageViews.values()) view.destroy();
-    this.messageViews.clear();
-    if (this.queueView) this.messagesContainer.appendChild(this.queueView.el);
-
-    const currentThread = this.getCurrentThread();
-    if (!currentThread) return;
-
-    for (const message of currentThread.messages) this.showMessage(message);
-    this.refreshRegenerate();
-
-    this.scrollToBottom(true);
-  }
-
-  /** Only the reply `regenerableReplyId` names offers Regenerate; every other one loses it (message-regenerate, Decision 1). */
-  private refreshRegenerate(): void {
-    const id = regenerableReplyId(this.getCurrentThread());
-    for (const [messageId, view] of this.messageViews) view.setRegenerate(messageId === id);
-  }
-
-  /** Builds a message's view (src/ui/chat/message-view.ts); Copy and Insert act through this view. */
-  private renderMessage(message: ChatMessage): MessageView {
-    return new MessageView(message, this.renderContext(), {
-      copy: (text) => {
-        void navigator.clipboard.writeText(text).then(() => {
-          new Notice('Copied to clipboard');
-        });
-      },
-      insert: (text) => this.notes.insert(text),
-      edit: (message) => void this.editSentMessage(message),
-      regenerate: (message) => void this.regenerateLastReply(message),
-    });
-  }
-
   /** Whether a turn runs or a regenerate waits for Copilot: no Edit or Regenerate then, and typed text is queued. */
   private isBusy(): boolean {
     return this.queue.turnRunning || this.run.regenerateBusy;
@@ -659,44 +591,9 @@ export class CopilotChatView extends ItemView {
   messagesRemoved(id: string, options: { reset: boolean }): void {
     if (options.reset && this.sessionManager.hasSession(id)) this.sessionManager.resetSession(id);
     if (this.run.currentThreadId !== id) return;
-    this.renderMessages();
+    this.messageList.renderAll();
     this.refreshTitle();
     this.todoList?.render(this.sessionManager.todos(id));
-  }
-
-  /** Adds a message to the end of the shown conversation. */
-  private showMessage(message: ChatMessage): void {
-    if (!this.messagesContainer) return;
-    const view = this.renderMessage(message);
-    this.messageViews.get(message.id)?.destroy();
-    this.messageViews.set(message.id, view);
-    // Above the queued messages, which stay last.
-    const queueEl = this.queueView?.el;
-    if (queueEl) this.messagesContainer.insertBefore(view.el, queueEl);
-    else this.messagesContainer.appendChild(view.el);
-    if (message.role === 'user') this.userMessageResize?.observe(view.el);
-  }
-
-  /**
-   * While a reply waits or streams: shows `content` as its status line
-   * ("Copilot is starting…"; empty clears it). When it is final
-   * (`isStreaming` false): ends the streaming look and adds Copy and Insert
-   * when the reply has text of its own.
-   */
-  private updateMessageContent(messageId: string, content: string, isStreaming = true): void {
-    const view = this.messageViews.get(messageId);
-    if (!view) return;
-
-    if (isStreaming) view.setStarting(content);
-    else view.finish(this.getCurrentThread()?.messages.find((m) => m.id === messageId));
-
-    this.scrollToBottom();
-  }
-
-  /** Shows a reply's current items in its transcript view. */
-  private renderReply(messageId: string, items: readonly TranscriptItem[]): void {
-    this.messageViews.get(messageId)?.render(items);
-    this.scrollToBottom();
   }
 
   /**
@@ -772,10 +669,9 @@ export class CopilotChatView extends ItemView {
    * follow. A user who has scrolled up is not pulled down.
    */
   private renderQueueAndFollow(): void {
-    const el = this.messagesContainer;
-    const follow = !!el && isNearBottom(el);
+    const follow = this.messageList.nearBottom();
     this.renderQueue();
-    if (follow) this.scrollToBottom(true);
+    if (follow) this.messageList.scrollToBottom(true);
   }
 
   private renderQueue(): void {
@@ -794,16 +690,16 @@ export class CopilotChatView extends ItemView {
     currentThread.messages.push(userMessage);
     // Every sent prompt, typed, queued or played, can be recalled (prompt-recall, design.md Decision 1).
     this.prompt.record(content);
-    this.showMessage(userMessage);
+    this.messageList.show(userMessage);
     // The first prompt gives an unnamed conversation its title (conversation-list, Decision 2).
     if (currentThread.id === this.run.currentThreadId) this.refreshTitle();
 
     currentThread.messages.push(assistantMessage);
-    this.showMessage(assistantMessage);
+    this.messageList.show(assistantMessage);
     // No reply offers Regenerate while this one streams.
-    this.refreshRegenerate();
+    this.messageList.refreshRegenerate();
 
-    this.scrollToBottom(true);
+    this.messageList.scrollToBottom(true);
 
     // The reply's timeline, built from the turn's events (chat-transcript).
     const transcript = new ReplyTranscript(this.log);
@@ -818,7 +714,7 @@ export class CopilotChatView extends ItemView {
     // Until the first output, say that the message waits for Copilot to start:
     // while starting, with a start queued, or during a Reconnect (runtime.waiting).
     if (this.host.runtime()?.waiting) {
-      this.updateMessageContent(assistantMessage.id, STARTING_TEXT);
+      this.messageList.updateMessageContent(assistantMessage.id, STARTING_TEXT);
     }
     try {
       // The context is read now; the prompt is built once the Copilot session is known (vault-context, Decision 4).
@@ -831,7 +727,7 @@ export class CopilotChatView extends ItemView {
           // The labels go with the message once the context is prepared; a turn that fails before keeps none.
           if (built.labels.length > 0) {
             userMessage.context = built.labels;
-            this.messageViews.get(userMessage.id)?.setContext(built.labels);
+            this.messageList.setContext(userMessage.id, built.labels);
           }
           return { text: built.text, notes: built.notes };
         },
@@ -839,7 +735,7 @@ export class CopilotChatView extends ItemView {
           if (turnEnded) return;
           if (!sawOutput && event.type !== 'activity') {
             sawOutput = true;
-            this.updateMessageContent(assistantMessage.id, '');
+            this.messageList.updateMessageContent(assistantMessage.id, '');
           }
           // Where the prompt sits in Copilot's session; the first one is the user's (message-edit, Decision 2).
           if (event.type === 'user-turn' && !userMessage.cli && event.sessionId) {
@@ -854,7 +750,7 @@ export class CopilotChatView extends ItemView {
           assistantMessage.content = transcript.replyText;
           const saved = transcript.savedItemsIfDue();
           if (saved) assistantMessage.items = saved;
-          this.renderReply(assistantMessage.id, transcript.tree());
+          this.messageList.renderReply(assistantMessage.id, transcript.tree());
         },
         signal
       );
@@ -879,9 +775,9 @@ export class CopilotChatView extends ItemView {
 
     // The message is final now (finishReply).
     finishReply(assistantMessage, transcript, result, started, Date.now());
-    this.renderReply(assistantMessage.id, transcript.tree());
-    this.updateMessageContent(assistantMessage.id, assistantMessage.content, false);
-    this.refreshRegenerate();
+    this.messageList.renderReply(assistantMessage.id, transcript.tree());
+    this.messageList.updateMessageContent(assistantMessage.id, assistantMessage.content, false);
+    this.messageList.refreshRegenerate();
     // The idle state of the conversation on screen, which may no longer be this turn's (turn-end-fixes, Decision 1).
     this.statusLine?.stop(...this.idleStatus());
     currentThread.updated = Date.now();
@@ -941,21 +837,6 @@ export class CopilotChatView extends ItemView {
     if (this.run.requestStop()) new Notice('Request aborted');
   }
 
-  /**
-   * Follows new content only while the user is near the bottom (within
-   * FOLLOW_BOTTOM_PX), so a user who scrolled up is not pulled down
-   * (chat-transcript, design.md Decision 5). `force` scrolls anyway: a sent
-   * message and a reopened conversation start at the bottom.
-   */
-  private scrollToBottom(force = false): void {
-    const el = this.messagesContainer;
-    if (!el) return;
-    if (force || isNearBottom(el)) {
-      el.scrollTop = el.scrollHeight;
-      this.pinned = true;
-    }
-  }
-
   public setContextAndFocus(selection: SelectionContext): void {
     this.context.pin(selection);
   }
@@ -986,7 +867,7 @@ export class CopilotChatView extends ItemView {
     this.verbose = !this.verbose;
     this.renderContext().verbose = this.verbose;
     this.containerEl.toggleClass('is-verbose', this.verbose);
-    for (const view of this.messageViews.values()) view.setVerbose(this.verbose);
+    this.messageList.setVerbose(this.verbose);
     this.log.debug(`Verbose transcript ${this.verbose ? 'on' : 'off'}`);
   }
 

@@ -220,7 +220,6 @@ function createChat({ threads = [], statusLine = false } = {}) {
   };
   chat.modelSelect = { disabled: false };
   // The shown messages (chat-transcript-layout); renderMessage is stubbed, so no message views are made.
-  chat.messageViews = new Map();
   chat.contextUse = new Map();
   chat.statusLine = statusLine ? recordingStatusLine() : null;
   chat.todoList = null;
@@ -238,12 +237,12 @@ function createChat({ threads = [], statusLine = false } = {}) {
     play: (id) => chat.playQueued(id),
   };
   // The message view fake records what the label line shows (vault-context): `labelCalls` holds each setContext(labels).
-  chat.renderMessage = (message) => ({ el: {}, message, regenerate: false, labelCalls: [], render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate(on) { this.regenerate = on; }, setContext(labels) { this.labelCalls.push(labels); }, layoutContext() {} });
-  chat.scrollToBottom = () => {};
+  chat.messageList.renderMessage = (message) => ({ el: {}, message, regenerate: false, labelCalls: [], render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate(on) { this.regenerate = on; }, setContext(labels) { this.labelCalls.push(labels); }, layoutContext() {} });
+  chat.messageList.scrollToBottom = () => {};
   chat.saveCount = 0;
   chat.saveConversation = async () => { chat.saveCount++; };
   chat.updates = [];
-  chat.updateMessageContent = (id, content, streaming = true) => chat.updates.push({ id, content, streaming });
+  chat.messageList.updateMessageContent = (id, content, streaming = true) => chat.updates.push({ id, content, streaming });
   chat.turns = [];
   // message-edit: what the edit flow reaches through the session manager and the plugin.
   chat.app = {};
@@ -455,7 +454,7 @@ test('chat view: Copy puts the reply\'s Markdown source on the clipboard; Insert
   const { chat } = createChat();
   const originalCreateDiv = globalThis.createDiv;
   globalThis.createDiv = createDiv;
-  delete chat.renderMessage; // the real one, on the fake DOM
+  delete chat.messageList.renderMessage; // the real one, on the fake DOM
   chat.addChild = () => {};
   const copied = [];
   const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
@@ -465,7 +464,7 @@ test('chat view: Copy puts the reply\'s Markdown source on the clipboard; Insert
   chat.app = { workspace: { getActiveViewOfType: () => ({ editor }), getLeavesOfType: () => [] } };
   try {
     const message = { id: 'm', role: 'assistant', content: '# Title\n\n- one\n- two', timestamp: 0 };
-    const messageEl = chat.renderMessage(message).el;
+    const messageEl = chat.messageList.renderMessage(message).el;
     const [copy, insert] = messageEl.findAll('copilot-message-action-btn');
     copy.click();
     await flush();
@@ -1253,14 +1252,14 @@ test('chat view: a reply with only a note shows no Copy or Insert; a reply with 
   const original = globalThis.createDiv;
   globalThis.createDiv = createDiv;
   try {
-    delete chat.renderMessage; // the real one, on the fake DOM
+    delete chat.messageList.renderMessage; // the real one, on the fake DOM
     chat.app = {};
     chat.addChild = () => {};
     const noteOnly = { id: 'n', role: 'assistant', content: '', timestamp: 0, items: [{ kind: 'notice', id: 'x', notice: 'cancelled', text: 'Cancelled', at: 0 }] };
     const withText = { id: 'w', role: 'assistant', content: 'Para', timestamp: 0, items: [{ kind: 'text', id: 'a', markdown: 'Para', streaming: false, at: 0 }, { kind: 'notice', id: 'y', notice: 'cancelled', text: 'Cancelled', at: 0 }] };
     t.messages.push(noteOnly, withText);
-    const noteEl = chat.renderMessage(noteOnly).el;
-    const textEl = chat.renderMessage(withText).el;
+    const noteEl = chat.messageList.renderMessage(noteOnly).el;
+    const textEl = chat.messageList.renderMessage(withText).el;
     assert.equal(noteEl.findAll('copilot-message-action-btn').length, 0);
     assert.equal(textEl.findAll('copilot-message-action-btn').length, 2);
     assert.match(noteEl.textContent, /Cancelled/);
@@ -1293,7 +1292,7 @@ test('verbose: the toggle switches this view only, logs at debug, and a new view
   const other = createChat().chat;
   chat.containerEl = new (require('./helpers/fake-dom.cjs').FakeElement)();
   const rendered = [];
-  chat.messageViews.set('r', { setVerbose: (v) => rendered.push(v) });
+  chat.messageList.views.set('r', { setVerbose: (v) => rendered.push(v) });
   chat.toggleVerbose();
   assert.equal(chat.isVerbose, true);
   assert.equal(other.isVerbose, false);
@@ -1321,15 +1320,15 @@ test('main: "Toggle verbose transcript" acts on the active chat view, else on th
 });
 
 test('chat view: new content is followed only within 40 px of the bottom', () => {
-  const { isNearBottom } = loadSource('ui/chat/chat-view.ts', mocks);
+  const { isNearBottom } = loadSource('ui/chat/message-list.ts', mocks);
   assert.equal(isNearBottom({ scrollTop: 560, scrollHeight: 1000, clientHeight: 400 }), true);
   assert.equal(isNearBottom({ scrollTop: 500, scrollHeight: 1000, clientHeight: 400 }), false, 'scrolled up 100 px');
   const { chat } = createChat();
-  delete chat.scrollToBottom; // the real one
+  delete chat.messageList.scrollToBottom; // the real one
   chat.messagesContainer = { toggleClass() {}, scrollTop: 100, scrollHeight: 1000, clientHeight: 400 };
-  chat.scrollToBottom();
+  chat.messageList.scrollToBottom();
   assert.equal(chat.messagesContainer.scrollTop, 100, 'a user who scrolled up stays');
-  chat.scrollToBottom(true);
+  chat.messageList.scrollToBottom(true);
   assert.equal(chat.messagesContainer.scrollTop, 1000, 'a sent message scrolls anyway');
 });
 
@@ -1828,7 +1827,7 @@ test('chat view: an undo note reaches the agent with the next message, but not t
   chat.host = fakeChatHost({ runtime: manager, logger: testLogger });
   chat.sessionManager = new ChatSessionManager(() => manager, chatLog, { undoNotes });
   const shown = [];
-  chat.renderMessage = (message) => {
+  chat.messageList.renderMessage = (message) => {
     shown.push(message);
     return { el: {}, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate() {}, setContext() {}, layoutContext() {} };
   };
@@ -2225,7 +2224,7 @@ function recordScrolls(chat, { nearBottom }) {
   const el = { toggleClass() {}, appendChild() {}, scrollHeight: 1000, clientHeight: 400, scrollTop: nearBottom ? 600 : 100 };
   chat.messagesContainer = el;
   // Like the real scrollToBottom: moves only when forced or within 40 px of the bottom, and records only a move.
-  chat.scrollToBottom = (force = false) => {
+  chat.messageList.scrollToBottom = (force = false) => {
     if (!force && el.scrollHeight - el.scrollTop - el.clientHeight > 40) return;
     el.scrollTop = el.scrollHeight - el.clientHeight;
     events.push(force ? 'scroll:forced' : 'scroll');
@@ -2302,7 +2301,7 @@ async function openChat(threads) {
   chat.app = { workspace: { on: () => ({}) } };
   chat.registerEvent = () => {};
   chat.buildUI = () => {};
-  chat.renderMessages = () => {};
+  chat.messageList.renderAll = () => {};
   await chat.onOpen();
   return { chat, thread: t };
 }
@@ -2463,7 +2462,7 @@ test('recall: sending, queuing and a new conversation end the walk', async () =>
   chat.sessionManager.denyOpenPermissions = () => {};
   chat.sessionManager.closeSession = async () => {};
   chat.sessionManager.todos = () => [];
-  chat.renderMessages = () => {};
+  chat.messageList.renderAll = () => {};
   setInput(chat, '', 0);
   chat.queue.takeAll('edit');
   press(chat, 'ArrowUp');
@@ -2512,7 +2511,7 @@ function chatWithHistory() {
   };
   chat.host.values.refreshChatTitles = () => calls.push('refresh titles');
   chat.shown = [];
-  chat.showMessage = (message) => chat.shown.push(message.id);
+  chat.messageList.show = (message) => chat.shown.push(message.id);
   return { chat, current: t, earlier, calls };
 }
 
@@ -2693,7 +2692,7 @@ function resumeChat({ resumeError = null } = {}) {
       (th.sessionIds ??= []).push(sessionId);
     },
   });
-  chat.renderReply = () => {};
+  chat.messageList.renderReply = () => {};
   return { chat, current, earlier, calls, runtime };
 }
 
@@ -2787,7 +2786,7 @@ test('chat view: a Markdown prompt is saved, sent and recalled exactly as typed'
 });
 
 test('chat view: nextPinned keeps the end pinned while content grows and unpins only on a move up (user-message-markdown, Decision 7)', () => {
-  const { nextPinned } = loadSource('ui/chat/chat-view.ts', mocks);
+  const { nextPinned } = loadSource('ui/chat/message-list.ts', mocks);
   // At the end: pinned.
   assert.equal(nextPinned(false, 0, { scrollTop: 600, scrollHeight: 1000, clientHeight: 400 }), true);
   // An embed grew below, scroll anchoring moved down: still pinned, then the observer scrolls to the end.
@@ -3001,7 +3000,7 @@ const { RuntimeNotRunning } = loadSource('core/runtime/state.ts');
 /** The rendering the edit tests only count. */
 function stubRendering(chat) {
   chat.refreshTitle = () => { chat.titleRefreshes = (chat.titleRefreshes ?? 0) + 1; };
-  chat.renderMessages = () => { chat.renders = (chat.renders ?? 0) + 1; };
+  chat.messageList.renderAll = () => { chat.renders = (chat.renders ?? 0) + 1; };
 }
 
 /** A chat whose conversation holds three turns in session s2, each user message with its place in it. */
@@ -3257,12 +3256,12 @@ test('edit: with two chat views the edit reaches the other through the plugin; o
 /** An editable chat whose message rendering is the real one, so the Regenerate icon's wiring shows. */
 function regenChat() {
   const { chat, thread: t } = editableChat();
-  delete chat.renderMessages;
+  delete chat.messageList.renderAll;
   chat.messagesContainer.empty = () => {};
-  chat.renderMessages();
+  chat.messageList.renderAll();
   return { chat, thread: t };
 }
-const offers = (chat) => [...chat.messageViews].filter(([, v]) => v.regenerate).map(([id]) => id);
+const offers = (chat) => [...chat.messageList.views].filter(([, v]) => v.regenerate).map(([id]) => id);
 const lastReply = (t) => t.messages.at(-1);
 /** A rewind the test finishes itself. */
 function deferredRewind(chat) {
@@ -3282,10 +3281,10 @@ test('regenerate: only the last reply offers it, also after a restore (renderMes
 test('regenerate: a conversation that ends with a user message, or an empty one, offers none', () => {
   const { chat, thread: t } = regenChat();
   t.messages.pop();
-  chat.renderMessages();
+  chat.messageList.renderAll();
   assert.deepEqual(offers(chat), []);
   t.messages = [];
-  chat.renderMessages();
+  chat.messageList.renderAll();
   assert.deepEqual(offers(chat), []);
 });
 
@@ -3454,13 +3453,13 @@ test('regenerate: another chat view shows the conversation without the removed r
   other.run.setCurrentThread(t.id);
   other.settings = chat.settings;
   stubRendering(other);
-  delete other.renderMessages;
+  delete other.messageList.renderAll;
   other.messagesContainer.empty = () => {};
   other.openSessions.add(t.id);
   chat.host.values.messagesRemoved = (id, options) => { chat.messagesRemoved(id, options); other.messagesRemoved(id, options); };
   const run = chat.regenerateLastReply(t.messages.at(-1));
   await flush();
-  assert.deepEqual([...other.messageViews.keys()].slice(0, 4), ['u1', 'a1', 'u2', 'a2']);
+  assert.deepEqual([...other.messageList.views.keys()].slice(0, 4), ['u1', 'a1', 'u2', 'a2']);
   chat.turns[0].finish({ status: 'completed', text: 'again' });
   await run;
 });
@@ -3568,7 +3567,7 @@ test('context chips: the chip row shows the active Markdown note, and follows th
   port.fire();
   assert.deepEqual(chipsOf(chat), { items: [], removedActive: null }, 'all notes closed');
   chat.sessionManager.closeAll = async () => {};
-  chat.userMessageResize = null;
+  chat.messageList.resize = null;
   chat.statusLine = null;
   await chat.onClose();
   assert.equal(port.listeners, 0, 'onClose stops listening');
@@ -3588,7 +3587,7 @@ test('context chips: a saved change of "Allowed folders" redraws the chips, so a
   await store.save('vaultTools');
   assert.equal(chipsOf(chat).items[0].delivery, 'left-out', 'the chip shows the note as left out at once');
   chat.sessionManager.closeAll = async () => {};
-  chat.userMessageResize = null;
+  chat.messageList.resize = null;
   chat.statusLine = null;
   await chat.onClose();
   const renders = chat.chipRow.renders.length;
@@ -3739,7 +3738,7 @@ test('context chips: switching conversations refreshes the chips with the shown 
   chat.modelSelect = { disabled: false, value: 'auto', options: [{ value: 'auto' }, { value: 'small' }] };
   chat.messagesContainer = { toggleClass() {}, empty() {}, appendChild() {} };
   chat.defaultChatModel = () => 'auto';
-  chat.renderMessages = () => {};
+  chat.messageList.renderAll = () => {};
   chat.refreshTitle = () => {};
   chat.show(chat.settings.threads[0]);
   assert.equal(chipsOf(chat).items[0].delivery, 'inline', 'the small model has a 128,000 character budget');
@@ -3910,8 +3909,8 @@ test('labels: the user message is shown without labels and gets them once the co
   const { chat, thread: t } = createChat();
   activeNote(chat, 'Plan', 'plan text');
   const shown = [];
-  const render = chat.renderMessage;
-  chat.renderMessage = (message) => { const view = render(message); shown.push({ message, view, labelsWhenShown: message.context }); return view; };
+  const render = chat.messageList.renderMessage;
+  chat.messageList.renderMessage = (message) => { const view = render(message); shown.push({ message, view, labelsWhenShown: message.context }); return view; };
   const pending = chat.send('Explain this');
   await flush();
   const user = shown.find((s) => s.message.role === 'user');
@@ -3925,8 +3924,8 @@ test('labels: a turn that fails before the builder runs leaves the message witho
   const { chat, thread: t } = createChat();
   activeNote(chat, 'Plan', 'plan text');
   const views = [];
-  const render = chat.renderMessage;
-  chat.renderMessage = (message) => { const view = render(message); views.push(view); return view; };
+  const render = chat.messageList.renderMessage;
+  chat.messageList.renderMessage = (message) => { const view = render(message); views.push(view); return view; };
   // Copilot is not running: the manager rejects before it opens a session, so the builder never runs.
   chat.sessionManager.sendMessage = async () => { throw new RuntimeNotRunning({ status: 'stopped' }); };
   await chat.send('Explain this');
@@ -3939,8 +3938,8 @@ test('labels: a message without any context never calls setContext', async () =>
   const { chat } = createChat();
   activeNote(chat, null);
   const views = [];
-  const render = chat.renderMessage;
-  chat.renderMessage = (message) => { const view = render(message); views.push(view); return view; };
+  const render = chat.messageList.renderMessage;
+  chat.messageList.renderMessage = (message) => { const view = render(message); views.push(view); return view; };
   const pending = chat.send('Hello');
   await flush();
   assert.ok(views.every((v) => v.labelCalls.length === 0));

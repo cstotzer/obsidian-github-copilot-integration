@@ -126,14 +126,13 @@ async function openChat(plugin) {
   const chat = new CopilotChatView({}, plugin.chatViewHost());
   chat.rendered = [];
   chat.messagesContainer = { toggleClass() {}, empty() { chat.rendered = []; }, appendChild(el) { chat.rendered.push(el); } };
-  chat.messageViews = new Map();
   chat.modelSelect = null;
   chat.input = fakeChatInput();
   chat.sendButton = { setText() {}, setAttribute() {}, addClass() {}, removeClass() {} };
   chat.selectionContextChip = null;
-  chat.renderMessage = (message) => ({ el: { message }, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate() {}, setContext() {}, layoutContext() {} });
-  chat.scrollToBottom = () => {};
-  chat.updateMessageContent = () => {};
+  chat.messageList.renderMessage = (message) => ({ el: { message }, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate() {}, setContext() {}, layoutContext() {} });
+  chat.messageList.scrollToBottom = () => {};
+  chat.messageList.updateMessageContent = () => {};
   chat.turns = [];
   chat.sessionManager = {
     sendMessage(thread, prompt, onEvent) {
@@ -334,7 +333,7 @@ test('conversation-history: the chat reopens the current conversation with its m
   const messages = [message('1', 'user', 'a'), message('2', 'assistant', 'b'), message('3', 'user', 'c'), message('4', 'assistant', 'd')];
   const { plugin } = await loadPlugin({ chatSettings: { threads: [conversation('t0'), conversation('t1', messages)], currentThreadId: 't1', defaultChatModel: 'auto', autoIncludeContext: true } });
   const chat = await openChat(plugin);
-  chat.renderMessages();
+  chat.messageList.renderAll();
   assert.deepEqual(chat.rendered.map((el) => el.message.content), ['a', 'b', 'c', 'd']);
 });
 
@@ -409,7 +408,7 @@ test('plugin-settings: a new setting with a default keeps the version (version 5
 /** The messages the chat of `plugin` shows for its current conversation. */
 async function shownMessages(plugin) {
   const chat = await openChat(plugin);
-  chat.renderMessages();
+  chat.messageList.renderAll();
   return chat.rendered.map((el) => el.message);
 }
 
