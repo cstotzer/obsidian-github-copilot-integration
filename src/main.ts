@@ -7,6 +7,7 @@ import { spinnerPlugin } from './ui/editor/spinner-plugin';
 import { RuntimeLost } from './core/turn/run-turn';
 import { requestPositionTracker } from './ui/editor/request-position-tracker';
 import { CopilotChatView, VIEW_TYPE_COPILOT_CHAT } from './chatView';
+import type { ChatViewHost } from './ui/chat/chat-view-host';
 import { EditorActions } from './ui/editor/editor-actions';
 import type { CopilotAction } from './core/actions/actions';
 import { actionCommandId } from './core/actions/run';
@@ -184,6 +185,26 @@ export default class CopilotPlugin extends Plugin {
     }));
   }
 
+  /** What the chat view needs from the plugin: closures read per call, so the view sees later changes (ChatViewHost). */
+  chatViewHost(): ChatViewHost {
+    return {
+      chatData: () => this.chatData,
+      conversations: () => this.conversations,
+      runtime: () => this.runtime,
+      activeNote: () => this.activeNote,
+      models: () => this.availableModels,
+      vaultTools: () => this.vaultTools,
+      log: (source) => this.logger.forSource(source),
+      chatSession: () => this.settingsStore.get('chatSession'),
+      onVaultToolsChange: (listener) => this.settingsStore.subscribe('vaultTools', () => listener()),
+      canReadNote: (path) => this.canReadNote(path),
+      deleteConversation: (id) => this.deleteConversation(id),
+      messagesRemoved: (id, options) => this.messagesRemoved(id, options),
+      refreshChatTitles: () => this.refreshChatTitles(),
+      reportConversationSaveFailure: () => this.reportConversationSaveFailure(),
+    };
+  }
+
   async onload() {
     await this.loadSettings();
     this.startDiagnostics();
@@ -203,7 +224,7 @@ export default class CopilotPlugin extends Plugin {
     // Register chat view
     this.registerView(
       VIEW_TYPE_COPILOT_CHAT,
-      (leaf) => new CopilotChatView(leaf, this)
+      (leaf) => new CopilotChatView(leaf, this.chatViewHost())
     );
     // Links in chat replies show a page preview on hover (with Ctrl/Cmd, like other views).
     this.registerHoverLinkSource?.(VIEW_TYPE_COPILOT_CHAT, { display: 'Copilot Chat', defaultMod: true });

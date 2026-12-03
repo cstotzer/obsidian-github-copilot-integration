@@ -70,7 +70,7 @@ async function startPlugin(disk) {
 
 /** Opens a chat view of `plugin` as Obsidian does (onOpen), with its DOM replaced by plain objects. */
 async function openChat(plugin) {
-  const chat = new CopilotChatView({}, plugin);
+  const chat = new CopilotChatView({}, plugin.chatViewHost());
   chat.app = plugin.app;
   chat.registerEvent = () => {};
   chat.buildUI = () => {

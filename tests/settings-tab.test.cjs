@@ -239,7 +239,7 @@ test('changing Default chat model applies to the next new conversation; the acti
   assert.equal(file.data.defaultChatModel, 'gpt-x');
   assert.equal(plugin.settingsStore.get('actions').defaultModel, 'auto', 'the action model is unchanged');
 
-  const chat = new CopilotChatView({}, plugin);
+  const chat = new CopilotChatView({}, plugin.chatViewHost());
   Object.assign(chat, {
     messagesContainer: { toggleClass() {}, empty() {}, appendChild() {} }, messageViews: new Map(), modelSelect: null,
   });

@@ -1,5 +1,5 @@
 import { ItemView, WorkspaceLeaf, MarkdownRenderer, Notice, MarkdownView, setIcon, Keymap, Platform, getLinkpath } from 'obsidian';
-import type CopilotPlugin from './main';
+import type { ChatViewHost } from './ui/chat/chat-view-host';
 import { CHAT_SYSTEM_MESSAGE, ChatSessionManager, chatSystemMessage } from './core/chat-session/session-manager';
 import { defaultChatData, type ChatData, type ChatMessage, type ChatThread } from './core/chat/types';
 import { RuntimeLost, type TurnResult } from './core/turn/run-turn';
@@ -66,7 +66,7 @@ export function replyOutcome(result: TurnResult): ReplyOutcome {
 // ── Copilot Chat View ──────────────────────────────────────────────────────────
 
 export class CopilotChatView extends ItemView {
-  plugin: CopilotPlugin;
+  host: ChatViewHost;
   sessionManager: ChatSessionManager;
   /** The shared chat data (one copy for every chat view): the conversation store's conversations and the chat options. */
   settings: ChatData;
@@ -116,34 +116,34 @@ export class CopilotChatView extends ItemView {
   private promptHistory: PromptHistory;
   private promptWalk: PromptWalk;
 
-  constructor(leaf: WorkspaceLeaf, plugin: CopilotPlugin) {
+  constructor(leaf: WorkspaceLeaf, host: ChatViewHost) {
     super(leaf);
-    this.plugin = plugin;
-    this.sessionManager = new ChatSessionManager(() => plugin.runtime, plugin.logger.forSource('chat-session'), {
+    this.host = host;
+    this.sessionManager = new ChatSessionManager(() => host.runtime(), host.log('chat-session'), {
       onTodos: (threadId, items) => this.showTodos(threadId, items),
       // Read per new session: a settings change applies to the next conversation (vault-tools).
-      tools: () => plugin.vaultTools?.tools() ?? [],
-      agents: () => plugin.vaultTools?.agents() ?? [],
+      tools: () => host.vaultTools()?.tools() ?? [],
+      agents: () => host.vaultTools()?.agents() ?? [],
       // Without VaultTools the session gets no tools, so its message names none (vault-write-toggle, Decision 4).
-      systemMessage: () => (plugin.vaultTools ? chatSystemMessage(plugin.vaultTools.writesEnabled) : CHAT_SYSTEM_MESSAGE),
+      systemMessage: () => { const vaultTools = host.vaultTools(); return vaultTools ? chatSystemMessage(vaultTools.writesEnabled) : CHAT_SYSTEM_MESSAGE; },
       // Undo notes for the agent (vault-undo), read when used like the tools above.
       undoNotes: {
-        bind: (toolCallId, conversationId) => plugin.vaultTools?.undoNotes.bind(toolCallId, conversationId),
-        take: (conversationId) => plugin.vaultTools?.undoNotes.take(conversationId) ?? null,
+        bind: (toolCallId, conversationId) => host.vaultTools()?.undoNotes.bind(toolCallId, conversationId),
+        take: (conversationId) => host.vaultTools()?.undoNotes.take(conversationId) ?? null,
       },
       // A conversation records its Copilot sessions (conversation-store, Decision 8).
       onSessionCreated: (threadId, sessionId) => {
-        plugin.conversations.recordSession(threadId, sessionId).catch((error: unknown) => this.saveFailed(threadId, error));
+        host.conversations().recordSession(threadId, sessionId).catch((error: unknown) => this.saveFailed(threadId, error));
       },
     });
     this.settings = defaultChatData();
-    this.queue = new ChatQueue(plugin.logger.forSource('chat-session'));
+    this.queue = new ChatQueue(host.log('chat-session'));
     this.promptHistory = PromptHistory.fromThreads([]);
     this.promptWalk = new PromptWalk(this.promptHistory);
   }
 
   private get log(): Log {
-    return this.plugin.logger.forSource('chat-session');
+    return this.host.log('chat-session');
   }
 
   /** What the transcript renderers use: Obsidian's Markdown renderer and icons, and this view's mode. */
@@ -165,7 +165,7 @@ export class CopilotChatView extends ItemView {
             const input = this.input;
             return !!input && input.text.trim() !== '' && input.hasFocus();
           },
-          log: this.plugin.logger.forSource('tool-permissions'),
+          log: this.host.log('tool-permissions'),
         },
         notes: this.noteResolver(),
         undo: this.undoHost(),
@@ -176,7 +176,7 @@ export class CopilotChatView extends ItemView {
 
   /** The plugin's undo journal for the cards' Undo (vault-undo, design.md Decision 4); none before the vault tools exist. */
   private undoHost(): UndoHost | undefined {
-    const journal = this.plugin.vaultTools?.journal;
+    const journal = this.host.vaultTools()?.journal;
     if (!journal) return undefined;
     return undoHostFor(journal, (text) => { new Notice(text); });
   }
@@ -235,8 +235,8 @@ export class CopilotChatView extends ItemView {
 
     // The chips follow the active note and its selection, and "Allowed folders", which decides
     // whether a too-large note goes as a reference or is left out (vault-context).
-    const stopNote = this.plugin.activeNote.onChange(() => this.refreshContextChips());
-    const stopScope = this.plugin.settingsStore.subscribe('vaultTools', () => this.refreshContextChips());
+    const stopNote = this.host.activeNote().onChange(() => this.refreshContextChips());
+    const stopScope = this.host.onVaultToolsChange(() => this.refreshContextChips());
     this.stopContextListeners = () => {
       stopNote();
       stopScope();
@@ -447,7 +447,7 @@ export class CopilotChatView extends ItemView {
   populateModelSelect(): void {
     if (!this.modelSelect) return;
     this.modelSelect.empty();
-    for (const model of this.plugin.availableModels) {
+    for (const model of this.host.models()) {
       const option = this.modelSelect.createEl('option', {
         text: model.name,
         value: model.id,
@@ -494,7 +494,7 @@ export class CopilotChatView extends ItemView {
   /** The active note now; null when none is open or it cannot be read (the send logs that). */
   private activeNoteNow(): ActiveNoteSnapshot | null {
     try {
-      return this.plugin.activeNote.current();
+      return this.host.activeNote().current();
     } catch {
       return null;
     }
@@ -523,7 +523,7 @@ export class CopilotChatView extends ItemView {
   /** The prompt limit of the shown conversation's model, when the catalog has it. */
   private maxPromptTokens(): number | undefined {
     const model = this.getCurrentThread()?.model;
-    return this.plugin.availableModels?.find((m) => m.id === model)?.maxPromptTokens;
+    return this.host.models().find((m) => m.id === model)?.maxPromptTokens;
   }
 
   /** Redraws the chips from the active note, the pinned selection and the shown conversation's model. */
@@ -532,13 +532,13 @@ export class CopilotChatView extends ItemView {
     const note = this.activeNoteNow();
     this.trackActiveNote(note);
     const source = this.contextSource(note, this.pendingSelectionContext);
-    const items = previewContext(source, this.maxPromptTokens(), (path) => this.plugin.canReadNote(path));
+    const items = previewContext(source, this.maxPromptTokens(), (path) => this.host.canReadNote(path));
     this.chipRow.render({ items, removedActive: source.activeRemoved && note ? note.name : null });
   }
 
   /** "Default chat model" (chat-session), read when needed so a change applies to the next conversation. */
   private defaultChatModel(): string {
-    return this.plugin.settingsStore.get('chatSession').defaultChatModel;
+    return this.host.chatSession().defaultChatModel;
   }
 
   private getCurrentThread(): ChatThread | null {
@@ -587,7 +587,7 @@ export class CopilotChatView extends ItemView {
   async conversationDeleting(id: string): Promise<void> {
     if (this.currentThreadId === id) {
       this.leaveCurrent('switch');
-      const next = this.plugin.conversations.summaries().find((summary) => summary.id !== id);
+      const next = this.host.conversations().summaries().find((summary) => summary.id !== id);
       const thread = next ? this.settings.threads.find((t) => t.id === next.id) : undefined;
       if (thread) this.show(thread);
       else this.addEmptyThread();
@@ -606,7 +606,7 @@ export class CopilotChatView extends ItemView {
       confirmText: 'Delete',
     });
     if (!confirmed) return false;
-    return this.plugin.deleteConversation(id);
+    return this.host.deleteConversation(id);
   }
 
   /** The command "Delete current conversation" (conversation-delete, Decision 5). */
@@ -665,7 +665,7 @@ export class CopilotChatView extends ItemView {
     }
     this.leaveCurrent('switch');
     this.show(thread);
-    this.plugin.conversations.saveIndex().catch((error: unknown) => this.saveFailed(id, error));
+    this.host.conversations().saveIndex().catch((error: unknown) => this.saveFailed(id, error));
     this.historyLog.info('Switched conversation', { id, messages: thread.messages.length });
   }
 
@@ -680,7 +680,7 @@ export class CopilotChatView extends ItemView {
     // eslint-disable-next-line @typescript-eslint/no-this-alias -- the getter reads this view's current id at render time
     const view = this;
     new HistoryModal(this.app, {
-      summaries: () => this.plugin.conversations.summaries(),
+      summaries: () => this.host.conversations().summaries(),
       get currentId() { return view.currentThreadId; },
       modelName: (id) => this.modelName(id),
       choose: (id) => this.switchTo(id),
@@ -699,22 +699,22 @@ export class CopilotChatView extends ItemView {
   async rename(id: string, name: string): Promise<void> {
     let renamed: boolean;
     try {
-      renamed = await this.plugin.conversations.rename(id, name);
+      renamed = await this.host.conversations().rename(id, name);
     } catch (error) {
       this.saveFailed(id, error);
-      this.plugin.refreshChatTitles();
+      this.host.refreshChatTitles();
       return;
     }
     if (!renamed) {
       new Notice('This conversation was saved by a newer version and cannot be renamed');
       return;
     }
-    this.plugin.refreshChatTitles();
+    this.host.refreshChatTitles();
   }
 
   /** The conversation-history log (conversation-list, Decision 10). */
   private get historyLog(): Log {
-    return this.plugin.logger.forSource('conversation-history');
+    return this.host.log('conversation-history');
   }
 
   private renderMessages(): void {
@@ -770,7 +770,7 @@ export class CopilotChatView extends ItemView {
       rewind: (t, eventId) => this.sessionManager.rewind(t, eventId),
       resetSession: (id) => this.sessionManager.resetSession(id),
       save: (id) => this.saveConversation(id),
-      messagesRemoved: (id, options) => this.plugin.messagesRemoved(id, options),
+      messagesRemoved: (id, options) => this.host.messagesRemoved(id, options),
       notice: (text) => { new Notice(text); },
       log: this.log,
       // Not sendOrQueue: the resend starts its turn at once and is not queued behind its own busy state (Decision 7).
@@ -807,7 +807,7 @@ export class CopilotChatView extends ItemView {
       rewind: (t, eventId) => this.sessionManager.rewind(t, eventId),
       resetSession: (id) => this.sessionManager.resetSession(id),
       save: (id) => this.saveConversation(id),
-      messagesRemoved: (id, options) => this.plugin.messagesRemoved(id, options),
+      messagesRemoved: (id, options) => this.host.messagesRemoved(id, options),
       setInput: (text) => this.putInInput(text),
       notice: (text) => { new Notice(text); },
       log: this.log,
@@ -1102,21 +1102,21 @@ export class CopilotChatView extends ItemView {
     let sawOutput = false;
     // Until the first output, say that the message waits for Copilot to start:
     // while starting, with a start queued, or during a Reconnect (runtime.waiting).
-    if (this.plugin.runtime?.waiting) {
+    if (this.host.runtime()?.waiting) {
       this.updateMessageContent(assistantMessage.id, STARTING_TEXT);
     }
     try {
       // The context is read now; the prompt is built once the Copilot session is known (vault-context, Decision 4).
       const prepared = prepareContext({
-        port: this.plugin.activeNote,
+        port: this.host.activeNote(),
         activeRemoved: (note) => {
           this.trackActiveNote(note);
           return this.removedPath === note.path;
         },
         pinned: selectionContext ? pinnedOf(selectionContext) : null,
-        maxPromptTokens: this.plugin.availableModels?.find((m) => m.id === currentThread.model)?.maxPromptTokens,
-        canRead: (path) => this.plugin.canReadNote(path),
-        log: this.plugin.logger.forSource('vault-context'),
+        maxPromptTokens: this.host.models().find((m) => m.id === currentThread.model)?.maxPromptTokens,
+        canRead: (path) => this.host.canReadNote(path),
+        log: this.host.log('vault-context'),
       });
 
       result = await this.sessionManager.sendMessage(
@@ -1291,14 +1291,14 @@ export class CopilotChatView extends ItemView {
 
   /** Takes the plugin's shared chat data; this view starts on the saved current conversation. */
   async loadSettings(): Promise<void> {
-    this.settings = this.plugin.chatData;
+    this.settings = this.host.chatData();
     this.currentThreadId = this.settings.currentThreadId;
   }
 
   /** Saves one conversation and the list (conversation-store); never rejects. */
   async saveConversation(threadId: string): Promise<void> {
     try {
-      await this.plugin.conversations.save(threadId);
+      await this.host.conversations().save(threadId);
     } catch (error) {
       this.saveFailed(threadId, error);
     }
@@ -1306,8 +1306,8 @@ export class CopilotChatView extends ItemView {
 
   /** A conversation save failed: logged each time; the plugin shows one notice per run (design.md Decision 11). */
   private saveFailed(threadId: string, error: unknown): void {
-    this.plugin.logger.forSource('conversation-history').error('Could not save the conversation', { id: threadId }, error);
-    this.plugin.reportConversationSaveFailure();
+    this.host.log('conversation-history').error('Could not save the conversation', { id: threadId }, error);
+    this.host.reportConversationSaveFailure();
   }
 
   /** Switches this view between compact and verbose (chat-transcript); not saved. */
@@ -1330,7 +1330,7 @@ export class CopilotChatView extends ItemView {
 
   /** The model's name from the catalog, else its id. */
   private modelName(modelId: string): string {
-    return this.plugin.availableModels?.find((m) => m.id === modelId)?.name ?? modelId;
+    return this.host.models().find((m) => m.id === modelId)?.name ?? modelId;
   }
 
   /** The current conversation's model name and context use, for the idle status line. */

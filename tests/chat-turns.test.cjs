@@ -9,6 +9,7 @@ const { fakeTimers } = require('./helpers/fake-timers.cjs');
 const { storeWith } = require('./helpers/settings-store.cjs');
 const { recordingLogger } = require('./helpers/recording-log.cjs');
 const { fakeChatInput, chatInputMock } = require('./helpers/fake-chat-input.cjs');
+const { fakeChatHost } = require('./helpers/fake-chat-host.cjs');
 
 /** One recording logger for the whole file; tests that check log lines clear `logged` first. */
 const { logger: testLogger, entries: logged } = recordingLogger();
@@ -200,7 +201,7 @@ function createChat({ threads = [], statusLine = false } = {}) {
   const chat = Object.create(CopilotChatView.prototype);
   const t = thread();
   // vault-context: the active note port, the scope check for references and the catalog.
-  chat.plugin = { runtime: readyRuntime(fakeClient()), logger: testLogger, activeNote: activeNoteStub(null), canReadNote: () => true, availableModels: [] };
+  chat.host = fakeChatHost({ runtime: readyRuntime(fakeClient()), logger: testLogger, activeNote: activeNoteStub(null), canReadNote: () => true, availableModels: [] });
   chat.settings = { threads: [...threads, t], currentThreadId: t.id, defaultChatModel: 'auto', autoIncludeContext: false };
   // What onOpen() builds (prompt-recall); openChat() rebuilds them from the saved threads.
   chat.promptHistory = PromptHistory.fromThreads([]);
@@ -260,7 +261,7 @@ function createChat({ threads = [], statusLine = false } = {}) {
   chat.sentNotes = new SentNotes();
   chat.rewindOutcome = { kind: 'rewound', eventsRemoved: 5 };
   chat.broadcasts = [];
-  chat.plugin.messagesRemoved = (id, options) => { chat.broadcasts.push([id, options]); chat.messagesRemoved(id, options); };
+  chat.host.values.messagesRemoved = (id, options) => { chat.broadcasts.push([id, options]); chat.messagesRemoved(id, options); };
   chat.sessionManager = {
     async rewind(threadArg, eventId) {
       if (!(chat.rewindOutcome instanceof Error)) chat.sentNotes.forgetSession(chat.sessionId);
@@ -552,8 +553,8 @@ test('chat view: an inactive turn shows the inactivity message', async () => {
 test('chat view: a session that cannot be created fails the turn with "Failed to create session"', async () => {
   notices.length = 0;
   const { chat, thread: t } = createChat();
-  chat.plugin = { runtime: readyRuntime({ createSession: async () => { throw new Error('not signed in'); } }), logger: testLogger };
-  chat.sessionManager = new ChatSessionManager(() => chat.plugin.runtime, chatLog);
+  chat.host = fakeChatHost({ runtime: readyRuntime({ createSession: async () => { throw new Error('not signed in'); } }), logger: testLogger });
+  chat.sessionManager = new ChatSessionManager(() => chat.host.values.runtime, chatLog);
   await chat.send('one');
   assert.equal(t.messages[1].content, '');
   assert.equal(noteOf(t.messages[1]), 'Error: Failed to create session');
@@ -564,7 +565,7 @@ test('chat view: a session that cannot be created fails the turn with "Failed to
 test('chat view: when the active note cannot be read, the message is still sent without it', async () => {
   const { chat } = createChat();
   chat.settings.autoIncludeContext = true;
-  chat.plugin.activeNote.error = new Error('EIO');
+  chat.host.values.activeNote.error = new Error('EIO');
   const pending = chat.send('hello');
   await flush();
   assert.equal(chat.turns.length, 1);
@@ -578,7 +579,7 @@ test('chat view: when the active note cannot be read, the message is still sent 
 /** Makes the note `name` with `text` active (null: none), as the Obsidian adapter would report it. */
 function activeNote(chat, name, text) {
   chat.settings.autoIncludeContext = true;
-  chat.plugin.activeNote.note = name ? noteSnapshot({ name, path: `${name}.md`, text }) : null;
+  chat.host.values.activeNote.note = name ? noteSnapshot({ name, path: `${name}.md`, text }) : null;
 }
 
 /** The context block of one inline note as the prompt builder writes it (vault-context, Decision 8). */
@@ -670,8 +671,8 @@ test('chat view: the selection chip is captured and cleared on send, and its sel
 test('log: a session that cannot be created and the failed send are logged at error from chat-session', async () => {
   logged.length = 0;
   const { chat } = createChat();
-  chat.plugin = { runtime: readyRuntime({ createSession: async () => { throw new Error('not signed in'); } }), logger: testLogger };
-  chat.sessionManager = new ChatSessionManager(() => chat.plugin.runtime, chatLog);
+  chat.host = fakeChatHost({ runtime: readyRuntime({ createSession: async () => { throw new Error('not signed in'); } }), logger: testLogger });
+  chat.sessionManager = new ChatSessionManager(() => chat.host.values.runtime, chatLog);
   await chat.send('one');
   assert.ok(logged.some((e) => e.level === 'error' && e.source === 'chat-session' && e.text.startsWith('Failed to create Copilot session: Error: not signed in')));
   assert.ok(logged.some((e) => e.level === 'error' && e.source === 'chat-session' && e.text === 'Error sending message: Failed to create session'));
@@ -691,7 +692,7 @@ test('log: a note that cannot be read for context is logged at error from vault-
   logged.length = 0;
   const { chat } = createChat();
   chat.settings.autoIncludeContext = true;
-  chat.plugin.activeNote.error = new TypeError('EIO reading Secret.md');
+  chat.host.values.activeNote.error = new TypeError('EIO reading Secret.md');
   const pending = chat.send('hello');
   await flush();
   chat.turns[0].finish({ status: 'completed', text: 'ok', cancelConfirmed: true });
@@ -844,7 +845,7 @@ function managerWorld({ holdStart = false, plan, timers } = {}) {
 
 function chatOn(manager) {
   const { chat, thread: t } = createChat();
-  chat.plugin = { runtime: manager, logger: testLogger };
+  chat.host = fakeChatHost({ runtime: manager, logger: testLogger });
   chat.sessionManager = new ChatSessionManager(() => manager, chatLog);
   return { chat, thread: t };
 }
@@ -1281,8 +1282,8 @@ test('log: a save that fails is logged at error as "Could not save the conversat
   const { chat, thread: t } = createChat();
   delete chat.saveConversation; // the real one
   let reported = 0;
-  chat.plugin.conversations = { save: async () => { throw new Error('disk full'); } };
-  chat.plugin.reportConversationSaveFailure = () => { reported++; };
+  chat.host.values.conversations = { save: async () => { throw new Error('disk full'); } };
+  chat.host.values.reportConversationSaveFailure = () => { reported++; };
   await chat.saveConversation(t.id);
   const line = logged.find((e) => e.text.startsWith('Could not save the conversation'));
   assert.equal(line.level, 'error');
@@ -1307,7 +1308,7 @@ test('verbose: the toggle switches this view only, logs at debug, and a new view
   assert.ok(logged.some((e) => e.level === 'debug' && e.text === 'Verbose transcript on'));
   chat.toggleVerbose();
   assert.deepEqual(rendered, [true, false]);
-  assert.equal(new CopilotChatView({}, { logger: testLogger }).isVerbose, false);
+  assert.equal(new CopilotChatView({}, fakeChatHost({ logger: testLogger })).isVerbose, false);
 });
 
 test('main: "Toggle verbose transcript" acts on the active chat view, else on the first one', () => {
@@ -1805,7 +1806,7 @@ test('the chat view gives new sessions plugin.vaultTools.tools(), .agents() and 
   const writes = [{ name: 'vault_edit_note' }];
   const agents = [{ name: 'notes-explorer' }];
   const vaultTools = { writesEnabled: true, tools: () => (vaultTools.writesEnabled ? [...reads, ...writes] : reads), agents: () => agents };
-  const view = new CopilotChatView({}, { logger: testLogger, vaultTools });
+  const view = new CopilotChatView({}, fakeChatHost({ logger: testLogger, vaultTools }));
   const options = view.sessionManager.options;
   assert.deepEqual(options.tools(), [...reads, ...writes]);
   assert.deepEqual(options.agents(), agents);
@@ -1814,7 +1815,7 @@ test('the chat view gives new sessions plugin.vaultTools.tools(), .agents() and 
   assert.deepEqual(options.tools(), reads);
   assert.deepEqual(options.agents(), agents);
   assert.equal(options.systemMessage(), CHAT_SYSTEM_MESSAGE_READ_ONLY);
-  const before = new CopilotChatView({}, { logger: testLogger });
+  const before = new CopilotChatView({}, fakeChatHost({ logger: testLogger }));
   assert.deepEqual(before.sessionManager.options.tools(), [], 'no vault tools before onload');
   assert.deepEqual(before.sessionManager.options.agents(), [], 'no sub-agents before onload');
   assert.equal(before.sessionManager.options.systemMessage(), CHAT_SYSTEM_MESSAGE);
@@ -1830,7 +1831,7 @@ test('chat view: an undo note reaches the agent with the next message, but not t
   for (let i = 0; i < 10; i++) await flush();
   const undoNotes = new UndoNotes({ log: testLogger.forSource('vault-tools'), conversationExists: () => true });
   const { chat, thread: t } = createChat();
-  chat.plugin = { runtime: manager, logger: testLogger };
+  chat.host = fakeChatHost({ runtime: manager, logger: testLogger });
   chat.sessionManager = new ChatSessionManager(() => manager, chatLog, { undoNotes });
   const shown = [];
   chat.renderMessage = (message) => {
@@ -2301,9 +2302,9 @@ function savedThread(id, prompts, start = 1000) {
 async function openChat(threads) {
   const { chat, thread: t } = createChat({ threads });
   const data = chat.settings;
-  chat.plugin.chatData = data;
+  chat.host.values.chatData = data;
   // "Allowed folders" decides reference or left out, so the chips follow the vault-tools section (vault-context).
-  chat.plugin.settingsStore = storeWith({});
+  chat.host.values.settingsStore = storeWith({});
   chat.app = { workspace: { on: () => ({}) } };
   chat.registerEvent = () => {};
   chat.buildUI = () => {};
@@ -2511,11 +2512,11 @@ function chatWithHistory() {
   chat.sessionManager.closeSession = async (id, reason) => { calls.push(`close ${id} ${reason}`); };
   chat.sessionManager.todos = () => [];
   chat.toolbar = { title: null, contextEl: { empty() {}, setText() {} }, setTitle(text) { this.title = text; } };
-  chat.plugin.conversations = {
+  chat.host.values.conversations = {
     saveIndex: async () => { calls.push('save index'); },
     rename: async (id, name) => { calls.push(`rename ${id} ${name}`); const th = chat.settings.threads.find((x) => x.id === id); if (name.trim()) th.title = name.trim(); else delete th.title; return true; },
   };
-  chat.plugin.refreshChatTitles = () => calls.push('refresh titles');
+  chat.host.values.refreshChatTitles = () => calls.push('refresh titles');
   chat.shown = [];
   chat.showMessage = (message) => chat.shown.push(message.id);
   return { chat, current: t, earlier, calls };
@@ -2653,13 +2654,13 @@ test('rename: scenario "Remove the given name": an empty name brings back the de
 test('rename: a conversation saved by a newer version is not renamed and a notice says why; a failed save is reported', async () => {
   notices.length = 0;
   const { chat, calls } = chatWithHistory();
-  chat.plugin.conversations.rename = async () => false;
+  chat.host.values.conversations.rename = async () => false;
   await chat.rename('t1', 'x');
   assert.ok(notices.includes('This conversation was saved by a newer version and cannot be renamed'));
   assert.ok(!calls.includes('refresh titles'));
   const failures = [];
   chat.saveFailed = (id, error) => failures.push([id, error.message]);
-  chat.plugin.conversations.rename = async () => { throw new Error('disk full'); };
+  chat.host.values.conversations.rename = async () => { throw new Error('disk full'); };
   await chat.rename('t1', 'y');
   assert.deepEqual(failures, [['t1', 'disk full']]);
 });
@@ -2690,7 +2691,7 @@ function resumeChat({ resumeError = null } = {}) {
     },
     resumeError,
   };
-  chat.plugin.runtime = runtime;
+  chat.host.values.runtime = runtime;
   chat.sessionManager = new ChatSessionManager(() => runtime, chatLog, {
     timers: fakeTimers(),
     onSessionCreated: (threadId, sessionId) => {
@@ -2819,8 +2820,8 @@ function deletingChat() {
   const { chat, current, earlier, calls } = setup;
   current.messages.push({ id: 'c1', role: 'user', content: 'Current', timestamp: 9 });
   current.updated = 9;
-  chat.plugin.conversations.summaries = () => chat.settings.threads.filter((t) => t.messages.length > 0).sort((a, b) => b.updated - a.updated).map((t) => ({ id: t.id }));
-  chat.plugin.deleteConversation = async (id) => { calls.push(`delete ${id}`); return true; };
+  chat.host.values.conversations.summaries = () => chat.settings.threads.filter((t) => t.messages.length > 0).sort((a, b) => b.updated - a.updated).map((t) => ({ id: t.id }));
+  chat.host.values.deleteConversation = async (id) => { calls.push(`delete ${id}`); return true; };
   chat.saveConversation = async (id) => { calls.push(`save ${id}`); };
   chat.sessionManager.whenClosed = async (id) => { calls.push(`closed ${id}`); };
   return { ...setup, current, earlier };
@@ -3168,7 +3169,7 @@ test('edit: with two chat views the edit reaches the other through the plugin; o
   other.currentThreadId = t.id;
   other.openSessions.add(t.id);
   other.input.text = 'typed in the other view';
-  chat.plugin.messagesRemoved = (id, options) => { chat.messagesRemoved(id, options); other.messagesRemoved(id, options); };
+  chat.host.values.messagesRemoved = (id, options) => { chat.messagesRemoved(id, options); other.messagesRemoved(id, options); };
   delete t.messages[2].cli;
   await chat.edit('u2');
   assert.equal(other.renders, 1);
@@ -3382,7 +3383,7 @@ test('regenerate: another chat view shows the conversation without the removed r
   delete other.renderMessages;
   other.messagesContainer.empty = () => {};
   other.openSessions.add(t.id);
-  chat.plugin.messagesRemoved = (id, options) => { chat.messagesRemoved(id, options); other.messagesRemoved(id, options); };
+  chat.host.values.messagesRemoved = (id, options) => { chat.messagesRemoved(id, options); other.messagesRemoved(id, options); };
   const run = chat.regenerateLastReply(t.messages.at(-1));
   await flush();
   assert.deepEqual([...other.messageViews.keys()].slice(0, 4), ['u1', 'a1', 'u2', 'a2']);
@@ -3480,7 +3481,7 @@ const itemNames = (chat) => chipsOf(chat).items.map((i) => `${i.origin}:${i.name
 test('context chips: the chip row shows the active Markdown note, and follows the port\'s changes after onOpen', async () => {
   const { chat } = await openChat([]);
   chat.settings.autoIncludeContext = true;
-  const port = chat.plugin.activeNote;
+  const port = chat.host.values.activeNote;
   assert.equal(port.listeners, 1, 'onOpen listens to the active note');
   assert.deepEqual(chipsOf(chat), { items: [], removedActive: null });
   port.note = noteSnapshot();
@@ -3503,12 +3504,12 @@ test('context chips: a saved change of "Allowed folders" redraws the chips, so a
   const { chat } = await openChat([]);
   chat.settings.autoIncludeContext = true;
   let allowed = true;
-  chat.plugin.canReadNote = () => allowed;
-  chat.plugin.activeNote.note = noteSnapshot({ text: 'x'.repeat(20_000) }); // over the 16,000-character item cap without a limit
-  chat.plugin.activeNote.fire();
+  chat.host.values.canReadNote = () => allowed;
+  chat.host.values.activeNote.note = noteSnapshot({ text: 'x'.repeat(20_000) }); // over the 16,000-character item cap without a limit
+  chat.host.values.activeNote.fire();
   assert.equal(chipsOf(chat).items[0].delivery, 'reference');
   allowed = false;
-  const store = chat.plugin.settingsStore;
+  const store = chat.host.values.settingsStore;
   store.get('vaultTools').vaultToolsFolders = ['Projects'];
   await store.save('vaultTools');
   assert.equal(chipsOf(chat).items[0].delivery, 'left-out', 'the chip shows the note as left out at once');
@@ -3525,7 +3526,7 @@ test('context chips: a saved change of "Allowed folders" redraws the chips, so a
 test('context chips: a canvas or any file that is not a Markdown note gives no chip (the port returns none)', async () => {
   const { chat } = await openChat([]);
   chat.settings.autoIncludeContext = true;
-  chat.plugin.activeNote.note = null; // the adapter returns null for Board.canvas
+  chat.host.values.activeNote.note = null; // the adapter returns null for Board.canvas
   chat.refreshContextChips();
   assert.deepEqual(chipsOf(chat).items, []);
 });
@@ -3533,7 +3534,7 @@ test('context chips: a canvas or any file that is not a Markdown note gives no c
 test('context chips: a note that cannot be read gives no chip and does not break the view', async () => {
   const { chat } = await openChat([]);
   chat.settings.autoIncludeContext = true;
-  chat.plugin.activeNote.error = new Error('EIO');
+  chat.host.values.activeNote.error = new Error('EIO');
   chat.refreshContextChips();
   assert.deepEqual(chipsOf(chat).items, []);
 });
@@ -3541,7 +3542,7 @@ test('context chips: a note that cannot be read gives no chip and does not break
 test('context chips: the selection in the active note shows as a selection item with its lines', async () => {
   const { chat } = await openChat([]);
   chat.settings.autoIncludeContext = true;
-  chat.plugin.activeNote.note = noteSnapshot({ selection: { text: 'lines', fromLine: 10, toLine: 14 } });
+  chat.host.values.activeNote.note = noteSnapshot({ selection: { text: 'lines', fromLine: 10, toLine: 14 } });
   chat.refreshContextChips();
   assert.deepEqual(chipsOf(chat).items.map((i) => [i.kind, i.lines]), [['selection', [10, 14]]]);
 });
@@ -3549,7 +3550,7 @@ test('context chips: the selection in the active note shows as a selection item 
 test('context chips: removing the chip leaves a restore chip; the removal lasts while the note stays active and ends with another note', async () => {
   const { chat } = await openChat([]);
   chat.settings.autoIncludeContext = true;
-  const port = chat.plugin.activeNote;
+  const port = chat.host.values.activeNote;
   port.note = noteSnapshot({ path: 'Diary.md', name: 'Diary' });
   chat.refreshContextChips();
   chat.lastActivePath = 'Diary.md';
@@ -3579,7 +3580,7 @@ test('context chips: the real chip row\'s close and restore buttons remove and r
     removePinned: () => chat.clearSelectionContext(),
   });
   chat.chipRow = row;
-  chat.plugin.activeNote.note = noteSnapshot({ path: 'Diary.md', name: 'Diary' });
+  chat.host.values.activeNote.note = noteSnapshot({ path: 'Diary.md', name: 'Diary' });
   chat.refreshContextChips();
   assert.deepEqual(el.findAll('copilot-context-label').map((l) => l.textContent), ['Diary']);
   el.find('copilot-context-remove').click();
@@ -3593,7 +3594,7 @@ test('context chips: with "autoIncludeContext" off every newly active note start
   const { chat } = createChat();
   chat.settings.autoIncludeContext = false;
   chat.chipRow = { renders: [], render(state) { this.renders.push(state); }, get last() { return this.renders.at(-1); } };
-  chat.plugin.activeNote.note = noteSnapshot({ path: 'A.md', name: 'A' });
+  chat.host.values.activeNote.note = noteSnapshot({ path: 'A.md', name: 'A' });
   chat.refreshContextChips();
   assert.deepEqual(chipsOf(chat), { items: [], removedActive: 'A' });
   chat.removedPath = null; // the restore chip
@@ -3604,7 +3605,7 @@ test('context chips: with "autoIncludeContext" off every newly active note start
 test('context chips: the pinned selection shows after the note and leaves when it is cleared', () => {
   const { chat } = createChat();
   chat.settings.autoIncludeContext = true;
-  chat.plugin.activeNote.note = noteSnapshot();
+  chat.host.values.activeNote.note = noteSnapshot();
   chat.pendingSelectionContext = { text: 'picked', sourceFile: 'Ideas', path: 'Ideas.md', fromLine: 3, toLine: 4 };
   chat.refreshContextChips();
   assert.deepEqual(itemNames(chat), ['active:Plan', 'pinned:Ideas']);
@@ -3634,10 +3635,10 @@ test('context chips: a long note shows as a reference once the conversation\'s m
   const { chat, thread: t } = createChat();
   chat.settings.autoIncludeContext = true;
   t.model = 'small';
-  chat.plugin.activeNote.note = noteSnapshot({ text: 'x'.repeat(20_000) });
+  chat.host.values.activeNote.note = noteSnapshot({ text: 'x'.repeat(20_000) });
   chat.refreshContextChips();
   assert.equal(chipsOf(chat).items[0].delivery, 'reference', 'no limit known: 32,000 characters, items up to 16,000');
-  chat.plugin.availableModels = [{ id: 'small', name: 'Small', maxPromptTokens: 128_000 }];
+  chat.host.values.availableModels = [{ id: 'small', name: 'Small', maxPromptTokens: 128_000 }];
   chat.refreshContextChips();
   assert.equal(chipsOf(chat).items[0].delivery, 'inline');
 });
@@ -3645,11 +3646,11 @@ test('context chips: a long note shows as a reference once the conversation\'s m
 test('context chips: the scope decides between a reference and left out', () => {
   const { chat } = createChat();
   chat.settings.autoIncludeContext = true;
-  chat.plugin.activeNote.note = noteSnapshot({ text: 'x'.repeat(70_000) });
-  chat.plugin.availableModels = [{ id: 'auto', name: 'Auto', maxPromptTokens: 128_000 }];
+  chat.host.values.activeNote.note = noteSnapshot({ text: 'x'.repeat(70_000) });
+  chat.host.values.availableModels = [{ id: 'auto', name: 'Auto', maxPromptTokens: 128_000 }];
   chat.refreshContextChips();
   assert.equal(chipsOf(chat).items[0].delivery, 'reference');
-  chat.plugin.canReadNote = () => false;
+  chat.host.values.canReadNote = () => false;
   chat.refreshContextChips();
   assert.equal(chipsOf(chat).items[0].delivery, 'left-out');
 });
@@ -3659,8 +3660,8 @@ test('context chips: switching conversations refreshes the chips with the shown 
   const { chat } = createChat({ threads: [small] });
   chat.settings.autoIncludeContext = true;
   chat.settings.threads[0].model = 'small';
-  chat.plugin.availableModels = [{ id: 'small', name: 'Small', maxPromptTokens: 128_000 }];
-  chat.plugin.activeNote.note = noteSnapshot({ text: 'x'.repeat(40_000) });
+  chat.host.values.availableModels = [{ id: 'small', name: 'Small', maxPromptTokens: 128_000 }];
+  chat.host.values.activeNote.note = noteSnapshot({ text: 'x'.repeat(40_000) });
   chat.modelSelect = { disabled: false, value: 'auto', options: [{ value: 'auto' }, { value: 'small' }] };
   chat.messagesContainer = { toggleClass() {}, empty() {}, appendChild() {} };
   chat.defaultChatModel = () => 'auto';
@@ -3702,7 +3703,7 @@ test('send path: after the chip is removed two messages carry no note, and the r
 test('send path: a canvas or another file that is not a note gives no item, so only the user\'s message is sent', async () => {
   const { chat } = createChat();
   chat.settings.autoIncludeContext = true;
-  chat.plugin.activeNote.note = null; // the adapter reports no note for Board.canvas
+  chat.host.values.activeNote.note = null; // the adapter reports no note for Board.canvas
   const pending = chat.send('Describe this board');
   await flush();
   assert.equal(chat.turns[0].prompt, 'Describe this board');
@@ -3766,7 +3767,7 @@ test('send path: Regenerate resends with the note in full after its rewind or re
 test('send path: a conversation on a model with a small prompt limit sends a note over its share as a reference', async () => {
   const { chat } = createChat();
   activeNote(chat, 'Handbook', 'x'.repeat(70_000));
-  chat.plugin.availableModels = [{ id: 'auto', name: 'Auto', maxPromptTokens: 128_000 }];
+  chat.host.values.availableModels = [{ id: 'auto', name: 'Auto', maxPromptTokens: 128_000 }];
   const pending = chat.send('What does chapter 3 say?');
   await flush();
   const prompt = chat.turns[0].prompt;
@@ -3779,8 +3780,8 @@ test('send path: a conversation on a model with a small prompt limit sends a not
 test('send path: a reference outside the folders the agent may read is left out and the prompt says so', async () => {
   const { chat } = createChat();
   activeNote(chat, 'Journal', 'x'.repeat(70_000));
-  chat.plugin.availableModels = [{ id: 'auto', name: 'Auto', maxPromptTokens: 128_000 }];
-  chat.plugin.canReadNote = () => false;
+  chat.host.values.availableModels = [{ id: 'auto', name: 'Auto', maxPromptTokens: 128_000 }];
+  chat.host.values.canReadNote = () => false;
   const pending = chat.send('Summarize');
   await flush();
   assert.ok(chat.turns[0].prompt.includes('[Note 1, left out] "Journal"'));

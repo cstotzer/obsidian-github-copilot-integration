@@ -87,7 +87,7 @@ function createPlugin() {
   plugin.runtime = null;
   plugin.availableModels = [];
   const chat = Object.create(CopilotChatView.prototype);
-  chat.plugin = plugin;
+  chat.host = plugin.chatViewHost();
   chat.settings = { currentThreadId: null, threads: [], defaultChatModel: 'auto' };
   chat.modelSelect = {
     options: [],

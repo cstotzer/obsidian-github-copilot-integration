@@ -120,7 +120,7 @@ function options(plugin) {
 
 /** A chat view of `plugin` with its DOM replaced by plain objects, opened on the saved data. */
 async function openChat(plugin) {
-  const chat = new CopilotChatView({}, plugin);
+  const chat = new CopilotChatView({}, plugin.chatViewHost());
   chat.rendered = [];
   chat.messagesContainer = { toggleClass() {}, empty() { chat.rendered = []; }, appendChild(el) { chat.rendered.push(el); } };
   chat.messageViews = new Map();
