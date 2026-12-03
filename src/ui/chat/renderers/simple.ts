@@ -95,12 +95,18 @@ export class NoticeView implements EntryView<NoticeItem> {
   update(item: NoticeItem): void {
     this.el.empty();
     for (const cls of ['is-error', 'is-cancelled', 'is-info', 'copilot-transcript-divider', 'is-resumed', 'is-not-resumed']) this.el.removeClass(cls);
-    // A resume's outcome is a divider across the column, with no marker (resume-dividers, design.md Decision 2).
+    // A resume's outcome is a divider across the column, with no marker (resume-dividers, design.md Decision 2;
+    // a straight line, a glyph and the label, subtle-dividers, design.md Decision 2).
     if (item.notice === 'resumed' || item.notice === 'not-resumed') {
-      this.el.addClass('copilot-transcript-divider', item.notice === 'resumed' ? 'is-resumed' : 'is-not-resumed');
-      this.el.createSpan({ cls: 'copilot-transcript-divider-wave' });
-      this.el.createSpan({ cls: 'copilot-transcript-divider-label', text: item.text });
-      this.el.createSpan({ cls: 'copilot-transcript-divider-wave' });
+      const resumed = item.notice === 'resumed';
+      this.el.addClass('copilot-transcript-divider', resumed ? 'is-resumed' : 'is-not-resumed');
+      this.el.createSpan({ cls: 'copilot-transcript-divider-line' });
+      const text = this.el.createSpan({ cls: 'copilot-transcript-divider-text' });
+      // U+FE0E asks for the text form of the warning sign, so it is not drawn as a colour emoji.
+      const glyph = text.createSpan({ cls: 'copilot-transcript-divider-glyph', text: resumed ? '\u21BA' : '\u26A0\uFE0E' });
+      glyph.setAttribute('aria-hidden', 'true');
+      text.createSpan({ cls: 'copilot-transcript-divider-label', text: item.text });
+      this.el.createSpan({ cls: 'copilot-transcript-divider-line' });
       return;
     }
     this.el.addClass(item.notice === 'error' || item.notice === 'inactive' || item.notice === 'stopped-unexpectedly'

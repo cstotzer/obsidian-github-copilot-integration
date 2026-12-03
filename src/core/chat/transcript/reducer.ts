@@ -429,11 +429,11 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
       break;
     }
     case 'session-not-resumed':
-      // conversation-resume (design.md Decision 5): sent before the turn's own events; shown as a red divider (resume-dividers).
+      // conversation-resume (design.md Decision 5): sent before the turn's own events; shown as a divider (resume-dividers).
       draft.add({ kind: 'notice', id: draft.nextId('notice'), notice: 'not-resumed', text: NOT_RESUMED_TEXT, at: event.at }, ROOT);
       break;
     case 'session-resumed':
-      // resume-dividers (design.md Decision 1): sent before the turn's own events; shown as a green divider.
+      // resume-dividers (design.md Decision 1): sent before the turn's own events; shown as a divider.
       draft.add({ kind: 'notice', id: draft.nextId('notice'), notice: 'resumed', text: RESUMED_TEXT, at: event.at }, ROOT);
       break;
     case 'activity':
