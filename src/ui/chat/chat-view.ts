@@ -7,7 +7,7 @@ import { RuntimeLost, type TurnResult } from '../../core/turn/run-turn';
 import type { Log } from '../../core/diagnostics/logger';
 import type { TodoItem } from '../../core/ports/copilot-session';
 import type { TranscriptItem } from '../../core/chat/transcript/items';
-import type { ReplyOutcome } from '../../core/chat/transcript/reducer';
+import { finishReply, newTurnMessages, turnErrorResult } from '../../core/chat/turn-messages';
 import { ReplyTranscript } from '../../core/chat/transcript/reply-transcript';
 import { browserTimers, type NoteResolver, type RenderContext, type UndoHost } from './context';
 import { undoHostFor } from './undo-host';
@@ -27,7 +27,6 @@ import { ContextChipRow } from './context-chips';
 import { prepareContext, previewContext } from '../../core/vault-context/context';
 import type { ContextSource, PinnedSelection } from '../../core/vault-context/items';
 import type { ActiveNoteSnapshot } from '../../core/ports/active-note';
-import { isRuntimeNotRunning } from '../../core/runtime/state';
 import { conversationTitle } from '../../core/conversation-history/titles';
 import { ChatToolbar } from './toolbar';
 import { HistoryModal } from './history-modal';
@@ -56,12 +55,6 @@ export function nextPinned(pinned: boolean, lastTop: number, el: { scrollTop: nu
 /** Whether a scrolled element shows its end, give or take FOLLOW_BOTTOM_PX. */
 export function isNearBottom(el: { scrollTop: number; scrollHeight: number; clientHeight: number }): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_BOTTOM_PX;
-}
-
-/** How a turn's result ends the reply (chat-transcript, design.md Decision 3). */
-export function replyOutcome(result: TurnResult): ReplyOutcome {
-  if (result.runtimeLost) return { status: 'stopped-unexpectedly', error: result.error };
-  return { status: result.status, ...(result.error !== undefined ? { error: result.error } : {}) };
 }
 
 // ── Copilot Chat View ──────────────────────────────────────────────────────────
@@ -1042,13 +1035,8 @@ export class CopilotChatView extends ItemView {
     this.queue.turnStarted();
     this.renderQueue();
 
-    // Add user message
-    const userMessage: ChatMessage = {
-      id: Date.now().toString(),
-      role: 'user',
-      content,
-      timestamp: Date.now(),
-    };
+    // The user message and the reply placeholder
+    const { userMessage, assistantMessage } = newTurnMessages(content, Date.now());
 
     currentThread.messages.push(userMessage);
     // Every sent prompt, typed, queued or played, can be recalled (prompt-recall, design.md Decision 1).
@@ -1056,15 +1044,6 @@ export class CopilotChatView extends ItemView {
     this.showMessage(userMessage);
     // The first prompt gives an unnamed conversation its title (conversation-list, Decision 2).
     if (currentThread.id === this.run.currentThreadId) this.refreshTitle();
-
-    // Create assistant message placeholder
-    const assistantMessage: ChatMessage = {
-      id: (Date.now() + 1).toString(),
-      role: 'assistant',
-      content: '',
-      timestamp: Date.now(),
-      streaming: true,
-    };
 
     currentThread.messages.push(assistantMessage);
     this.showMessage(assistantMessage);
@@ -1137,16 +1116,8 @@ export class CopilotChatView extends ItemView {
         signal
       );
     } catch (error) {
-      // Errors before the turn started: Stop while waiting for Copilot to start,
-      // Copilot not running (the message says why and points to Reconnect), or
-      // a session that could not be created.
-      if (error instanceof Error && error.name === 'AbortError') {
-        result = { status: 'cancelled', text: '', cancelConfirmed: true };
-      } else {
-        notConnected = isRuntimeNotRunning(error);
-        const message = error instanceof Error ? error.message : 'Unknown error';
-        result = { status: 'failed', text: '', error: message };
-      }
+      // Errors before the turn started (turnErrorResult says what each means).
+      ({ result, notConnected } = turnErrorResult(error));
     } finally {
       turnEnded = true;
       this.run.endTurn(signal);
@@ -1166,21 +1137,8 @@ export class CopilotChatView extends ItemView {
       new Notice(`Error: ${result.error ?? 'Unknown error'}`);
     }
 
-    // The message is final now: no later output reaches it. Running blocks
-    // stop, the note for how the turn ended is added, and the reply text is
-    // only the agent's own text (Copy and Insert use it).
-    const outcome = replyOutcome(result);
-    transcript.finish(outcome, result.text);
-    const { tokens } = transcript.state;
-    assistantMessage.content = transcript.replyText;
-    assistantMessage.items = transcript.savedItems();
-    assistantMessage.turn = {
-      status: outcome.status,
-      durationMs: Date.now() - started,
-      ...(tokens.input ? { inputTokens: tokens.input } : {}),
-      ...(tokens.output ? { outputTokens: tokens.output } : {}),
-    };
-    assistantMessage.streaming = false;
+    // The message is final now (finishReply).
+    finishReply(assistantMessage, transcript, result, started, Date.now());
     this.renderReply(assistantMessage.id, transcript.tree());
     this.updateMessageContent(assistantMessage.id, assistantMessage.content, false);
     this.refreshRegenerate();
