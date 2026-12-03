@@ -16,7 +16,7 @@ Platform differences: none. Nothing here touches the transport, CLI discovery or
 ## Goals / Non-Goals
 
 **Goals:**
-- Every moved line behaves as before; the existing tests pass with changes to their mocks and access paths only.
+- Every moved line behaves as before; the existing tests pass with no changed assertion. Their mocks and access paths change, and the view's fakes are reshaped to the new host (pick 10, amended by Christoph at gate P).
 - `src/ui/chat/chat-view.ts`, `chat-view-host.ts`, `chat-views.ts` and `send-selection.ts` pass `npm run lint` under the `ui` rules and import neither an adapter nor `main.ts`.
 - `src/` holds only `adapters/`, `core/`, `ui/` and `main.ts`, and the lint keeps it so.
 - Moves are readable in history: the rename in a commit of its own.
@@ -32,7 +32,7 @@ Platform differences: none. Nothing here touches the transport, CLI discovery or
 Christoph wrote on 2026-12-03 at 22:02Z "Looks good to me, to changes it is. Your picks are reasonable" about picks 1 to 11. Picks 6 to 9 belong to `chat-view-split` and are listed only so this change does not block them.
 
 1. **Two changes.** This one, `chat-view-host`: the host, the move, the registry and menu out of `main.ts`, the lint guard. `chat-view-split` follows with the controllers. Both full flow with no spec delta.
-2. **Narrow host.** A `ChatViewHost` interface in `src/ui/chat/chat-view-host.ts` holds only what the view uses, typed with core types only. `main.ts` builds it (its shape: Q1). The view no longer imports `./main`.
+2. **Narrow host.** A `ChatViewHost` interface in `src/ui/chat/chat-view-host.ts` holds only what the view uses, typed with core types only. `main.ts` builds it (its shape: Q1, built from closures as accepted at gate P). The view no longer imports `./main`.
 3. **Chat views registry** in `src/ui/chat/chat-views.ts`: listing, the active-else-first lookup, open and toggle, and the per-view loops (delete, messages removed, titles, runtime loss, session reset, model selectors, verbose toggle, the retention `beforeDelete` and protected ids). `main.ts` keeps one instance (Q2).
 4. **"Send to Copilot Chat"** and `sendSelectionToChat` move to `src/ui/chat/send-selection.ts`, built on the registry. `main.ts` keeps one register call (Q3).
 5. **Lint guard** on `src/*.ts` except `src/main.ts`, a fixture case in `tests/architecture-rules.test.cjs`, the comment at `eslint.config.mjs:111` updated. No size cap.
@@ -41,24 +41,28 @@ Christoph wrote on 2026-12-03 at 22:02Z "Looks good to me, to changes it is. You
 8. (`chat-view-split`) A `ChatRunState` in `core/chat/` owns the running state.
 9. (`chat-view-split`) Controllers talk through callbacks and the shared run state, no events.
 10. **Tests.** Assertions stay unchanged; only mocks and access paths change, and VERIFY checks that diff. No test is deleted without a replacement.
+    *Amended by Christoph at gate P on 2026-12-03 (22:18Z), with Q1 (b):* the view's fakes may be reshaped to the new host (a fake host from `tests/helpers/fake-chat-host.cjs` instead of a fake plugin object). **Assertions still do not change**, no test is deleted without a replacement, and VERIFY checks that the test diff changes no assertion.
 11. **Logging.** No new log point; every line keeps its source and text. "Could not delete the conversation" moves to the registry; every chat view line moves with the file (table below).
 
-### Proposed for gate P (Q1–Q6)
+### Accepted at gate P (Q1–Q6)
 
-**Q1. The host's shape. Proposed: (a) plugin-shaped members, with the view's field renamed `host`. Needs Christoph's confirmation, because it departs from the closure wording of pick 2.**
+Christoph answered gate P on 2026-12-03 at 22:18Z: "so Q1 one trades better design against more tests to update? I'd go with the better design. rest OK". Q1 is accepted as option (b), the closure host, not the proposed (a); Q2 to Q6 are accepted by Christoph on 2026-12-03 as proposed, with their text kept below.
 
-`ChatViewHost` declares the members the view reads, under the names and shapes `CopilotPlugin` has today, narrowed to what is used:
+**Q1. The host's shape. Accepted by Christoph on 2026-12-03: (b), a host built from closures, field `host`.**
+
+`ChatViewHost` in `src/ui/chat/chat-view-host.ts` declares what the view needs, named for the view rather than after plugin members, typed with core types only:
 
 ```ts
 export interface ChatViewHost {
-  readonly chatData: ChatData;
-  readonly conversations: Pick<ConversationStore, 'save' | 'saveIndex' | 'rename' | 'summaries' | 'recordSession'>;
-  readonly runtime: RuntimeManager<CopilotSession> | null;
-  readonly activeNote: ActiveNotePort;
-  readonly availableModels: readonly CatalogModel[];
-  readonly vaultTools: Pick<VaultTools, 'tools' | 'agents' | 'writesEnabled' | 'undoNotes' | 'journal'> | null;
-  readonly logger: Pick<Logger, 'forSource'>;
-  readonly settingsStore: ChatViewSettings; // get('chatSession'), subscribe('vaultTools', …) only
+  chatData(): ChatData;
+  conversations(): Pick<ConversationStore, 'save' | 'saveIndex' | 'rename' | 'summaries' | 'recordSession'>;
+  runtime(): RuntimeManager<CopilotSession> | null;
+  activeNote(): ActiveNotePort;
+  models(): readonly CatalogModel[];
+  vaultTools(): Pick<VaultTools, 'tools' | 'agents' | 'writesEnabled' | 'undoNotes' | 'journal'> | null;
+  log(source: string): Log;                          // logger.forSource(source)
+  chatSession(): ChatSessionSettings;                // settingsStore.get('chatSession')
+  onVaultToolsChange(listener: () => void): () => void; // settingsStore.subscribe('vaultTools', …)
   canReadNote(path: string): boolean;
   deleteConversation(id: string): Promise<boolean>;
   messagesRemoved(id: string, options: { reset: boolean }): void;
@@ -67,13 +71,20 @@ export interface ChatViewHost {
 }
 ```
 
-`ChatViewSettings` is a structural type over the two sections the view reads (`ChatSessionSettings`, `VaultToolsSettings` from core); if `SettingsStore<PluginSettings>` does not assign to it, APPLY narrows it until `npm run typecheck` passes, without importing `PluginSettings` from `main.ts`. `main.ts` passes `this`: `registerView(VIEW_TYPE_COPILOT_CHAT, (leaf) => new CopilotChatView(leaf, this))`, and `npm run typecheck` proves `CopilotPlugin` satisfies the interface. Every read stays live (a new `availableModels` array assigned by `fetchModels` is seen on the next read), exactly as today.
+- **Live reads.** Everything that can change after the view is built is a function read per call: the runtime, the model catalog (a new array assigned by `fetchModels` is seen on the next read), the vault tools, the conversation store, the chat data, the active-note port (built lazily by the plugin) and the settings. So behaviour stays exactly as today, where the view read `this.plugin.<member>` each time.
+- **Narrowed settings.** The view reads only `chatSession()` and `onVaultToolsChange(listener)`, so it no longer sees a `SettingsStore` and the earlier `ChatViewSettings` structural type is not needed. `ChatSessionSettings` comes from core.
+- **Loggers per source.** `log(source)` replaces `logger.forSource(source)`; the sources (`chat-session`, `tool-permissions`, `conversation-history`, `vault-context`) and every line's text stay the same.
+- **Fan-outs stay functions:** `deleteConversation`, `messagesRemoved`, `refreshChatTitles`, `reportConversationSaveFailure`, `canReadNote`.
+- **Built in one place.** `main.ts` gets a method `chatViewHost(): ChatViewHost` that returns closures over `this` (`runtime: () => this.runtime`, `models: () => this.availableModels`, `log: (source) => this.logger.forSource(source)`, `chatSession: () => this.settingsStore.get('chatSession')`, `onVaultToolsChange: (listener) => this.settingsStore.subscribe('vaultTools', () => listener())`, `deleteConversation: (id) => this.deleteConversation(id)`, and so on), like the `editorActions` getter does today. `registerView(VIEW_TYPE_COPILOT_CHAT, (leaf) => new CopilotChatView(leaf, this.chatViewHost()))`. Because each closure reads `this.<member>` per call, a test that replaces `plugin.availableModels`, `plugin.deleteConversation` or `plugin.conversations` after the view exists still reaches the view.
+- **The view never sees the plugin object.** Its field `plugin: CopilotPlugin` becomes `host: ChatViewHost`; the `./main` import goes.
+- **Tests.**
+  - Tests that build a view on a real plugin call `new CopilotChatView({}, plugin.chatViewHost())`: conversation-baseline :73, settings-baseline :123, settings-plugin :69, :360, :371, settings-tab :242. Tests that build the view with `Object.create` on a real plugin object (`Object.create(Plugin.prototype)`) set `chat.host = plugin.chatViewHost()`: model-catalog :90 and plugin-data :68. These two set plugin members (`availableModels`, `settingsStore`, `conversations`) on the plugin, which the closures read live, so the real builder serves them better than a fake.
+  - A new helper `tests/helpers/fake-chat-host.cjs` exports `fakeChatHost(values)`: a `ChatViewHost` built from a few values with defaults, whose functions read a mutable backing object exposed as `host.values`. The backing keys keep today's plugin member names (`runtime`, `logger`, `activeNote`, `canReadNote`, `availableModels`, `vaultTools`, `conversations`, `chatData`, `settingsStore`, `messagesRemoved`, `refreshChatTitles`, `deleteConversation`, `reportConversationSaveFailure`), so moving a fake is mechanical: `chat.plugin = { … }` → `chat.host = fakeChatHost({ … })`, `new CopilotChatView({}, { … })` → `new CopilotChatView({}, fakeChatHost({ … }))`, and a mid-test `chat.plugin.X = v` (the five `availableModels` assignments, `conversations`, `logger`, `messagesRemoved`, `refreshChatTitles`, `deleteConversation`, `canReadNote`, `chatData`, `settingsStore`, `runtime`, `reportConversationSaveFailure`) → `chat.host.values.X = v`. Used in `createChat` (chat-turns :200) and the other `chat.plugin = { … }` fakes in chat-turns (:555, :673, :837, :1823), and the partial fakes at chat-turns :1300, :1798, :1807.
+  - Pick 10 as amended: the fakes change shape; no assertion changes, no test is deleted without a replacement, and VERIFY checks the test diff for changed assertions.
 
-The view's field `plugin` becomes `host: ChatViewHost`, so the name says what it is when `chat-view-split` hands it to controllers. The tests change `chat.plugin` to `chat.host` (a mechanical rename of about 50 lines, access paths only); the fake objects keep their contents.
+Rejected alternative, (a) plugin-shaped members (`readonly runtime`, `readonly availableModels`, `logger.forSource`, `settingsStore.get/subscribe`, …), with `main.ts` passing `this` and only `chat.plugin` → `chat.host` renamed in the tests. It kept every fake's shape and so the smallest test diff, but the host would have mirrored the plugin's names and the object behind it would have been the whole plugin at runtime. Christoph chose (b) at gate P: the better design is worth the larger test edit, which the fake host helper keeps mechanical and the assertion check keeps safe.
 
-Why (a) over (b), a closure object (`runtime()`, `log(source)`, `models()`, …): (b) changes the shape of every fake (`{ logger: testLogger }`, `chat.plugin.availableModels = […]` set mid-test in five places, `chat.plugin.conversations = { save: … }`, the `messagesRemoved` broadcast fake in `createChat`), turning about ten partial fakes and ~45 lines into new code rather than renamed paths, which pick 10 rules out. (a) still gives the narrow, core-typed boundary pick 2 asks for: the view can only reach what the interface declares, and the lint stops it importing `main.ts`. Cost of (a): the object behind the host is the whole plugin at runtime; a later change that wants a smaller object can build one with getters without touching the view. Alternative inside (a): keep the field name `plugin` (no test edits beyond mocks); rejected because `chat-view-split` would carry a misleading name into every controller.
-
-**Q2. The registry's shape, and what stays on `CopilotPlugin`. Proposed:**
+**Q2. The registry's shape, and what stays on `CopilotPlugin`. Accepted by Christoph on 2026-12-03, as proposed:**
 
 ```ts
 export interface ChatViewsHost {
@@ -108,19 +119,19 @@ export class ChatViews {
 - Test access paths: `plugin.getChatViews = () => v` → `plugin.chatViews.list = () => v`; `plugin.activateChatView = …` → `plugin.chatViews.activate = …`; `plugin.toggleVerboseTranscript()` → `plugin.chatViews.toggleVerbose()`. The settings tab does not call any of them (grep: no `src/ui/settings/` use).
 - Alternative: keep every old method as a delegate so no test path changes. Rejected: `main.ts` would keep nine methods that only forward, and tests overriding `plugin.getChatViews` would no longer reach the loops (which call `this.list()`), so those tests would pass vacuously or fail anyway.
 
-**Q3. `selectionLines`. Proposed: `main.ts` passes it in.** `send-selection.ts` exports `WorkspaceWithEditorMenu`, `sendSelectionToChat(views, selection, view, lines)` and `sendSelectionMenu(views, selectionLines): (menu, editor, view) => void`. `main.ts` keeps the one register call: `this.registerEvent((this.app.workspace as unknown as WorkspaceWithEditorMenu).on('editor-menu', sendSelectionMenu(this.chatViews, selectionLines)))`. `ui` never imports `adapters/obsidian/active-note.ts`, and nothing moves or is copied. `sendSelectionToChat` keeps today's lookup through `firstLeafView()` (unfiltered), so behaviour and the chat-turns :3617 test (a plain view object) stay as they are. Alternative: move the line arithmetic to a core function on two cursor positions used by the adapter and `ui`; cleaner, but it touches the adapter and its tests for no behaviour gain. Rejected for this change.
+**Q3. `selectionLines`. Accepted by Christoph on 2026-12-03, as proposed: `main.ts` passes it in.** `send-selection.ts` exports `WorkspaceWithEditorMenu`, `sendSelectionToChat(views, selection, view, lines)` and `sendSelectionMenu(views, selectionLines): (menu, editor, view) => void`. `main.ts` keeps the one register call: `this.registerEvent((this.app.workspace as unknown as WorkspaceWithEditorMenu).on('editor-menu', sendSelectionMenu(this.chatViews, selectionLines)))`. `ui` never imports `adapters/obsidian/active-note.ts`, and nothing moves or is copied. `sendSelectionToChat` keeps today's lookup through `firstLeafView()` (unfiltered), so behaviour and the chat-turns :3617 test (a plain view object) stay as they are. Alternative: move the line arithmetic to a core function on two cursor positions used by the adapter and `ui`; cleaner, but it touches the adapter and its tests for no behaviour gain. Rejected for this change.
 
-**Q4. Order of moves. Proposed**, each task group leaving `npm test`, `npm run lint`, `npm run typecheck` and `npm run build:release` green:
+**Q4. Order of moves. Accepted by Christoph on 2026-12-03, as proposed**, each task group leaving `npm test`, `npm run lint`, `npm run typecheck` and `npm run build:release` green:
 1. Tests first, against today's code, through entry points that survive the move (the `onload` commands and ribbon, the `editor-menu` handler `onload` registers, the plugin's fan-outs).
-2. The host, with the view still in `src/`: add `chat-view-host.ts`, the view takes `ChatViewHost` (field `host`), the `./main` import goes; tests rename `chat.plugin` to `chat.host`.
+2. The host, with the view still in `src/`: add `chat-view-host.ts` and the fake host helper, the view takes `ChatViewHost` (field `host`) built by `main.ts`'s `chatViewHost()` from closures (Q1), the `./main` import goes; tests move their fakes to the fake host helper or `plugin.chatViewHost()`.
 3. The move: `git mv src/chatView.ts src/ui/chat/chat-view.ts` alone in one commit (the tree does not build between the two commits), then a commit with only import paths and mock keys.
 4. The registry and the menu, `main.ts` wiring, test access paths.
 5. The lint guard.
 6. Docs and checks.
 
-**Q5. Test mocks after the move. Proposed:** after task 3.2, `chat-view.ts` imports `./chat-input`, `../../core/turn/run-turn`, `../../core/chat-session/session-manager`, `../settings/confirm-modal`, and `main.ts`, `chat-views.ts` and `send-selection.ts` import the view as `./ui/chat/chat-view` and `./chat-view`. Every stub is registered under each specifier actually imported, all pointing to the same object; the loaded view module goes under both `./ui/chat/chat-view` and `./chat-view`, so the registry's `instanceof CopilotChatView` checks the same class the tests build with `Object.create(CopilotChatView.prototype)`. Guards against a stale key silently loading the real module (lesson F1): `grep -rn "chatView" tests tests-integration` is empty afterwards (bar comments renamed in the helpers); chat-turns :1149 (onRuntimeLost ends every view's turn) fails if the registry sees a different class, because its views would be filtered out; the fake chat input and confirm-dialog tests assert the stub was used (`chat.input.focused`, `confirmAsked`).
+**Q5. Test mocks after the move. Accepted by Christoph on 2026-12-03, as proposed:** after task 3.2, `chat-view.ts` imports `./chat-input`, `../../core/turn/run-turn`, `../../core/chat-session/session-manager`, `../settings/confirm-modal`, and `main.ts`, `chat-views.ts` and `send-selection.ts` import the view as `./ui/chat/chat-view` and `./chat-view`. Every stub is registered under each specifier actually imported, all pointing to the same object; the loaded view module goes under both `./ui/chat/chat-view` and `./chat-view`, so the registry's `instanceof CopilotChatView` checks the same class the tests build with `Object.create(CopilotChatView.prototype)`. Guards against a stale key silently loading the real module (lesson F1): `grep -rnE "chatView\.ts|/chatView'" src tests tests-integration` is empty afterwards (narrowed to the module paths at gate P, finding F1: `tests/plugin-data.test.cjs` keeps its local helper `chatView(plugin)`, and `src/main.ts` a local `chatView` until task 4.2; the comments in `tests/helpers/fake-chat-input.cjs` and `tests/helpers/active-note-stub.cjs` are renamed with the other paths); chat-turns :1149 (onRuntimeLost ends every view's turn) fails if the registry sees a different class, because its views would be filtered out; the fake chat input and confirm-dialog tests assert the stub was used (`chat.input.focused`, `confirmAsked`).
 
-**Q6 (new). `ui`, `core` and `adapters` may not import `src/main.ts`. Proposed: yes, in the lint-guard task; needs Christoph's confirmation as it goes slightly beyond pick 5.** Once the guard leaves `main.ts` as the only file directly in `src/`, `folderOf` can map it to an `entry` layer that no other layer may import. This makes Goal 2 ("imports neither an adapter nor `main.ts`") a lint rule instead of a review item. Cost: a few lines in `folder-boundaries.mjs`, one forbidden fixture line per layer, and the `src/adapters/sdk/allowed.ts` fixture's import of `../../session-policy` goes (that flat fixture becomes a guard fixture). Alternative: leave `→ main.ts` unchecked as today and rely on review.
+**Q6 (new). `ui`, `core` and `adapters` may not import `src/main.ts`. Accepted by Christoph on 2026-12-03, as proposed: yes, in the lint-guard task.** Once the guard leaves `main.ts` as the only file directly in `src/`, `folderOf` can map it to an `entry` layer that no other layer may import. This makes Goal 2 ("imports neither an adapter nor `main.ts`") a lint rule instead of a review item. Cost: a few lines in `folder-boundaries.mjs`, one forbidden fixture line per layer, and the `src/adapters/sdk/allowed.ts` fixture's import of `../../session-policy` goes (that flat fixture becomes a guard fixture). Alternative: leave `→ main.ts` unchecked as today and rely on review.
 
 ### Libraries
 
@@ -143,7 +154,7 @@ No new log points; none changed or removed. Nothing new to redact.
 | error | `Could not save the conversation` | `conversation-history` | `{ id }`, the error | `src/chatView.ts:1309` | same | existing, chat-turns :1269 |
 | debug | `Verbose transcript on` / `off` | `chat-session` | — | `src/chatView.ts:1319` | same | existing, chat-turns :1297 |
 
-The `chat-session`, `tool-permissions` and `vault-context` loggers the view passes to the session manager, the queue, the approval cards and `prepareContext` keep their sources (`host.logger.forSource(…)` with the same names).
+The `chat-session`, `tool-permissions` and `vault-context` loggers the view passes to the session manager, the queue, the approval cards and `prepareContext` keep their sources (`host.log(…)` with the same names).
 
 ### Evidence table: requirements the move touches
 
@@ -162,14 +173,14 @@ The `chat-session`, `tool-permissions` and `vault-context` loggers the view pass
 | runtime-connection "Reconnect restarts the connection…" (:189): chat sessions close first | `main.ts:355`, `:407` | `beforeStop` → `chat-views.ts` `resetSessions` | existing, model-catalog :239, :392; new 1.2 (two views both reset) |
 | runtime-connection "The connection loads a model catalog" (:140): open chats update | `main.ts:443`, `:471`, `:543` | `chat-views.ts` `populateModelSelects` | existing, model-catalog :160 |
 | vault-context "Selected text can be sent to the chat" (:39) | `main.ts:298`, `:605` | `ui/chat/send-selection.ts` `sendSelectionMenu`, `sendSelectionToChat` | existing, chat-turns :3617 (hand-off; path changes); new 1.2 (the menu item only with a selection; its click hands over the text, note and lines) |
-| Every chat view behaviour (chat-session, chat-controls, conversation-history, vault-context) | `src/chatView.ts` | `src/ui/chat/chat-view.ts` | existing, every test that loads the view (mocks and `chat.host` only) |
+| Every chat view behaviour (chat-session, chat-controls, conversation-history, vault-context) | `src/chatView.ts` | `src/ui/chat/chat-view.ts` | existing, every test that loads the view (mocks, the fake host or `plugin.chatViewHost()`, and `chat.host`; no changed assertion) |
 
 ## Risks / Trade-offs
 
 - [A stub keyed by an old specifier silently loads the real module (lessons F1, F2)] → Q5: every stub under every specifier actually imported, one object each; grep for `chatView` in `tests/`; chat-turns :1149 fails if the registry's class differs from the tests'.
-- [The `chat.plugin` → `chat.host` rename hides a real change in a large diff] → task 2.1 does it with one mechanical search-and-replace of `.plugin` on view objects only (not `plugin.` on plugin objects), and VERIFY reviews that the test diff has no changed assertion (pick 10).
+- [Reshaping the view's fakes makes a bigger test diff, which could hide a changed assertion] → the fake host helper keeps the backing values under today's plugin member names, so each edit is mechanical (`chat.plugin = {…}` → `chat.host = fakeChatHost({…})`, `chat.plugin.X = v` → `chat.host.values.X = v`); task 2.2 touches no assertion line, and VERIFY checks that the test diff changes no assertion (pick 10 as amended).
+- [A closure reads a value once instead of per call, so a view misses a later change (a new model catalog, the vault tools after `onload`)] → every member that can change is a function called per use; the existing tests that replace the catalog or the vault tools after the view exists (chat-turns :1798, model-catalog :160) cover it.
 - [`git mv` alone leaves a commit that does not build] → accepted for history; the next commit restores it, and the group ends green.
-- [`ChatViewSettings` does not accept `SettingsStore<PluginSettings>`] → narrow it structurally until typecheck passes; never import `PluginSettings` into `ui`.
 - [The lazy `chatViews` getter is created in tests that never ran `onload`] → it holds only closures; nothing is registered outside `onload`.
 - [The guard breaks a later change that adds a file directly in `src/`] → intended; the lint message names `core/`, `adapters/` and `ui/` as the places to put it.
 - [The integration tests] → none loads `chatView.ts` or `main.ts` (grep: only comments name `src/main.ts`), so they are unaffected.
