@@ -6,7 +6,7 @@
 // vault.create and vault.createFolder; the undo of a created note
 // (vault-undo design.md, Decision 3) through fileManager.trashFile.
 
-import { TFile, TFolder, getAllTags, normalizePath, prepareSimpleSearch, type App } from 'obsidian';
+import { TFile, TFolder, getAllTags, normalizePath, prepareSimpleSearch, resolveSubpath, type App } from 'obsidian';
 import type { PreparedSearch, VaultEntryType, VaultPort } from '../../core/ports/vault';
 
 const isNote = (file: TFile) => file.extension.toLowerCase() === 'md';
@@ -71,6 +71,45 @@ export class ObsidianVault implements VaultPort {
       const result = search(text);
       return result ? { score: result.score, matches: result.matches.map(([from, to]) => [from, to] as [number, number]) } : null;
     };
+  }
+
+  resolveLink(linkpath: string): { path: string; matches: string[] } | null {
+    const file = this.app.metadataCache.getFirstLinkpathDest(linkpath, '');
+    if (!file) return null;
+    // Obsidian has no public "all matches" call: the same suffix rule it applies, ignoring case.
+    const wanted = linkpath.toLowerCase();
+    const withExtension = /\.md$/i.test(linkpath);
+    const matches = this.app.vault.getMarkdownFiles()
+      .filter((note) => {
+        const name = (withExtension ? note.path : note.path.replace(/\.md$/i, '')).toLowerCase();
+        return name === wanted || name.endsWith(`/${wanted}`);
+      })
+      .map((note) => note.path);
+    return { path: file.path, matches };
+  }
+
+  linkTextOf(path: string): string {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile)) return path.replace(/\.md$/i, '');
+    return this.app.metadataCache.fileToLinktext(file, '', true);
+  }
+
+  headingSection(path: string, heading: string): { startLine: number; endLine: number | null } | null {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile)) return null;
+    const cache = this.app.metadataCache.getFileCache(file);
+    if (!cache) return null;
+    const found = resolveSubpath(cache, `#${heading}`);
+    if (!found || found.type !== 'heading') return null;
+    // `next` starts on a 0-based line, which is the 1-based line before it.
+    return { startLine: found.current.position.start.line + 1, endLine: found.next ? found.next.position.start.line : null };
+  }
+
+  headingsOf(path: string): { text: string; level: number }[] {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile)) return [];
+    const headings = this.app.metadataCache.getFileCache(file)?.headings;
+    return headings ? headings.map((h) => ({ text: h.heading, level: h.level })) : [];
   }
 
   async readFresh(path: string): Promise<string> {

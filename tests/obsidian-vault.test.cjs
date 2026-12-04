@@ -10,11 +10,22 @@ class TFile extends TAbstractFile { constructor(path) { super(path); this.extens
 class TFolder extends TAbstractFile { constructor(path) { super(path); this.children = []; } }
 
 const searched = [];
+const resolved = [];
+const linktexts = [];
 const obsidian = {
   TFile,
   TFolder,
   normalizePath,
   getAllTags: (cache) => [...(cache.frontmatterTags ?? []), ...(cache.tags ?? []).map((t) => t.tag)],
+  // The stub's subpath: `#Heading` finds a heading of the cache; `#^id` is a block; anything else nothing.
+  resolveSubpath: (cache, subpath) => {
+    const wanted = subpath.slice(1);
+    if (wanted.startsWith('^')) return { type: 'block', block: { id: wanted.slice(1) }, list: undefined, start: {}, end: {} };
+    const headings = cache.headings ?? [];
+    const at = headings.findIndex((h) => h.heading === wanted);
+    if (at === -1) return null;
+    return { type: 'heading', current: headings[at], next: headings[at + 1] ?? null, start: {}, end: null };
+  },
   prepareSimpleSearch: (query) => {
     searched.push(query);
     return (text) => (text.includes(query) ? { score: -1, matches: [[text.indexOf(query), text.indexOf(query) + query.length]] } : null);
@@ -22,7 +33,7 @@ const obsidian = {
 };
 const { ObsidianVault } = loadSource('adapters/obsidian/vault.ts', { obsidian });
 
-function app() {
+function app({ twin = false } = {}) {
   const root = new TFolder('/');
   const files = new Map();
   const add = (parent, entry) => { parent.children.push(entry); files.set(entry.path, entry); return entry; };
@@ -32,7 +43,16 @@ function app() {
   add(vt, new TFolder('VT/Deep'));
   add(vt, new TFile('VT/Upper.MD'));
   add(root, new TFile('Top.md'));
+  if (twin) {
+    add(root, new TFile('Other/Plan.md'));
+    add(root, new TFile('Attachments/photo.png'));
+  }
   const texts = { 'VT/Plan.md': 'the plan', 'Top.md': 'top' };
+  const headings = [
+    { heading: 'Plan', level: 1, position: { start: { line: 0 } } },
+    { heading: 'Goals', level: 2, position: { start: { line: 11 } } },
+    { heading: 'Risks', level: 2, position: { start: { line: 30 } } },
+  ];
   return {
     vault: {
       configDir: '.obsidian',
@@ -42,7 +62,15 @@ function app() {
       getMarkdownFiles: () => [...files.values()].filter((f) => f instanceof TFile && f.extension.toLowerCase() === 'md'),
     },
     metadataCache: {
-      getFileCache: (file) => (file.path === 'VT/Plan.md' ? { frontmatterTags: ['#project/alpha'], tags: [{ tag: '#todo' }] } : null),
+      getFileCache: (file) => (file.path === 'VT/Plan.md' ? { frontmatterTags: ['#project/alpha'], tags: [{ tag: '#todo' }], headings } : null),
+      getFirstLinkpathDest: (linkpath, source) => {
+        resolved.push([linkpath, source]);
+        return { Plan: files.get('VT/Plan.md'), 'photo.png': files.get('Attachments/photo.png'), 'Plan.md': files.get('VT/Plan.md') }[linkpath] ?? null;
+      },
+      fileToLinktext: (file, source, omitMdExtension) => {
+        linktexts.push([file.path, source, omitMdExtension]);
+        return file.path === 'VT/Plan.md' ? 'VT/Plan' : file.path.replace(/\.md$/, '');
+      },
     },
   };
 }
@@ -87,4 +115,40 @@ test('normalize is normalizePath; prepareSearch wraps prepareSimpleSearch', () =
   assert.deepEqual(searched, ['plan']);
   assert.deepEqual(match('the plan'), { score: -1, matches: [[4, 8]] });
   assert.equal(match('nothing'), null);
+});
+
+// ── Links (note-link-tools 2.2) ──
+
+test('resolveLink asks getFirstLinkpathDest from the root and lists every Markdown note the name fits', () => {
+  const vault = new ObsidianVault(app({ twin: true }));
+  assert.deepEqual(vault.resolveLink('Plan'), { path: 'VT/Plan.md', matches: ['VT/Plan.md', 'Other/Plan.md'] });
+  assert.deepEqual(resolved.at(-1), ['Plan', '']);
+  assert.deepEqual(vault.resolveLink('Plan.md'), { path: 'VT/Plan.md', matches: ['VT/Plan.md', 'Other/Plan.md'] });
+  assert.deepEqual(vault.resolveLink('photo.png'), { path: 'Attachments/photo.png', matches: [] });
+  assert.equal(vault.resolveLink('Missing'), null);
+});
+
+test('linkTextOf is fileToLinktext from the root without .md; a path that is no file gives the path without .md', () => {
+  const vault = new ObsidianVault(app({ twin: true }));
+  assert.equal(vault.linkTextOf('VT/Plan.md'), 'VT/Plan');
+  assert.deepEqual(linktexts.at(-1), ['VT/Plan.md', '', true]);
+  assert.equal(vault.linkTextOf('Gone/Missing.md'), 'Gone/Missing');
+  assert.equal(vault.linkTextOf('VT'), 'VT', 'a folder is no file');
+});
+
+test('headingSection maps resolveSubpath to 1-based lines; null without a file, a cache, a heading, or for a block', () => {
+  const vault = new ObsidianVault(app({ twin: true }));
+  assert.deepEqual(vault.headingSection('VT/Plan.md', 'Goals'), { startLine: 12, endLine: 30 });
+  assert.deepEqual(vault.headingSection('VT/Plan.md', 'Risks'), { startLine: 31, endLine: null });
+  assert.equal(vault.headingSection('VT/Plan.md', 'Budget'), null);
+  assert.equal(vault.headingSection('VT/Plan.md', '^abc'), null, 'a block result is not a section');
+  assert.equal(vault.headingSection('Top.md', 'Goals'), null, 'no cache');
+  assert.equal(vault.headingSection('Missing.md', 'Goals'), null);
+});
+
+test('headingsOf gives text and level from the cache; none without a file or a cache', () => {
+  const vault = new ObsidianVault(app({ twin: true }));
+  assert.deepEqual(vault.headingsOf('VT/Plan.md'), [{ text: 'Plan', level: 1 }, { text: 'Goals', level: 2 }, { text: 'Risks', level: 2 }]);
+  assert.deepEqual(vault.headingsOf('Top.md'), []);
+  assert.deepEqual(vault.headingsOf('Missing.md'), []);
 });
