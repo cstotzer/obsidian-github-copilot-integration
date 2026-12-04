@@ -39,4 +39,4 @@ Decisions that span more than one capability or constrain future changes. Per-ch
 | [0030](0030-the-chat-input-is-a-codemirror-editor-on-obsidians-instances.md) | The chat input is a CodeMirror 6 editor on Obsidian's instances | Accepted |
 | [0031](0031-note-tools-take-a-path-or-a-note-link.md) | Note tools take a vault path or a note link, and name notes by both | Accepted |
 | [0032](0032-a-note-has-one-canonical-link-and-is-shown-by-its-shortest-unique-label.md) | A note has one canonical link and is shown by its shortest unique label | Accepted |
-| [0033](0033-replies-show-vault-paths-as-note-links.md) | Replies show vault paths as note links | Proposed |
+| [0033](0033-replies-show-vault-paths-as-note-links.md) | Replies show vault paths as note links | Accepted |

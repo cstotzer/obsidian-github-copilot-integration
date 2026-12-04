@@ -1,6 +1,6 @@
 # 0033. Replies show vault paths as note links
 
-- Status: Proposed
+- Status: Accepted (Christoph, 2026-12-04, gate P round 2, "all picks")
 - Date: 2026-12-04
 - Capabilities: chat-session, chat-controls; constrains note-link-guidance, note-link-create and every later change that shows agent text
 
@@ -10,7 +10,7 @@ The product rule of 2026-12-01 was "no home-made link detection": the chat shows
 
 ## Decision
 
-Decided by Christoph (BRIEF (rework) thread, 2026-12-04 19:40Z, picks 5 to 8 and 10; "all as recommended"), with the gate P answers of 2026-12-04 21:23Z ("All picks accepted": missing notes, subpaths, case, Markdown links labelled with their path):
+Decided by Christoph (BRIEF (rework) thread, 2026-12-04 19:40Z, picks 5 to 8 and 10; "all as recommended"), with the gate P answers of 2026-12-04 21:23Z ("All picks accepted": missing notes, subpaths, case, Markdown links labelled with their path), and the gate P round 2 answers of 2026-12-04 21:37Z ("all picks": a click on a missing-note link in reasoning or a todo item only shows a notice; a missing `.md` name without a folder converts too; this ADR accepted):
 
 1. **Display-time safety net.** Before a reply, its reasoning text or a todo item is shown, one pure core function rewrites vault paths of notes (vault-relative, or absolute inside the vault folder; with a `#heading` or `#^block` as a heading or block link) into `[[<full path>|<shortest unique label>]]`, gives the agent's wikilinks without a label of their own that label, and does the same for a Markdown link labelled with its own path. A path converts when it names an existing note exactly, or in another case when exactly one note matches without case. A `.md` path to a note that does not exist shows as an unresolved link with its short label, never with `.md`, only where the path is unambiguous (a code span holding only it, or a prose token without spaces). Code blocks, URLs, links with their own label, embeds, HTML, math, bare note names, attachments and missing-note paths with spaces in prose stay as written.
 2. **The saved text is the agent's.** The saved conversation, prompt history and everything sent to the agent keep the text as the agent wrote it; conversion is redone at each display, against the vault as it is then.

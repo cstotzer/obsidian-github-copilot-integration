@@ -4,7 +4,7 @@
 
 Christoph's product rule (2026-12-04): agent replies never show paths. Every note mentioned anywhere is a clickable link, with folder parts only when needed to be unique. MCP servers and other plugins return paths, and the agent passes them on: in 264 saved replies in the dev vault, 97 had `[[` and 33 had a note path in backticks. A prompt rule alone does not stop that, so the chat needs a safety net at display time. `note-link-guidance` (after this change) will give the agent full-folder links only (`[[Tools/File Formats/Pipapo]]`); without this change those show as the whole path.
 
-This is the second of four changes (`note-link-display` (merged), `note-link-replies`, `note-link-guidance`, `note-link-create`, then `note-link-input`). It reuses `note-link-display`'s formatter (`src/core/notes/note-identity.ts`) and [ADR 0032](../../../docs/adr/0032-a-note-has-one-canonical-link-and-is-shown-by-its-shortest-unique-label.md). It reverses the 2026-12-01 decision "no home-made link detection" for vault paths of notes in agent text only (new Proposed ADR 0033).
+This is the second of four changes (`note-link-display` (merged), `note-link-replies`, `note-link-guidance`, `note-link-create`, then `note-link-input`). It reuses `note-link-display`'s formatter (`src/core/notes/note-identity.ts`) and [ADR 0032](../../../docs/adr/0032-a-note-has-one-canonical-link-and-is-shown-by-its-shortest-unique-label.md). It reverses the 2026-12-01 decision "no home-made link detection" for vault paths of notes in agent text only (new ADR 0033, accepted by Christoph on 2026-12-04).
 
 ## What Changes
 
@@ -16,7 +16,7 @@ This is the second of four changes (`note-link-display` (merged), `note-link-rep
 - **Where.** Replies (live while streaming and when final, and reopened), the expanded reasoning text and the todo list. Reasoning and todo items stay plain text with the converted notes as links.
 - **Copy and Insert into note** give the converted text, so a pasted reply carries `[[Folder/Note|Label]]`.
 - **What is saved does not change.** The saved conversation, prompt history and what the agent gets keep the text exactly as the agent wrote it.
-- **ADR 0033 (Proposed)**, "Replies show vault paths as note links".
+- **ADR 0033 (Accepted**, Christoph, 2026-12-04, gate P round 2), "Replies show vault paths as note links".
 
 ## Capabilities
 

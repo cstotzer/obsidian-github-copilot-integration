@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Vault paths in a reply show as note links
-In a reply, its reasoning and todo items, the chat SHALL show an existing note's vault path as a link with its shortest unique label: a `.md` path in prose, a path without `.md` or spaces in prose, a code span holding only a note path, an absolute path inside the vault, each also with a heading or block. Case SHALL not matter when exactly one note matches. Code blocks, URLs, labelled Markdown links, embeds and bare names SHALL stay unchanged. The saved conversation SHALL keep the agent's text.
+In a reply, its reasoning and todo items, the chat SHALL show an existing note's vault path as a link with its shortest unique label: a `.md` path in prose, a path without `.md` or spaces in prose, a code span with only a note path, an absolute path in the vault, each also with a heading or block. Case SHALL not matter when exactly one note matches. Code blocks, URLs, Markdown links with a label of their own, embeds and bare names SHALL stay. Saved conversations SHALL keep the agent's text.
 
 #### Scenario: A path in prose
 - **GIVEN** the vault has `Tools/File Formats/Pipapo.md` and no other note named "Pipapo"

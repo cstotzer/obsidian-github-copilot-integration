@@ -1,6 +1,7 @@
 # 0031. Note tools take a vault path or a note link, and name notes by both
 
 - Status: Accepted (Christoph, 2026-12-04, "Yes all clear!")
+- Amended by [0033](0033-replies-show-vault-paths-as-note-links.md): vault paths of notes in agent text are shown as note links (its rejected alternative "Renderer rewriting of paths into links")
 - Date: 2026-12-04
 - Capabilities: vault-tools, vault-context; constrains semantic-context and future note tools
 
@@ -17,7 +18,7 @@ The agent writes note paths in backticks where the chat would render `[[Note]]` 
 
 ## Alternatives considered
 
-- Renderer rewriting of paths into links — breaks the product rule against home-made link detection, gives false links on note names in prose, and Copy/Insert would keep paths.
+- Renderer rewriting of paths into links (amended by [0033](0033-replies-show-vault-paths-as-note-links.md) for vault paths of notes in agent text) — breaks the product rule against home-made link detection, gives false links on note names in prose, and Copy/Insert would keep paths.
 - Links only, paths refused — breaks callers that hold paths (other plugins, MCP servers, frontmatter, older conversations).
 - Resolution in the adapter alone — the path/link decision and the scope order could not be tested without Obsidian.
 
