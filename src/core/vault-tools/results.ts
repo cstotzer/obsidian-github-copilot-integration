@@ -33,6 +33,28 @@ export function noteNotFound(path: string): ToolFailure {
   return { ok: false, forModel: `Note not found: ${path}. Use vault_list_folder or vault_search_notes to find it.`, reason: 'not found' };
 }
 
+/** A link that resolves to nothing (note-link-tools, Decision 4); `written` is `[[X]]`. */
+export function linkNotFound(written: string): ToolFailure {
+  return { ok: false, forModel: `No note found for ${written}. Use vault_search_notes or vault_list_folder to find it.`, reason: 'not found' };
+}
+
+/**
+ * A link whose note lies outside "Allowed folders": names the link and the folders, never the note's path;
+ * `inScope` are notes of the same name inside them (at most a few, `more` left out).
+ */
+export function linkOutsideScope(written: string, folders: readonly string[], inScope: readonly string[], more: number): ToolFailure {
+  let message = `\`${written}\` names a note outside the folders the user allows: ${folders.map((f) => `\`${f}\``).join(', ')}`;
+  if (inScope.length > 0) {
+    message += `. Notes of that name inside them: ${inScope.join(', ')}${more > 0 ? ` and ${more} more` : ''}. Call again with one of these paths`;
+  }
+  return refused('allowed', message);
+}
+
+/** A link whose note another scope rule refuses (config folder, trash, location). */
+export function linkOtherRule(rule: ScopeRule, written: string): ToolFailure {
+  return refused(rule, `\`${written}\` names a file the vault tools may not reach`);
+}
+
 export function folderNotFound(path: string): ToolFailure {
   return { ok: false, forModel: `Folder not found: ${path}. Use vault_list_folder on its parent to see what is there.`, reason: 'not found' };
 }

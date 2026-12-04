@@ -6,7 +6,7 @@ import type { Log } from '../diagnostics/logger';
 import type { VaultPort } from '../ports/vault';
 import type { PluginToolResult } from '../ports/copilot-runtime';
 import { checkPath, effectiveFolders, type ScopeContext, type ScopeResult } from './scope';
-import { NOTE_CHANGES_OFF, scopeRefused } from './results';
+import { NOTE_CHANGES_OFF, scopeRefused, type ToolFailure } from './results';
 import type { VaultToolsSettings } from './settings';
 
 export interface VaultToolContext {
@@ -40,7 +40,7 @@ export function checkScoped(
   tool: string,
   raw: unknown,
   kind: 'note' | 'folder',
-): { ok: true; path: string; access: 'full' | 'pass-through' } | { ok: false; result: PluginToolResult } {
+): { ok: true; path: string; access: 'full' | 'pass-through' } | { ok: false; result: ToolFailure } {
   const checked: ScopeResult = checkPath(raw, kind, scope);
   if (checked.ok) return checked;
   ctx.log.warn(`Path refused (${checked.rule}): ${tool} ${typeof raw === 'string' ? raw : JSON.stringify(raw) ?? 'undefined'}`);

@@ -1,0 +1,175 @@
+// Where a note argument becomes a path (note-link-tools; design.md Decisions
+// 3, 4, 8 and 9, ADR 0031). `parseNoteArg` tells a path from a link and splits
+// a link; `resolveNoteArg` asks the port for Obsidian's pick, then runs the
+// scope check on the note it resolved to; `notePathForDisplay` does the same
+// without a log line, for `describe()`. Pure: only the port and the scope.
+
+import type { VaultPort } from '../ports/vault';
+import { checkScoped, failed, type VaultToolContext } from './context';
+import { invalidArguments, linkNotFound, linkOtherRule, linkOutsideScope, scopeRefused, type ToolFailure } from './results';
+import { checkPath, type ScopeContext, type ScopeRule } from './scope';
+
+/** At most this many other notes are named in a result or a refusal. */
+export const OTHERS_MAX = 5;
+
+export type NoteSubpath = { type: 'heading'; text: string } | { type: 'block' };
+
+export type ParsedNoteArg =
+  | { kind: 'path'; raw: string }
+  /** `written`: the link as the agent should see it (`[[Plan#Goals]]`), display text dropped; `linkpath` is trimmed. */
+  | { kind: 'link'; linkpath: string; subpath: NoteSubpath | null; written: string }
+  /** A link without a note name (`[[#Goals]]`, `[[]]`). */
+  | { kind: 'invalid' };
+
+const WRAPPED = /^!?\[\[([\s\S]*)\]\]$/;
+
+/** Splits link text: the first `|` ends the target (a `\` before it, from a table, is dropped), the first `#` splits path and subpath. */
+function parseLink(text: string): ParsedNoteArg {
+  const bar = text.indexOf('|');
+  let target = bar === -1 ? text : text.slice(0, bar);
+  if (bar !== -1 && target.endsWith('\\')) target = target.slice(0, -1);
+  const hash = target.indexOf('#');
+  const linkpath = (hash === -1 ? target : target.slice(0, hash)).trim();
+  if (linkpath === '') return { kind: 'invalid' };
+  const rest = hash === -1 ? '' : target.slice(hash + 1).trim();
+  const subpath: NoteSubpath | null = rest === '' ? null : rest.startsWith('^') ? { type: 'block' } : { type: 'heading', text: rest };
+  const written = `[[${linkpath}${rest === '' ? '' : `#${rest}`}]]`;
+  return { kind: 'link', linkpath, subpath, written };
+}
+
+/**
+ * A path when the argument is not wrapped in `[[…]]` and ends in `.md`, or
+ * `isPath(text)` says so (it names an existing entry, or a location rule
+ * refuses it); otherwise link text. A wrapped argument is always a link.
+ */
+export function parseNoteArg(raw: unknown, isPath: (text: string) => boolean): ParsedNoteArg {
+  if (typeof raw !== 'string') return { kind: 'path', raw: raw as string };
+  const text = raw.trim();
+  const wrapped = WRAPPED.exec(text);
+  if (wrapped) return parseLink(wrapped[1]);
+  if (/\.md$/i.test(text) || isPath(text)) return { kind: 'path', raw };
+  return parseLink(text);
+}
+
+const LOCATION_RULES: readonly ScopeRule[] = ['absolute', 'parent', 'config', 'trash'];
+
+/** The path test of `parseNoteArg`: an existing vault entry, or a location the scope refuses (so today's refusals stay word for word). */
+function pathTest(port: VaultPort, scope: ScopeContext): (text: string) => boolean {
+  return (text) => {
+    if (port.stat(port.normalize(text)) !== null) return true;
+    const checked = checkPath(text, 'note', scope);
+    return !checked.ok && LOCATION_RULES.includes(checked.rule);
+  };
+}
+
+/** What a resolved link adds to a result. */
+export interface ResolvedLink {
+  /** The link as written, with its heading (`[[Plan#Goals]]`). */
+  written: string;
+  /** The link without its subpath (`[[Plan]]`), for the ambiguity clause. */
+  name: string;
+  subpath: NoteSubpath | null;
+  /** Other notes the name fits, inside the scope, at most OTHERS_MAX. */
+  others: string[];
+  /** How many notes inside the scope the name fits, the resolved one included. */
+  fits: number;
+}
+
+export type ResolvedNote =
+  | { ok: true; path: string; link?: ResolvedLink }
+  | { ok: false; result: ToolFailure; kind: 'invalid' | 'not-found' | 'refused' };
+
+/** The part of a link a log line may hold: the note, never the heading or the display text. */
+const logName = (linkpath: string, subpath: NoteSubpath | null) => `[[${linkpath}${subpath ? '#…' : ''}]]`;
+
+interface Resolution {
+  parsed: ParsedNoteArg & { kind: 'link' };
+  resolved: { path: string; matches: string[] } | null;
+}
+
+function resolveLinkArg(port: VaultPort, parsed: ParsedNoteArg & { kind: 'link' }): Resolution {
+  return { parsed, resolved: port.resolveLink(parsed.linkpath) };
+}
+
+function inScope(path: string, scope: ScopeContext): boolean {
+  return checkPath(path, 'note', scope).ok;
+}
+
+/** The scope check of a resolved link: the note's path, or why it is refused and which in-scope notes share the name. */
+function checkResolved(scope: ScopeContext, resolution: Resolution & { resolved: NonNullable<Resolution['resolved']> }):
+  | { ok: true; path: string; link: ResolvedLink }
+  | { ok: false; rule: ScopeRule; result: ToolFailure } {
+  const { parsed, resolved } = resolution;
+  const checked = checkPath(resolved.path, 'note', scope);
+  const sameName = resolved.matches.filter((m) => m !== resolved.path && inScope(m, scope));
+  if (checked.ok) {
+    return {
+      ok: true,
+      path: checked.path,
+      link: { written: parsed.written, name: `[[${parsed.linkpath}]]`, subpath: parsed.subpath, others: sameName.slice(0, OTHERS_MAX), fits: sameName.length + 1 },
+    };
+  }
+  // The refusal never names the resolved path; only notes inside the scope are named.
+  if (checked.rule === 'allowed') {
+    const folders = scope.allowed.folders;
+    const result = folders.length === 0
+      ? scopeRefused('allowed', checked.message)
+      : linkOutsideScope(parsed.written, folders, sameName.slice(0, OTHERS_MAX), Math.max(0, sameName.length - OTHERS_MAX));
+    return { ok: false, rule: 'allowed', result };
+  }
+  if (checked.rule === 'markdown') return { ok: false, rule: 'markdown', result: scopeRefused('markdown', checked.message) };
+  return { ok: false, rule: checked.rule, result: linkOtherRule(checked.rule, parsed.written) };
+}
+
+/**
+ * A note argument as a vault path: a path goes through `checkScoped`; a link
+ * through Obsidian's resolution and then the scope check on the resolved
+ * note. Logs per design.md Decision 8.
+ */
+export function resolveNoteArg(ctx: VaultToolContext, scope: ScopeContext, tool: string, raw: unknown): ResolvedNote {
+  const parsed = parseNoteArg(raw, pathTest(ctx.port, scope));
+  if (parsed.kind === 'path') {
+    const checked = checkScoped(ctx, scope, tool, parsed.raw, 'note');
+    return checked.ok ? { ok: true, path: checked.path } : { ok: false, result: checked.result, kind: 'refused' };
+  }
+  if (parsed.kind === 'invalid') {
+    return { ok: false, result: failed(ctx, tool, invalidArguments('a link needs a note name, e.g. `[[Plan]]`.')), kind: 'invalid' };
+  }
+  const resolution = resolveLinkArg(ctx.port, parsed);
+  const name = logName(parsed.linkpath, parsed.subpath);
+  if (!resolution.resolved) {
+    ctx.log.debug(`Link not resolved: ${tool} ${name}`);
+    return { ok: false, result: failed(ctx, tool, linkNotFound(parsed.written)), kind: 'not-found' };
+  }
+  const checked = checkResolved(scope, resolution as Resolution & { resolved: NonNullable<Resolution['resolved']> });
+  if (!checked.ok) {
+    ctx.log.warn(`Path refused (${checked.rule}): ${tool} ${name} → ${resolution.resolved.path}`);
+    return { ok: false, result: checked.result, kind: 'refused' };
+  }
+  ctx.log.debug(`Link resolved: ${tool} ${name} → ${checked.path}${checked.link.fits > 1 ? ` (${checked.link.fits} notes fit)` : ''}`);
+  return { ok: true, path: checked.path, link: checked.link };
+}
+
+/**
+ * The argument for `describe()` (the approval card, the broker's log lines):
+ * the resolved path when the link resolves and the note passes the scope,
+ * otherwise the argument as written, so a note outside the scope never shows
+ * its path. No log line.
+ */
+export function notePathForDisplay(port: VaultPort, scope: ScopeContext, raw: string): string {
+  const parsed = parseNoteArg(raw, pathTest(port, scope));
+  if (parsed.kind !== 'link') return raw;
+  const resolved = port.resolveLink(parsed.linkpath);
+  if (!resolved) return raw;
+  const checked = checkPath(resolved.path, 'note', scope);
+  return checked.ok ? checked.path : raw;
+}
+
+/** The clause for a result when a link fits more than one note inside the scope; empty otherwise. */
+export function ambiguityClause(link: ResolvedLink | undefined): string {
+  if (!link || link.fits < 2) return '';
+  const more = link.fits - 1 - link.others.length;
+  const others = `${link.others.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+  return `${link.name} fits ${link.fits} notes; this is the one Obsidian opens; others: ${others}`;
+}
+
