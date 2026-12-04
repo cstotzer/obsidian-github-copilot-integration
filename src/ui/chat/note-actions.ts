@@ -7,6 +7,7 @@ import { Keymap, MarkdownView, Notice, Platform, getLinkpath, type App } from 'o
 import type { ChatViewHost } from './chat-view-host';
 import type { Log } from '../../core/diagnostics/logger';
 import { vaultPathCandidates, type NoteLinkKind } from '../../core/chat/note-links';
+import { isNotePath } from '../../core/notes/note-identity';
 import type { NoteResolver } from './context';
 
 export interface NoteActionsDeps {
@@ -43,6 +44,19 @@ export class NoteActions {
           if (file) return file.path;
         }
         return null;
+      },
+      notePathOf: (written) => {
+        const app = this.deps.app();
+        const candidates = this.candidates(written).filter(isNotePath);
+        for (const candidate of candidates) {
+          const file = app.vault.getFileByPath(candidate);
+          if (file) return { path: file.path, exists: true };
+        }
+        const names = this.host.noteNames();
+        const sameIgnoringCase = new Set(candidates.flatMap((candidate) => names.pathsIgnoringCase(candidate)));
+        if (sameIgnoringCase.size > 1) return null;
+        if (sameIgnoringCase.size === 1) return { path: [...sameIgnoringCase][0], exists: true };
+        return candidates.length ? { path: candidates[0], exists: false } : null;
       },
       missingNote: (arg) => {
         const path = this.candidates(arg).find((candidate) => /\.md$/i.test(candidate));

@@ -27,6 +27,16 @@ function fakeNotes(paths, { basePath = '/vault', platform = 'other', inScope = (
       for (const c of vaultPathCandidates(path, basePath, platform)) if (files.has(c)) return c;
       return null;
     },
+    // note-link-replies: the vault path a written path names, as NoteActions.resolver().notePathOf does.
+    notePathOf(written) {
+      const candidates = vaultPathCandidates(written, basePath, platform).filter((c) => /\.md$/i.test(c));
+      for (const c of candidates) if (files.has(c)) return { path: c, exists: true };
+      const lower = new Set(candidates.map((c) => c.toLowerCase()));
+      const same = [...files].filter((f) => /\.md$/i.test(f) && lower.has(f.toLowerCase()));
+      if (same.length === 1) return { path: same[0], exists: true };
+      if (same.length > 1) return null;
+      return candidates.length ? { path: candidates[0], exists: false } : null;
+    },
     missingNote(arg) {
       const path = vaultPathCandidates(arg, basePath, platform).find((c) => /\.md$/i.test(c));
       if (!path) return null;

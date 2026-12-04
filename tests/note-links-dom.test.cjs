@@ -11,7 +11,7 @@ const { recordingLogger } = require('./helpers/recording-log.cjs');
 globalThis.createDiv = createDiv;
 globalThis.createEl = createEl;
 globalThis.createSpan = createSpan;
-const { markUnresolved } = loadSource('ui/chat/note-links.ts');
+const { markUnresolved, noteLookupOf } = loadSource('ui/chat/note-links.ts');
 
 function context(notes = fakeNotes(['Plan.md', 'Projects/Plan.md', 'Folder/My Note.md'])) {
   const rec = recordingLogger();
@@ -114,4 +114,75 @@ test('noteIdentityLinkEl: a note that does not exist is unresolved, and keeps it
   assert.ok(a.hasClass('is-unresolved'));
   assert.equal(a.getAttribute('data-note-path'), 'NLD/New.md');
   assert.equal(a.getAttribute('data-href'), 'NLD/New');
+});
+
+test('noteLookupOf: notePath and identity come from the resolver; resolveLink gives notes only', () => {
+  const lookup = noteLookupOf(fakeNotes(['Projects/Plan.md', 'Archive/Plan.md', 'assets/logo.png'], { basePath: '/v' }));
+  assert.deepEqual(lookup.notePath('Projects/Plan'), { path: 'Projects/Plan.md', exists: true });
+  assert.deepEqual(lookup.notePath('Ideas/New.md'), { path: 'Ideas/New.md', exists: false });
+  assert.equal(lookup.notePath('/elsewhere/x.md'), null);
+  assert.deepEqual(lookup.identity('Projects/Plan.md', '#Goals'), { link: 'Projects/Plan#Goals', label: 'Projects/Plan > Goals' });
+  assert.equal(lookup.resolveLink('Projects/Plan#Goals'), 'Projects/Plan.md');
+  assert.equal(lookup.resolveLink('assets/logo.png'), null, 'a file that is not a note');
+  assert.equal(lookup.resolveLink('Missing'), null);
+});
+
+// ── Plain text with note links (note-link-replies 4.1) ────────────────────────
+
+const { appendPlainWithNoteLinks } = loadSource('ui/chat/note-links.ts');
+
+test('appendPlainWithNoteLinks: a path becomes the plugin\'s own link, the rest stays text nodes', () => {
+  const { ctx } = context(fakeNotes(['Projects/Plan.md']));
+  const el = new FakeElement('div');
+  appendPlainWithNoteLinks(el, 'read Projects/Plan.md first, then `Projects/Plan.md`', ctx, 'r1');
+  const links = el.querySelectorAll('a.internal-link');
+  assert.deepEqual(links.map((a) => [a.textContent, a.getAttribute('data-href'), a.getAttribute('data-note-path'), a.hasClass('is-unresolved')]), [
+    ['Plan', 'Projects/Plan', 'Projects/Plan.md', false],
+    ['Plan', 'Projects/Plan', 'Projects/Plan.md', false],
+  ]);
+  assert.equal(el.textContent, 'read Plan first, then Plan');
+});
+
+test('appendPlainWithNoteLinks: a missing note gets the unresolved look and the data-note-path mark', () => {
+  const { ctx } = context(fakeNotes(['Plan.md']));
+  const el = new FakeElement('div');
+  appendPlainWithNoteLinks(el, 'Write `Ideas/New.md`', ctx, 'r1');
+  const [a] = el.querySelectorAll('a.internal-link');
+  assert.equal(a.textContent, 'New');
+  assert.equal(a.getAttribute('data-note-path'), 'Ideas/New.md');
+  assert.ok(a.hasClass('is-unresolved'));
+});
+
+test('appendPlainWithNoteLinks: shows again replace the content; text without a path is one text', () => {
+  const { ctx } = context(fakeNotes(['Plan.md']));
+  const el = new FakeElement('div');
+  appendPlainWithNoteLinks(el, 'one Plan.md', ctx, 'r1');
+  appendPlainWithNoteLinks(el, 'nothing here', ctx, 'r1');
+  assert.equal(el.textContent, 'nothing here');
+  assert.equal(el.querySelectorAll('a').length, 0);
+});
+
+test('appendPlainWithNoteLinks: without a resolver the text as it is; a failing lookup the text as it is and one warn without the text', () => {
+  const none = context(null);
+  const plain = new FakeElement('div');
+  appendPlainWithNoteLinks(plain, 'see Projects/Plan.md', none.ctx, 'r1');
+  assert.equal(plain.textContent, 'see Projects/Plan.md');
+  const failing = context({ ...fakeNotes(['Projects/Plan.md']), notePathOf() { throw new Error('gone'); } });
+  const el = new FakeElement('div');
+  appendPlainWithNoteLinks(el, 'secret Projects/Plan.md', failing.ctx, 'r7');
+  assert.equal(el.textContent, 'secret Projects/Plan.md');
+  assert.equal(el.querySelectorAll('a').length, 0);
+  const warns = failing.entries.filter((e) => e.level === 'warn');
+  assert.equal(warns.length, 1);
+  assert.match(warns[0].text, /Note paths could not be shown as links/);
+  assert.equal(warns[0].text.includes('secret'), false);
+});
+
+test('appendPlainWithNoteLinks: open leaves a path that may still grow at the end', () => {
+  const { ctx } = context(fakeNotes(['Projects/Plan.md']));
+  const el = new FakeElement('div');
+  appendPlainWithNoteLinks(el, 'read Projects/Plan.md', ctx, 'r1', { open: true });
+  assert.equal(el.querySelectorAll('a').length, 0);
+  appendPlainWithNoteLinks(el, 'read Projects/Plan.md', ctx, 'r1');
+  assert.equal(el.querySelectorAll('a').length, 1);
 });

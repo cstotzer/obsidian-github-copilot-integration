@@ -100,3 +100,25 @@ test('one rebuild for many lookups, one more after invalidate(); the log line ho
   assert.equal(reads(), 2);
   assert.equal(entries.length, 2);
 });
+
+test('pathsIgnoringCase: the real-case paths of the notes that match without case; two notes that differ only by case both show (note-link-replies)', () => {
+  const { idx } = index(['Projects/Plan.md', 'Notes/Plan.md', 'Notes/plan.md', 'photo.png']);
+  assert.deepEqual(idx.pathsIgnoringCase('projects/PLAN.md'), ['Projects/Plan.md']);
+  assert.deepEqual(idx.pathsIgnoringCase('Projects/Plan').sort(), ['Projects/Plan.md']);
+  assert.deepEqual(idx.pathsIgnoringCase('notes/plan.md').sort(), ['Notes/Plan.md', 'Notes/plan.md']);
+  assert.deepEqual(idx.pathsIgnoringCase('Nope.md'), []);
+  // has() and labels are as before: the two collapse there.
+  assert.equal(idx.has('NOTES/PLAN.md'), true);
+});
+
+test('pathsIgnoringCase: follows invalidate() together with has() and the labels', () => {
+  const { idx, list } = index(['A/Plan.md']);
+  assert.deepEqual(idx.pathsIgnoringCase('a/plan.md'), ['A/Plan.md']);
+  list.push('a/plan.md');
+  idx.invalidate();
+  assert.deepEqual(idx.pathsIgnoringCase('A/Plan.md').sort(), ['A/Plan.md', 'a/plan.md']);
+  list.length = 0;
+  idx.invalidate();
+  assert.deepEqual(idx.pathsIgnoringCase('A/Plan.md'), []);
+  assert.equal(idx.has('A/Plan.md'), false);
+});

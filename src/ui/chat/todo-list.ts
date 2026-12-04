@@ -4,6 +4,7 @@
 
 import type { TodoItem } from '../../core/ports/copilot-session';
 import type { RenderContext } from './context';
+import { appendPlainWithNoteLinks } from './note-links';
 
 const ICONS: Record<TodoItem['status'], string> = {
   pending: 'circle',
@@ -12,7 +13,7 @@ const ICONS: Record<TodoItem['status'], string> = {
 };
 
 export class TodoList {
-  constructor(private readonly el: HTMLElement, private readonly ctx: RenderContext) {
+  constructor(readonly el: HTMLElement, private readonly ctx: RenderContext) {
     el.addClass('copilot-todo-list');
     this.render(null);
   }
@@ -27,7 +28,8 @@ export class TodoList {
       const row = this.el.createDiv({ cls: `copilot-todo is-${item.status.replace('_', '-')}` });
       const icon = row.createSpan({ cls: 'copilot-todo-icon' });
       this.ctx.setIcon(icon, ICONS[item.status]);
-      row.createSpan({ cls: 'copilot-todo-title', text: item.title });
+      // Plain text, the vault paths of notes as links (note-link-replies, Decision 12).
+      appendPlainWithNoteLinks(row.createSpan({ cls: 'copilot-todo-title' }), item.title, this.ctx, item.id);
     }
   }
 }

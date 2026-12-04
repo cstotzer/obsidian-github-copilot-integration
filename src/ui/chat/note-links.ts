@@ -5,7 +5,8 @@
 // the resolver decides whether its note exists.
 
 import { findWikilinks, isExternalHref } from '../../core/chat/note-links';
-import type { NoteIdentity } from '../../core/notes/note-identity';
+import { notePathSegments, type NoteLookup } from '../../core/chat/note-paths';
+import { isNotePath, type NoteIdentity } from '../../core/notes/note-identity';
 import type { NoteResolver, RenderContext } from './context';
 
 export const UNRESOLVED_CLASS = 'is-unresolved';
@@ -90,6 +91,37 @@ export function appendPlainWithLinks(el: HTMLElement, text: string, ctx: RenderC
 }
 
 /**
+ * Shows plain text (reasoning, todo items) in `el` with the vault paths of notes as note links
+ * (note-link-replies, Decision 12): text as text nodes, each note as the plugin's own link element, which opens
+ * only an existing note, so a click on a missing one shows "Note not found" and creates nothing. Without a
+ * resolver, or when converting fails (warned), the text is set as it is. `open`: the text may still grow.
+ */
+export function appendPlainWithNoteLinks(
+  el: HTMLElement,
+  text: string,
+  ctx: Pick<RenderContext, 'notes' | 'log'>,
+  id: string,
+  options: { open?: boolean } = {},
+): void {
+  el.empty();
+  if (!ctx.notes) {
+    el.textContent = text;
+    return;
+  }
+  try {
+    const segments = notePathSegments(text, noteLookupOf(ctx.notes), options);
+    for (const seg of segments) {
+      if (seg.kind === 'text') el.appendText(seg.text);
+      else el.appendChild(noteIdentityLinkEl(seg.identity, seg.path, seg.exists));
+    }
+  } catch (error) {
+    ctx.log.warn('Note paths could not be shown as links, showing the text unchanged', { id }, error);
+    el.empty();
+    el.textContent = text;
+  }
+}
+
+/**
  * Sets or clears is-unresolved on each internal link below `el`; embeds and
  * their content are left alone. Resolves all links first, so a resolver that
  * throws leaves the DOM unchanged.
@@ -118,4 +150,16 @@ export function markUnresolved(el: HTMLElement, ctx: Pick<RenderContext, 'notes'
   } catch (error) {
     ctx.log.error('Unresolved links could not be marked', { message: messageId }, error);
   }
+}
+
+/** The converter's view of the vault (note-link-replies, Decision 2), from the chat's resolver. */
+export function noteLookupOf(notes: NoteResolver): NoteLookup {
+  return {
+    notePath: (written) => notes.notePathOf(written),
+    resolveLink: (linktext) => {
+      const path = notes.resolveNote(linktext);
+      return path && isNotePath(path) ? path : null;
+    },
+    identity: (path, subpath) => notes.noteIdentity(path, subpath),
+  };
 }

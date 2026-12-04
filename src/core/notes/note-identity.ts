@@ -28,6 +28,8 @@ export class NoteNameIndex {
   /** Lower-cased note name → the lower-cased segments of every note with that name. */
   private byName: Map<string, string[][]> | null = null;
   private paths: Set<string> = new Set();
+  /** Lower-cased path without `.md` → the real-case paths of the notes with it (two notes may differ only by case). */
+  private realPathsByLower: Map<string, string[]> = new Map();
 
   constructor(
     private readonly source: () => readonly string[],
@@ -43,6 +45,12 @@ export class NoteNameIndex {
   has(path: string): boolean {
     this.build();
     return this.paths.has(withoutExtension(path).toLowerCase());
+  }
+
+  /** The real-case paths of the notes whose path equals `path` without regard to case, as of the last rebuild. */
+  pathsIgnoringCase(path: string): string[] {
+    this.build();
+    return [...(this.realPathsByLower.get(withoutExtension(path).toLowerCase()) ?? [])];
   }
 
   identity(path: string, subpath?: string): NoteIdentity {
@@ -62,10 +70,14 @@ export class NoteNameIndex {
     if (this.byName) return this.byName;
     const byName = new Map<string, string[][]>();
     const paths = new Set<string>();
+    const realPathsByLower = new Map<string, string[]>();
     const notes = this.source();
     for (const note of notes) {
       const lower = withoutExtension(note).toLowerCase();
       paths.add(lower);
+      const real = realPathsByLower.get(lower);
+      if (real) real.push(note);
+      else realPathsByLower.set(lower, [note]);
       const segments = lower.split('/');
       const name = segments[segments.length - 1];
       const list = byName.get(name);
@@ -74,6 +86,7 @@ export class NoteNameIndex {
     }
     this.byName = byName;
     this.paths = paths;
+    this.realPathsByLower = realPathsByLower;
     this.log.debug('Note name index rebuilt', { notes: notes.length });
     return byName;
   }

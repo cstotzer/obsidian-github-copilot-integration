@@ -6,7 +6,9 @@ import type { NoticeItem, ReasoningItem, TextItem, TranscriptItem, UserItem } fr
 import type { RenderContext } from '../context';
 import type { EntryView } from '../keyed-list';
 import { formatTime } from '../format';
+import { linkNotePaths } from '../../../core/chat/note-paths';
 import { MarkdownStream } from '../markdown-stream';
+import { appendPlainWithNoteLinks, noteLookupOf } from '../note-links';
 import { STATUS_ICONS } from './blocks';
 import { renderUserMessage } from '../user-markdown';
 
@@ -17,7 +19,10 @@ export class TextView implements EntryView<TextItem> {
     el.addClass('copilot-transcript-text');
     // The neutral marker on the reply's line (chat-transcript-layout, design.md Decision 1).
     el.createSpan({ cls: 'copilot-transcript-dot is-text' });
-    this.stream = new MarkdownStream(el.createDiv({ cls: 'copilot-message-content markdown-rendered' }), ctx, item.id);
+    // Vault paths of notes show as note links (note-link-replies); the text of the item stays as the agent wrote it.
+    const lookup = ctx.notes ? noteLookupOf(ctx.notes) : null;
+    const prepare = lookup ? (markdown: string, open: boolean) => linkNotePaths(markdown, lookup, { open }).markdown : undefined;
+    this.stream = new MarkdownStream(el.createDiv({ cls: 'copilot-message-content markdown-rendered' }), ctx, item.id, prepare);
     this.update(item);
   }
 
@@ -75,7 +80,8 @@ export class ReasoningView implements EntryView<ReasoningItem> {
       return;
     }
     if (!this.body) this.body = this.el.createDiv({ cls: 'copilot-transcript-body copilot-transcript-reasoning-text' });
-    this.body.setText(this.item.text);
+    // Plain text with the vault paths of notes as links (note-link-replies, Decision 12).
+    appendPlainWithNoteLinks(this.body, this.item.text, this.ctx, this.item.id, { open: !this.item.done });
   }
 }
 

@@ -522,7 +522,10 @@ test('markers: the render-error line has one is-failed dot', () => {
 test('reply: after the render, a link to a missing note gets is-unresolved; without a resolver neither is marked', async () => {
   // Renders [[X]] as MarkdownRenderer does: an a.internal-link with data-href.
   const renderMarkdown = async (md, el) => {
-    for (const m of md.matchAll(/\[\[([^\]]+)\]\]/g)) el.createEl('a', { cls: 'internal-link', text: m[1], attr: { 'data-href': m[1], href: m[1] } });
+    for (const m of md.matchAll(/\[\[([^\]]+)\]\]/g)) {
+      const [target, label] = m[1].split('|');
+      el.createEl('a', { cls: 'internal-link', text: label ?? target, attr: { 'data-href': target, href: target } });
+    }
   };
   const marks = async (notes) => {
     const { ctx } = context({ renderMarkdown, ...(notes ? { notes } : {}) });
@@ -725,4 +728,162 @@ test('tool row: without a resolver, or without the vault tools service (missingN
   const nul = createRow('Ideas/New.md', {}, [], { inScope: () => null });
   assert.equal(nul.container.querySelectorAll('a').length, 0);
   assert.equal(nul.row.find('copilot-transcript-summary').textContent, 'Ideas/New.md');
+});
+
+// ── Baseline for note-link-replies (tasks 1.1): reply paths stay as written ───
+
+test('baseline (note-link-replies): without a resolver a reply\'s text item reaches renderMarkdown exactly as its markdown, paths included', async () => {
+  const { ctx, renders } = context();
+  const md = 'see Projects/Plan.md and `Projects/Plan.md`';
+  new TranscriptView(new FakeElement(), ctx).render([text('a', md)]);
+  await flush();
+  assert.deepEqual(renders, [md]);
+});
+
+test('baseline (note-link-replies): without a resolver expanded reasoning and a todo title show a path as plain text', () => {
+  const { ctx } = context({ verbose: true });
+  const container = new FakeElement();
+  new TranscriptView(container, ctx).render([{ kind: 'reasoning', id: 'r', text: 'read Projects/Plan.md first', firstAt: 0, lastAt: 2000, done: true }]);
+  const body = container.find('copilot-transcript-reasoning-text');
+  assert.equal(body.textContent, 'read Projects/Plan.md first');
+  assert.equal(body.querySelectorAll('a').length, 0);
+  const el = new FakeElement();
+  new TodoList(el, ctx).render([{ id: 't', title: 'Update `Projects/Plan.md`', status: 'pending' }]);
+  assert.equal(el.find('copilot-todo-title').textContent, 'Update `Projects/Plan.md`');
+  assert.equal(el.querySelectorAll('a').length, 0);
+});
+
+// ── Replies show vault paths as note links (note-link-replies 3.2) ────────────
+
+/** Renders [[link|label]] as MarkdownRenderer does, the rest as text. */
+const renderWikilinks = (renders) => async (md, el) => {
+  renders.push(md);
+  let at = 0;
+  for (const m of md.matchAll(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g)) {
+    el.appendText(md.slice(at, m.index));
+    el.createEl('a', { cls: 'internal-link', text: m[2] || m[1], attr: { 'data-href': m[1], href: m[1] } });
+    at = m.index + m[0].length;
+  }
+  el.appendText(md.slice(at));
+};
+
+test('reply paths: a path of a note renders as a note link; the item\'s own text is unchanged', async () => {
+  const renders = [];
+  const { ctx } = context({ renderMarkdown: renderWikilinks(renders), notes: fakeNotes(['Projects/Plan.md']) });
+  const container = new FakeElement();
+  const item = text('a', 'see Projects/Plan.md and `Projects/Plan`.');
+  new TranscriptView(container, ctx).render([item]);
+  await flush();
+  assert.deepEqual(renders, ['see [[Projects/Plan|Plan]] and [[Projects/Plan|Plan]].']);
+  assert.deepEqual(container.querySelectorAll('a.internal-link').map((a) => [a.getAttribute('data-href'), a.textContent, a.hasClass('is-unresolved')]), [['Projects/Plan', 'Plan', false], ['Projects/Plan', 'Plan', false]]);
+  assert.equal(item.markdown, 'see Projects/Plan.md and `Projects/Plan`.');
+});
+
+test('reply paths: a path to a missing note renders as a link that markUnresolved marks unresolved', async () => {
+  const renders = [];
+  const { ctx } = context({ renderMarkdown: renderWikilinks(renders), notes: fakeNotes(['Plan.md']) });
+  const container = new FakeElement();
+  new TranscriptView(container, ctx).render([text('a', 'see Ideas/New.md and `Ideas/Other idea.md`')]);
+  await flush();
+  assert.deepEqual(renders, ['see [[Ideas/New|New]] and [[Ideas/Other idea|Other idea]]']);
+  assert.deepEqual(container.querySelectorAll('a.internal-link').map((a) => [a.textContent, a.hasClass('is-unresolved')]), [['New', true], ['Other idea', true]]);
+});
+
+test('reply paths: closed blocks once, the open block with the open flag, the final text whole', async () => {
+  const renders = [];
+  const { ctx, timers } = context({ renderMarkdown: renderWikilinks(renders), notes: fakeNotes(['Projects/Plan.md']) });
+  const container = new FakeElement();
+  const view = new TranscriptView(container, ctx);
+  view.render([text('a', 'first Projects/Plan.md\n\nsee Projects/Plan.md', true)]);
+  await flush();
+  // The path at the very end of the open block may still grow; the closed block holds the whole path.
+  assert.deepEqual(renders, ['first [[Projects/Plan|Plan]]', 'see Projects/Plan.md']);
+  view.render([text('a', 'first Projects/Plan.md\n\nsee Projects/Plan.md now', true)]);
+  timers.advance(OPEN_BLOCK_MS);
+  await flush();
+  assert.equal(renders.at(-1), 'see [[Projects/Plan|Plan]] now');
+  assert.equal(renders.filter((r) => r === 'first [[Projects/Plan|Plan]]').length, 1, 'the closed block renders once');
+  view.render([text('a', 'first Projects/Plan.md\n\nsee Projects/Plan.md', false)]);
+  await flush();
+  assert.equal(renders.at(-1), 'first [[Projects/Plan|Plan]]\n\nsee [[Projects/Plan|Plan]]', 'the final text converts the end too');
+});
+
+test('reply paths: no part of Plan.md.bak is ever a link while the reply streams', async () => {
+  const renders = [];
+  const { ctx, timers } = context({ renderMarkdown: renderWikilinks(renders), notes: fakeNotes(['Projects/Plan.md']) });
+  const view = new TranscriptView(new FakeElement(), ctx);
+  let md = '';
+  for (const piece of ['see Projects/Plan.md', '.bak', ' is the old one']) {
+    md += piece;
+    view.render([text('a', md, true)]);
+    timers.advance(OPEN_BLOCK_MS);
+    await flush();
+  }
+  assert.ok(renders.length >= 2);
+  for (const r of renders) assert.equal(r.includes('[['), false, r);
+});
+
+test('reply paths: a throwing lookup renders the text unchanged with one warn per item, without the text', async () => {
+  const notes = { ...fakeNotes(['Projects/Plan.md']), notePathOf() { throw new Error('vault gone'); } };
+  const renders = [];
+  const { ctx, entries } = context({ renderMarkdown: renderWikilinks(renders), notes });
+  const view = new TranscriptView(new FakeElement(), ctx);
+  view.render([text('a', 'first Projects/Plan.md\n\nsecret Projects/Plan.md now', false)]);
+  await flush();
+  view.render([text('a', 'first Projects/Plan.md\n\nsecret Projects/Plan.md now!', false)]);
+  await flush();
+  assert.deepEqual(renders, ['first Projects/Plan.md\n\nsecret Projects/Plan.md now', 'first Projects/Plan.md\n\nsecret Projects/Plan.md now!']);
+  const warns = entries.filter((e) => e.level === 'warn' && e.text.startsWith('Note paths could not be shown as links, showing the text unchanged'));
+  assert.equal(warns.length, 1);
+  assert.match(warns[0].text, /"id":"a"|id.*a/);
+  assert.equal(warns[0].text.includes('secret'), false);
+});
+
+// ── Reasoning and todo items show paths as links (note-link-replies 4.1, 4.2) ─
+
+test('reasoning: expanded text shows a path of a note as a link with data-note-path, the rest plain; a missing note is unresolved', () => {
+  const { ctx } = context({ notes: fakeNotes(['Projects/Plan.md']), verbose: true });
+  const container = new FakeElement();
+  new TranscriptView(container, ctx).render([{ kind: 'reasoning', id: 'r', text: 'read Projects/Plan.md first, then Ideas/New.md', firstAt: 0, lastAt: 2000, done: true }]);
+  const body = container.find('copilot-transcript-reasoning-text');
+  assert.equal(body.textContent, 'read Plan first, then New');
+  assert.deepEqual(body.querySelectorAll('a.internal-link').map((a) => [a.getAttribute('data-note-path'), a.hasClass('is-unresolved')]), [['Projects/Plan.md', false], ['Ideas/New.md', true]]);
+});
+
+test('reasoning: while it streams a path at the very end waits; a click on a link does not toggle the row', () => {
+  const { ctx } = context({ notes: fakeNotes(['Projects/Plan.md']), verbose: true });
+  const container = new FakeElement();
+  const view = new TranscriptView(container, ctx);
+  const r = { kind: 'reasoning', id: 'r', text: 'read Projects/Plan.md', firstAt: 0, lastAt: 1000, done: false };
+  view.render([r]);
+  assert.equal(container.find('copilot-transcript-reasoning-text').querySelectorAll('a').length, 0);
+  view.render([{ ...r, done: true }]);
+  const [a] = container.find('copilot-transcript-reasoning-text').querySelectorAll('a.internal-link');
+  assert.ok(a);
+  a.click();
+  assert.ok(container.find('copilot-transcript-reasoning-text'), 'the body stays open');
+});
+
+test('reasoning: without a resolver the text is plain', () => {
+  const { ctx } = context({ verbose: true });
+  const container = new FakeElement();
+  new TranscriptView(container, ctx).render([{ kind: 'reasoning', id: 'r', text: 'read Projects/Plan.md', firstAt: 0, lastAt: 2000, done: true }]);
+  assert.equal(container.find('copilot-transcript-reasoning-text').textContent, 'read Projects/Plan.md');
+});
+
+test('todo list: a title with a path of a note shows the link, the rest plain; a missing note is unresolved; without a resolver plain (note-link-replies 4.2)', () => {
+  const { ctx } = context({ notes: fakeNotes(['Projects/Plan.md']) });
+  const el = new FakeElement();
+  const list = new TodoList(el, ctx);
+  list.render([
+    { id: 'a', title: 'Update `Projects/Plan.md`', status: 'pending' },
+    { id: 'b', title: 'Write `Ideas/New.md`', status: 'in_progress' },
+    { id: 'c', title: 'Plain step', status: 'done' },
+  ]);
+  const titles = el.findAll('copilot-todo-title');
+  assert.deepEqual(titles.map((t) => t.textContent), ['Update Plan', 'Write New', 'Plain step']);
+  assert.deepEqual(el.querySelectorAll('a.internal-link').map((a) => [a.getAttribute('data-note-path'), a.hasClass('is-unresolved')]), [['Projects/Plan.md', false], ['Ideas/New.md', true]]);
+  const plain = new FakeElement();
+  new TodoList(plain, context().ctx).render([{ id: 'a', title: 'Update `Projects/Plan.md`', status: 'pending' }]);
+  assert.equal(plain.find('copilot-todo-title').textContent, 'Update `Projects/Plan.md`');
 });

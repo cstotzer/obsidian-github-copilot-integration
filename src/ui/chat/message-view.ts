@@ -9,7 +9,9 @@ import type { ContextLabel } from '../../core/vault-context/items';
 import { ContextLabelLine } from './context-labels';
 import type { TranscriptItem } from '../../core/chat/transcript/items';
 import type { RenderContext } from './context';
+import { linkNotePaths, type LinkedText } from '../../core/chat/note-paths';
 import { formatReplyMeta, formatTime } from './format';
+import { noteLookupOf } from './note-links';
 import { TranscriptView } from './transcript-view';
 import { renderUserMessage } from './user-markdown';
 
@@ -108,7 +110,28 @@ export class MessageView {
     this.actionsEl = null;
     this.regenerateBtn = null;
     if (this.meta) this.meta.textContent = formatReplyMeta(message.turn);
-    if (message.content) this.addActions();
+    if (message.content) {
+      this.addActions();
+      // A reply that ends live: how many paths it showed as links (note-link-replies, Decision 9); none on reopen.
+      const linked = this.linked(message.content);
+      if (linked) this.ctx.log.debug('Reply note paths shown as links', { id: message.id, converted: linked.converted, labelled: linked.labelled });
+    }
+  }
+
+  /** The reply's text with its vault paths as note links, as of now; null without a resolver or when converting fails (warned). */
+  private linked(content: string): LinkedText | null {
+    if (this.message.role !== 'assistant' || !this.ctx.notes) return null;
+    try {
+      return linkNotePaths(content, noteLookupOf(this.ctx.notes));
+    } catch (error) {
+      this.ctx.log.warn('Note paths could not be shown as links, showing the text unchanged', { id: this.message.id }, error);
+      return null;
+    }
+  }
+
+  /** What Copy and Insert give: a reply's text with its paths as links (read at click time), a user message as typed. */
+  private shared(): string {
+    return this.linked(this.message.content)?.markdown ?? this.message.content;
   }
 
   /**
@@ -149,8 +172,8 @@ export class MessageView {
   /** Copy and, on a reply, Insert, on a user message Edit, as quiet icon buttons, first in the footer (design.md Decision 3). */
   private addActions(insert = true): void {
     const actionsEl = this.createActions();
-    this.iconButton(actionsEl, 'copy', 'Copy', () => this.actions.copy(this.message.content));
-    if (insert) this.iconButton(actionsEl, 'file-input', 'Insert into note', () => this.actions.insert(this.message.content));
+    this.iconButton(actionsEl, 'copy', 'Copy', () => this.actions.copy(this.shared()));
+    if (insert) this.iconButton(actionsEl, 'file-input', 'Insert into note', () => this.actions.insert(this.shared()));
     // Hidden while a turn runs by the messages container's `copilot-turn-running` class (message-edit, Decision 9).
     if (this.message.role === 'user') this.iconButton(actionsEl, 'pencil', 'Edit', () => this.actions.edit(this.message), 'copilot-message-edit');
   }

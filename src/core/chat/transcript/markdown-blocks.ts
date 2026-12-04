@@ -12,7 +12,14 @@ export interface MarkdownBlocks {
   openFence?: string;
 }
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+/** An opening or closing code fence line (shared with note-paths, note-link-replies). */
+export const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+
+/** Whether `line` closes the fence `fence`: the same character, at least as long, and nothing after it. */
+export function closesFence(line: string, fence: string): boolean {
+  const match = FENCE.exec(line);
+  return !!match && match[1][0] === fence[0] && match[1].length >= fence.length && line.trim() === match[1];
+}
 
 export function splitBlocks(text: string): MarkdownBlocks {
   const lines = text.split('\n');
@@ -24,8 +31,7 @@ export function splitBlocks(text: string): MarkdownBlocks {
     const match = FENCE.exec(line);
     if (fence) {
       current.push(line);
-      // A closing fence uses the same character, at least as long, and nothing after it.
-      if (match && match[1][0] === fence[0] && match[1].length >= fence.length && line.trim() === match[1]) fence = undefined;
+      if (closesFence(line, fence)) fence = undefined;
       continue;
     }
     if (match) {

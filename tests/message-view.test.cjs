@@ -374,3 +374,86 @@ test('message view: the "+N" control counts the labels that do not fit and "show
   v.layoutContext();
   assert.ok(more.classes.has('is-hidden'));
 });
+
+test('baseline (note-link-replies): without a resolver Copy and Insert pass a reply\'s content unchanged, a vault path included', () => {
+  const { el, calls } = view(reply({ content: 'see Projects/Plan.md and `Projects/Plan.md`' }));
+  const [copy, insert] = el.findAll('copilot-message-action-btn');
+  copy.click();
+  insert.click();
+  assert.deepEqual(calls.copy, ['see Projects/Plan.md and `Projects/Plan.md`']);
+  assert.deepEqual(calls.insert, ['see Projects/Plan.md and `Projects/Plan.md`']);
+});
+
+// ── Copy and Insert give the reply's paths as links (note-link-replies 3.3) ───
+
+function withNotes(message, notes = fakeNotes(['Tools/File Formats/Pipapo.md', 'Projects/Plan.md'])) {
+  const rec = recordingLogger();
+  const ctx = context({ notes, log: rec.logger.forSource('chat-session') });
+  return { ...view(message, ctx), entries: rec.entries, ctx };
+}
+const pathLines = (entries) => entries.filter((e) => e.text.startsWith('Reply note paths shown as links'));
+
+test('copy and insert: a reply\'s vault paths and links go out as [[Folder/Note|Label]]; the message itself is unchanged', () => {
+  const message = reply({ content: 'see `Tools/File Formats/Pipapo.md` and [[Tools/File Formats/Pipapo]]' });
+  const { el, calls } = withNotes(message);
+  const [copy, insert] = el.findAll('copilot-message-action-btn');
+  copy.click();
+  insert.click();
+  const expected = 'see [[Tools/File Formats/Pipapo|Pipapo]] and [[Tools/File Formats/Pipapo|Pipapo]]';
+  assert.deepEqual(calls.copy, [expected]);
+  assert.deepEqual(calls.insert, [expected]);
+  assert.equal(message.content, 'see `Tools/File Formats/Pipapo.md` and [[Tools/File Formats/Pipapo]]');
+});
+
+test('copy: a Markdown link labelled with its own path is rewritten, one with another label stays; a code block is copied unchanged', () => {
+  const { el, calls } = withNotes(reply({ content: '[Projects/Plan.md](Projects/Plan.md) and [the plan](Projects/Plan.md)\n\n```\nProjects/Plan.md\n```' }));
+  el.findAll('copilot-message-action-btn')[0].click();
+  assert.deepEqual(calls.copy, ['[[Projects/Plan|Plan]] and [the plan](Projects/Plan.md)\n\n```\nProjects/Plan.md\n```']);
+});
+
+test('copy: the vault as it is at click time', () => {
+  const notes = fakeNotes(['Projects/Plan.md']);
+  const { el, calls } = withNotes(reply({ content: 'see Projects/Plan.md' }), notes);
+  const copy = el.findAll('copilot-message-action-btn')[0];
+  copy.click();
+  notes.files.add('Archive/Plan.md');
+  copy.click();
+  assert.deepEqual(calls.copy, ['see [[Projects/Plan|Plan]]', 'see [[Projects/Plan|Projects/Plan]]']);
+});
+
+test('copy: the user\'s message is copied as typed', () => {
+  const { el, calls } = withNotes({ id: 'u', role: 'user', content: 'see Projects/Plan.md', timestamp: 0 });
+  el.findAll('copilot-message-action-btn')[0].click();
+  assert.deepEqual(calls.copy, ['see Projects/Plan.md']);
+});
+
+test('copy: a throwing lookup copies the text unchanged and warns without the text', () => {
+  const notes = { ...fakeNotes(['Projects/Plan.md']), notePathOf() { throw new Error('vault gone'); } };
+  const { el, calls, entries } = withNotes(reply({ content: 'secret Projects/Plan.md' }), notes);
+  const warnings = () => entries.filter((e) => e.level === 'warn' && e.text.startsWith('Note paths could not be shown as links, showing the text unchanged'));
+  const before = warnings().length;
+  el.findAll('copilot-message-action-btn')[0].click();
+  assert.deepEqual(calls.copy, ['secret Projects/Plan.md']);
+  const warns = warnings();
+  assert.equal(warns.length - before, 1, 'one warn for the click (the rendered item warns once for itself)');
+  assert.equal(warns[0].text.includes('secret'), false);
+});
+
+test('log: one debug line with the counts when a reply ends live; none for a reopened reply; no path or text in it', () => {
+  const { v, entries, el } = withNotes(reply({ content: '', streaming: true }));
+  assert.equal(pathLines(entries).length, 0);
+  v.finish(reply({ id: 'r', content: 'see Projects/Plan.md, `Projects/Plan.md` and [[Projects/Plan]]' }));
+  const lines = pathLines(entries);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].level, 'debug');
+  assert.equal(lines[0].source, 'chat-session');
+  assert.match(lines[0].text, /"id":"r"/);
+  assert.match(lines[0].text, /"converted":2/);
+  assert.match(lines[0].text, /"labelled":1/);
+  assert.equal(/Plan/.test(lines[0].text), false);
+  assert.ok(el);
+  const reopened = withNotes(reply({ content: 'see Projects/Plan.md' }));
+  assert.equal(pathLines(reopened.entries).length, 0);
+  const noResolver = view(reply({ content: '', streaming: true }));
+  noResolver.v.finish(reply({ content: 'see Projects/Plan.md' }));
+});
