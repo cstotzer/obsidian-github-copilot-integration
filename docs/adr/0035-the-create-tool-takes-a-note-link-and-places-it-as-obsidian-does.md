@@ -1,6 +1,6 @@
 # 0035. The create tool takes a note link and places it as Obsidian does
 
-- Status: Proposed
+- Status: Accepted (Christoph, 2026-12-04, gate P of note-link-create: "All as recommended")
 - Amends: [0031](0031-note-tools-take-a-path-or-a-note-link.md) point 1, [0034](0034-the-agent-sees-notes-only-as-full-folder-links.md) point 3; settles the open click question in [0033](0033-replies-show-vault-paths-as-note-links.md) Consequences
 - Date: 2026-12-05
 - Capabilities: vault-tools, chat-session; constrains every later tool that creates a note and every surface that shows agent text
@@ -31,4 +31,4 @@ In the chat, a click on an unresolved link in a reply creates the note (Obsidian
 - A later tool that creates a note reuses `placeNewNote()` and `VaultPort.newNoteFolder()`.
 - Where a new note goes depends on the user's Obsidian setting; the result's full-folder link and the card tell the agent and the user.
 - A create of `[[Ideas]]` beside an existing `Projects/Ideas.md` is refused; the agent gives a folder to make a second note of that name.
-- Once accepted: ADR 0031, 0033 and 0034 get "Amended by 0035" lines, and the README its status.
+- ADR 0031, 0033 and 0034 carry "Amended by 0035" lines.

@@ -18,9 +18,10 @@ This is change 4 of 4 (`note-link-display` → `note-link-replies` → `note-lin
   - A path (ending in `.md`) works as before.
 - **What the agent reads.** The create tool's description and its path parameter give a full-folder link as example (`[[Projects/Ideas]]`), say what a link without a folder does, and that a path works too; no `.md` example is left in any tool description (ends ADR 0034's exception for the create tool). Its result names the created note by its full-folder link, as today. The edit tool's "missing note" refusals stop telling the agent to create "with a path".
 - **The approval card shows where the note will go.** The write card's line for a new note names the folder it will be created in ("Ideas · new note in Inbox · 5 lines", or "at the vault root"), for a link and a path alike. The card's note link is the resolved path, as for every write (ADR 0031 point 4).
+- **The tool row of a create given a link shows the note's label.** Before Allow, after Deny or a refusal, the row shows the note the card names in the unresolved look ("Ideas", not `[[Ideas]]`), as a path does today; a click says "Note not found" and creates nothing. A link refused before a card shows its note name as text.
 - **A click on a missing note in reasoning or a todo item creates it, as in a reply** (Obsidian's reading view behaviour). Cards, undo notices, the tool row, chips and labels keep saying "Note not found" and never create a note (ADR 0032).
 - **Log.** The info line of an applied create says which rule placed the note (`path`, `link folder`, `new-note location`).
-- **ADR 0035 (Proposed)** amends ADR 0031 point 1 (create accepts a link), ADR 0034 point 3 (the create exception ends) and settles ADR 0033's open click question.
+- **ADR 0035 (Accepted by Christoph, 2026-12-04, gate P)** amends ADR 0031 point 1 (create accepts a link), ADR 0034 point 3 (the create exception ends) and settles ADR 0033's open click question.
 
 ## Capabilities
 
@@ -31,7 +32,7 @@ None.
 ### Modified Capabilities
 
 - `vault-tools`: the create tool accepts a note link and places the note as Obsidian does; its description; the write card names a new note's folder; the create's info log line names the placement rule.
-- `chat-session`: a click on a missing-note link in reasoning or a todo item creates the note, as in a reply.
+- `chat-session`: a click on a missing-note link in reasoning or a todo item creates the note, as in a reply; the tool row of a create given a link shows the note's label before the note exists.
 
 ## Settings and log output
 
@@ -43,20 +44,19 @@ None.
 - Any other tool (read, edit, list, search keep their arguments); move and rename.
 - The chat input (`note-link-input`).
 - What else the user or agent sees (`note-link-display`, `note-link-replies`, `note-link-guidance`, merged), apart from the card's new-note line and the reasoning/todo click above.
-- The tool row of a create given a link before the note exists (see Known gaps, found).
 - Obsidian's "Same folder as current file" from the active note: the chat has no source note, so Obsidian itself uses the vault root (design.md Q1).
 
 ## Known gaps
 
 - **Fixed:** vault-tools, `note-link-tools` gate V: "`vault_create_note` given a link gets the Markdown wording, not 'give a path'". The create tool accepts the link (and the "no path given" refusal's `[[Folder/Note]]` example now works). New status: fixed (note-link-create).
 - **Fixed:** chat-session, `note-link-replies` D1 / ADR 0033 Consequences: a missing-note link in reasoning and todo items only says "Note not found", while the same link in a reply creates the note. New status: fixed (note-link-create).
-- **Found:** chat-session: the tool row of `vault_create_note` given a link (`[[Ideas]]`) shows the link as text until the note exists; with a path it shows the unresolved label (`note-link-display` Decision 5). The row reads the call's raw argument, not the card's resolved path. Later change, if asked for.
+- **Fixed:** chat-session, found at PROPOSE (gate P F1): the tool row of `vault_create_note` given a link (`[[Ideas]]`) shows the link as text until the note exists, and after Deny; with a path it shows the unresolved label (`note-link-display` Decision 5). The row now takes the note from the card's resolved path (design.md Decision 11). New status: fixed (note-link-create).
 - **Found:** plugin-settings / release: `manifest.json` declares `minAppVersion` 0.16.3, while the plugin calls API from Obsidian 1.5.7 (`vault.getFileByPath`) and now 1.1.13 (`fileManager.getNewFileParent`). A release-side fix (raise `minAppVersion`), not done in a change.
 - APPLY and VERIFY add any further gaps they find in `tasks.md`.
 
 ## Impact
 
-- Code: `src/core/ports/vault.ts` (`newNoteFolder()`), `src/adapters/obsidian/vault.ts`; `src/core/vault-tools/note-ref.ts` (new `placeNewNote`), `plan.ts` (`planCreate`, `PlannedWrite.placement`, edit refusal texts), `write-tools.ts` (description, schema, `describe`, info line), `results.ts` if a new refusal helper is needed; `src/ui/chat/renderers/permission.ts` (new-note line); `src/ui/chat/note-links.ts` and `note-actions.ts` (missing-note click in reasoning and todos).
-- Tests: `tests/vault-write-plan.test.cjs`, `tests/vault-write-tools.test.cjs`, `tests/vault-note-ref.test.cjs`, `tests/obsidian-vault-write.test.cjs`, `tests/permission-diff.test.cjs`, `tests/note-actions.test.cjs`, `tests/note-links-dom.test.cjs`; helpers `tests/helpers/fake-vault.cjs` and `tests-integration/helpers/folder-vault.cjs` gain `newNoteFolder`.
-- Docs: `docs/adr/0035-…` (Proposed), `docs/adr/README.md`, ADR 0031/0033/0034 headers once 0035 is accepted, `docs/architecture.md` (the new port method and where placement happens).
+- Code: `src/core/ports/vault.ts` (`newNoteFolder()`), `src/adapters/obsidian/vault.ts`; `src/core/vault-tools/note-ref.ts` (new `placeNewNote`), `plan.ts` (`planCreate`, `PlannedWrite.placement`, edit refusal texts), `write-tools.ts` (description, schema, `describe`, info line), `results.ts` if a new refusal helper is needed; `src/ui/chat/renderers/permission.ts` (new-note line); `src/ui/chat/note-links.ts` and `note-actions.ts` (missing-note click in reasoning and todos); `src/core/chat/transcript/items.ts` and `reducer.ts` (`ToolItem.mainArgNote`), `src/ui/chat/renderers/blocks.ts` (the tool row).
+- Tests: `tests/vault-write-plan.test.cjs`, `tests/vault-write-tools.test.cjs`, `tests/vault-note-ref.test.cjs`, `tests/obsidian-vault-write.test.cjs`, `tests/permission-diff.test.cjs`, `tests/note-actions.test.cjs`, `tests/note-links-dom.test.cjs`, the transcript reducer and tool row tests; helpers `tests/helpers/fake-vault.cjs` and `tests-integration/helpers/folder-vault.cjs` gain `newNoteFolder`.
+- Docs: `docs/adr/0035-…` (Accepted), `docs/adr/README.md`, ADR 0031/0033/0034 headers (set in UPDATE-1), `docs/architecture.md` (the new port method and where placement happens).
 - No dependencies, no SDK or CLI version change, no build patch change.

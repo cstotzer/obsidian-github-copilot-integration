@@ -1,6 +1,7 @@
 # 0033. Replies show vault paths as note links
 
 - Status: Accepted (Christoph, 2026-12-04, gate P round 2, "all picks")
+- Amended by [0035](0035-the-create-tool-takes-a-note-link-and-places-it-as-obsidian-does.md): a click on a missing note in reasoning or a todo item creates it, as in a reply (Consequences, the open click question)
 - Date: 2026-12-04
 - Capabilities: chat-session, chat-controls; constrains note-link-guidance, note-link-create and every later change that shows agent text
 

@@ -2,6 +2,7 @@
 
 - Status: Accepted (Christoph, 2026-12-04, gate P of note-link-guidance: "All as recommended")
 - Amends: [0031](0031-note-tools-take-a-path-or-a-note-link.md) point 3
+- Amended by [0035](0035-the-create-tool-takes-a-note-link-and-places-it-as-obsidian-does.md): the create tool's exception ends; its description gives a link (point 3)
 - Date: 2026-12-04
 - Capabilities: vault-tools, vault-context, chat-session; constrains semantic-context and every later tool or prompt text that names a note to the agent
 

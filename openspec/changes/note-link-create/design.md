@@ -8,6 +8,7 @@ See proposal.md for why. The current state this design builds on (read on `relea
 - **Link parsing.** `note-ref.ts` `parseNoteArg(raw, isPath)` tells a path from a link (`[[…]]` always a link; `.md` or `isPath` → path; else link text) and splits `linkpath`, `subpath` (heading / block) and drops display text. `resolveNoteArg` resolves through `VaultPort.resolveLink` (`getFirstLinkpathDest(linkpath, '')`) and checks the scope on the resolved note (ADR 0031 point 2).
 - **The port.** `src/core/ports/vault.ts` has no notion of where new notes go. The adapter (`src/adapters/obsidian/vault.ts`) holds `app.fileManager` already (for `trashFile`).
 - **The chat's own create.** `src/ui/chat/note-actions.ts` `open()` sends an agent's link to `workspace.openLinkText(linktext, '', newTab)`; Obsidian creates a missing note. A `data-note-path` element (cards, notices, tool row, chips, labels, and since `note-link-replies` the links in reasoning and todo items) opens only an existing note and otherwise shows "Note not found: <label>".
+- **The tool row.** `src/ui/chat/renderers/blocks.ts` `ToolBlock.update` links the main argument: `pathTarget` resolves a wrapped `[[…]]` only to a note that exists; `missingNote` skips a wrapped link, and a bare `Ideas` has no `.md` candidate. So a create given `[[Ideas]]` shows the raw `[[Ideas]]` text and no link while the note does not exist (before Allow, after Deny, after a refusal); a path shows the unresolved label (`note-link-display` Decision 5). The card's resolved path (`mainArgNote`) lives only on the `PermissionItem`, not on the `ToolItem`.
 - **The card.** `src/ui/chat/renderers/permission.ts` `renderDiff` writes `<label link> · new note · N lines` for a new note (`noteLink(header, ctx, diff.path)`; the label alone does not say which folder).
 - **Obsidian's behaviour**, read in the Obsidian 1.15.1 app bundle (`obsidian-1.15.1.asar`, minified; to be confirmed in the dev Obsidian, task 4.3):
   - `fileManager.createNewMarkdownFileFromLinktext(linktext, sourcePath)`: if `linktext` contains `/`, the parent is the vault root and the whole link text is the path from the root; otherwise the parent is `getNewFileParent(sourcePath, linktext)`. Then `createNewFile` drops a trailing `.md`, normalizes, takes `vault.getAvailablePath(…)` (adds " 1" when the path is taken) and creates missing folders (`getOrCreateFolder`, which reuses a folder of another case).
@@ -33,13 +34,15 @@ See proposal.md for why. The current state this design builds on (read on `relea
 From "Christoph, BRIEF (rework) thread 2026-12-04 19:40Z, picks 9, 10, 11" ("all as recommended, plus links only to the agent and pick 2 as full-folder link with shortest-unique label"):
 
 - **Pick 9, where the note goes.** A link without a folder goes to `fileManager.getNewFileParent('')`: the place a click on that link in the chat would create it. A link with a folder part creates the note at that path from the vault root. "Allowed folders" are checked on the resulting path. A note that already exists is refused, as today.
-- **Pick 10, ADR.** A new ADR amends ADR 0031 point 1 so the create tool accepts a link, drafted **Proposed** (Decision 9).
+- **Pick 10, ADR.** A new ADR amends ADR 0031 point 1 so the create tool accepts a link, drafted Proposed and accepted at gate P (Decision 9).
 - **Pick 11, log point.** `vault-tools`, info: the created path and which folder rule placed it (Decision 8).
 - The tool's description and its result follow the agent-facing link form of `note-link-guidance` (ADR 0034); the card follows `note-link-display` (ADR 0032). Paths keep working as before.
 
 From "Christoph, `note-link-replies` gate P round 2, 2026-12-04 21:37Z, D1" ("all picks"): "In a reply the click creates the note …; `note-link-create` makes both the same." Which way is Decision 7 (Q6).
 
-### Decision 2 (Q1): The port method `newNoteFolder()` (Proposed)
+From "Christoph, gate P of note-link-create, 2026-12-04 23:30Z": **"All as recommended"**. This accepts Q1 to Q6 (Decisions 2 to 7), the log points (Decision 8), ADR 0035 (Decision 9), the texts for the agent (Decision 10), the gate P finding F1 fixed in this change (Decision 11) and the rewording of one scenario (F2).
+
+### Decision 2 (Q1): The port method `newNoteFolder()` (accepted by Christoph on 2026-12-04)
 
 ```ts
 /**
@@ -65,7 +68,7 @@ So it matches a click in the chat in every case: both pass source `''`. Task 4.3
 
 Alternatives: `newNoteFolder(linkpath)` passing the name as `newFilePath` (only selects the creator by extension, always Markdown here); a source note (the active note) for "Same folder" — would differ from the chat's click and make the result depend on what is open; the adapter building the whole path (moves checks out of core, against ADR 0011).
 
-### Decision 3 (Q2): Link parts and links that name a note (Proposed)
+### Decision 3 (Q2): Link parts and links that name a note (accepted by Christoph on 2026-12-04)
 
 `parseNoteArg` is reused with a create-specific path test: a wrapped `[[…]]` is a link; an argument ending in `.md` is a path; an argument a location rule refuses (absolute, `..`, config folder, trash) is a path, so today's refusals stay word for word; anything else is link text (`Ideas`, `Projects/Ideas`). Unlike the read and edit tools, "names an existing entry" does not make it a path: a link's target always gets `.md`, so `Projects` (a folder) names the note `Projects.md` (in the new-note folder), as in Obsidian.
 
@@ -83,7 +86,7 @@ Alternatives: `newNoteFolder(linkpath)` passing the name as `newFilePath` (only 
 
 Alternatives: drop heading and block parts (Obsidian's behaviour; silent); skip resolution and only check the built path (a create of `[[Ideas]]` beside an existing `Projects/Ideas.md` would make every `[[Ideas]]` ambiguous, and a chat click on the same link would open the existing note, not the new one).
 
-### Decision 4 (Q3): Order of checks, core and adapter (Proposed)
+### Decision 4 (Q3): Order of checks, core and adapter (accepted by Christoph on 2026-12-04)
 
 A new pure function in `src/core/vault-tools/note-ref.ts`:
 
@@ -115,7 +118,7 @@ Step 8 runs on the final path, so the scope check of a link equals that of the p
 
 Alternatives: let the adapter place and normalize (Obsidian's own `createNewMarkdownFileFromLinktext`): no scope check before the write, no card preview, and the " 1" suffix on a clash.
 
-### Decision 5 (Q4): The card carries the resolved path; its new-note line names the folder (Proposed)
+### Decision 5 (Q4): The card carries the resolved path; its new-note line names the folder (accepted by Christoph on 2026-12-04)
 
 - `prepare` stores the plan with the final path (step 8), as today: `PlannedWrite.path` is the vault path, `preview.path` the same. `PlannedWrite` gains `placement?: NewNotePlacement` (create only) for the info line (Decision 8). The handler writes `plan.path`, never re-placing the argument, so a setting changed while the card is open does not move the note (the scope is re-checked at the write, as today).
 - `describe()` of the create rule calls `placeNewNote` and `checkPath` without logging and returns `{ mainArg: raw, mainArgNote: path }` when the final path passes the scope, else `{ mainArg: raw }` (never a path outside the scope, as for edit). A link that names a file gives `{ mainArg: raw }`.
@@ -123,13 +126,13 @@ Alternatives: let the adapter place and normalize (Obsidian's own `createNewMark
 
 Alternatives: show the whole path in the header (shows `.md`, against Christoph's "users never see `.md`"); a separate "Location" row (more UI for one fact).
 
-### Decision 6 (Q5): Missing folders are created (Proposed)
+### Decision 6 (Q5): Missing folders are created (accepted by Christoph on 2026-12-04)
 
 A link with a folder part whose folders are missing creates them with the note, as the path form does today (`createIfAbsent`) and as Obsidian's `getOrCreateFolder` does. A folder on the path that exists with another case stays refused (today's refusal "`projects/` exists with a different case; create the note under that folder"), unlike Obsidian, which reuses it: on a case-sensitive file system the agent's link would otherwise land in a folder it did not name, and the refusal is already specified. Creating folders is visible on the card (Decision 5: "new note in Some Folder").
 
 Alternative: refuse missing folders for a link (Obsidian does not; the path form would differ from the link form).
 
-### Decision 7 (Q6): A missing-note link in reasoning and todo items creates the note on click, as in a reply (Proposed)
+### Decision 7 (Q6): A missing-note link in reasoning and todo items creates the note on click, as in a reply (accepted by Christoph on 2026-12-04)
 
 Today a reply's unresolved link is Obsidian's own link and a click creates the note through `openLinkText(linktext, '')`, while the same note in reasoning or a todo item is the plugin's `data-note-path` element, which only says "Note not found". Pick: **agent text behaves as reading view everywhere**. `appendPlainWithNoteLinks` marks a missing note's element with `data-note-create` (only there; cards, notices, tool row, chips and labels never get it). `NoteActions.open` for a `note-path` link whose note is missing: with `data-note-create`, it calls `openLinkText(<the identity's link target, path without .md>, '', newTab)`, which creates the note where a reply's click would (a target with `/` from the root; a root-level name at the new-note location); without the mark, the notice as today. The existing debug line "Note link opened" logs it with `kind: 'note-path'`.
 
@@ -137,7 +140,7 @@ The chat-session requirement "A link to a note that does not exist never creates
 
 Alternatives: replies also only say "Note not found" (breaks "links in the chat behave as in Obsidian", and needs a click handler over Obsidian's own rendered links); leave the two different (Christoph's D1 asks this change to make them the same).
 
-### Decision 8: Log points (Proposed for the new lines; pick 11 accepted)
+### Decision 8: Log points (accepted by Christoph on 2026-12-04; pick 11 accepted earlier)
 
 | Source | Level | When | Text (no note text, no heading, no display text) |
 | --- | --- | --- | --- |
@@ -150,17 +153,28 @@ Alternatives: replies also only say "Note not found" (breaks "links in the chat 
 
 Each line gets a unit test with the recording Log fake (`tests/helpers/recording-log.cjs`): source, level, text, and that the note text, a heading and display text appear in no line. No `chat-session` log point is added (Decision 7 reuses "Note link opened").
 
-### Decision 9: ADR 0035 (Proposed)
+### Decision 9: ADR 0035 (accepted by Christoph on 2026-12-04)
 
-[ADR 0035](../../../docs/adr/0035-the-create-tool-takes-a-note-link-and-places-it-as-obsidian-does.md), drafted **Proposed**: the create tool accepts a link and places it as Obsidian does for an unresolved link followed from no note; links in agent text create a missing note on click, plugin-named links never do. It amends ADR 0031 point 1, ADR 0034 point 3 and settles ADR 0033's open click question. Once Christoph accepts it, task 4.1 sets the "Amended by 0035" lines in ADR 0031, 0033 and 0034 and the README status.
+[ADR 0035](../../../docs/adr/0035-the-create-tool-takes-a-note-link-and-places-it-as-obsidian-does.md), **Accepted** (Christoph, 2026-12-04, gate P: "All as recommended"): the create tool accepts a link and places it as Obsidian does for an unresolved link followed from no note; links in agent text create a missing note on click, plugin-named links never do. It amends ADR 0031 point 1, ADR 0034 point 3 and settles ADR 0033's open click question. UPDATE-1 set its status, the README row and the "Amended by 0035" lines in ADR 0031 (point 1), ADR 0033 (Consequences) and ADR 0034 (point 3); task 4.1 only checks them.
 
-### Decision 10: Texts for the agent (Proposed)
+### Decision 10: Texts for the agent (accepted by Christoph on 2026-12-04)
 
 - **Create description:** "Create a new note in the user's Obsidian vault, written in Obsidian Flavored Markdown. Give the new note as its link, e.g. `[[Projects/Ideas]]`: a link with folders creates the note there, with missing folders; a link without a folder, e.g. `[[Ideas]]`, puts it where the user's Obsidian creates new notes. A vault path works too. The user sees the full text and must approve it. Fails if the link already names a note; use vault_edit_note to change one."
 - **`path` parameter:** no `pattern`; description "The new note: its link, e.g. `[[Projects/Ideas]]`, or its vault path."
 - **Result:** unchanged, `Created [[Inbox/Ideas]] (120 characters).` — the full-folder link tells the agent where the note went.
 - **Edit refusals** (`plan.ts`): "…, or vault_create_note with a path for a new note" → "…, or vault_create_note for a new note" (both places).
 - **Refusals** of Decisions 3 and 4 as written there, through `refusal()` ("Not a user decision: …").
+
+### Decision 11 (gate P F1): A create's tool row shows a link argument as the note's label (accepted by Christoph on 2026-12-04)
+
+Christoph accepted fixing it here (gate P, "All as recommended", F1). The row of a create given a link (`[[Ideas]]`, bare `Ideas`) shows the note as the path form does today: the unresolved label, no brackets, no `.md`, no display text; a click says "Note not found" and never creates the note (ADR 0032; not a `data-note-create` element, Decision 7). Once the note exists the row links to it, as today.
+
+- **Where the note comes from.** The card's resolved path (`mainArgNote`, Decision 5), so a link without a folder shows the note the card names (`Inbox/Ideas`). `ToolItem` gains `mainArgNote?: string`: the transcript reducer copies it from the permission event whose `toolCallId` names the call, whichever of the two items exists first, and it is saved with the tool item (a small vault path, like `mainArg`), so the row keeps the label after Deny and after a reload.
+- **The row** (`ToolBlock.update`): a note that exists (`pathTarget`, unchanged) → the found link; else `mainArgNote` → `{ kind: 'missing', target: mainArgNote }`; else, for a path, `missingNote` as today; else, for a link argument without a card (refused before the card: names a note, heading, scope), the link's note part as plain text (`{ kind: 'plain' }`, text without brackets, display text or `.md`), as an out-of-scope path shows today. `describe` never gives `mainArgNote` for a path outside the scope (Decision 5), so the row never links a refused note.
+- **IN** keeps the argument as written (`[[Ideas]]`), as for every tool (pick 4).
+- No log point (a render detail); no setting.
+
+Alternatives: resolve the link again in the renderer with `newNoteFolder()` (a setting changed after the card would show another folder than the card and the write); show `[[Ideas]]` as it is (the found gap).
 
 ### Libraries considered
 
@@ -186,9 +200,10 @@ Tests first (task 1.1, 1.2) for every touched requirement; rows marked "exists" 
 | "Vault writes are logged…": create info line | exists | `placed by …` (Decision 8) | `vault-write-tools.test.cjs`, `vault-write-plan.test.cjs` (debug/warn/error lines) |
 | `VaultPort.newNoteFolder` | — | Decision 2 | `obsidian-vault-write.test.cjs` (fake `fileManager.getNewFileParent`: root, folder) |
 | chat-session "Paths to missing notes…": reasoning / todo click | exists (notice, nothing created; `note-actions.test.cjs` line 256) | creates (Decision 7) | `note-actions.test.cjs`, `note-links-dom.test.cjs` (mark set only by `appendPlainWithNoteLinks`) |
+| chat-session "A tool call's path to a note that does not exist shows the note's label": a create given a link | raw `[[Ideas]]` text until the note exists | unresolved label from the card's path (Decision 11) | `transcript-view.test.cjs` (row before Allow, after Deny, after a refusal, after reload); `transcript-reducer.test.cjs` (`mainArgNote` on the tool item) |
 | chat-session "A link to a note that does not exist never creates it" | exists (`note-actions.test.cjs` line 130, 203) | unchanged | same tests stay green |
 
-**Stays untested by automated tests (manual checks in task 4.3):** Obsidian's real `getNewFileParent` per setting, and that a chat click and the tool place a link without a folder in the same folder; the card in the real Obsidian.
+**Stays untested by automated tests (manual checks in task 4.3):** Obsidian's real `getNewFileParent` per setting, and that a chat click and the tool place a link without a folder in the same folder; the card and the tool row in the real Obsidian.
 
 ## Risks / Trade-offs
 

@@ -69,8 +69,8 @@ The create tool SHALL place a note given as a link where Obsidian creates the no
 
 #### Scenario: A link without a folder lands where a click in the chat creates it
 - **GIVEN** the vault has no note named "Ideas", whatever "Default location for new notes" is
-- **WHEN** the agent creates `[[Ideas]]`, and in another vault in the same state the user clicks an unresolved `[[Ideas]]` in a reply
-- **THEN** both notes are created in the same folder
+- **WHEN** the agent creates `[[Ideas]]` and the user clicks Allow once
+- **THEN** the note is created in the folder where a click on an unresolved `[[Ideas]]` in a reply would create it
 
 #### Scenario: A link with a folder
 - **GIVEN** the vault has no folder `Some Folder` and no note named "Scratch"
