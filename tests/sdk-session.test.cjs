@@ -128,6 +128,25 @@ test('SdkSession: a dropped type arrives as activity, and is logged once per typ
   assert.match(lines[0].text, /model\.telemetry/);
 });
 
+test('hook.start and hook.end events carrying the reminder map to no turn event, and the session shows them as activity only (note-link-guidance 3.4)', () => {
+  const REMINDER = 'Reminder: write every note you mention as its wikilink from the vault tools, e.g. [[Projects/Plan]], never as a path or in backticks.';
+  const start = { type: 'hook.start', data: { hookInvocationId: 'h1', hookType: 'userPromptSubmitted', input: { prompt: 'What is in [[Plan]]?' } } };
+  const end = { type: 'hook.end', data: { hookInvocationId: 'h1', hookType: 'userPromptSubmitted', success: true, output: { additionalContext: REMINDER } } };
+  assert.equal(mapSessionEvent(start), null);
+  assert.equal(mapSessionEvent(end), null);
+  const { logger, entries } = recordingLogger();
+  const handlers = [];
+  const sdk = { on: (h) => { handlers.push(h); return () => {}; }, send: async () => 'id', abort: async () => {}, disconnect: async () => {}, rpc: { plan: { readSqlTodosWithDependencies: async () => ({ rows: [] }) } } };
+  const session = new SdkSession(sdk, logger.forSource('chat-session'), () => 7);
+  const got = [];
+  session.on((e) => got.push(e));
+  handlers[0](start);
+  handlers[0](end);
+  assert.deepEqual(got, [{ type: 'activity', at: 7 }, { type: 'activity', at: 7 }], 'no text, no user message, no tool event');
+  assert.ok(!JSON.stringify(got).includes('Reminder'), 'the reminder text reaches no event');
+  assert.ok(!JSON.stringify(entries).includes('Reminder: write'), 'nor a log line');
+});
+
 test('readTodos: rows are read; an unknown status is pending; a bad shape or a failing call is TodosUnavailable', async () => {
   const f = fixture('todos');
   assert.deepEqual(readTodoRows(f.todos).map((t) => [t.id, t.status]), f.todos.rows.map((r) => [r.id, r.status]));

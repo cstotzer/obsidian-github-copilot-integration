@@ -47,6 +47,7 @@ function setup(options = {}) {
     ...(options.agents ? { agents: options.agents } : {}),
     ...(options.onSessionCreated ? { onSessionCreated: options.onSessionCreated } : {}),
     ...(options.undoNotes ? { undoNotes: options.undoNotes } : {}),
+    ...(options.linkReminder ? { linkReminder: options.linkReminder } : {}),
   });
   return { manager, sessions, runtime, entries, logger, advance: (ms) => { now += ms; } };
 }
@@ -334,23 +335,46 @@ test('system message: a created session is told to link the notes it mentions as
   assert.match(systemMessage, /provide the modified content/);
 });
 
-test('system message: the link guidance names the heading form and forbids Markdown links to notes, in both messages (wikilink-guidance)', async () => {
+test('system message: the link rule is unconditional, one example, names the heading, block and alias forms, and forbids Markdown links to notes, in both messages (note-link-guidance)', async () => {
   const { CHAT_NOTE_LINKS_INSTRUCTION, CHAT_SYSTEM_MESSAGE_READ_WRITE, CHAT_SYSTEM_MESSAGE_READ_ONLY } = loadSource('core/chat-session/session-manager.ts');
   for (const message of [CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_MESSAGE_READ_WRITE, CHAT_SYSTEM_MESSAGE_READ_ONLY]) {
     assert.ok(message.includes(CHAT_NOTE_LINKS_INSTRUCTION), 'the sentence is in the message');
   }
-  assert.ok(CHAT_NOTE_LINKS_INSTRUCTION.includes('[[Note#Heading]]'), 'heading form');
+  assert.ok(!/When you link/i.test(CHAT_NOTE_LINKS_INSTRUCTION), 'no condition');
+  assert.match(CHAT_NOTE_LINKS_INSTRUCTION, /^Write every note you mention, anywhere in your reply, as an Obsidian wikilink with its full path from the vault root and without \.md/);
+  assert.ok(CHAT_NOTE_LINKS_INSTRUCTION.includes('[[Projects/Plan]]'), 'the full-folder example');
+  assert.ok(CHAT_NOTE_LINKS_INSTRUCTION.includes('[[Projects/Plan#Goals]]'), 'heading form');
   assert.match(CHAT_NOTE_LINKS_INSTRUCTION, /Never write Markdown links such as \[text\]\(#anchor\)/);
   assert.match(CHAT_NOTE_LINKS_INSTRUCTION, /exactly as written in the note/);
-  assert.ok(CHAT_NOTE_LINKS_INSTRUCTION.includes('[[Note#^block-id]]'), 'block form');
-  assert.ok(CHAT_NOTE_LINKS_INSTRUCTION.includes('[[Note|shown text]]'), 'alias form');
+  assert.ok(CHAT_NOTE_LINKS_INSTRUCTION.includes('[[Projects/Plan#^block-id]]'), 'block form');
+  assert.ok(CHAT_NOTE_LINKS_INSTRUCTION.includes('[[Projects/Plan|shown text]]'), 'alias form');
+  assert.match(CHAT_NOTE_LINKS_INSTRUCTION, /but not inside a table/);
+  assert.match(CHAT_NOTE_LINKS_INSTRUCTION, /never inside backticks or code/);
+  assert.match(CHAT_NOTE_LINKS_INSTRUCTION, /Folders are not notes: write them as paths\.$/);
+  assert.ok(!CHAT_NOTE_LINKS_INSTRUCTION.includes('[[Note'), 'no bare-name example');
+});
+
+test('system message: neither chat message holds a bare ![[Note]] or ![[Note#Heading]] embed example, so one link form shows (note-link-guidance)', () => {
+  const { CHAT_SYSTEM_MESSAGE_READ_WRITE, CHAT_SYSTEM_MESSAGE_READ_ONLY, CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION } = loadSource('core/chat-session/session-manager.ts');
+  for (const message of [CHAT_SYSTEM_MESSAGE_READ_WRITE, CHAT_SYSTEM_MESSAGE_READ_ONLY]) {
+    assert.ok(!message.includes('![[Note]]') && !message.includes('![[Note#Heading]]'), 'no bare embed example');
+    assert.ok(!/\[\[Note[\]#|^]/.test(message), 'no [[Note…]] example anywhere');
+  }
+  assert.ok(CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION.includes('Embed with ![[Projects/Plan]], ![[Projects/Plan#Goals]] or ![[image.png]].'));
+});
+
+test('the per-turn reminder holds the same example link as the rule, and is one short line (note-link-guidance)', () => {
+  const { CHAT_NOTE_LINKS_INSTRUCTION, CHAT_NOTE_LINKS_REMINDER } = loadSource('core/chat-session/session-manager.ts');
+  assert.equal(CHAT_NOTE_LINKS_REMINDER, 'Reminder: write every note you mention as its wikilink from the vault tools, e.g. [[Projects/Plan]], never as a path or in backticks.');
+  assert.ok(CHAT_NOTE_LINKS_INSTRUCTION.includes('[[Projects/Plan]]') && CHAT_NOTE_LINKS_REMINDER.includes('[[Projects/Plan]]'));
+  assert.ok(!CHAT_NOTE_LINKS_REMINDER.includes('\n'));
 });
 
 // ── Session options (vault-read-tools, task 1.1) ─────────────────────────────
 
 const TODAYS_CHAT_SYSTEM_MESSAGE = 'You are a helpful AI assistant integrated into Obsidian. When helping users with their documents, provide suggestions, explanations, and content they can use. Never attempt to create, modify, or save files yourself - only provide the content or suggestions. If the user asks you to make changes to their document, provide the modified content that they can review and apply. '
-  + 'Notes in this vault are Obsidian Flavored Markdown, not GitHub or plain Markdown, for everything you write into a note and for note content in a reply. Write a note\'s text as it should be saved, never wrapped in a ```markdown fence. Properties go in YAML frontmatter at the very top, between --- lines; tags and aliases are lists. Tags are #tag or #parent/child, without spaces. Embed with ![[Note]], ![[Note#Heading]] or ![[image.png]]. Callouts are > [!note] Title (or tip, warning, info; a - after the type folds it). Where they fit, use ==highlight==, %%comment%%, ^block-id at a block\'s end, $math$ or $$math$$, ```mermaid, - [ ] tasks, [^1] footnotes. When editing, keep the note\'s conventions: frontmatter keys, tag style, heading levels. '
-  + 'When you link a note in the vault, use an Obsidian wikilink and always give the note\'s name, since the chat has no current note: [[Note]], or [[Folder/Note]] when the name is ambiguous. To link a heading, write [[Note#Heading]] with the heading text exactly as written in the note: no #-slug, no lower-casing, no hyphens. To link a block, write [[Note#^block-id]]. For other link text, write [[Note|shown text]]. Never write Markdown links such as [text](#anchor) or [text](Note.md) for notes. Link a heading or block only when you have seen it in the note\'s text.';
+  + 'Notes in this vault are Obsidian Flavored Markdown, not GitHub or plain Markdown, for everything you write into a note and for note content in a reply. Write a note\'s text as it should be saved, never wrapped in a ```markdown fence. Properties go in YAML frontmatter at the very top, between --- lines; tags and aliases are lists. Tags are #tag or #parent/child, without spaces. Embed with ![[Projects/Plan]], ![[Projects/Plan#Goals]] or ![[image.png]]. Callouts are > [!note] Title (or tip, warning, info; a - after the type folds it). Where they fit, use ==highlight==, %%comment%%, ^block-id at a block\'s end, $math$ or $$math$$, ```mermaid, - [ ] tasks, [^1] footnotes. When editing, keep the note\'s conventions: frontmatter keys, tag style, heading levels. '
+  + 'Write every note you mention, anywhere in your reply, as an Obsidian wikilink with its full path from the vault root and without .md, exactly as the vault tools give it: [[Projects/Plan]], never Projects/Plan.md, `Projects/Plan.md` or a bare note name, and never inside backticks or code. To link a heading, write [[Projects/Plan#Goals]] with the heading text exactly as written in the note: no #-slug, no lower-casing, no hyphens. To link a block, write [[Projects/Plan#^block-id]]. For other link text, write [[Projects/Plan|shown text]], but not inside a table. Never write Markdown links such as [text](#anchor) or [text](Plan.md) for notes. Link a heading or block only when you have seen it in the note\'s text. Folders are not notes: write them as paths.';
 
 test('a new chat session is created with kind chat, the thread\'s model, today\'s system message and no tools', async () => {
   const { manager, runtime } = setup();
@@ -423,7 +447,7 @@ test('system message: on names the write tools and says the user approves every 
 
 // ── vault-write-toggle, Decision 4: read-write and read-only messages ────────
 
-const { CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION: MD, CHAT_NOTE_LINKS_INSTRUCTION: LINKS, systemMessageKind } = loadSource('core/chat-session/session-manager.ts');
+const { CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION: MD, CHAT_NOTE_LINKS_INSTRUCTION: LINKS, CHAT_NOTE_LINKS_REMINDER, systemMessageKind } = loadSource('core/chat-session/session-manager.ts');
 
 const TODAYS_READ_WRITE_MESSAGE = 'You are a helpful AI assistant integrated into Obsidian. You can read, list and search the user\'s Markdown notes with the vault tools. '
   + 'You may change notes only with vault_create_note and vault_edit_note. The user sees each change as a diff and approves or denies it; '
@@ -901,10 +925,32 @@ test('resume: a conversation with recorded sessions resumes the last one with to
   assert.equal(runtime.resumed.length, 1);
   const [id, options] = runtime.resumed[0];
   assert.equal(id, 's-2', 'the last recorded session');
-  assert.deepEqual(options, { kind: 'chat', model: 'gpt', systemMessage: chatSystemMessage(true), tools: [tool], agents: [agent], hiddenBuiltinAgents: ['explore'] });
+  assert.deepEqual(options, { kind: 'chat', model: 'gpt', systemMessage: chatSystemMessage(true), tools: [tool], agents: [agent], hiddenBuiltinAgents: ['explore'], linkReminder: CHAT_NOTE_LINKS_REMINDER });
   assert.equal(session.id, 's-2');
   assert.deepEqual(session.sent, ['hello']);
   assert.deepEqual(created, [], 'a resumed session is not recorded');
+});
+
+test('link reminder: every chat session, created or resumed, gets the reminder; the user\'s text reaches send() unchanged (note-link-guidance 3.2)', async () => {
+  const { manager, sessions, runtime } = setup();
+  const created = await sendAndIdle(manager, sessions, thread('c1'), 'Where is [[Plan]]?');
+  assert.equal(runtime.created[0].linkReminder, CHAT_NOTE_LINKS_REMINDER, 'a new session');
+  assert.deepEqual(created.session.sent, ['Where is [[Plan]]?'], 'the typed text is sent as it is; the hook adds the reminder, not the plugin');
+  const resumed = await sendAndIdle(manager, sessions, recorded('c2', ['s-9']), 'hello');
+  assert.equal(runtime.resumed[0][1].linkReminder, CHAT_NOTE_LINKS_REMINDER, 'a resumed session');
+  assert.deepEqual(resumed.session.sent, ['hello']);
+});
+
+test('link reminder: the option turns it off or changes it; a null or empty text gives no option', async () => {
+  const off = setup({ linkReminder: () => null });
+  await off.manager.getOrCreateSession(thread('c3'));
+  assert.equal('linkReminder' in off.runtime.created[0], false);
+  const empty = setup({ linkReminder: () => '' });
+  await empty.manager.getOrCreateSession(thread('c4'));
+  assert.equal('linkReminder' in empty.runtime.created[0], false);
+  const custom = setup({ linkReminder: () => 'custom' });
+  await custom.manager.getOrCreateSession(thread('c5'));
+  assert.equal(custom.runtime.created[0].linkReminder, 'custom');
 });
 
 test('resume: the todo list is read once right after a resume', async () => {

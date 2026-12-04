@@ -72,6 +72,11 @@ export interface SessionOptions {
   agents?: readonly AgentDefinition[];
   /** Built-in sub-agents to hide in a chat session; an action session ignores them. */
   hiddenBuiltinAgents?: readonly string[];
+  /**
+   * A line added to every user prompt of a chat session (note-link-guidance, Decision 5), without changing what
+   * the plugin stores or shows. Chat sessions only; an action session ignores it, like `tools` and `agents`.
+   */
+  linkReminder?: string;
 }
 
 /** The call a plugin tool's handler runs for. */

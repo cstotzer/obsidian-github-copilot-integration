@@ -954,3 +954,86 @@ test('deleteSession (conversation-delete, Decision 3): deleted; the CLI\'s "Sess
     CopilotClient.deleteError = null;
   }
 });
+
+// ── The link reminder hook (note-link-guidance, task 3.3; design.md Decisions 5, 6 and 8) ──
+
+const REMINDER = 'Reminder: write every note you mention as its wikilink from the vault tools, e.g. [[Projects/Plan]], never as a path or in backticks.';
+
+/** A started runtime with a recorded `chat-session` log, for the sessions' own lines. */
+async function reminderRuntime() {
+  clients.length = 0;
+  const { logger, entries } = recordingLogger();
+  const runtime = new SdkCopilotRuntime(logger.forSource('runtime-connection'), 'darwin', {
+    permissionLog: logger.forSource('tool-permissions'),
+    sessionLog: logger.forSource('chat-session'),
+    now: () => 1000,
+  });
+  await runtime.start(launch);
+  return { runtime, entries };
+}
+
+test('link reminder: a chat session, created or resumed, has onUserPromptSubmitted next to onPreToolUse; it returns exactly { additionalContext }', async () => {
+  const { runtime } = await reminderRuntime();
+  const options = { kind: 'chat', model: 'auto', systemMessage: 'sys', linkReminder: REMINDER };
+  const created = await runtime.createSession(options);
+  const resumed = await runtime.resumeSession('s-2', options);
+  for (const session of [created, resumed]) {
+    const { handlers } = session.sdk.config.hooks;
+    assert.equal(typeof handlers.onPreToolUse, 'function');
+    assert.equal(typeof handlers.onUserPromptSubmitted, 'function');
+    const out = await handlers.onUserPromptSubmitted({ prompt: 'What is in [[Plan]]?', sessionId: 's' }, { sessionId: 's' });
+    assert.deepEqual(out, { additionalContext: REMINDER });
+    assert.deepEqual(Object.keys(out), ['additionalContext'], 'no modifiedPrompt, no decision');
+  }
+});
+
+test('link reminder: a chat session without the option, an empty one, and an action session have no onUserPromptSubmitted', async () => {
+  const { runtime } = await reminderRuntime();
+  const none = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys' });
+  assert.equal(none.sdk.config.hooks.handlers.onUserPromptSubmitted, undefined);
+  assert.equal(typeof none.sdk.config.hooks.handlers.onPreToolUse, 'function');
+  const empty = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', linkReminder: '' });
+  assert.equal(empty.sdk.config.hooks.handlers.onUserPromptSubmitted, undefined);
+  const action = await runtime.createSession({ kind: 'action', model: 'auto', systemMessage: 'sys', linkReminder: REMINDER });
+  assert.equal(action.sdk.config.hooks, undefined, 'an action session has no hooks at all');
+  const resumedAction = await runtime.resumeSession('s-5', { kind: 'action', model: 'auto', systemMessage: 'sys', linkReminder: REMINDER });
+  assert.equal(resumedAction.sdk.config.hooks, undefined);
+});
+
+test('link reminder: a sub-agent\'s prompt input (agentId set) gets nothing and logs nothing', async () => {
+  const { runtime, entries } = await reminderRuntime();
+  const chat = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', linkReminder: REMINDER });
+  const hook = chat.sdk.config.hooks.handlers.onUserPromptSubmitted;
+  assert.equal(await hook({ prompt: 'find it', agentId: 'agent-1', sessionId: 's' }, { sessionId: 's' }), undefined);
+  assert.deepEqual(entries.filter((e) => e.source === 'chat-session' && /Link reminder/.test(e.text)), []);
+});
+
+test('link reminder log: debug "Link reminder added" with the session for a root prompt; no prompt or reminder text in any line', async () => {
+  const { runtime, entries } = await reminderRuntime();
+  const chat = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', linkReminder: REMINDER });
+  await chat.sdk.config.hooks.handlers.onUserPromptSubmitted({ prompt: 'secret question', sessionId: 'abc' }, { sessionId: 'abc' });
+  const lines = entries.filter((e) => /Link reminder/.test(e.text));
+  assert.deepEqual(lines.map((e) => [e.level, e.source, e.text]), [['debug', 'chat-session', 'Link reminder added {"session":"abc"}']]);
+  const all = JSON.stringify(entries);
+  assert.ok(!all.includes('secret question'), 'no prompt text');
+  assert.ok(!all.includes('Reminder: write every note'), 'no reminder text');
+});
+
+test('link reminder log: a log that throws leaves the turn input untouched and ends in a warn line with the error', async () => {
+  clients.length = 0;
+  const { logger, entries } = recordingLogger();
+  const sessionLog = logger.forSource('chat-session');
+  const base = sessionLog.debug.bind(sessionLog);
+  sessionLog.debug = (text, ...rest) => { if (text === 'Link reminder added') throw new Error('log sink broke'); return base(text, ...rest); };
+  const runtime = new SdkCopilotRuntime(logger.forSource('runtime-connection'), 'darwin', { sessionLog, now: () => 1000 });
+  await runtime.start(launch);
+  const chat = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', linkReminder: REMINDER });
+  const out = await chat.sdk.config.hooks.handlers.onUserPromptSubmitted({ prompt: 'secret question', sessionId: 'abc' }, { sessionId: 'abc' });
+  assert.equal(out, undefined, 'nothing added: the prompt goes as it is');
+  const warn = entries.filter((e) => e.level === 'warn' && /^Link reminder not added/.test(e.text));
+  assert.equal(warn.length, 1);
+  assert.equal(warn[0].source, 'chat-session');
+  assert.match(warn[0].text, /^Link reminder not added \{"session":"abc"\}/);
+  assert.match(warn[0].text, /log sink broke/);
+  assert.ok(!JSON.stringify(entries).includes('secret question'));
+});

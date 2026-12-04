@@ -34,14 +34,24 @@ export type PromptBuilder = (session: { id: string; sent: SentNotesView }) => { 
 export const CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION =
   'Notes in this vault are Obsidian Flavored Markdown, not GitHub or plain Markdown, for everything you write into a note and for note content in a reply. Write a note\'s text as it should be saved, never wrapped in a ```markdown fence. '
   + 'Properties go in YAML frontmatter at the very top, between --- lines; tags and aliases are lists. Tags are #tag or #parent/child, without spaces. '
-  + 'Embed with ![[Note]], ![[Note#Heading]] or ![[image.png]]. Callouts are > [!note] Title (or tip, warning, info; a - after the type folds it). '
+  + 'Embed with ![[Projects/Plan]], ![[Projects/Plan#Goals]] or ![[image.png]]. Callouts are > [!note] Title (or tip, warning, info; a - after the type folds it). '
   + 'Where they fit, use ==highlight==, %%comment%%, ^block-id at a block\'s end, $math$ or $$math$$, ```mermaid, - [ ] tasks, [^1] footnotes. When editing, keep the note\'s conventions: frontmatter keys, tag style, heading levels.';
 
-/** Asks the agent to link the notes it mentions in Obsidian's forms (note-links, design.md Decision 7; wikilink-guidance); ends every chat system message. */
+/**
+ * Asks the agent to write every note it mentions as its full-folder wikilink (note-link-guidance, Decision 4);
+ * ends both chat system messages and the Notes Explorer's prompt. Unconditional, one example.
+ */
 export const CHAT_NOTE_LINKS_INSTRUCTION =
-  'When you link a note in the vault, use an Obsidian wikilink and always give the note\'s name, since the chat has no current note: [[Note]], or [[Folder/Note]] when the name is ambiguous. '
-  + 'To link a heading, write [[Note#Heading]] with the heading text exactly as written in the note: no #-slug, no lower-casing, no hyphens. To link a block, write [[Note#^block-id]]. For other link text, write [[Note|shown text]]. '
-  + 'Never write Markdown links such as [text](#anchor) or [text](Note.md) for notes. Link a heading or block only when you have seen it in the note\'s text.';
+  'Write every note you mention, anywhere in your reply, as an Obsidian wikilink with its full path from the vault root and without .md, exactly as the vault tools give it: [[Projects/Plan]], never Projects/Plan.md, `Projects/Plan.md` or a bare note name, and never inside backticks or code. '
+  + 'To link a heading, write [[Projects/Plan#Goals]] with the heading text exactly as written in the note: no #-slug, no lower-casing, no hyphens. To link a block, write [[Projects/Plan#^block-id]]. For other link text, write [[Projects/Plan|shown text]], but not inside a table. '
+  + 'Never write Markdown links such as [text](#anchor) or [text](Plan.md) for notes. Link a heading or block only when you have seen it in the note\'s text. Folders are not notes: write them as paths.';
+
+/**
+ * The line added to every chat prompt through the SDK's `onUserPromptSubmitted` hook (note-link-guidance, Decisions 4 and 5);
+ * it repeats the first sentence of the rule in short and holds the same example link.
+ */
+export const CHAT_NOTE_LINKS_REMINDER =
+  'Reminder: write every note you mention as its wikilink from the vault tools, e.g. [[Projects/Plan]], never as a path or in backticks.';
 
 export const CHAT_SYSTEM_MESSAGE = 'You are a helpful AI assistant integrated into Obsidian. When helping users with their documents, provide suggestions, explanations, and content they can use. Never attempt to create, modify, or save files yourself - only provide the content or suggestions. If the user asks you to make changes to their document, provide the modified content that they can review and apply. ' + CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION + ' ' + CHAT_NOTE_LINKS_INSTRUCTION;
 
@@ -116,6 +126,8 @@ export interface ChatSessionManagerOptions extends Pick<RunTurnOptions, 'inactiv
   agents?: () => readonly AgentDefinition[];
   /** The system message for a new chat session; called per new session. Default: CHAT_SYSTEM_MESSAGE. */
   systemMessage?: () => string;
+  /** The line added to every chat prompt (note-link-guidance); called per new or resumed session. Default: CHAT_NOTE_LINKS_REMINDER; null or empty: none. */
+  linkReminder?: () => string | null;
   /** Undo notes (vault-undo); none by default. */
   undoNotes?: ConversationNotes;
   /** A new Copilot session started for a conversation (conversation-store, Decision 8): the store records its id. */
@@ -235,7 +247,8 @@ export class ChatSessionManager {
     const agents = this.options.agents?.() ?? [];
     const hiddenBuiltinAgents = CHAT_HIDDEN_BUILTIN_AGENTS;
     const systemMessage = this.options.systemMessage?.() ?? CHAT_SYSTEM_MESSAGE;
-    return { kind: 'chat', model: thread.model, systemMessage, tools, agents, hiddenBuiltinAgents };
+    const linkReminder = this.options.linkReminder ? this.options.linkReminder() : CHAT_NOTE_LINKS_REMINDER;
+    return { kind: 'chat', model: thread.model, systemMessage, tools, agents, hiddenBuiltinAgents, ...(linkReminder ? { linkReminder } : {}) };
   }
 
   /** Keeps an opened session for its thread, with its todo tracker and plugin tool names, and logs it at debug. */

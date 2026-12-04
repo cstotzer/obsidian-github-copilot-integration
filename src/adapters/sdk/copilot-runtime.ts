@@ -43,6 +43,7 @@ import {
   type RuleDescriber,
 } from './permissions';
 import { EndingsSink, toSdkTool } from './plugin-tools';
+import { createLinkReminderHook } from './prompt-hook';
 
 /** The SDK's COPILOT_CLI_VERSION, put in by build.js (esbuild define); tests set the global. */
 declare const __COPILOT_SDK_CLI_VERSION__: string | undefined;
@@ -479,7 +480,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
 
   /**
    * The session's config: the plugin-owned working directory (ADR 0009) and,
-   * per kind, the tool filter, the pre-tool hook (chat only) and the
+   * per kind, the tool filter, the pre-tool hook and the link reminder hook (chat only) and the
    * permission handler, which asks the session's broker and fails closed.
    * Chat sessions also get the plugin's tools as definitions (ADR 0022),
    * which report their endings to the session's sink (tool-block-outcomes),
@@ -503,7 +504,16 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
           ? { definitions: options.tools.map((tool) => toSdkTool(tool, this.pluginToolLog, endings)) }
           : {}),
       },
-      ...(options.kind === 'chat' ? { hooks: { handlers: { onPreToolUse: createPreToolUseHook(broker, this.permissionLog) } } } : {}),
+      ...(options.kind === 'chat'
+        ? {
+            hooks: {
+              handlers: {
+                onPreToolUse: createPreToolUseHook(broker, this.permissionLog),
+                ...(options.linkReminder ? { onUserPromptSubmitted: createLinkReminderHook(options.linkReminder, this.sessionLog) } : {}),
+              },
+            },
+          }
+        : {}),
       ...agentsConfig(options),
       ...(policy ? { policy } : {}),
       permissions: {
