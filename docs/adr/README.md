@@ -40,3 +40,4 @@ Decisions that span more than one capability or constrain future changes. Per-ch
 | [0031](0031-note-tools-take-a-path-or-a-note-link.md) | Note tools take a vault path or a note link, and name notes by both | Accepted |
 | [0032](0032-a-note-has-one-canonical-link-and-is-shown-by-its-shortest-unique-label.md) | A note has one canonical link and is shown by its shortest unique label | Accepted |
 | [0033](0033-replies-show-vault-paths-as-note-links.md) | Replies show vault paths as note links | Accepted |
+| [0034](0034-the-agent-sees-notes-only-as-full-folder-links.md) | The agent sees notes only as full-folder links | Proposed |
