@@ -8,8 +8,8 @@ const { recordingLogger } = require('./helpers/recording-log.cjs');
 
 const { UndoNotes, undoNoteText, UNDO_NOTE_BINDINGS_CAP } = loadSource('core/vault-tools/undo-notes.ts');
 
-const EDIT_LINE = (path) => `- The user undid your vault_edit_note of ${path}. The note is back to its text from before your edit. Read it again before you rely on its content.`;
-const CREATE_LINE = (path) => `- The user undid your vault_create_note of ${path}. The note you created is in the trash and no longer in the vault. Check the vault again before you rely on it.`;
+const EDIT_LINE = (path) => `- The user undid your vault_edit_note of [[${path.replace(/\.md$/, '')}]]. The note is back to its text from before your edit. Read it again before you rely on its content.`;
+const CREATE_LINE = (path) => `- The user undid your vault_create_note of [[${path.replace(/\.md$/, '')}]]. The note you created is in the trash and no longer in the vault. Check the vault again before you rely on it.`;
 const HEAD = '[Copilot Agents plugin note, not written by the user]';
 const TAIL = '[End of plugin note]';
 
@@ -22,7 +22,7 @@ function setup({ exists = () => true } = {}) {
   return { notes, entries, debug: () => entries.filter((e) => e.level === 'debug').map((e) => `${e.source} ${e.text}`) };
 }
 
-test('the note text: a marked block, one line per undo, edit and create wording, path and tool only', () => {
+test('the note text: a marked block, one line per undo, edit and create wording, the note as its link and the tool only', () => {
   assert.equal(undoNoteText([edit('a', 'Animals/Sloths.md'), create('b', 'Projects/Ideas.md')]),
     [HEAD, EDIT_LINE('Animals/Sloths.md'), CREATE_LINE('Projects/Ideas.md'), TAIL].join('\n'));
 });

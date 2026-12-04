@@ -135,7 +135,7 @@ test('resolve: a link to a note outside "Allowed folders" is refused without nam
   assert.equal(result.ok, false);
   assert.equal(result.kind, 'refused');
   assert.equal(result.result.reason, 'refused: allowed');
-  assert.equal(result.result.forModel, `${REFUSAL} \`[[Diary]]\` names a note outside the folders the user allows: \`Projects\`.`);
+  assert.equal(result.result.forModel, `${REFUSAL} [[Diary]] names a note outside the folders the user allows: \`Projects\`.`);
   assert.ok(!result.result.forModel.includes('Journal/Diary.md'));
   assert.deepEqual(entries.filter((e) => e.level === 'warn').map((e) => e.text), ['Path refused (allowed): vault_read_note [[Diary]] → Journal/Diary.md']);
 });
@@ -145,7 +145,7 @@ test('resolve: a note of the same name inside the scope is named, not used (no f
   const { resolve } = setup({ vault, folders: ['Projects'] });
   const result = resolve('[[Diary]]');
   assert.equal(result.ok, false);
-  assert.equal(result.result.forModel, `${REFUSAL} \`[[Diary]]\` names a note outside the folders the user allows: \`Projects\`. Notes of that name inside them: Projects/Diary.md. Call again with one of these paths.`);
+  assert.equal(result.result.forModel, `${REFUSAL} [[Diary]] names a note outside the folders the user allows: \`Projects\`. Notes of that name inside them: [[Projects/Diary]]. Call again with one of these links.`);
   assert.ok(!result.result.forModel.includes('Journal/Diary.md'));
   assert.equal(vault.readCount, 0, 'nothing is read');
 });
@@ -156,7 +156,7 @@ test('resolve: at most 5 in-scope notes of the same name are named, then "and N 
   const vault = fakeVault({ notes, links: { Diary: 'Out/Diary.md' } });
   const { resolve } = setup({ vault, folders: ['Projects'] });
   const message = resolve('[[Diary]]').result.forModel;
-  assert.match(message, /Notes of that name inside them: (Projects\/D\d\/Diary\.md, ){4}Projects\/D\d\/Diary\.md and 2 more\. Call again/);
+  assert.match(message, /Notes of that name inside them: (\[\[Projects\/D\d\/Diary\]\], ){4}\[\[Projects\/D\d\/Diary\]\] and 2 more\. Call again/);
 });
 
 test('resolve: a link to a file that is not a note is refused as not Markdown', () => {
@@ -189,7 +189,7 @@ test('resolve: an ambiguous name counts only notes inside the scope', () => {
 test('ambiguityClause names the link, the count, the note used and the others', () => {
   assert.equal(
     ambiguityClause({ written: '[[Plan]]', name: '[[Plan]]', subpath: null, others: ['Archive/Plan.md'], fits: 2 }),
-    '[[Plan]] fits 2 notes; this is the one Obsidian opens; others: Archive/Plan.md',
+    '[[Plan]] fits 2 notes; this is the one Obsidian opens; others: [[Archive/Plan]]',
   );
   assert.equal(ambiguityClause(undefined), '');
 });

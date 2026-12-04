@@ -1853,7 +1853,7 @@ test('chat view: an undo note reaches the agent with the next message, but not t
   await pending;
 
   const [prompt] = sessions[0].sent;
-  assert.match(prompt, /^\[Copilot Agents plugin note, not written by the user\]\n- The user undid your vault_edit_note of VT\/Plan\.md\./);
+  assert.match(prompt, /^\[Copilot Agents plugin note, not written by the user\]\n- The user undid your vault_edit_note of \[\[VT\/Plan\]\]\./);
   assert.ok(prompt.endsWith('\n\nWhat did you change?'), 'the user\'s text comes after the note');
 
   const userShown = shown.find((m) => m.role === 'user');

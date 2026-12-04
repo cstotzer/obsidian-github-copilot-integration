@@ -50,14 +50,14 @@ test('edit: the note is read fresh, not from the cache', async () => {
 test('edit: a passage found 0 times is refused with "read the note again"', async () => {
   const { ctx } = setup();
   const result = await P.planEdit(ctx, { path: 'VT/Plan.md', old_text: 'Status: done', new_text: 'x' });
-  refused(result, /old_text was not found in `VT\/Plan\.md`\. Read the note again and copy the passage exactly/);
+  refused(result, /old_text was not found in \[\[VT\/Plan\]\]\. Read the note again and copy the passage exactly/);
   assert.equal(result.reason, 'old text not found');
 });
 
 test('edit: a passage found 2 times is refused with the count', async () => {
   const { ctx } = setup();
   const result = await P.planEdit(ctx, { path: 'VT/Plan.md', old_text: 'TODO', new_text: 'DONE' });
-  refused(result, /old_text occurs 2 times in `VT\/Plan\.md`\. Include more of the surrounding text so it occurs once\.$/);
+  refused(result, /old_text occurs 2 times in \[\[VT\/Plan\]\]\. Include more of the surrounding text so it occurs once\.$/);
   assert.equal(result.reason, 'old text found 2 times');
 });
 
@@ -110,7 +110,7 @@ test('edit: each cap and argument type is refused as invalid arguments', async (
 test('edit: a missing note and a folder are refused', async () => {
   const { ctx } = setup();
   const missing = await P.planEdit(ctx, { path: 'VT/Gone.md', old_text: 'a', new_text: 'b' });
-  refused(missing, /no note exists at `VT\/Gone\.md`\. Use vault_create_note/);
+  refused(missing, /no note exists at \[\[VT\/Gone\]\]\. Use vault_create_note with a path for a new note, or vault_search_notes to find it\.$/);
   assert.equal(missing.reason, 'note missing');
   const { ctx: ctx2 } = setup({ 'Dir.md/x.md': 'x' });
   const folder = await P.planEdit(ctx2, { path: 'Dir.md', old_text: 'a', new_text: 'b' });
@@ -173,7 +173,7 @@ test('create: a new note is planned with no before text', async () => {
 test('create: an existing note is refused with "use vault_edit_note"', async () => {
   const { ctx, logText } = setup();
   const result = await P.planCreate(ctx, { path: 'VT/Plan.md', content: 'x' });
-  refused(result, /`VT\/Plan\.md` exists\. Use vault_edit_note to change it\.$/);
+  refused(result, /^Not a user decision: .*\[\[VT\/Plan\]\] exists\. Use vault_edit_note to change it\.$/);
   assert.equal(result.reason, 'note exists');
   assert.match(logText(), /Write refused \(note exists\): vault_create_note VT\/Plan\.md/);
 });
@@ -181,17 +181,19 @@ test('create: an existing note is refused with "use vault_edit_note"', async () 
 test('create: a note or a parent folder in another case is refused, naming the existing path', async () => {
   const { ctx } = setup();
   const note = await P.planCreate(ctx, { path: 'vt/plan.md', content: 'x' });
-  refused(note, /`VT\/Plan\.md` exists with a different case; use that path\.$/);
+  refused(note, /\[\[VT\/Plan\]\] exists with a different case\. Use vault_edit_note to change it\.$/);
+  assert.ok(!note.feedback.includes('.md'), note.feedback);
   assert.equal(note.reason, 'note exists with other case');
   const folder = await P.planCreate(ctx, { path: 'vt/Other.md', content: 'x' });
-  refused(folder, /`VT` exists with a different case; use that path/);
+  refused(folder, /`VT\/` exists with a different case; create the note under that folder\.$/);
+  assert.ok(!folder.feedback.includes('.md'), folder.feedback);
   assert.equal(folder.reason, 'folder exists with other case');
 });
 
 test('create: a parent that is a note is refused', async () => {
   const { ctx } = setup();
   const result = await P.planCreate(ctx, { path: 'VT/Plan.md/Sub.md', content: 'x' });
-  refused(result, /`VT\/Plan\.md` is not a folder/);
+  refused(result, /\[\[VT\/Plan\]\] is not a folder/);
 });
 
 test('create: content cap and type, a missing path, and the scope', async () => {
@@ -216,7 +218,7 @@ test('every refusal reads correctly after "because" (no capital, one closing ful
   ];
   for (const r of results) {
     const rest = r.feedback.slice(PREFIX.length);
-    assert.ok(/^[a-z`]/.test(rest), rest);
+    assert.ok(/^[a-z`\[]/.test(rest), rest);
     assert.ok(!rest.endsWith('..'), rest);
   }
 });
@@ -310,7 +312,7 @@ test('edit by link: a link that fits two notes carries the link and the other no
 test('edit by link: a link to nothing is refused as a missing note, naming the link and no path', async () => {
   const { ctx, entries } = setup();
   const result = await P.planEdit(ctx, { path: '[[Missing#Heading|text]]', old_text: 'a', new_text: 'b' });
-  refused(result, /no note found for `\[\[Missing#Heading\]\]`\. Use vault_search_notes to find it, or vault_create_note with a path for a new note/);
+  refused(result, /no note found for \[\[Missing#Heading\]\]\. Use vault_search_notes to find it, or vault_create_note with a path for a new note/);
   assert.equal(result.reason, 'note missing');
   assert.ok(!entries.some((e) => /Heading|text/.test(e.text)), 'no heading or display text in a log line');
 });

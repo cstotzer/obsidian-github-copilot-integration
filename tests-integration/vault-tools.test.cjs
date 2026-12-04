@@ -6,7 +6,7 @@
 //
 // It starts the plugin's own SdkCopilotRuntime with the plugin's VaultTools,
 // whose read and write rules are registered as in main.ts. The vault is a temporary
-// folder behind a node-fs VaultPort test double (below, not in src/): enough
+// folder behind a node-fs VaultPort test double (helpers/folder-vault.cjs, not in src/): enough
 // of Obsidian's behaviour for these checks (normalizePath, Markdown notes,
 // direct children), without Obsidian's metadata cache.
 
@@ -18,7 +18,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { loadSource } = require('../tests/helpers/load-source.cjs');
-const { normalizePath } = require('../tests/helpers/fake-vault.cjs');
+const { folderVault } = require('./helpers/folder-vault.cjs');
 
 const TURN_TIMEOUT_MS = 180_000;
 const VAULT_TOOLS = ['vault_list_folder', 'vault_read_note', 'vault_search_notes'];
@@ -70,105 +70,6 @@ const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
 const { chatSystemMessage, CHAT_HIDDEN_BUILTIN_AGENTS } = loadSource('core/chat-session/session-manager.ts');
 const R = loadSource('core/chat/transcript/reducer.ts');
 const quietLog = { error() {}, warn() {}, info() {}, debug() {}, forSource() { return quietLog; } };
-
-/** A VaultPort on a folder (test double): Markdown notes are `.md` files; dot folders are hidden as Obsidian hides them. */
-function folderVault(root) {
-  const full = (p) => path.join(root, ...p.split('/').filter(Boolean));
-  const hidden = (name) => name.startsWith('.');
-  const walk = (dir, prefix, out) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (hidden(entry.name)) continue;
-      const p = prefix ? `${prefix}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) walk(path.join(dir, entry.name), p, out);
-      else if (/\.md$/i.test(entry.name)) out.push(p);
-    }
-    return out;
-  };
-  return {
-    configDir: '.obsidian',
-    normalize: normalizePath,
-    stat(p) {
-      try {
-        const s = fs.statSync(full(p));
-        return { type: s.isDirectory() ? 'folder' : /\.md$/i.test(p) ? 'note' : 'file' };
-      } catch {
-        return null;
-      }
-    },
-    async readNote(p) {
-      return fs.promises.readFile(full(p), 'utf8');
-    },
-    async readFresh(p) {
-      return fs.promises.readFile(full(p), 'utf8');
-    },
-    // Not atomic like Obsidian's vault.process; enough for a test double.
-    async replaceIfUnchanged(p, expected, next) {
-      let text;
-      try {
-        if (!fs.statSync(full(p)).isFile()) return 'missing';
-        text = fs.readFileSync(full(p), 'utf8');
-      } catch {
-        return 'missing';
-      }
-      if (text !== expected) return 'changed';
-      fs.writeFileSync(full(p), next);
-      return 'written';
-    },
-    async createIfAbsent(p, text) {
-      if (fs.existsSync(full(p))) return 'exists';
-      fs.mkdirSync(path.dirname(full(p)), { recursive: true });
-      try {
-        fs.writeFileSync(full(p), text, { flag: 'wx' });
-        return 'created';
-      } catch (error) {
-        if (error.code === 'EEXIST') return 'exists';
-        throw error;
-      }
-    },
-    findIgnoringCase(p) {
-      const lower = p.toLowerCase();
-      const all = [];
-      const each = (dir, prefix) => {
-        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-          if (hidden(entry.name)) continue;
-          const child = prefix ? `${prefix}/${entry.name}` : entry.name;
-          all.push(child);
-          if (entry.isDirectory()) each(path.join(dir, entry.name), child);
-        }
-      };
-      each(root, '');
-      return all.find((c) => c.toLowerCase() === lower) ?? null;
-    },
-    listFolder(p) {
-      const dir = full(p);
-      if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return null;
-      const folders = [];
-      const notes = [];
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (hidden(entry.name)) continue;
-        const child = p ? `${p}/${entry.name}` : entry.name;
-        if (entry.isDirectory()) folders.push(child);
-        else if (/\.md$/i.test(entry.name)) notes.push(child);
-      }
-      return { folders, notes };
-    },
-    notes: () => walk(root, '', []),
-    tagsOf: () => [],
-    prepareSearch(query) {
-      const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-      return (text) => {
-        const lower = text.toLowerCase();
-        const matches = [];
-        for (const word of words) {
-          const at = lower.indexOf(word);
-          if (at === -1) return null;
-          matches.push([at, at + word.length]);
-        }
-        return { score: 0, matches };
-      };
-    },
-  };
-}
 
 /** One CLI and one vault for the whole file; started by the first test that needs it. */
 let started = null;

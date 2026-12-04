@@ -627,7 +627,7 @@ test('undo notes: a write card binds its tool call to the thread; the next messa
   await turnWith(manager, sessions, t, 'Thanks');
   assert.equal(session.sent.length, 3);
   assert.equal(session.sent[0], 'Edit the plan');
-  assert.match(session.sent[1], /^\[Copilot Agents plugin note, not written by the user\]\n- The user undid your vault_edit_note of VT\/Plan\.md\. .*\n\[End of plugin note\]\n\nWhat did you change\?$/s);
+  assert.match(session.sent[1], /^\[Copilot Agents plugin note, not written by the user\]\n- The user undid your vault_edit_note of \[\[VT\/Plan\]\]\. .*\n\[End of plugin note\]\n\nWhat did you change\?$/s);
   assert.equal(session.sent[2], 'Thanks', 'the note is sent once');
 });
 
@@ -1324,7 +1324,7 @@ function planBuilder(text, calls = []) {
     calls.push(session.id);
     const built = prepareContext({
       port: { current: () => ({ path: 'Plan.md', name: 'Plan', text, selection: null }) },
-      activeRemoved: () => false, pinned: null, maxPromptTokens: 128_000, canRead: () => true, linkTextOf: (path) => path.replace(/\.md$/i, ''), log: quietLog,
+      activeRemoved: () => false, pinned: null, maxPromptTokens: 128_000, canRead: () => true, log: quietLog,
     }).build('Q', session);
     return { text: built.text, notes: built.notes };
   };
