@@ -1,7 +1,7 @@
 // A ChatViewHost (src/ui/chat/chat-view-host.ts) for tests that build a chat view
 // without a plugin. `fakeChatHost(values)` takes the backing values under the names
 // the plugin's members had before the host existed (runtime, logger, activeNote,
-// canReadNote, availableModels, vaultTools, conversations, chatData, settingsStore,
+// canReadNote, linkTextOf, availableModels, vaultTools, conversations, chatData, settingsStore,
 // messagesRemoved, refreshChatTitles, deleteConversation,
 // reportConversationSaveFailure). Every function reads `host.values` per call, so a
 // test changes what the view sees with `chat.host.values.X = v`, as it changed
@@ -15,6 +15,7 @@ function fakeChatHost(values = {}) {
     logger: null,
     activeNote: null,
     canReadNote: () => true,
+    linkTextOf: (path) => path.replace(/\.md$/i, ''),
     availableModels: [],
     vaultTools: null,
     conversations: {},
@@ -41,6 +42,7 @@ function fakeChatHost(values = {}) {
     chatSession: () => settings().get('chatSession'),
     onVaultToolsChange: (listener) => settings().subscribe('vaultTools', () => listener()),
     canReadNote: (path) => backing.canReadNote(path),
+    linkTextOf: (path) => backing.linkTextOf(path),
     deleteConversation: (id) => backing.deleteConversation(id),
     messagesRemoved: (id, options) => backing.messagesRemoved(id, options),
     refreshChatTitles: () => backing.refreshChatTitles(),

@@ -33,6 +33,11 @@ export function shortenPath(path: string): string {
   return `…/${parts.slice(-2).join('/')}`;
 }
 
+/** A note link as the main argument: `[[Plan]]`, `![[Plan#Goals|text]]` (note-link-tools: the row shows it whole). */
+export function isWrappedLink(value: string): boolean {
+  return /^!?\[\[[\s\S]*\]\]$/.test(value.trim());
+}
+
 /** One line, at most `max` characters, with an ellipsis when cut. */
 export function oneLine(text: string, max = SUMMARY_MAX): string {
   const line = text.replace(/\s+/g, ' ').trim();
@@ -69,7 +74,7 @@ export function toolSummary(input: ToolSummaryInput): ToolSummary {
   const main = mainArgument(input.arguments, input.command);
   const argsText = formatArguments(input.arguments);
   const isPath = !!main?.key && PATH_KEYS.has(main.key);
-  const shown = main ? (isPath ? shortenPath(main.value) : main.value) : undefined;
+  const shown = main ? (isPath && !isWrappedLink(main.value) ? shortenPath(main.value) : main.value) : undefined;
   const summary = input.title ? oneLine(input.title) : shown ? oneLine(shown) : input.toolName;
   return {
     summary,

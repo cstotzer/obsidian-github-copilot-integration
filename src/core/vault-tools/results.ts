@@ -10,6 +10,9 @@ import type { PluginToolResult } from '../ports/copilot-runtime';
 import { REFUSAL_PREFIX } from '../permissions/feedback';
 import type { ScopeRule } from './scope';
 
+/** At most this many headings are listed when a heading is missing. */
+export const HEADINGS_MAX = 50;
+
 export type ToolFailure = Extract<PluginToolResult, { ok: false }>;
 
 /** The one wording of a refusal; `reason` is a clause without a capital or a full stop. */
@@ -31,6 +34,41 @@ export const NOTE_CHANGES_OFF: ToolFailure = refused('note changes off', 'changi
 
 export function noteNotFound(path: string): ToolFailure {
   return { ok: false, forModel: `Note not found: ${path}. Use vault_list_folder or vault_search_notes to find it.`, reason: 'not found' };
+}
+
+/** A link that resolves to nothing (note-link-tools, Decision 4); `written` is `[[X]]`. */
+export function linkNotFound(written: string): ToolFailure {
+  return { ok: false, forModel: `No note found for ${written}. Use vault_search_notes or vault_list_folder to find it.`, reason: 'not found' };
+}
+
+/**
+ * A link whose note lies outside "Allowed folders": names the link and the folders, never the note's path;
+ * `inScope` are notes of the same name inside them (at most a few, `more` left out).
+ */
+export function linkOutsideScope(written: string, folders: readonly string[], inScope: readonly string[], more: number): ToolFailure {
+  let message = `\`${written}\` names a note outside the folders the user allows: ${folders.map((f) => `\`${f}\``).join(', ')}`;
+  if (inScope.length > 0) {
+    message += `. Notes of that name inside them: ${inScope.join(', ')}${more > 0 ? ` and ${more} more` : ''}. Call again with one of these paths`;
+  }
+  return refused('allowed', message);
+}
+
+/** A link whose note another scope rule refuses (config folder, trash, location). */
+export function linkOtherRule(rule: ScopeRule, written: string): ToolFailure {
+  return refused(rule, `\`${written}\` names a file the vault tools may not reach`);
+}
+
+/** The heading of a link is not in the note; lists its headings, at most 50 (note-link-tools, Decision 5). */
+export function headingNotFound(path: string, written: string, headings: readonly { text: string; level: number }[]): ToolFailure {
+  const shown = headings.slice(0, HEADINGS_MAX).map((h) => `${'#'.repeat(h.level)} ${h.text}`);
+  const more = headings.length - shown.length;
+  const list = headings.length === 0 ? 'It has no headings.' : `Its headings: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+  return { ok: false, forModel: `Heading not found in ${path}: ${written}. ${list}`, reason: 'heading not found' };
+}
+
+/** A block link (`#^id`) is not read (note-link-tools, Decision 5); `name` is `[[Plan]]`. */
+export function linkIsBlock(name: string): ToolFailure {
+  return { ok: false, forModel: `Block links (\`#^id\`) are not supported; read ${name} without the block.`, reason: 'block link' };
 }
 
 export function folderNotFound(path: string): ToolFailure {

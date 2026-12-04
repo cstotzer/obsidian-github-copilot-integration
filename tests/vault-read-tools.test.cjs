@@ -32,19 +32,19 @@ function setup(options = {}) {
 test('read: a whole note, frontmatter included, with a header of lines', async () => {
   const { read } = setup();
   const result = await read.handler({ path: 'Projects/Plan.md' }, { toolCallId: 'c' });
-  assert.deepEqual(result, { ok: true, text: 'Projects/Plan.md · lines 1–5 of 5\n---\ntags: x\n---\n# Plan\nsecret plan text' });
+  assert.deepEqual(result, { ok: true, text: 'Projects/Plan.md · [[Plan]] · lines 1–5 of 5\n---\ntags: x\n---\n# Plan\nsecret plan text' });
 });
 
 test('read: a line range of a 300-line note gives those 11 lines and the total', async () => {
   const { read } = setup();
   const result = await read.handler({ path: 'Projects/Long.md', start_line: 10, end_line: 20 }, { toolCallId: 'c' });
   const [header, ...body] = result.text.split('\n');
-  assert.equal(header, 'Projects/Long.md · lines 10–20 of 300');
+  assert.equal(header, 'Projects/Long.md · [[Long]] · lines 10–20 of 300');
   assert.equal(body.length, 11);
   assert.equal(body[0], 'line 10');
   assert.equal(body[10], 'line 20');
   const tail = await read.handler({ path: 'Projects/Long.md', start_line: 299, end_line: 900 }, { toolCallId: 'c' });
-  assert.equal(tail.text.split('\n')[0], 'Projects/Long.md · lines 299–300 of 300');
+  assert.equal(tail.text.split('\n')[0], 'Projects/Long.md · [[Long]] · lines 299–300 of 300');
 });
 
 test('read: past 40,000 characters the read is cut at a line end, with "read on with start_line"', async () => {
@@ -56,9 +56,9 @@ test('read: past 40,000 characters the read is cut at a line end, with "read on 
   assert.equal(READ_MAX_CHARS, 40_000);
   assert.equal(body.length, 400);
   assert.ok(body.join('\n').length <= READ_MAX_CHARS);
-  assert.equal(header, 'Big.md · lines 1–400 of 1000 · cut: read on with start_line 401');
+  assert.equal(header, 'Big.md · [[Big]] · lines 1–400 of 1000 · cut: read on with start_line 401');
   const next = await read.handler({ path: 'Big.md', start_line: 401 }, { toolCallId: 'c' });
-  assert.match(next.text.split('\n')[0], /^Big\.md · lines 401–800 of 1000 · cut: read on with start_line 801$/);
+  assert.match(next.text.split('\n')[0], /^Big\.md · \[\[Big\]\] · lines 401–800 of 1000 · cut: read on with start_line 801$/);
 });
 
 test('read: one line longer than the cap is cut inside the line, and the header says so', async () => {
@@ -67,12 +67,12 @@ test('read: one line longer than the cap is cut inside the line, and the header 
   const result = await read.handler({ path: 'One.md' }, { toolCallId: 'c' });
   const [header, body] = result.text.split('\n');
   assert.equal(body.length, READ_MAX_CHARS);
-  assert.equal(header, 'One.md · lines 1–1 of 2 · line 1 is longer than 40000 characters and was cut · cut: read on with start_line 2');
+  assert.equal(header, 'One.md · [[One]] · lines 1–1 of 2 · line 1 is longer than 40000 characters and was cut · cut: read on with start_line 2');
 });
 
 test('read: an empty note', async () => {
   const { read } = setup();
-  assert.deepEqual(await read.handler({ path: 'Empty.md' }, { toolCallId: 'c' }), { ok: true, text: 'Empty.md · empty note (0 lines)' });
+  assert.deepEqual(await read.handler({ path: 'Empty.md' }, { toolCallId: 'c' }), { ok: true, text: 'Empty.md · [[Empty]] · empty note (0 lines)' });
 });
 
 test('read: not found, a folder, and end_line before start_line are plain failures', async () => {
@@ -118,6 +118,15 @@ test('refusals start with "Not a user decision: the plugin refused this call bec
 
 });
 
+test('read: outside the allowed folders is refused by the scope, with its warn line and nothing read', async () => {
+  const { read, vault, entries } = setup({ folders: ['Projects'] });
+  const result = await read.handler({ path: 'Top.md' }, { toolCallId: 'c' });
+  assert.equal(result.reason, 'refused: allowed');
+  assert.ok(result.forModel.startsWith(REFUSAL), result.forModel);
+  assert.equal(vault.readCount, 0);
+  assert.deepEqual(entries.filter((e) => e.level === 'warn').map((e) => e.text), ['Path refused (allowed): vault_read_note Top.md']);
+});
+
 test('read and list succeed with note changes off and log no toggle line (vault-write-toggle)', async () => {
   const { read, list, entries } = setup({ enabled: false });
   assert.equal((await read.handler({ path: 'Top.md' }, { toolCallId: 'c' })).ok, true);
@@ -143,7 +152,7 @@ test('read: Windows-style paths are normalized', async () => {
   const { read } = setup();
   const result = await read.handler({ path: 'Projects\\Plan.md' }, { toolCallId: 'c' });
   assert.equal(result.ok, true);
-  assert.match(result.text, /^Projects\/Plan\.md · /);
+  assert.match(result.text, /^Projects\/Plan\.md · \[\[Plan\]\] · /);
 });
 
 // ── vault_list_folder ────────────────────────────────────────────────────────
@@ -156,10 +165,10 @@ test('list: the root, folders first, without the config folder, .trash and non-M
   const { list } = setup({ vault });
   for (const args of [{}, { path: '' }, undefined]) {
     const result = await list.handler(args, { toolCallId: 'c' });
-    assert.deepEqual(result, { ok: true, text: '/\nalpha/\nZeta/\nA.md\nb.md' });
+    assert.deepEqual(result, { ok: true, text: '/\nalpha/\nZeta/\nA.md · [[A]]\nb.md · [[b]]' });
   }
   const sub = await list.handler({ path: 'alpha' }, { toolCallId: 'c' });
-  assert.equal(sub.text, 'alpha/\nalpha/y.md');
+  assert.equal(sub.text, 'alpha/\nalpha/y.md · [[y]]');
 });
 
 test('list: the 500-entry cap names how many were left out', async () => {
@@ -178,7 +187,7 @@ test('list: with Projects/Work allowed, the root shows only Projects/, Projects 
   const { list } = setup({ vault, folders: ['Projects/Work'] });
   assert.equal((await list.handler({}, { toolCallId: 'c' })).text, '/\nProjects/');
   assert.equal((await list.handler({ path: 'Projects' }, { toolCallId: 'c' })).text, 'Projects/\nProjects/Work/');
-  assert.equal((await list.handler({ path: 'Projects/Work' }, { toolCallId: 'c' })).text, 'Projects/Work/\nProjects/Work/w.md');
+  assert.equal((await list.handler({ path: 'Projects/Work' }, { toolCallId: 'c' })).text, 'Projects/Work/\nProjects/Work/w.md · [[w]]');
   assert.equal((await list.handler({ path: 'Journal' }, { toolCallId: 'c' })).reason, 'refused: allowed');
 });
 
@@ -241,4 +250,163 @@ test('every result built with refusal() carries refused: true and a reason start
   const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'core', 'vault-tools', 'results.ts'), 'utf8');
   assert.equal(source.match(/forModel: refusal\(/g).length, 1);
   assert.equal(source.match(/refusal\(/g).length, 2, 'the definition and its one use in refused()');
+});
+
+// ── Links (note-link-tools 4.1, 4.2) ─────────────────────────────────────────
+
+const linkVault = (extra = {}) => fakeVault({
+  notes: {
+    'Projects/Plan.md': ['# Plan', 'intro', '## Goals', 'goal one', 'goal two', '### Detail', 'detail', '## Risks', 'risk one'].join('\n'),
+    'Projects/Empty.md': '',
+    'Diary/Day.md': 'dear diary',
+  },
+  files: ['Attachments/photo.png'],
+  headings: { 'Projects/Plan.md': [
+    { text: 'Plan', level: 1, line: 1 }, { text: 'Goals', level: 2, line: 3 }, { text: 'Detail', level: 3, line: 6 }, { text: 'Risks', level: 2, line: 8 },
+  ] },
+  ...extra,
+});
+const readCall = (read, args) => read.handler(args, { toolCallId: 'c' });
+
+test('read by link: [[Plan]], bare Plan and [[Plan|x]] give the note; the header names path and link', async () => {
+  const { read } = setup({ vault: linkVault() });
+  for (const path of ['[[Plan]]', 'Plan', '[[Plan|the plan]]', '![[Plan]]']) {
+    const result = await readCall(read, { path });
+    assert.equal(result.ok, true, path);
+    assert.equal(result.text.split('\n')[0], 'Projects/Plan.md · [[Plan]] · lines 1–9 of 9', path);
+  }
+  assert.equal((await readCall(read, { path: '[[Projects/Plan]]' })).ok, true);
+});
+
+test('read: the header names path and link for a path read too, and shows Folder/Note for two notes of a name', async () => {
+  const vault = fakeVault({ notes: { 'A/Twin.md': 'a', 'B/Twin.md': 'b' } });
+  const { read } = setup({ vault });
+  assert.equal((await readCall(read, { path: 'A/Twin.md' })).text, 'A/Twin.md · [[A/Twin]] · lines 1–1 of 1\na');
+  assert.equal((await readCall(read, { path: '[[B/Twin]]' })).text, 'B/Twin.md · [[B/Twin]] · lines 1–1 of 1\nb');
+});
+
+test('read: an empty note by link', async () => {
+  const { read } = setup({ vault: linkVault() });
+  assert.equal((await readCall(read, { path: '[[Empty]]' })).text, 'Projects/Empty.md · [[Empty]] · empty note (0 lines)');
+});
+
+test('read: a link that fits two notes says so, names the note read and the other', async () => {
+  const vault = fakeVault({ notes: { 'Projects/Plan.md': 'p', 'Archive/Plan.md': 'a' }, links: { Plan: 'Projects/Plan.md' } });
+  const { read } = setup({ vault });
+  const result = await readCall(read, { path: '[[Plan]]' });
+  assert.equal(result.text, 'Projects/Plan.md · [[Projects/Plan]] · lines 1–1 of 1 · [[Plan]] fits 2 notes; this is the one Obsidian opens; others: Archive/Plan.md\np');
+  const scoped = setup({ vault, folders: ['Projects'] });
+  const inScope = await readCall(scoped.read, { path: '[[Plan]]' });
+  assert.ok(!inScope.text.includes('Archive'), 'the other note is outside the scope');
+  assert.ok(!inScope.text.includes('fits'));
+});
+
+test('read: a link to nothing fails "No note found for [[X]]" and a link outside the scope is refused without its path', async () => {
+  const { read, vault } = setup({ vault: linkVault(), folders: ['Projects'] });
+  const missing = await readCall(read, { path: '[[Missing]]' });
+  assert.equal(missing.reason, 'not found');
+  assert.match(missing.forModel, /^No note found for \[\[Missing\]\]\./);
+  const outside = await readCall(read, { path: '[[Day]]' });
+  assert.equal(outside.reason, 'refused: allowed');
+  assert.ok(!outside.forModel.includes('Diary/Day.md'));
+  assert.match(outside.forModel, /`\[\[Day\]\]` names a note outside the folders the user allows/);
+  assert.equal(vault.readCount, 0);
+});
+
+test('read: a link to a file that is not a note is refused as not Markdown', async () => {
+  const { read } = setup({ vault: linkVault() });
+  assert.equal((await readCall(read, { path: '[[photo.png]]' })).reason, 'refused: markdown');
+});
+
+test('read: the tool description and parameter show a path and a link', () => {
+  const { read } = setup();
+  assert.match(read.description, /`Projects\/Plan\.md`/);
+  assert.match(read.description, /`\[\[Plan\]\]`/);
+  assert.match(read.parameters.properties.path.description, /`Projects\/Plan\.md`/);
+  assert.match(read.parameters.properties.path.description, /`\[\[Plan\]\]`/);
+});
+
+test('read a heading link: only the section, with the note\'s line numbers and total', async () => {
+  const { read, entries } = setup({ vault: linkVault() });
+  const goals = await readCall(read, { path: '[[Plan#Goals]]' });
+  assert.equal(goals.text, 'Projects/Plan.md · [[Plan#Goals]] · section lines 3–7 of 9\n## Goals\ngoal one\ngoal two\n### Detail\ndetail');
+  const detail = await readCall(read, { path: 'Plan#Detail' });
+  assert.equal(detail.text, 'Projects/Plan.md · [[Plan#Detail]] · section lines 6–7 of 9\n### Detail\ndetail');
+  const last = await readCall(read, { path: '[[Plan#Risks|risks]]' });
+  assert.equal(last.text, 'Projects/Plan.md · [[Plan#Risks]] · section lines 8–9 of 9\n## Risks\nrisk one');
+  assert.ok(entries.some((e) => /^vault_read_note Projects\/Plan\.md: section lines 3–7 of 9, \d+ characters, \d+ ms$/.test(e.text)));
+});
+
+test('read a heading link: start_line and end_line narrow the section; outside it is invalid', async () => {
+  const { read } = setup({ vault: linkVault() });
+  const narrowed = await readCall(read, { path: '[[Plan#Goals]]', start_line: 4, end_line: 5 });
+  assert.equal(narrowed.text, 'Projects/Plan.md · [[Plan#Goals]] · section lines 4–5 of 9\ngoal one\ngoal two');
+  for (const bad of [{ start_line: 1 }, { start_line: 8 }, { end_line: 8 }, { end_line: 2 }]) {
+    const result = await readCall(read, { path: '[[Plan#Goals]]', ...bad });
+    assert.equal(result.reason, 'invalid arguments', JSON.stringify(bad));
+    assert.match(result.forModel, /the section, which runs from line 3 to line 7/);
+  }
+  assert.match((await readCall(read, { path: '[[Plan#Goals]]', start_line: 1 })).forModel, /start_line \(1\) is before the section/);
+});
+
+test('read a heading link: the cap and "read on" stop at the section\'s end', async () => {
+  const line = 'x'.repeat(99);
+  const body = Array.from({ length: 700 }, () => line);
+  const text = ['# Top', '## Big', ...body, '## After', 'tail'].join('\n');
+  const vault = fakeVault({ notes: { 'Big.md': text }, headings: { 'Big.md': [{ text: 'Top', level: 1, line: 1 }, { text: 'Big', level: 2, line: 2 }, { text: 'After', level: 2, line: 703 }] } });
+  const { read } = setup({ vault });
+  const first = await readCall(read, { path: '[[Big#Big]]' });
+  const header = first.text.split('\n')[0];
+  assert.match(header, /^Big\.md · \[\[Big#Big\]\] · section lines 2–\d+ of 704 · cut: read on with start_line \d+$/);
+  const resume = Number(header.match(/start_line (\d+)$/)[1]);
+  const rest = await readCall(read, { path: '[[Big#Big]]', start_line: resume });
+  const tail = rest.text.split('\n');
+  assert.match(tail[0], /section lines \d+–702 of 704$/);
+  assert.ok(!rest.text.includes('## After'), 'the section ends before the next heading');
+});
+
+test('read a heading link: a missing heading lists the headings; none, 3 and 60 headings', async () => {
+  const { read } = setup({ vault: linkVault() });
+  const missing = await readCall(read, { path: '[[Plan#Budget]]' });
+  assert.equal(missing.reason, 'heading not found');
+  assert.equal(missing.forModel, 'Heading not found in Projects/Plan.md: [[Plan#Budget]]. Its headings: # Plan, ## Goals, ### Detail, ## Risks');
+  assert.ok(!missing.forModel.startsWith('Not a user decision'));
+  const none = await readCall(read, { path: '[[Day#Budget]]' });
+  assert.equal(none.forModel, 'Heading not found in Diary/Day.md: [[Day#Budget]]. It has no headings.');
+  const many = fakeVault({ notes: { 'Many.md': 'x' }, headings: { 'Many.md': Array.from({ length: 60 }, (_, i) => ({ text: `H${i + 1}`, level: 2, line: i + 1 })) } });
+  const result = await readCall(setup({ vault: many }).read, { path: '[[Many#Nope]]' });
+  assert.match(result.forModel, /## H1, ## H2,/);
+  assert.match(result.forModel, /## H50 and 10 more$/);
+  assert.ok(!result.forModel.includes('H51'));
+});
+
+test('read a heading link: a block link fails with its reason and reads nothing', async () => {
+  const { read, vault } = setup({ vault: linkVault() });
+  const result = await readCall(read, { path: '[[Plan#^abc123]]' });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'block link');
+  assert.equal(result.forModel, 'Block links (`#^id`) are not supported; read [[Plan]] without the block.');
+  assert.equal(vault.readCount, 0);
+});
+
+test('read a heading link: an invalid link name is invalid arguments', async () => {
+  const { read } = setup({ vault: linkVault() });
+  assert.equal((await readCall(read, { path: '[[#Goals]]' })).reason, 'invalid arguments');
+});
+
+test('log: a read by link logs the note part only, at debug; a refused link at warn with both paths', async () => {
+  const { read, entries, logText } = setup({ vault: linkVault(), folders: ['Projects'] });
+  await readCall(read, { path: '[[Plan#Goals|my goals]]' });
+  await readCall(read, { path: '[[Day]]' });
+  assert.ok(entries.some((e) => e.level === 'debug' && e.text === 'Link resolved: vault_read_note [[Plan#…]] → Projects/Plan.md'));
+  assert.deepEqual(entries.filter((e) => e.level === 'warn').map((e) => e.text), ['Path refused (allowed): vault_read_note [[Day]] → Diary/Day.md']);
+  assert.ok(!/my goals/.test(logText()));
+  assert.ok(!/Goals/.test(logText().replace(/## Goals/g, '')), 'no heading text in a log line');
+});
+
+test('list: notes show path and link, two notes of one name show Folder/Note, folders stay as they are; the description says so', async () => {
+  const vault = fakeVault({ notes: { 'Projects/Plan.md': '', 'Projects/Work/Twin.md': '', 'Projects/Twin.md': '' } });
+  const { list } = setup({ vault });
+  assert.equal((await list.handler({ path: 'Projects' }, { toolCallId: 'c' })).text, 'Projects/\nProjects/Work/\nProjects/Plan.md · [[Plan]]\nProjects/Twin.md · [[Projects/Twin]]');
+  assert.match(list.description, /notes as path and link/);
 });

@@ -266,3 +266,68 @@ test('pending: at most 20 plans; a 21st drops the oldest', () => {
   assert.ok(pending.take('c2'));
   assert.ok(pending.take('c21'));
 });
+
+// ── Edit by a link (note-link-tools 4.3) ──
+
+test('edit by link: [[Plan]] plans against the resolved path; a heading in the link is ignored', async () => {
+  const { ctx, vault } = setup();
+  for (const path of ['[[Plan]]', 'Plan', '[[Plan|the plan]]', '[[Plan#Nope]]', '[[Plan#^blk]]']) {
+    const result = await P.planEdit(ctx, { path, old_text: 'Status: draft', new_text: 'Status: final' });
+    assert.equal(result.ok, true, path);
+    assert.equal(result.plan.path, 'VT/Plan.md');
+    assert.equal(result.plan.after, '# Plan\nStatus: final\nTODO one\nTODO two\n');
+  }
+  assert.equal(vault.readCount, 0);
+});
+
+test('edit by link: [[Folder/Note]] plans against that note, also when the name fits two notes', async () => {
+  const vault = fakeVault({ notes: { 'A/Twin.md': 'a draft', 'B/Twin.md': 'b draft' } });
+  const { ctx } = vaultToolContext({ vault });
+  for (const [path, expected] of [['[[A/Twin]]', 'A/Twin.md'], ['[[B/Twin]]', 'B/Twin.md'], ['B/Twin', 'B/Twin.md'], ['[[B/Twin|the other]]', 'B/Twin.md']]) {
+    const result = await P.planEdit(ctx, { path, old_text: 'draft', new_text: 'final' });
+    assert.equal(result.ok, true, path);
+    assert.equal(result.plan.path, expected, path);
+    assert.equal(result.plan.link.fits, 1, `${path}: a folder-qualified link fits one note`);
+  }
+});
+
+test('edit by link: a heading link finds a passage outside the section (the whole note is searched)', async () => {
+  const vault = fakeVault({ notes: { 'VT/Plan.md': 'Status: draft\n## Goals\ngoal\n' }, headings: { 'VT/Plan.md': [{ text: 'Goals', level: 2, line: 2 }] } });
+  const t = vaultToolContext({ vault });
+  const result = await P.planEdit(t.ctx, { path: '[[Plan#Goals]]', old_text: 'Status: draft', new_text: 'Status: final' });
+  assert.equal(result.ok, true);
+  assert.equal(result.plan.after, 'Status: final\n## Goals\ngoal\n');
+});
+
+test('edit by link: a link that fits two notes carries the link and the other note on the plan', async () => {
+  const vault = fakeVault({ notes: { 'VT/Plan.md': 'a draft', 'Old/Plan.md': 'b' }, links: { Plan: 'VT/Plan.md' } });
+  const { ctx } = vaultToolContext({ vault });
+  const result = await P.planEdit(ctx, { path: '[[Plan]]', old_text: 'draft', new_text: 'final' });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.plan.link, { written: '[[Plan]]', name: '[[Plan]]', subpath: null, others: ['Old/Plan.md'], fits: 2 });
+});
+
+test('edit by link: a link to nothing is refused as a missing note, naming the link and no path', async () => {
+  const { ctx, entries } = setup();
+  const result = await P.planEdit(ctx, { path: '[[Missing#Heading|text]]', old_text: 'a', new_text: 'b' });
+  refused(result, /no note found for `\[\[Missing#Heading\]\]`\. Use vault_search_notes to find it, or vault_create_note with a path for a new note/);
+  assert.equal(result.reason, 'note missing');
+  assert.ok(!entries.some((e) => /Heading|text/.test(e.text)), 'no heading or display text in a log line');
+});
+
+test('edit by link: outside "Allowed folders" is refused before any read, without the path, with the warn line', async () => {
+  const { ctx, vault, entries } = setup({ 'Journal/Diary.md': 'private', 'Projects/Plan.md': 'x' }, { folders: ['Projects'] });
+  const result = await P.planEdit(ctx, { path: '[[Diary]]', old_text: 'private', new_text: 'public' });
+  refused(result, /`\[\[Diary\]\]` names a note outside the folders the user allows: `Projects`/);
+  assert.ok(!result.feedback.includes('Journal/Diary.md'));
+  assert.equal(result.reason, 'refused: allowed');
+  assert.equal(vault.freshReads, 0);
+  assert.deepEqual(entries.filter((e) => e.level === 'warn').map((e) => e.text), ['Path refused (allowed): vault_edit_note [[Diary]] → Journal/Diary.md']);
+});
+
+test('edit by link: an empty link name is refused as invalid arguments', async () => {
+  const { ctx } = setup();
+  const result = await P.planEdit(ctx, { path: '[[#Goals]]', old_text: 'a', new_text: 'b' });
+  refused(result, /the arguments are invalid: a link needs a note name/);
+  assert.equal(result.reason, 'invalid arguments');
+});

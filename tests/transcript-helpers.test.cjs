@@ -107,3 +107,12 @@ test('summary: mainArgIsPath when the main argument came from a path key (note-l
   assert.equal(toolSummary({ toolName: 'web_fetch', arguments: { url: 'https://x/y.md' } }).mainArgIsPath, undefined);
   assert.equal(toolSummary({ toolName: 'grep', arguments: { pattern: 'x', path: 'notes' } }).mainArgIsPath, undefined, 'the main argument is the pattern');
 });
+
+test('summary: a path argument in [[…]] stays whole and still counts as a path (note-link-tools 5.2)', () => {
+  const link = toolSummary({ toolName: 'vault_read_note', arguments: { path: '[[Folder/Plan]]' } });
+  assert.equal(link.summary, '[[Folder/Plan]]');
+  assert.equal(link.mainArg, '[[Folder/Plan]]');
+  assert.equal(link.mainArgIsPath, true);
+  assert.equal(toolSummary({ toolName: 'vault_read_note', arguments: { path: '[[Plan|the plan]]' } }).summary, '[[Plan|the plan]]');
+  assert.equal(toolSummary({ toolName: 'vault_read_note', arguments: { path: 'A/B/Plan.md' } }).summary, '…/B/Plan.md', 'a plain path is still shortened');
+});

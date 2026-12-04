@@ -27,6 +27,8 @@ export interface ChatViewHost {
   /** Calls `listener` when the vault tool settings change; returns the unsubscribe function. */
   onVaultToolsChange(listener: () => void): () => void;
   canReadNote(path: string): boolean;
+  /** Obsidian's shortest link text for a note path, without `.md` (a context item names its note by it). */
+  linkTextOf(path: string): string;
   deleteConversation(id: string): Promise<boolean>;
   messagesRemoved(id: string, options: { reset: boolean }): void;
   refreshChatTitles(): void;

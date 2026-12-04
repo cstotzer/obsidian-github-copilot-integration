@@ -21,8 +21,8 @@ export const YIELD_EVERY = 50;
 
 const DESCRIPTION =
   'Search the Markdown notes of the user\'s Obsidian vault by text (matches paths and content; all words must appear), by tag, or both, '
-  + 'optionally inside one folder. Returns one path per line, with a short excerpt for a content match. '
-  + 'Use vault_read_note to read a result.';
+  + 'optionally inside one folder. Returns one note per line as its path and its link, with a short excerpt for a content match. '
+  + 'Use vault_read_note with either to read a result.';
 
 interface Hit {
   path: string;
@@ -144,7 +144,8 @@ async function searchNotes(ctx: VaultToolContext, rawArgs: unknown): Promise<Plu
   }
 
   const shown = hits.slice(0, limit);
-  const lines = shown.map((hit) => (hit.excerpt === undefined ? hit.path : `${hit.path} — "${hit.excerpt}"`));
+  const named = (path: string) => `${path} · [[${ctx.port.linkTextOf(path)}]]`;
+  const lines = shown.map((hit) => (hit.excerpt === undefined ? named(hit.path) : `${named(hit.path)} — "${hit.excerpt}"`));
   if (lines.length === 0) lines.push('No notes found.');
   if (hits.length > shown.length) lines.push(`… and ${hits.length - shown.length} more (limit ${limit})`);
   if (timedOut) lines.push(`searched ${scanned} of ${total} notes (time limit)`);

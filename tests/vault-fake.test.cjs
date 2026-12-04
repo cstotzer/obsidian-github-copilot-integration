@@ -96,3 +96,60 @@ test('fake vault: trashIfUnchanged removes the note only over the expected text;
   vault.failWrite = new Error('x');
   await assert.rejects(vault.trashIfUnchanged('VT/C.md', 'c'), /x/);
 });
+
+// ── Links (note-link-tools 2.1) ──
+
+test('fake vault: resolveLink finds a unique name, a Folder/Note path and a name with .md', () => {
+  const vault = fakeVault({ notes: { 'Projects/Plan.md': '', 'Top.md': '' } });
+  assert.deepEqual(vault.resolveLink('Plan'), { path: 'Projects/Plan.md', matches: ['Projects/Plan.md'] });
+  assert.deepEqual(vault.resolveLink('projects/plan'), { path: 'Projects/Plan.md', matches: ['Projects/Plan.md'] });
+  assert.deepEqual(vault.resolveLink('Plan.md'), { path: 'Projects/Plan.md', matches: ['Projects/Plan.md'] });
+  assert.deepEqual(vault.resolveLink('Top'), { path: 'Top.md', matches: ['Top.md'] });
+  assert.equal(vault.resolveLink('Missing'), null);
+  assert.equal(vault.resolveLink('ects/Plan'), null, 'a suffix must start at a folder boundary');
+});
+
+test('fake vault: an ambiguous name picks one note and lists every fitting note', () => {
+  const vault = fakeVault({ notes: { 'Projects/Plan.md': '', 'Archive/Plan.md': '' }, links: { Plan: 'Projects/Plan.md' } });
+  assert.deepEqual(vault.resolveLink('Plan'), { path: 'Projects/Plan.md', matches: ['Archive/Plan.md', 'Projects/Plan.md'] });
+  assert.equal(vault.resolveLink('Archive/Plan').path, 'Archive/Plan.md');
+  const plain = fakeVault({ notes: { 'Projects/Plan.md': '', 'Archive/Plan.md': '' } });
+  assert.equal(plain.resolveLink('Plan').path, 'Archive/Plan.md', 'without links: the shortest path');
+});
+
+test('fake vault: a link to a file that is not a note resolves, with no matching note', () => {
+  const vault = fakeVault({ notes: { 'A.md': '' }, files: ['Attachments/photo.png'] });
+  assert.deepEqual(vault.resolveLink('photo.png'), { path: 'Attachments/photo.png', matches: [] });
+});
+
+test('fake vault: linkTextOf is the name, or Folder/Note when two notes share a name', () => {
+  const vault = fakeVault({ notes: { 'Projects/Plan.md': '', 'Archive/Plan.md': '', 'Top.md': '', 'A/B/Deep.md': '', 'C/B/Deep.md': '' }, files: ['x/pic.png'] });
+  assert.equal(vault.linkTextOf('Top.md'), 'Top');
+  assert.equal(vault.linkTextOf('Projects/Plan.md'), 'Projects/Plan');
+  assert.equal(vault.linkTextOf('A/B/Deep.md'), 'A/B/Deep');
+  const alone = fakeVault({ notes: { 'Projects/Plan.md': '' } });
+  assert.equal(alone.linkTextOf('Projects/Plan.md'), 'Plan');
+  assert.equal(alone.linkTextOf('Gone/Missing.md'), 'Gone/Missing', 'a missing path: the path without .md');
+  assert.equal(vault.linkTextOf('x/pic.png'), 'x/pic.png');
+});
+
+test('fake vault: headingSection runs to the next heading of the same or a higher level, or the end', () => {
+  const vault = fakeVault({
+    notes: { 'P.md': '' },
+    headings: { 'P.md': [
+      { text: 'Plan', level: 1, line: 1 },
+      { text: 'Goals', level: 2, line: 12 },
+      { text: 'Detail', level: 3, line: 20 },
+      { text: 'Risks', level: 2, line: 31 },
+      { text: 'Last', level: 3, line: 40 },
+    ] },
+  });
+  assert.deepEqual(vault.headingSection('P.md', 'Goals'), { startLine: 12, endLine: 30 });
+  assert.deepEqual(vault.headingSection('P.md', 'Detail'), { startLine: 20, endLine: 30 });
+  assert.deepEqual(vault.headingSection('P.md', 'Last'), { startLine: 40, endLine: null });
+  assert.deepEqual(vault.headingSection('P.md', 'Plan'), { startLine: 1, endLine: null });
+  assert.equal(vault.headingSection('P.md', 'Budget'), null);
+  assert.equal(vault.headingSection('Other.md', 'Goals'), null);
+  assert.deepEqual(vault.headingsOf('P.md').map((h) => [h.text, h.level]), [['Plan', 1], ['Goals', 2], ['Detail', 3], ['Risks', 2], ['Last', 3]]);
+  assert.deepEqual(vault.headingsOf('Other.md'), []);
+});

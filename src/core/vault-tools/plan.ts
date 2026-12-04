@@ -6,6 +6,7 @@
 // Logs sizes and paths only, never note text.
 
 import { argsObject, checkScoped, refuseWriteWhenOff, scopeOf, type VaultToolContext } from './context';
+import { resolveNoteArg, type ResolvedLink } from './note-ref';
 import type { PluginToolResult } from '../ports/copilot-runtime';
 import { refusal } from './results';
 
@@ -24,6 +25,8 @@ export interface PlannedWrite {
   path: string;
   before: string | null;
   after: string;
+  /** Set when the note was given as a link: the link and the other notes its name fits (for the result's ambiguity clause). */
+  link?: ResolvedLink;
 }
 
 export type PlanResult =
@@ -104,9 +107,18 @@ export async function planEdit(ctx: VaultToolContext, rawArgs: unknown): Promise
     return refuse(ctx, tool, typeof args.path === 'string' ? args.path : '', 'nothing to change', 'old_text and new_text are the same, so there is nothing to change');
   }
 
-  const checked = checkScoped(ctx, scopeOf(ctx), tool, args.path, 'note');
-  if (!checked.ok) return fromToolFailure(checked.result);
+  // A path or a link; a link's heading or block is ignored: the passage is found in the whole note.
+  const checked = resolveNoteArg(ctx, scopeOf(ctx), tool, args.path);
+  if (!checked.ok) {
+    if (checked.kind === 'not-found') {
+      return refuse(ctx, tool, checked.logName, 'note missing',
+        `no note found for \`${checked.written}\`. Use vault_search_notes to find it, or vault_create_note with a path for a new note`);
+    }
+    if (checked.kind === 'invalid') return invalid(ctx, tool, args.path, 'a link needs a note name, e.g. `[[Plan]]`');
+    return fromToolFailure(checked.result);
+  }
   const path = checked.path;
+  const link = checked.link;
 
   const stat = ctx.port.stat(path);
   if (stat?.type === 'folder') return refuse(ctx, tool, path, 'is a folder', `\`${path}\` is a folder`);
@@ -137,7 +149,7 @@ export async function planEdit(ctx: VaultToolContext, rawArgs: unknown): Promise
   if (after.length > NOTE_MAX_CHARS) {
     return refuse(ctx, tool, path, 'too large', `the note would be larger than ${fmt(NOTE_MAX_CHARS)} characters`);
   }
-  return planned(ctx, { tool, path, before, after }, started);
+  return planned(ctx, link ? { tool, path, before, after, link } : { tool, path, before, after }, started);
 }
 
 /** vault_create_note: a new note with `content`, where nothing exists in any case. */
