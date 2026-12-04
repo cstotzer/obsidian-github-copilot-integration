@@ -9,7 +9,8 @@ import type { PrepareResult, ToolRule } from '../permissions/types';
 import type { PluginTool, PluginToolCall, PluginToolResult } from '../ports/copilot-runtime';
 import { checkScoped, refuseWriteWhenOff, scopeOf, type VaultToolContext } from './context';
 import type { UndoJournal } from './journal';
-import { ambiguityClause, notePathForDisplay } from './note-ref';
+import { ambiguityClause, noteForDisplay } from './note-ref';
+import { checkPath } from './scope';
 import type { PendingWrites, WritePlan } from './pending';
 import { CONTENT_MAX_CHARS, CREATE_NOTE, EDIT_NOTE, NEW_TEXT_MAX_CHARS, OLD_TEXT_MAX_CHARS, planCreate, planEdit, type PlanResult, type WriteToolName } from './plan';
 import { NO_APPROVED_CHANGE, noteChanged, writeFailed } from './results';
@@ -50,7 +51,9 @@ export function writeRules(ctx: VaultToolContext, pending: PendingWrites): ToolR
     describe: (args) => {
       const path = pathOf(args);
       if (path === undefined) return {};
-      return { mainArg: name === EDIT_NOTE ? notePathForDisplay(ctx.port, scopeOf(ctx), path) : path };
+      if (name === EDIT_NOTE) return noteForDisplay(ctx.port, scopeOf(ctx), path);
+      const checked = checkPath(path, 'note', scopeOf(ctx));
+      return checked.ok ? { mainArg: path, mainArgNote: checked.path } : { mainArg: path };
     },
     prepare: async (args, { toolCallId }) => toPrepareResult(await plan(ctx, args), toolCallId, ctx, pending),
     release: (toolCallId) => pending.release(toolCallId),

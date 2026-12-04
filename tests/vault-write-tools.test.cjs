@@ -35,7 +35,7 @@ test('the write tools are offered with the read tools, and their rules are write
     assert.equal(rule.access, 'write');
     assert.equal(typeof rule.prepare, 'function');
     assert.equal(typeof rule.release, 'function');
-    assert.deepEqual(rule.describe({ path: 'VT/Plan.md', content: 'secret' }), { mainArg: 'VT/Plan.md' });
+    assert.deepEqual(rule.describe({ path: 'VT/Plan.md', content: 'secret' }), { mainArg: 'VT/Plan.md', mainArgNote: 'VT/Plan.md' });
     assert.equal(tools.tools().find((t) => t.name === name).access, 'write');
   }
 });
@@ -283,12 +283,15 @@ test('edit: describe gives the resolved path of a link, the raw argument when no
   const notes = { 'VT/Plan.md': PLAN, 'Journal/Diary.md': 'x' };
   const { rules } = setup({ notes, folders: ['VT'] });
   const describe = (path) => rules.describe('vault_edit_note', { path });
-  assert.deepEqual(describe('[[Plan]]'), { mainArg: 'VT/Plan.md' });
-  assert.deepEqual(describe('VT/Plan.md'), { mainArg: 'VT/Plan.md' });
+  assert.deepEqual(describe('[[Plan]]'), { mainArg: 'VT/Plan.md', mainArgNote: 'VT/Plan.md' });
+  assert.deepEqual(describe('VT/Plan.md'), { mainArg: 'VT/Plan.md', mainArgNote: 'VT/Plan.md' });
   assert.deepEqual(describe('[[Missing]]'), { mainArg: '[[Missing]]' });
   assert.deepEqual(describe('[[Diary]]'), { mainArg: '[[Diary]]' });
   assert.deepEqual(rules.describe('vault_edit_note', {}), {});
   assert.deepEqual(rules.describe('vault_create_note', { path: '[[Plan]]', content: 'x' }), { mainArg: '[[Plan]]' }, 'create takes paths only');
+  assert.deepEqual(rules.describe('vault_create_note', { path: 'VT/New.md', content: 'x' }), { mainArg: 'VT/New.md', mainArgNote: 'VT/New.md' }, 'create: its path, a new note');
+  assert.deepEqual(rules.describe('vault_create_note', { path: 'Journal/New.md', content: 'x' }), { mainArg: 'Journal/New.md' }, 'create outside the scope: no note');
+  assert.deepEqual(rules.describe('vault_edit_note', { path: 'Journal/Diary.md' }), { mainArg: 'Journal/Diary.md' }, 'a path outside the scope: no note');
 });
 
 test('the edit tool description and path parameter show a path and a link', () => {

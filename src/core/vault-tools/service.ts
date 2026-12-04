@@ -16,7 +16,7 @@ import { UndoJournal } from './journal';
 import { UndoNotes } from './undo-notes';
 import { PendingWrites } from './pending';
 import { NOTES_EXPLORER } from './notes-explorer';
-import { notePathForDisplay } from './note-ref';
+import { noteForDisplay } from './note-ref';
 import { LIST_FOLDER, READ_NOTE, listFolderTool, readNoteTool } from './read-tools';
 import { SEARCH_NOTES, searchNotesTool } from './search';
 import { checkPath } from './scope';
@@ -120,7 +120,7 @@ export class VaultTools {
       access: 'read',
       describe: (args) => {
         const path = pathOf(args);
-        return path === undefined ? {} : { mainArg: notePathForDisplay(this.ctx.port, scopeOf(this.ctx), path) };
+        return path === undefined ? {} : noteForDisplay(this.ctx.port, scopeOf(this.ctx), path);
       },
     });
     registry.register({ name: SEARCH_NOTES, access: 'read', describe: describeSearch });

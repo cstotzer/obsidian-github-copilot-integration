@@ -128,6 +128,8 @@ export interface PermissionItem {
   readOnlyHint?: boolean;
   /** Not saved. */
   mainArg?: string;
+  /** The vault path of the note the main argument names; the card shows it as a note link. Not saved. */
+  mainArgNote?: string;
   /** All arguments as formatted JSON. Not saved. */
   argsText?: string;
   /** The agent's stated reason. Not saved. */
