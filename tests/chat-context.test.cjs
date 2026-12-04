@@ -27,7 +27,7 @@ test('chat context: with "autoIncludeContext" off a newly active note starts rem
   context.refresh();
   assert.equal(context.removedPath, 'Plan.md');
   assert.deepEqual(chipRow.last.items, []);
-  assert.equal(chipRow.last.removedActive, 'Plan');
+  assert.deepEqual(chipRow.last.removedActive, { path: 'Plan.md', name: 'Plan' });
   activeNote.note = noteSnapshot({ path: 'Other.md', name: 'Other' });
   context.refresh();
   assert.equal(context.removedPath, 'Other.md', 'every newly active note starts removed');
@@ -39,9 +39,9 @@ test('chat context: × removes the chip while the note stays active, and another
   assert.equal(chipRow.last.items.length, 1);
   context.removeActive();
   assert.equal(chipRow.last.items.length, 0);
-  assert.equal(chipRow.last.removedActive, 'Plan');
+  assert.deepEqual(chipRow.last.removedActive, { path: 'Plan.md', name: 'Plan' });
   context.refresh();
-  assert.equal(chipRow.last.removedActive, 'Plan', 'the removal lasts');
+  assert.deepEqual(chipRow.last.removedActive, { path: 'Plan.md', name: 'Plan' }, 'the removal lasts');
   activeNote.note = noteSnapshot({ path: 'Other.md', name: 'Other' });
   context.refresh();
   assert.equal(chipRow.last.items.length, 1);

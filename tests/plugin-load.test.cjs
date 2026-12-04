@@ -13,8 +13,21 @@ const { pluginDisk } = require('./helpers/plugin-disk.cjs');
 const { memoryConversationStorage } = require('./helpers/memory-conversation-storage.cjs');
 
 const notices = [];
+/** A DocumentFragment stand-in: a notice with note links is built from one (note-link-display). */
+class FakeFragment {
+  constructor() { this.nodes = []; }
+  appendText(text) { this.nodes.push(text); }
+  appendChild(el) { this.nodes.push(el); }
+  get textContent() { return this.nodes.map((node) => (typeof node === 'string' ? node : node.textContent)).join(''); }
+}
+globalThis.createFragment = () => new FakeFragment();
+globalThis.createEl = require('./helpers/fake-dom.cjs').createEl;
+const fragments = [];
 class Notice {
-  constructor(message) { notices.push(message); }
+  constructor(message) {
+    if (typeof message !== 'string') fragments.push(message);
+    notices.push(typeof message === 'string' ? message : message.textContent);
+  }
 }
 
 /** Recording stand-ins for the editor's modules (editor-actions): the action palette modal, the inline edit popup and the diff review. */
@@ -45,7 +58,7 @@ const mocks = {
   ...diag.mocks,
   ...activeNoteMocks,
   obsidian: {
-    Plugin: class {}, Modal: class {}, Setting: class {}, FuzzySuggestModal: FakeFuzzySuggestModal, SuggestModal: class {}, ItemView: class {}, Notice, FileSystemAdapter: class {},
+    Plugin: class {}, Modal: class {}, Setting: class {}, FuzzySuggestModal: FakeFuzzySuggestModal, SuggestModal: class {}, ItemView: class {}, Notice, FileSystemAdapter: class {}, Keymap: { isModEvent: () => false },
     PluginSettingTab: class { constructor(app, plugin) { this.app = app; this.plugin = plugin; } },
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
@@ -74,10 +87,10 @@ function createPlugin() {
   useRecordingLogger(plugin);
   // Field initializers do not run without the constructor.
   Object.defineProperty(plugin, 'toolRules', { value: new ToolRuleRegistry() });
-  const registered = { commands: [], commandObjects: [], tabs: 0, views: [], ribbon: 0, order: [] };
+  const registered = { commands: [], commandObjects: [], tabs: 0, views: [], ribbon: 0, order: [], vaultEvents: [] };
   plugin.manifest = { id: 'copilot-agents' };
   plugin.app = {
-    vault: { getName: () => 'Vault', adapter: {} },
+    vault: { getName: () => 'Vault', adapter: {}, on: (name, callback) => { registered.vaultEvents.push([name, callback]); return {}; } },
     workspace: { getLeavesOfType: () => [], on: () => ({}) },
   };
   plugin.loadSettings = async function () { this.settingsStore = storeWith({}); };
@@ -344,6 +357,9 @@ test('undo-last-agent-edit: registered without a hotkey; nothing to undo, then t
   const { plugin, registered, gate } = createPlugin();
   const vault = fakeVault({ notes: { 'VT/Plan.md': 'plan after', 'VT/Other.md': 'other after' } });
   Object.defineProperty(plugin, 'vaultPort', { value: vault });
+  const opened = [];
+  plugin.app.vault.getFileByPath = (path) => (vault.stat(path) ? { path } : null);
+  plugin.app.workspace.openLinkText = async (...args) => { opened.push(args); };
   await plugin.onload();
   // onload attaches the diagnostics file sink; record the lines from here on.
   const logEntries = [];
@@ -358,6 +374,7 @@ test('undo-last-agent-edit: registered without a hotkey; nothing to undo, then t
   assert.equal(typeof command.callback, 'function');
 
   notices.length = 0;
+  fragments.length = 0;
   command.callback();
   await settle();
   assert.deepEqual(notices, ['No agent edit to undo in this Obsidian session.']);
@@ -372,7 +389,12 @@ test('undo-last-agent-edit: registered without a hotkey; nothing to undo, then t
   command.callback();
   await settle();
   assert.equal(vault.textOf('VT/Plan.md'), 'plan before');
-  assert.deepEqual(notices.slice(1), ["Undid the agent's edit of VT/Other.md.", "Undid the agent's edit of VT/Plan.md."]);
+  assert.deepEqual(notices.slice(1), ["Undid the agent's edit of Other.", "Undid the agent's edit of Plan."]);
+  // The note in the notice is a link that opens the note's vault path (note-link-display, Decision 6).
+  const [link] = fragments[1].nodes.filter((node) => typeof node !== 'string');
+  assert.equal(link.getAttribute('data-note-path'), 'VT/Other.md');
+  link.dispatch('click');
+  assert.deepEqual(opened, [['VT/Other.md', '', false]]);
   assert.deepEqual(logEntries.filter((e) => e.source === 'vault-tools' && e.level === 'info').map((e) => e.text),
     ['Undo applied by command: VT/Other.md (restored)', 'Undo applied by command: VT/Plan.md (restored)']);
 
@@ -678,4 +700,28 @@ test('inline edit in replace mode runs the same action with replaceSelection: th
   assert.deepEqual(editorStubs.diffs, [[2, 14, 'Reply text.']], 'the diff was shown for the selection');
   assert.deepEqual(edits, [{ text: 'Reply text.', from: { line: 2, ch: 0 }, to: { line: 14, ch: 0 } }]);
   await finish();
+});
+
+test('note names: the vault\'s create, delete and rename events mark the name index stale (note-link-display, Decision 3)', async () => {
+  const { plugin, registered, gate } = createPlugin();
+  await plugin.onload();
+  assert.deepEqual(registered.vaultEvents.map(([name]) => name), ['create', 'delete', 'rename']);
+  let notes = ['A/Plan.md'];
+  plugin.obsidianVault = { notes: () => notes };
+  assert.equal(plugin.noteNames.identity('A/Plan.md').label, 'Plan');
+  notes = ['A/Plan.md', 'B/Plan.md'];
+  assert.equal(plugin.noteNames.identity('A/Plan.md').label, 'Plan', 'stale until an event');
+  for (const [name, callback] of registered.vaultEvents) {
+    plugin.noteNames.identity('A/Plan.md');
+    callback();
+    assert.equal(plugin.noteNames.identity('A/Plan.md').label, 'A/Plan', name);
+    notes = ['A/Plan.md'];
+    callback();
+    assert.equal(plugin.noteNames.identity('A/Plan.md').label, 'Plan', name);
+    notes = ['A/Plan.md', 'B/Plan.md'];
+    callback();
+  }
+  gate.resolve();
+  await settle();
+  await plugin.runtime.shutdown();
 });

@@ -85,6 +85,15 @@ test('custom-tool: name, description as reason, args; the rule describes the mai
   assert.equal(askFor('custom-tool').mainArg, undefined, 'no rule: no main argument');
 });
 
+test('custom-tool: the rule\'s note path goes to the ask next to the main argument (note-link-display)', () => {
+  const rules = new ToolRuleRegistry();
+  rules.register({ name: 'note_lookup', access: 'read', describe: (args) => ({ mainArg: args.title, mainArgNote: 'Notes/Plan.md' }) });
+  const ask = askFor('custom-tool', rules);
+  assert.equal(ask.mainArg, '<title>');
+  assert.equal(ask.mainArgNote, 'Notes/Plan.md');
+  assert.equal('mainArgNote' in askFor('custom-tool'), false);
+});
+
 test('hook (task): the description is the main argument, the prompt is in args, the hook message is the reason', () => {
   const ask = askFor('hook-task');
   assert.equal(ask.kind, 'hook');

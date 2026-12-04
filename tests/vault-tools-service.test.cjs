@@ -55,7 +55,7 @@ test('describe: the path for read and list; for a search only the query\'s lengt
   const { service } = setup();
   const registry = new ToolRuleRegistry();
   service.registerRules(registry);
-  assert.deepEqual(registry.describe('vault_read_note', { path: 'Projects/Plan.md' }), { mainArg: 'Projects/Plan.md' });
+  assert.deepEqual(registry.describe('vault_read_note', { path: 'Projects/Plan.md' }), { mainArg: 'Projects/Plan.md', mainArgNote: 'Projects/Plan.md' });
   assert.deepEqual(registry.describe('vault_list_folder', { path: 'Projects' }), { mainArg: 'Projects' });
   assert.deepEqual(registry.describe('vault_list_folder', {}), {});
   const search = registry.describe('vault_search_notes', { query: 'salary review', tag: 'hr' });
@@ -70,11 +70,13 @@ test('describe: a read link shows as the resolved path, a link outside the scope
   const service = new VaultTools({ port: fakeVault({ notes: { 'Projects/Plan.md': 'x', 'Journal/Diary.md': 'y' } }), log: logger.forSource('vault-tools'), settings: () => settings });
   const registry = new ToolRuleRegistry();
   service.registerRules(registry);
-  assert.deepEqual(registry.describe('vault_read_note', { path: '[[Plan]]' }), { mainArg: 'Projects/Plan.md' });
-  assert.deepEqual(registry.describe('vault_read_note', { path: 'Projects/Plan.md' }), { mainArg: 'Projects/Plan.md' });
+  assert.deepEqual(registry.describe('vault_read_note', { path: '[[Plan]]' }), { mainArg: 'Projects/Plan.md', mainArgNote: 'Projects/Plan.md' });
+  assert.deepEqual(registry.describe('vault_read_note', { path: 'Projects/Plan.md' }), { mainArg: 'Projects/Plan.md', mainArgNote: 'Projects/Plan.md' });
   assert.deepEqual(registry.describe('vault_read_note', { path: '[[Diary]]' }), { mainArg: '[[Diary]]' });
   assert.deepEqual(registry.describe('vault_read_note', { path: '[[Missing]]' }), { mainArg: '[[Missing]]' });
   assert.deepEqual(registry.describe('vault_list_folder', { path: '[[Plan]]' }), { mainArg: '[[Plan]]' }, 'list takes paths only');
+  assert.deepEqual(registry.describe('vault_read_note', { path: 'Journal/Diary.md' }), { mainArg: 'Journal/Diary.md' }, 'a path outside the scope: no note');
+  assert.deepEqual(registry.describe('vault_list_folder', { path: 'Projects/Plan.md' }), { mainArg: 'Projects/Plan.md' }, 'list names no note');
   assert.deepEqual(entries, [], 'describe logs nothing');
 });
 

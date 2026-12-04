@@ -93,3 +93,25 @@ test('markUnresolved: a throwing resolver logs at error and leaves the DOM', () 
   assert.match(entries[0].text, /cache gone/);
   assert.doesNotMatch(entries[0].text, /secret/);
 });
+
+// ── noteIdentityLinkEl (note-link-display, Decision 5) ────────────────────────
+
+const { noteIdentityLinkEl } = loadSource('ui/chat/note-links.ts');
+
+test('noteIdentityLinkEl: the label as text, the canonical link as data-href, the vault path as data-note-path', () => {
+  const a = noteIdentityLinkEl({ link: 'Projects/Plan', label: 'Plan' }, 'Projects/Plan.md', true);
+  assert.equal(a.textContent, 'Plan');
+  assert.equal(a.getAttribute('data-href'), 'Projects/Plan');
+  assert.equal(a.getAttribute('href'), 'Projects/Plan');
+  assert.equal(a.getAttribute('data-note-path'), 'Projects/Plan.md');
+  assert.ok(a.hasClass('internal-link'));
+  assert.equal(a.hasClass('is-unresolved'), false);
+  assert.equal(a.hasAttribute('data-tool-path'), false);
+});
+
+test('noteIdentityLinkEl: a note that does not exist is unresolved, and keeps its marks', () => {
+  const a = noteIdentityLinkEl({ link: 'NLD/New', label: 'New' }, 'NLD/New.md', false);
+  assert.ok(a.hasClass('is-unresolved'));
+  assert.equal(a.getAttribute('data-note-path'), 'NLD/New.md');
+  assert.equal(a.getAttribute('data-href'), 'NLD/New');
+});

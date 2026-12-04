@@ -6,7 +6,10 @@ const { loadSource } = require('./helpers/load-source.cjs');
 const { fakeVault } = require('./helpers/fake-vault.cjs');
 const { recordingLogger } = require('./helpers/recording-log.cjs');
 
-const { UndoJournal, UNDO_JOURNAL_CAP, undoNoticeText } = loadSource('core/vault-tools/journal.ts');
+const { UndoJournal, UNDO_JOURNAL_CAP, undoNoticeParts } = loadSource('core/vault-tools/journal.ts');
+
+/** The notice's parts with each note as its path: the notice before it is linked. */
+const undoNoticeText = (outcome) => undoNoticeParts(outcome).map((part) => (typeof part === 'string' ? part : part.note)).join('');
 
 const DRAFT = '# Plan\nStatus: draft\n';
 const FINAL = '# Plan\nStatus: final\n';
@@ -239,4 +242,22 @@ test('onUndone: once per applied undo with the undone entry; never for a refused
   await journal.undo('c2', 'command');
   assert.equal(undone.length, 1);
   assert.deepEqual([undone[0].id, undone[0].state, undone[0].tool], ['c2', 'undone', 'vault_create_note']);
+});
+
+test('undoNoticeParts: every outcome, with the note as its own part (note-link-display, Decision 6)', async () => {
+  const { journal, vault, edit, create } = setup();
+  edit();
+  create();
+  assert.deepEqual(undoNoticeParts(await journal.undo('c1', 'button')), ["Undid the agent's edit of ", { note: 'VT/Plan.md' }, '.']);
+  assert.deepEqual(undoNoticeParts(await journal.undo('c2', 'button')), ['Moved ', { note: 'VT/New.md' }, ' to the trash.']);
+  assert.deepEqual(undoNoticeParts(await journal.undo('c1', 'button')), ['This edit is already undone.']);
+  assert.deepEqual(undoNoticeParts(await journal.undo('nope', 'button')), ['This edit can no longer be undone in this Obsidian session.']);
+  assert.deepEqual(undoNoticeParts(null), ['No agent edit to undo in this Obsidian session.']);
+  edit('c3');
+  vault.setText('VT/Plan.md', 'typed');
+  assert.deepEqual(undoNoticeParts(await journal.undo('c3', 'button')), [{ note: 'VT/Plan.md' }, " changed since the agent's edit; not undone."]);
+  create('c4', 'VT/Gone.md');
+  assert.deepEqual(undoNoticeParts(await journal.undo('c4', 'button')), [{ note: 'VT/Gone.md' }, ' no longer exists; not undone.']);
+  assert.deepEqual(undoNoticeParts({ type: 'failed', entry: { path: 'VT/Plan.md' } }), ['Could not undo the edit of ', { note: 'VT/Plan.md' }, '. See the log.']);
+  assert.deepEqual(undoNoticeParts({ type: 'refused', reason: 'note-changed' }), ['The note', " changed since the agent's edit; not undone."]);
 });

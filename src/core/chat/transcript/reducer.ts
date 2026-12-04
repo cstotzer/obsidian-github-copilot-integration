@@ -385,6 +385,7 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
         ...(card.mcpServer !== undefined ? { mcpServer: card.mcpServer } : {}),
         ...(card.readOnlyHint !== undefined ? { readOnlyHint: card.readOnlyHint } : {}),
         ...(card.mainArg !== undefined ? { mainArg: card.mainArg } : {}),
+        ...(card.mainArgNote !== undefined ? { mainArgNote: card.mainArgNote } : {}),
         ...(card.argsText !== undefined ? { argsText: card.argsText } : {}),
         ...(card.reason !== undefined ? { reason: card.reason } : {}),
         ...(card.diff !== undefined && !isCovered ? { diff: card.diff } : {}),

@@ -1,0 +1,93 @@
+// A note's identity (note-link-display, design.md Decisions 2 and 3, ADR 0032):
+// its canonical link (the full path from the vault root without `.md`) and its
+// shortest unique label, the same for every surface the plugin draws. Pure:
+// the note paths come from a list source; nothing here touches Obsidian.
+
+import type { Log } from '../diagnostics/logger';
+
+export interface NoteIdentity {
+  /** Full path from the vault root without `.md`, plus `#subpath` when given: the link target. */
+  link: string;
+  /** Shortest unique name; with a subpath `Label > Heading`. */
+  label: string;
+}
+
+/** Whether a path names a Markdown note (`.md`, any case). */
+export function isNotePath(path: string): boolean {
+  return /\.md$/i.test(path);
+}
+
+const withoutExtension = (path: string): string => path.replace(/\.md$/i, '');
+
+/**
+ * Index of note names, built from a list of note paths on first use and again
+ * after `invalidate()`. A label lookup is a map lookup plus a suffix check over
+ * the few notes that share the file name.
+ */
+export class NoteNameIndex {
+  /** Lower-cased note name → the lower-cased segments of every note with that name. */
+  private byName: Map<string, string[][]> | null = null;
+  private paths: Set<string> = new Set();
+
+  constructor(
+    private readonly source: () => readonly string[],
+    private readonly log: Log,
+  ) {}
+
+  /** Marks the index stale; the next lookup rebuilds it. */
+  invalidate(): void {
+    this.byName = null;
+  }
+
+  /** Whether a Markdown note is at `path` (case-insensitive), as of the last rebuild. */
+  has(path: string): boolean {
+    this.build();
+    return this.paths.has(withoutExtension(path).toLowerCase());
+  }
+
+  identity(path: string, subpath?: string): NoteIdentity {
+    const base = withoutExtension(path);
+    const segments = base.split('/');
+    let label = this.shortest(segments);
+    let link = base;
+    const sub = subpath?.replace(/^#/, '') ?? '';
+    if (sub !== '') {
+      link = `${base}#${sub}`;
+      label = `${label} > ${sub}`;
+    }
+    return { link, label };
+  }
+
+  private build(): Map<string, string[][]> {
+    if (this.byName) return this.byName;
+    const byName = new Map<string, string[][]>();
+    const paths = new Set<string>();
+    const notes = this.source();
+    for (const note of notes) {
+      const lower = withoutExtension(note).toLowerCase();
+      paths.add(lower);
+      const segments = lower.split('/');
+      const name = segments[segments.length - 1];
+      const list = byName.get(name);
+      if (list) list.push(segments);
+      else byName.set(name, [segments]);
+    }
+    this.byName = byName;
+    this.paths = paths;
+    this.log.debug('Note name index rebuilt', { notes: notes.length });
+    return byName;
+  }
+
+  /** The last k segments, for the smallest k no other note ends with; the full path when none is unique. */
+  private shortest(segments: string[]): string {
+    const byName = this.build();
+    const lower = segments.map((s) => s.toLowerCase());
+    const same = (byName.get(lower[lower.length - 1]) ?? []).filter((other) => other.join('/') !== lower.join('/'));
+    for (let k = 1; k <= segments.length; k++) {
+      const suffix = lower.slice(-k);
+      const taken = same.some((other) => other.length >= k && other.slice(-k).every((s, i) => s === suffix[i]));
+      if (!taken) return segments.slice(-k).join('/');
+    }
+    return segments.join('/');
+  }
+}

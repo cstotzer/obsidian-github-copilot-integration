@@ -159,12 +159,27 @@ export function resolveNoteArg(ctx: VaultToolContext, scope: ScopeContext, tool:
  * its path. No log line.
  */
 export function notePathForDisplay(port: VaultPort, scope: ScopeContext, raw: string): string {
+  return noteForDisplay(port, scope, raw).mainArg;
+}
+
+/**
+ * What `describe()` returns for a note argument (note-link-display, Decision 4):
+ * `mainArg` as `notePathForDisplay` gives it, and `mainArgNote`, the vault path
+ * of the note, only when the argument names one inside the scope: a link that
+ * resolves there, or a `.md` path there. A link to nothing and a note outside
+ * the scope give none, so the card never reveals a path outside the scope.
+ */
+export function noteForDisplay(port: VaultPort, scope: ScopeContext, raw: string): { mainArg: string; mainArgNote?: string } {
   const parsed = parseNoteArg(raw, pathTest(port, scope));
-  if (parsed.kind !== 'link') return raw;
+  if (parsed.kind === 'invalid') return { mainArg: raw };
+  if (parsed.kind === 'path') {
+    const checked = checkPath(raw, 'note', scope);
+    return checked.ok ? { mainArg: raw, mainArgNote: checked.path } : { mainArg: raw };
+  }
   const resolved = port.resolveLink(parsed.linkpath);
-  if (!resolved) return raw;
+  if (!resolved) return { mainArg: raw };
   const checked = checkPath(resolved.path, 'note', scope);
-  return checked.ok ? checked.path : raw;
+  return checked.ok ? { mainArg: checked.path, mainArgNote: checked.path } : { mainArg: raw };
 }
 
 /** The clause for a result when a link fits more than one note inside the scope; empty otherwise. */

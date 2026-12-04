@@ -88,7 +88,7 @@ const obj = (value: unknown): Data => (value !== null && typeof value === 'objec
 
 /** What the mapping needs from the tool rule registry. */
 export interface RuleDescriber {
-  describe(name: string, args: unknown): { mainArg?: string };
+  describe(name: string, args: unknown): { mainArg?: string; mainArgNote?: string };
 }
 
 /**
@@ -136,10 +136,12 @@ export function toAsk(request: PermissionRequest, invocation: PermissionHandlerI
       if (r.args !== undefined) ask.args = r.args;
       break;
     }
-    case 'custom-tool':
-      assign(ask, { reason: str(r.toolDescription), mainArg: rules?.describe(ask.toolName, r.args).mainArg });
+    case 'custom-tool': {
+      const described = rules?.describe(ask.toolName, r.args);
+      assign(ask, { reason: str(r.toolDescription), mainArg: described?.mainArg, mainArgNote: described?.mainArgNote });
       if (r.args !== undefined) ask.args = r.args;
       break;
+    }
     case 'hook': {
       const message = str(r.hookMessage);
       assign(ask, {

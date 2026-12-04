@@ -3,8 +3,9 @@
 // MarkdownRenderer and setIcon; tests pass fakes.
 
 import type { Log } from '../../core/diagnostics/logger';
+import type { NoteIdentity } from '../../core/notes/note-identity';
 import type { PermissionAnswer } from '../../core/permissions/types';
-import type { UndoEntry, UndoOutcome } from '../../core/vault-tools/journal';
+import type { NoticePart, UndoEntry, UndoOutcome } from '../../core/vault-tools/journal';
 
 export interface UiTimers {
   setTimeout(callback: () => void, ms: number): unknown;
@@ -29,8 +30,8 @@ export interface UndoHost {
   undo(id: string): Promise<UndoOutcome>;
   /** Calls `listener` with the id of each entry that changed; returns the unsubscribe. */
   subscribe(listener: (id: string) => void): () => void;
-  /** Shows a notice (Obsidian's Notice). */
-  notify(text: string): void;
+  /** Shows a notice, its notes as links (note-link-display, Decision 6). */
+  notify(parts: readonly NoticePart[]): void;
 }
 
 /** Finds notes from the vault root (note-links, design.md Decision 2); only existing files resolve. */
@@ -39,6 +40,16 @@ export interface NoteResolver {
   resolveNote(linktext: string): string | null;
   /** The vault path of the existing file a tool path names (design.md Decision 6), else null. */
   vaultPathOf(path: string): string | null;
+  /** A note's canonical link and shortest unique label (note-link-display, Decision 2); `path` is its vault path, `subpath` a heading or block. */
+  noteIdentity(path: string, subpath?: string): NoteIdentity;
+  /** Whether a note exists at the vault path `path`, for the resolved look when a link is drawn. */
+  noteExists(path: string): boolean;
+  /**
+   * For a tool's path argument that names no existing file: the vault path of the note it names (a `.md` path
+   * inside the vault folder), and whether the vault tools' scope allows it. Else null (not a note path, outside
+   * the vault folder, or no vault tools service).
+   */
+  missingNote(arg: string): { path: string; inScope: boolean } | null;
 }
 
 export interface RenderContext {

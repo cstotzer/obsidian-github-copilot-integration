@@ -250,6 +250,17 @@ test('card: a write\'s preview becomes the card\'s diff; other cards have none',
   assert.equal('diff' in toCardData({ requestId: 'w1', ask: writeAsk(), openedAt: 0 }), false);
 });
 
+test('card: the note of the main argument flows from the ask to the card and the item, and is never saved', () => {
+  const card = toCardData({ requestId: 'w1', ask: { ...writeAsk(), mainArgNote: 'VT/Plan.md' }, openedAt: 0 });
+  assert.equal(card.mainArgNote, 'VT/Plan.md');
+  assert.equal('mainArgNote' in toCardData({ requestId: 'w1', ask: writeAsk(), openedAt: 0 }), false);
+  const opened = run([{ type: 'permission-request', requestId: 'w1', toolCallId: 'cw', card: writeCard({ mainArgNote: 'VT/Plan.md' }), at: 2 }]).state;
+  assert.equal(opened.byId.w1.mainArgNote, 'VT/Plan.md');
+  const saved = S.toSavedItems(R.transcriptTree(opened));
+  assert.equal('mainArgNote' in saved[0], false);
+  assert.equal('mainArg' in saved[0], false);
+});
+
 test('reducer: an open write card has the diff; once resolved it is dropped', () => {
   const opened = run([
     { type: 'tool-start', toolCallId: 'cw', toolName: 'vault_edit_note', at: 1 },

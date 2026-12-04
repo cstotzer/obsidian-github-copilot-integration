@@ -9,6 +9,7 @@ const { recordingLogger } = require('./helpers/recording-log.cjs');
 
 const { QueuedMessagesView } = loadSource('ui/chat/queued-messages.ts');
 const { selectionLabel } = loadSource('ui/chat/selection-label.ts');
+const { fakeNotes } = require('./helpers/fake-notes.cjs');
 
 function context() {
   const { logger } = recordingLogger();
@@ -24,7 +25,7 @@ function view() {
 
 const items = [
   { id: 'q1', text: 'First\nline two', selection: null },
-  { id: 'q2', text: 'Second', selection: { text: 'x'.repeat(70), sourceFile: 'Plan' } },
+  { id: 'q2', text: 'Second', selection: { text: 'x'.repeat(70), sourceFile: 'Plan', path: 'Projects/Plan.md', fromLine: 1, toLine: 2 } },
 ];
 
 test('queued blocks: the container is a list, hidden when empty', () => {
@@ -88,9 +89,21 @@ test('queued blocks: a selection shows the chip\'s label', () => {
   v.render(items, { held: false, turnRunning: true });
   const [first, second] = el.findAll('copilot-queued-message');
   assert.equal(first.find('copilot-queued-selection'), null);
-  assert.equal(second.find('copilot-queued-selection').textContent, `\u{1F4CE} "Plan" — ${'x'.repeat(60)}...`);
-  assert.equal(selectionLabel({ text: 'short', sourceFile: 'Plan' }), '\u{1F4CE} "Plan" — short');
-  assert.equal(selectionLabel(items[1].selection), `\u{1F4CE} "Plan" — ${'x'.repeat(60)}...`);
+  const label = second.find('copilot-queued-selection');
+  assert.equal(label.textContent, `\u{1F4CE} Plan \u2014 ${'x'.repeat(60)}...`);
+  assert.equal(selectionLabel({ text: 'short', sourceFile: 'Plan' }), '\u{1F4CE} Plan \u2014 short');
+  assert.equal(selectionLabel(items[1].selection), `\u{1F4CE} Plan \u2014 ${'x'.repeat(60)}...`);
+  const a = label.querySelector('a.internal-link');
+  assert.deepEqual([a.textContent, a.getAttribute('data-href'), a.getAttribute('data-note-path')], ['Plan', 'Projects/Plan', 'Projects/Plan.md']);
+});
+
+test('queued blocks: with a resolver the selection\'s note is its shortest unique name, unresolved when gone', () => {
+  const el = createDiv();
+  const v = new QueuedMessagesView(el, { ...context(), notes: fakeNotes(['A/Plan.md', 'B/Plan.md']) }, { edit() {}, play() {} });
+  v.render([{ id: 'q', text: 't', selection: { text: 'abc', sourceFile: 'Plan', path: 'A/Plan.md', fromLine: 1, toLine: 1 } }, { id: 'r', text: 't', selection: { text: 'abc', sourceFile: 'Gone', path: 'Gone.md', fromLine: 1, toLine: 1 } }], { held: false, turnRunning: true });
+  const [a, b] = el.findAll('copilot-queued-selection').map((s) => s.querySelector('a'));
+  assert.deepEqual([a.textContent, a.hasClass('is-unresolved')], ['A/Plan', false]);
+  assert.deepEqual([b.textContent, b.hasClass('is-unresolved')], ['Gone', true]);
 });
 
 test('queued blocks: the buttons call edit(id) and play(id)', () => {

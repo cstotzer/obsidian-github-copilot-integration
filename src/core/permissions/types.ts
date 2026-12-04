@@ -25,6 +25,8 @@ export interface PermissionAsk {
   /** The MCP server's own read-only flag; labels the card only. */
   readOnlyHint?: boolean;
   mainArg?: string;
+  /** The vault path of the note the main argument names, when a plugin tool's rule is sure of it (note-link-display, Decision 4). */
+  mainArgNote?: string;
   /** The call's arguments, a JSON value. */
   args?: unknown;
   /** The agent's stated reason, or the tool's description. */
@@ -73,7 +75,7 @@ export interface ToolRule {
   name: string;
   access: 'read' | 'write';
   /** Display details for the card. */
-  describe?(args: unknown): { mainArg?: string };
+  describe?(args: unknown): { mainArg?: string; mainArgNote?: string };
   /**
    * Write rules: plans the change before the card (ADR 0022). The broker
    * awaits it; a refusal is denied without a card, a throw fails closed.

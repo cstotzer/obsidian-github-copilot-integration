@@ -544,18 +544,24 @@ function toolRow(item, paths = ['notes/today.md']) {
   return { container, block: container.find('copilot-transcript-tool'), row: rows(container)[0] };
 }
 const toolLinks = (el) => el.querySelectorAll('a.internal-link[data-tool-path]');
+/** The row's link to a note (note-link-display): the label, marked data-note-path. */
+const noteRowLinks = (el) => el.querySelectorAll('a.internal-link[data-note-path]');
 
-test('tool row: a path to a vault note is a link with the note\'s name, without .md', () => {
+test('tool row: a path to a vault note is a link with the note\'s label, without .md; same-named notes differ', () => {
   const { row } = toolRow(tool('t', { title: undefined, summary: '…/x/today.md', mainArg: '/Users/me/Vault/notes/today.md', mainArgIsPath: true }), ['x/today.md', 'notes/today.md']);
-  const [a] = toolLinks(row);
-  assert.equal(a.getAttribute('data-href'), 'notes/today.md');
-  assert.equal(a.textContent, 'today');
+  const [a] = noteRowLinks(row);
+  assert.equal(a.getAttribute('data-href'), 'notes/today');
+  assert.equal(a.getAttribute('data-note-path'), 'notes/today.md');
+  assert.equal(a.hasAttribute('data-tool-path'), false);
+  assert.equal(a.textContent, 'notes/today');
+  const unique = toolRow(tool('u', { title: undefined, summary: '…/x/today.md', mainArg: '/Users/me/Vault/notes/today.md', mainArgIsPath: true }), ['notes/today.md']);
+  assert.equal(noteRowLinks(unique.row)[0].textContent, 'today');
   assert.ok(a.parentElement.classes.has('copilot-transcript-summary'));
 });
 
 test('tool row: with a title, the extra span holds the link', () => {
   const { row } = toolRow(tool('t', { title: 'Viewing file', summary: 'Viewing file', mainArg: 'notes/today.md', mainArgIsPath: true }));
-  const [a] = toolLinks(row);
+  const [a] = noteRowLinks(row);
   assert.ok(a.parentElement.classes.has('copilot-transcript-arg'));
   assert.equal(a.textContent, 'today');
   assert.equal(row.find('copilot-transcript-summary').textContent, 'Viewing file');
@@ -563,7 +569,7 @@ test('tool row: with a title, the extra span holds the link', () => {
 
 test('tool row: a click on the link does not toggle the row; a click elsewhere still does', () => {
   const { block, row } = toolRow(tool('t', { summary: 'notes/today.md', mainArg: 'notes/today.md', mainArgIsPath: true }));
-  const [a] = toolLinks(row);
+  const [a] = noteRowLinks(row);
   row.dispatch('click', { target: a });
   assert.equal(block.classes.has('is-expanded'), false);
   row.dispatch('click', { target: row.find('copilot-transcript-name') });
@@ -595,17 +601,18 @@ test('tool row: a Projects/Plan.md argument and a [[Plan|the plan]] argument bot
   for (const mainArg of ['Projects/Plan.md', '[[Plan|the plan]]', '[[Plan]]', '[[Projects/Plan#Goals]]']) {
     const summary = mainArg.startsWith('[[') ? mainArg : '…/Projects/Plan.md';
     const { row } = toolRow(tool('t', { title: undefined, summary, mainArg, mainArgIsPath: true }), ['Projects/Plan.md']);
-    const [a] = toolLinks(row);
+    const [a] = noteRowLinks(row);
     assert.equal(a.textContent, 'Plan', mainArg);
-    assert.equal(a.getAttribute('data-href'), 'Projects/Plan.md', mainArg);
-    assert.ok(a.hasAttribute('data-tool-path'), mainArg);
+    assert.equal(a.getAttribute('data-href'), 'Projects/Plan', mainArg);
+    assert.equal(a.getAttribute('data-note-path'), 'Projects/Plan.md', mainArg);
+    assert.equal(a.hasAttribute('data-tool-path'), false, mainArg);
     assert.ok(!row.textContent.includes('['), `no brackets: ${mainArg}`);
   }
 });
 
 test('tool row: with a title, the extra span holds the note\'s name for a link argument', () => {
   const { row } = toolRow(tool('t', { title: 'Reading', summary: 'Reading', mainArg: '[[Plan|the plan]]', mainArgIsPath: true }), ['Projects/Plan.md']);
-  const [a] = toolLinks(row);
+  const [a] = noteRowLinks(row);
   assert.ok(a.parentElement.classes.has('copilot-transcript-arg'));
   assert.equal(a.textContent, 'Plan');
   assert.equal(row.find('copilot-transcript-summary').textContent, 'Reading');
@@ -622,6 +629,22 @@ test('tool row: expanded, the IN section shows each argument as written, linked'
   }
 });
 
+test('tool row: a dotted note name links by its vault path; a non-note file keeps data-tool-path (note-link-display 6.1)', () => {
+  const dotted = toolRow(tool('d', { title: undefined, summary: '…/Journal/2026.12.04.md', mainArg: 'Journal/2026.12.04.md', mainArgIsPath: true }), ['Journal/2026.12.04.md']);
+  const [a] = noteRowLinks(dotted.row);
+  assert.equal(a.textContent, '2026.12.04');
+  assert.equal(a.getAttribute('data-href'), 'Journal/2026.12.04');
+  assert.equal(a.getAttribute('data-note-path'), 'Journal/2026.12.04.md');
+  const photo = toolRow(tool('p', { title: undefined, summary: '…/assets/photo.png', mainArg: 'assets/photo.png', mainArgIsPath: true }), ['assets/photo.png']);
+  assert.equal(noteRowLinks(photo.row).length, 0);
+  assert.equal(toolLinks(photo.row).length, 1);
+});
+
+test('tool row: the data-note-path is the path the vault gave, not the argument as typed', () => {
+  const { row } = toolRow(tool('c', { title: undefined, summary: '[[Plan]]', mainArg: '[[Plan]]', mainArgIsPath: true }), ['Projects/Plan.md']);
+  assert.equal(noteRowLinks(row)[0].getAttribute('data-note-path'), 'Projects/Plan.md');
+});
+
 test('tool row: another vault file keeps its shortened path, linked; a link to nothing stays text, whole', () => {
   const photo = toolRow(tool('t', { title: undefined, summary: '…/assets/photo.png', mainArg: '/Users/me/Vault/assets/photo.png', mainArgIsPath: true }), ['assets/photo.png']);
   const [a] = toolLinks(photo.row);
@@ -630,4 +653,76 @@ test('tool row: another vault file keeps its shortened path, linked; a link to n
   const missing = toolRow(tool('u', { title: undefined, summary: '[[Missing]]', mainArg: '[[Missing]]', mainArgIsPath: true }), ['Projects/Plan.md']);
   assert.equal(toolLinks(missing.row).length, 0);
   assert.equal(missing.row.find('copilot-transcript-summary').textContent, '[[Missing]]');
+});
+
+// ── A note that does not exist (note-link-display 6.3, Decision 5) ────────────
+
+const createRow = (mainArg, extra = {}, paths = ['Projects/Plan.md'], opts = {}) => {
+  const { ctx } = context({ notes: fakeNotes(paths, { basePath: '/Users/me/Vault', ...opts }) });
+  const container = new FakeElement();
+  const view = new TranscriptView(container, ctx);
+  const item = tool('n', { name: 'vault_create_note', title: undefined, summary: mainArg, mainArg, mainArgIsPath: true, ...extra });
+  view.render([item]);
+  return { container, block: container.find('copilot-transcript-tool'), row: rows(container)[0], ctx, view, item };
+};
+
+test('tool row: a create row for a missing in-scope note shows the unresolved identity link, no .md (running, denied, failed)', () => {
+  for (const status of ['running', 'denied', 'failed']) {
+    const { row } = createRow('Ideas/New.md', { status });
+    const [a] = noteRowLinks(row);
+    assert.equal(a.textContent, 'New', status);
+    assert.equal(a.getAttribute('data-note-path'), 'Ideas/New.md', status);
+    assert.ok(a.hasClass('is-unresolved'), status);
+    assert.ok(!row.textContent.includes('.md'), status);
+  }
+});
+
+test('tool row: after the note exists, the next update shows the resolved link', () => {
+  const { row, ctx, view, item, container } = createRow('Ideas/New.md', { status: 'running' });
+  assert.ok(noteRowLinks(row)[0].hasClass('is-unresolved'));
+  ctx.notes.files.add('Ideas/New.md');
+  view.render([{ ...item, status: 'succeeded' }]);
+  const [a] = noteRowLinks(rows(container)[0]);
+  assert.equal(a.getAttribute('data-note-path'), 'Ideas/New.md');
+  assert.equal(a.hasClass('is-unresolved'), false);
+});
+
+test('tool row: a note the scope refuses shows its text without .md, no link', () => {
+  const trash = createRow('.trash/Old.md', {}, [], { inScope: () => false });
+  assert.equal(trash.container.querySelectorAll('a').length, 0);
+  assert.equal(trash.row.find('copilot-transcript-summary').textContent, '.trash/Old');
+  const deep = createRow('Projects/2025/Archive/Old.md', { summary: '…/2025/Archive/Old.md' }, [], { inScope: () => false });
+  assert.equal(deep.container.querySelectorAll('a').length, 0);
+  assert.equal(deep.row.find('copilot-transcript-summary').textContent, '…/2025/Archive/Old');
+});
+
+test('tool row: [[Missing]], a path outside the vault and a missing .png stay as today', () => {
+  const link = createRow('[[Missing]]');
+  assert.equal(link.container.querySelectorAll('a').length, 0);
+  assert.equal(link.row.find('copilot-transcript-summary').textContent, '[[Missing]]');
+  const outside = createRow('/Users/me/Other/New.md', { summary: '…/Other/New.md' });
+  assert.equal(outside.container.querySelectorAll('a').length, 0);
+  assert.equal(outside.row.find('copilot-transcript-summary').textContent, '…/Other/New.md');
+  const png = createRow('assets/missing.png', { summary: '…/assets/missing.png' });
+  assert.equal(png.container.querySelectorAll('a').length, 0);
+  assert.equal(png.row.find('copilot-transcript-summary').textContent, '…/assets/missing.png');
+});
+
+test('tool row: IN shows the missing note\'s argument as written, as text', () => {
+  const { block, row } = createRow('Ideas/New.md');
+  row.dispatch('click', { target: row });
+  const pre = block.find('copilot-transcript-body').querySelector('pre');
+  assert.equal(pre.textContent, 'Ideas/New.md');
+  assert.equal(pre.querySelectorAll('a').length, 0);
+});
+
+test('tool row: without a resolver, or without the vault tools service (missingNote null), the row is unchanged', () => {
+  const { ctx } = context({});
+  const container = new FakeElement();
+  new TranscriptView(container, ctx).render([tool('n', { name: 'vault_create_note', title: undefined, summary: 'Ideas/New.md', mainArg: 'Ideas/New.md', mainArgIsPath: true })]);
+  assert.equal(container.querySelectorAll('a').length, 0);
+  assert.equal(rows(container)[0].find('copilot-transcript-summary').textContent, 'Ideas/New.md');
+  const nul = createRow('Ideas/New.md', {}, [], { inScope: () => null });
+  assert.equal(nul.container.querySelectorAll('a').length, 0);
+  assert.equal(nul.row.find('copilot-transcript-summary').textContent, 'Ideas/New.md');
 });

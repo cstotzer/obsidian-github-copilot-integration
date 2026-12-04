@@ -1,4 +1,4 @@
-import { ItemView, WorkspaceLeaf, MarkdownRenderer, Notice, setIcon } from 'obsidian';
+import { ItemView, WorkspaceLeaf, MarkdownRenderer, setIcon } from 'obsidian';
 import type { ChatViewHost } from './chat-view-host';
 import { CHAT_SYSTEM_MESSAGE, ChatSessionManager, chatSystemMessage } from '../../core/chat-session/session-manager';
 import { ChatRunState, type RunChange } from '../../core/chat/run-state';
@@ -6,6 +6,7 @@ import { defaultChatData, type ChatData } from '../../core/chat/types';
 import type { Log } from '../../core/diagnostics/logger';
 import type { TodoItem } from '../../core/ports/copilot-session';
 import { browserTimers, type RenderContext, type UndoHost } from './context';
+import { noteNoticeDeps, showNoteNotice } from './note-notice';
 import { undoHostFor } from './undo-host';
 import { mountChatInput, type ChatInput } from './chat-input';
 import { NoteActions } from './note-actions';
@@ -199,7 +200,8 @@ export class CopilotChatView extends ItemView {
   private undoHost(): UndoHost | undefined {
     const journal = this.host.vaultTools()?.journal;
     if (!journal) return undefined;
-    return undoHostFor(journal, (text) => { new Notice(text); });
+    const deps = noteNoticeDeps(this.app, this.host.noteNames(), this.log);
+    return undoHostFor(journal, (parts) => showNoteNotice(parts, deps));
   }
 
   getViewType(): string {
@@ -294,11 +296,18 @@ export class CopilotChatView extends ItemView {
     const inputContainer = container.createDiv({ cls: 'copilot-chat-input-container' });
 
     // The context chips (vault-context): empty and hidden until there is one.
-    this.chipRow = new ContextChipRow(inputContainer.createDiv(), { setIcon }, {
+    this.chipRow = new ContextChipRow(inputContainer.createDiv(), { setIcon, notes: this.notes.resolver() }, {
       removeActive: () => this.context.removeActive(),
       restoreActive: () => this.context.restoreActive(),
       removePinned: () => this.context.clearSelection(),
     });
+    // The chips' note links sit outside the messages container: the same open, new tab and preview handlers (note-link-display).
+    const chipEl = this.chipRow.el;
+    this.registerDomEvent(chipEl, 'click', (event) => this.notes.open(event));
+    this.registerDomEvent(chipEl, 'auxclick', (event) => {
+      if (event.button === 1) this.notes.open(event);
+    });
+    this.registerDomEvent(chipEl, 'mouseover', (event) => this.notes.preview(event));
 
     // Input row (editor + send button side by side)
     const inputRow = inputContainer.createDiv({ cls: 'copilot-chat-input-row' });

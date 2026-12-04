@@ -294,7 +294,8 @@ test('message view: a user message with two labels shows them on the footer line
   const chips = chipsIn(el);
   assert.equal(chips.length, 2);
   assert.equal(chips[0].findAll('internal-link')[0].textContent, 'Plan');
-  assert.equal(chips[1].findAll('internal-link')[0].textContent, 'Ideas · lines 10-14');
+  assert.equal(chips[1].findAll('internal-link')[0].textContent, 'Ideas');
+  assert.ok(chips[1].textContent.endsWith('Ideas · lines 10-14'), 'the lines follow the link as text');
   assert.ok(chips[1].classes.has('is-selection'));
   assert.deepEqual(chips.map((c) => c.find('copilot-message-context-icon').icon), ['file-text', 'text-select']);
   const footer = el.find('copilot-message-footer');
@@ -306,7 +307,20 @@ test('message view: a user message with two labels shows them on the footer line
 test('message view: a label is a note link to its path, so a click opens the note', () => {
   const { el } = view(userMessage({ context: [labelOf()] }));
   const link = chipsIn(el)[0].find('internal-link');
-  assert.equal(link.getAttribute('data-href'), 'Projects/Plan.md');
+  assert.equal(link.getAttribute('data-href'), 'Projects/Plan');
+  assert.equal(link.getAttribute('data-note-path'), 'Projects/Plan.md');
+});
+
+test('message view: with a resolver a label is the shortest unique name, unresolved when the note is gone, lines as text (note-link-display)', () => {
+  const notes = fakeNotes(['Projects/Ideas.md', 'A/Twin.md', 'B/Twin.md']);
+  const labels = [labelOf({ name: 'Ideas', path: 'Projects/Ideas.md', kind: 'selection', lines: [3, 8] }), labelOf({ name: 'Twin', path: 'A/Twin.md' }), labelOf({ name: 'Twin', path: 'B/Twin.md' }), labelOf({ name: 'Gone', path: 'Gone.md' })];
+  const { el } = view(userMessage({ context: labels }), context({ notes }));
+  const chips = chipsIn(el);
+  const links = chips.map((c) => c.find('internal-link'));
+  assert.deepEqual(links.map((a) => [a.textContent, a.getAttribute('data-href'), a.hasClass('is-unresolved')]), [
+    ['Ideas', 'Projects/Ideas', false], ['A/Twin', 'A/Twin', false], ['B/Twin', 'B/Twin', false], ['Gone', 'Gone', true],
+  ]);
+  assert.ok(chips[0].textContent.endsWith('Ideas · lines 3-8'));
 });
 
 test('message view: the delivery shows as an icon with a tooltip; inline shows none', () => {

@@ -3,7 +3,7 @@
 // so and offers Play while no turn runs; every block offers Edit.
 import type { QueuedMessage } from '../../core/chat/queue';
 import type { RenderContext } from './context';
-import { selectionLabel } from './selection-label';
+import { appendSelectionLabel } from './selection-label';
 
 export interface QueuedMessagesActions {
   /** Moves the message into the input. */
@@ -44,7 +44,7 @@ export class QueuedMessagesView {
       attr: { role: 'listitem' },
     });
     block.createDiv({ cls: 'copilot-queued-text', text: item.text });
-    if (item.selection) block.createDiv({ cls: 'copilot-queued-selection', text: selectionLabel(item.selection) });
+    if (item.selection) appendSelectionLabel(block.createDiv({ cls: 'copilot-queued-selection' }), item.selection, this.ctx.notes);
 
     const footer = block.createDiv({ cls: 'copilot-queued-footer' });
     footer.createSpan(held
