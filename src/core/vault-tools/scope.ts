@@ -2,6 +2,8 @@
 // vault-read-tools, Decision 4). Pure: the port's normalize and config folder
 // come in through the context. First failing rule wins.
 
+import { noteLink } from '../notes/note-identity';
+
 /** Which rule refused a path; `allowed` covers rules 8 and 9. */
 export type ScopeRule = 'type' | 'absolute' | 'parent' | 'config' | 'trash' | 'markdown' | 'allowed';
 
@@ -102,7 +104,8 @@ export function effectiveFolders(entries: readonly string[], ctx: Pick<ScopeCont
  */
 export function checkPath(raw: unknown, kind: 'note' | 'folder', ctx: ScopeContext): ScopeResult {
   if (typeof raw !== 'string' || (kind === 'note' && raw.trim() === '')) {
-    return { ok: false, rule: 'type', message: 'no vault path was given; give one such as `Folder/Note.md`' };
+    const example = kind === 'note' ? noteLink('Folder/Note.md') : '`Folder/Note.md`';
+    return { ok: false, rule: 'type', message: `no vault path was given; give one such as ${example}` };
   }
   const located = checkLocation(raw.trim(), ctx.normalize, ctx.configDir);
   if (!located.ok) return located;
@@ -120,7 +123,7 @@ export function checkPath(raw: unknown, kind: 'note' | 'folder', ctx: ScopeConte
   return {
     ok: false,
     rule: 'allowed',
-    message: `\`${path === '' ? '/' : path}\` is outside the folders the user allows: ${folders.map((f) => `\`${f}\``).join(', ')}`,
+    message: `${kind === 'note' ? noteLink(path) : `\`${path === '' ? '/' : path}\``} is outside the folders the user allows: ${folders.map((f) => `\`${f}\``).join(', ')}`,
   };
 }
 

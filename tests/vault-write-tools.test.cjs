@@ -49,7 +49,7 @@ test('edit: prepare gives the preview and keeps the plan; the handler writes it,
   const result = await tool('vault_edit_note').handler(editArgs, { toolCallId: 'c1' });
   assert.deepEqual(result, {
     ok: true,
-    text: 'Edited VT/Plan.md: replaced 1 passage (21 → 21 characters).',
+    text: 'Edited [[VT/Plan]]: replaced 1 passage (21 → 21 characters).',
     applied: { path: 'VT/Plan.md', before: PLAN, after: '# Plan\nStatus: final\n' },
   });
   assert.equal(vault.textOf('VT/Plan.md'), '# Plan\nStatus: final\n');
@@ -65,7 +65,7 @@ test('create: the handler creates the note with its folders', async () => {
   assert.deepEqual(prepared.preview, { path: 'VT/New/List.md', before: null, after: '- a\n- b\n' });
   const result = await tool('vault_create_note').handler(args, { toolCallId: 'c2' });
   assert.equal(result.ok, true);
-  assert.equal(result.text, 'Created VT/New/List.md (8 characters).');
+  assert.equal(result.text, 'Created [[VT/New/List]] (8 characters).');
   assert.deepEqual(result.applied, { path: 'VT/New/List.md', before: null, after: '- a\n- b\n' });
   assert.equal(vault.textOf('VT/New/List.md'), '- a\n- b\n');
   assert.ok(entries.some((e) => e.level === 'info' && e.text === 'Write applied: vault_create_note VT/New/List.md (new, 8 characters)'));
@@ -106,7 +106,7 @@ test('the note changed between plan and write: nothing written, "note changed", 
   const result = await tool('vault_edit_note').handler(editArgs, { toolCallId: 'c1' });
   assert.equal(result.ok, false);
   assert.ok(result.forModel.startsWith(PREFIX));
-  assert.match(result.forModel, /`VT\/Plan\.md` changed after the change was proposed, so nothing was written\. Read the note again/);
+  assert.match(result.forModel, /\[\[VT\/Plan\]\] changed after the change was proposed, so nothing was written\. Read the note again/);
   assert.equal(result.reason, 'refused: note changed');
   assert.equal(vault.textOf('VT/Plan.md'), `${PLAN}typed by the user\n`);
   assert.match(logText(), /warn Write refused \(note changed\): vault_edit_note VT\/Plan\.md/);
@@ -162,7 +162,7 @@ test('a throwing write: failure for the model, the error line, nothing claimed',
   vault.failWrite = new Error('disk full');
   const result = await tool('vault_edit_note').handler(editArgs, { toolCallId: 'c1' });
   assert.equal(result.ok, false);
-  assert.match(result.forModel, /^Writing VT\/Plan\.md failed inside the plugin; nothing may have been written\. Tell the user; do not retry\.$/);
+  assert.match(result.forModel, /^Writing \[\[VT\/Plan\]\] failed inside the plugin; nothing may have been written\. Tell the user; do not retry\.$/);
   assert.equal(result.reason, 'write failed');
   const error = entries.find((e) => e.level === 'error');
   assert.match(error.text, /^Writing VT\/Plan\.md failed/);
@@ -252,7 +252,7 @@ test('edit by link: the card, the write and the journal hold the resolved path; 
   assert.deepEqual(prepared, { type: 'planned', preview: { path: 'VT/Plan.md', before: PLAN, after: '# Plan\nStatus: final\n' } });
   const result = await tool('vault_edit_note').handler(args, { toolCallId: 'l1' });
   assert.equal(result.ok, true);
-  assert.equal(result.text, 'Edited VT/Plan.md: replaced 1 passage (21 → 21 characters).');
+  assert.equal(result.text, 'Edited [[VT/Plan]]: replaced 1 passage (21 → 21 characters).');
   assert.deepEqual(result.applied, { path: 'VT/Plan.md', before: PLAN, after: '# Plan\nStatus: final\n' });
   assert.equal(tools.journal.entryFor('l1').path, 'VT/Plan.md');
   assert.equal(vault.textOf('VT/Plan.md'), '# Plan\nStatus: final\n');
@@ -268,7 +268,7 @@ test('edit by link: a link that fits two notes adds the ambiguity clause to the 
   assert.equal(prepared.type, 'planned');
   assert.equal(prepared.preview.path, 'VT/Plan.md', 'the fake picks the shortest path');
   const result = await tool('vault_edit_note').handler(args, { toolCallId: 'l2' });
-  assert.equal(result.text, 'Edited VT/Plan.md: replaced 1 passage (21 → 21 characters). [[Plan]] fits 2 notes; this is the one Obsidian opens; others: Old/Plan.md');
+  assert.equal(result.text, 'Edited [[VT/Plan]]: replaced 1 passage (21 → 21 characters). [[Plan]] fits 2 notes; this is the one Obsidian opens; others: [[Old/Plan]]');
 });
 
 test('edit by link: the other note is left out of the clause when it is outside the allowed folders', async () => {
@@ -276,7 +276,7 @@ test('edit by link: the other note is left out of the clause when it is outside 
   const args = { path: '[[Plan]]', old_text: 'Status: draft', new_text: 'Status: final' };
   await rules.lookup('vault_edit_note').prepare(args, { toolCallId: 'l4' });
   const result = await tool('vault_edit_note').handler(args, { toolCallId: 'l4' });
-  assert.equal(result.text, 'Edited VT/Plan.md: replaced 1 passage (21 → 21 characters).');
+  assert.equal(result.text, 'Edited [[VT/Plan]]: replaced 1 passage (21 → 21 characters).');
 });
 
 test('edit: describe gives the resolved path of a link, the raw argument when nothing resolves, and never the path of a note outside the scope', () => {
@@ -294,10 +294,15 @@ test('edit: describe gives the resolved path of a link, the raw argument when no
   assert.deepEqual(rules.describe('vault_edit_note', { path: 'Journal/Diary.md' }), { mainArg: 'Journal/Diary.md' }, 'a path outside the scope: no note');
 });
 
-test('the edit tool description and path parameter show a path and a link', () => {
+test('the edit tool description and path parameter give the note as a full-folder link, with no .md example; the create description is unchanged', () => {
   const { tool } = setup();
   const edit = tool('vault_edit_note');
-  assert.match(edit.description, /`Projects\/Plan\.md`/);
-  assert.match(edit.description, /`\[\[Plan\]\]`/);
-  assert.match(edit.parameters.properties.path.description, /`\[\[Plan\]\]`/);
+  assert.match(edit.description, /`\[\[Projects\/Plan\]\]`/);
+  assert.match(edit.parameters.properties.path.description, /`\[\[Projects\/Plan\]\]`/);
+  assert.ok(!/\.md/.test(edit.description), edit.description);
+  assert.ok(!/\.md/.test(edit.parameters.properties.path.description));
+  const create = tool('vault_create_note');
+  assert.match(create.parameters.properties.path.description, /ending in `\.md`, e\.g\. `Projects\/Ideas\.md`/);
+  assert.equal(create.description, 'Create a new note in the user\'s Obsidian vault, written in Obsidian Flavored Markdown, with its folders if they are missing. '
+    + 'The user sees the full text and must approve it. Fails if a note exists at the path; use vault_edit_note to change one.');
 });

@@ -122,17 +122,6 @@ test('fake vault: a link to a file that is not a note resolves, with no matching
   assert.deepEqual(vault.resolveLink('photo.png'), { path: 'Attachments/photo.png', matches: [] });
 });
 
-test('fake vault: linkTextOf is the name, or Folder/Note when two notes share a name', () => {
-  const vault = fakeVault({ notes: { 'Projects/Plan.md': '', 'Archive/Plan.md': '', 'Top.md': '', 'A/B/Deep.md': '', 'C/B/Deep.md': '' }, files: ['x/pic.png'] });
-  assert.equal(vault.linkTextOf('Top.md'), 'Top');
-  assert.equal(vault.linkTextOf('Projects/Plan.md'), 'Projects/Plan');
-  assert.equal(vault.linkTextOf('A/B/Deep.md'), 'A/B/Deep');
-  const alone = fakeVault({ notes: { 'Projects/Plan.md': '' } });
-  assert.equal(alone.linkTextOf('Projects/Plan.md'), 'Plan');
-  assert.equal(alone.linkTextOf('Gone/Missing.md'), 'Gone/Missing', 'a missing path: the path without .md');
-  assert.equal(vault.linkTextOf('x/pic.png'), 'x/pic.png');
-});
-
 test('fake vault: headingSection runs to the next heading of the same or a higher level, or the end', () => {
   const vault = fakeVault({
     notes: { 'P.md': '' },

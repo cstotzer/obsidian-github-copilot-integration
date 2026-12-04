@@ -4,6 +4,7 @@
 // scope check on the note it resolved to; `notePathForDisplay` does the same
 // without a log line, for `describe()`. Pure: only the port and the scope.
 
+import { noteLink } from '../notes/note-identity';
 import type { VaultPort } from '../ports/vault';
 import { checkScoped, failed, type VaultToolContext } from './context';
 import { invalidArguments, linkNotFound, linkOtherRule, linkOutsideScope, scopeRefused, type ToolFailure } from './results';
@@ -186,7 +187,7 @@ export function noteForDisplay(port: VaultPort, scope: ScopeContext, raw: string
 export function ambiguityClause(link: ResolvedLink | undefined): string {
   if (!link || link.fits < 2) return '';
   const more = link.fits - 1 - link.others.length;
-  const others = `${link.others.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+  const others = `${link.others.map((other) => noteLink(other)).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
   return `${link.name} fits ${link.fits} notes; this is the one Obsidian opens; others: ${others}`;
 }
 

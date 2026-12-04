@@ -16,7 +16,7 @@ function setup({ autoIncludeContext = true, note = null } = {}) {
   const input = fakeChatInput();
   const chipRow = { renders: [], render(state) { this.renders.push(state); }, get last() { return this.renders.at(-1); } };
   const context = new ChatContext(
-    { activeNote: () => activeNote, canReadNote: () => true, linkTextOf: (path) => `L:${path.replace(/\.md$/i, '')}`, models: () => [{ id: 'auto', name: 'Auto', maxPromptTokens: 128_000 }], onVaultToolsChange: (listener) => { scope.add(listener); return () => scope.delete(listener); }, log: (source) => logger.forSource(source) },
+    { activeNote: () => activeNote, canReadNote: () => true, models: () => [{ id: 'auto', name: 'Auto', maxPromptTokens: 128_000 }], onVaultToolsChange: (listener) => { scope.add(listener); return () => scope.delete(listener); }, log: (source) => logger.forSource(source) },
     { data: () => data, currentModel: () => 'auto', chipRow: () => chipRow, input: () => input },
   );
   return { context, activeNote, data, chipRow, input, scope };
@@ -103,7 +103,7 @@ test('chat context: start listens to the active note and to the folder scope, st
 
 test('chat context: without a chip row refresh does nothing, and without an input pin sets nothing', () => {
   const context = new ChatContext(
-    { activeNote: () => { throw new Error('not read'); }, canReadNote: () => true, linkTextOf: () => '', models: () => [], onVaultToolsChange: () => () => {}, log: () => ({}) },
+    { activeNote: () => { throw new Error('not read'); }, canReadNote: () => true, models: () => [], onVaultToolsChange: () => () => {}, log: () => ({}) },
     { data: () => ({ autoIncludeContext: true }), currentModel: () => undefined, chipRow: () => null, input: () => null },
   );
   context.refresh();
@@ -111,9 +111,9 @@ test('chat context: without a chip row refresh does nothing, and without an inpu
   assert.equal(context.selection, null);
 });
 
-test('chat context: the prompt of a send names the note by the host\'s link text (note-link-tools 5.1)', () => {
+test('chat context: the prompt of a send names the note by its full-folder link (note-link-guidance)', () => {
   const { context } = setup({ note: noteSnapshot() });
   const { SentNotes } = loadSource('core/vault-context/sent-notes.ts');
   const built = context.prepare(null, 'auto').build('hi', { id: 's1', sent: new SentNotes() });
-  assert.ok(built.text.includes('[Note 1] [[L:Plan]] (Plan.md)'), built.text);
+  assert.ok(built.text.includes('[Note 1] [[Plan]]'), built.text);
 });

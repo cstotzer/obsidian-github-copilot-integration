@@ -8,6 +8,7 @@
 import { argsObject, checkScoped, refuseWriteWhenOff, scopeOf, type VaultToolContext } from './context';
 import { resolveNoteArg, type ResolvedLink } from './note-ref';
 import type { PluginToolResult } from '../ports/copilot-runtime';
+import { isNotePath, noteLink } from '../notes/note-identity';
 import { refusal } from './results';
 
 export const CREATE_NOTE = 'vault_create_note';
@@ -112,7 +113,7 @@ export async function planEdit(ctx: VaultToolContext, rawArgs: unknown): Promise
   if (!checked.ok) {
     if (checked.kind === 'not-found') {
       return refuse(ctx, tool, checked.logName, 'note missing',
-        `no note found for \`${checked.written}\`. Use vault_search_notes to find it, or vault_create_note with a path for a new note`);
+        `no note found for ${checked.written}. Use vault_search_notes to find it, or vault_create_note with a path for a new note`);
     }
     if (checked.kind === 'invalid') return invalid(ctx, tool, args.path, 'a link needs a note name, e.g. `[[Plan]]`');
     return fromToolFailure(checked.result);
@@ -124,7 +125,7 @@ export async function planEdit(ctx: VaultToolContext, rawArgs: unknown): Promise
   if (stat?.type === 'folder') return refuse(ctx, tool, path, 'is a folder', `\`${path}\` is a folder`);
   if (stat?.type !== 'note') {
     return refuse(ctx, tool, path, 'note missing',
-      `no note exists at \`${path}\`. Use vault_create_note for a new note, or vault_search_notes to find the right path`);
+      `no note exists at ${noteLink(path)}. Use vault_create_note with a path for a new note, or vault_search_notes to find it`);
   }
 
   const before = await ctx.port.readFresh(path);
@@ -139,11 +140,11 @@ export async function planEdit(ctx: VaultToolContext, rawArgs: unknown): Promise
   }
   if (found.count === 0) {
     return refuse(ctx, tool, path, 'old text not found',
-      `old_text was not found in \`${path}\`. Read the note again and copy the passage exactly, including spaces and line breaks`);
+      `old_text was not found in ${noteLink(path)}. Read the note again and copy the passage exactly, including spaces and line breaks`);
   }
   if (found.count > 1) {
     return refuse(ctx, tool, path, `old text found ${found.count} times`,
-      `old_text occurs ${found.count} times in \`${path}\`. Include more of the surrounding text so it occurs once`);
+      `old_text occurs ${found.count} times in ${noteLink(path)}. Include more of the surrounding text so it occurs once`);
   }
   const after = before.slice(0, found.first) + newText + before.slice(found.first + oldText.length);
   if (after.length > NOTE_MAX_CHARS) {
@@ -170,10 +171,10 @@ export async function planCreate(ctx: VaultToolContext, rawArgs: unknown): Promi
   if (!checked.ok) return fromToolFailure(checked.result);
   const path = checked.path;
 
-  if (ctx.port.stat(path)) return refuse(ctx, tool, path, 'note exists', `\`${path}\` exists. Use vault_edit_note to change it`);
+  if (ctx.port.stat(path)) return refuse(ctx, tool, path, 'note exists', `${noteLink(path)} exists. Use vault_edit_note to change it`);
   const other = ctx.port.findIgnoringCase(path);
   if (other !== null) {
-    return refuse(ctx, tool, path, 'note exists with other case', `\`${other}\` exists with a different case; use that path`);
+    return refuse(ctx, tool, path, 'note exists with other case', `${noteLink(other)} exists with a different case. Use vault_edit_note to change it`);
   }
   // Each parent folder: absent (created with the note), a folder as written, or refused.
   const parts = path.split('/');
@@ -181,10 +182,10 @@ export async function planCreate(ctx: VaultToolContext, rawArgs: unknown): Promi
     const folder = parts.slice(0, i).join('/');
     const stat = ctx.port.stat(folder);
     if (stat?.type === 'folder') continue;
-    if (stat) return refuse(ctx, tool, path, 'parent is not a folder', `\`${folder}\` is not a folder`);
+    if (stat) return refuse(ctx, tool, path, 'parent is not a folder', `${isNotePath(folder) ? noteLink(folder) : `\`${folder}\``} is not a folder`);
     const otherFolder = ctx.port.findIgnoringCase(folder);
     if (otherFolder !== null) {
-      return refuse(ctx, tool, path, 'folder exists with other case', `\`${otherFolder}\` exists with a different case; use that path`);
+      return refuse(ctx, tool, path, 'folder exists with other case', `\`${otherFolder}/\` exists with a different case; create the note under that folder`);
     }
   }
   return planned(ctx, { tool, path, before: null, after: content }, started);

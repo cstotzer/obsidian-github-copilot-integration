@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { recordingLogger } = require('./helpers/recording-log.cjs');
 
-const { NoteNameIndex, isNotePath } = loadSource('core/notes/note-identity.ts');
+const { NoteNameIndex, isNotePath, noteLink } = loadSource('core/notes/note-identity.ts');
 
 function index(paths) {
   const { logger, entries } = recordingLogger();
@@ -121,4 +121,31 @@ test('pathsIgnoringCase: follows invalidate() together with has() and the labels
   idx.invalidate();
   assert.deepEqual(idx.pathsIgnoringCase('A/Plan.md'), []);
   assert.equal(idx.has('A/Plan.md'), false);
+});
+
+// ── noteLink: the agent-facing form (note-link-guidance, design.md Decision 2) ──
+
+test('noteLink: the full path without .md in a wikilink, with an optional heading', () => {
+  assert.equal(noteLink('Plan.md'), '[[Plan]]');
+  assert.equal(noteLink('Projects/Plan.md'), '[[Projects/Plan]]');
+  assert.equal(noteLink('Projects/Work/Meeting Notes.md'), '[[Projects/Work/Meeting Notes]]');
+  assert.equal(noteLink('Projects/Plan.MD'), '[[Projects/Plan]]');
+  assert.equal(noteLink('Projects/Plan.md', 'Goals'), '[[Projects/Plan#Goals]]');
+  assert.equal(noteLink('Projects/Plan.md', '#Goals'), '[[Projects/Plan#Goals]]', 'a leading # is not doubled');
+  assert.equal(noteLink('Projects/Plan.md', ''), '[[Projects/Plan]]');
+});
+
+test('noteLink: a path a wikilink cannot carry falls back to the backticked path', () => {
+  for (const path of ['Code/C#.md', 'Notes/[[draft]].md', 'Notes/a]b.md', 'Notes/a|b.md', 'Notes/a^b.md']) {
+    assert.equal(noteLink(path), `\`${path}\``, path);
+  }
+  assert.equal(noteLink('Code/C#.md', 'Goals'), '`Code/C#.md`', 'a heading cannot rescue it');
+});
+
+test('noteLink and identity build the same target', () => {
+  const { idx } = index(['Projects/Plan.md', 'Code/C#.md']);
+  for (const [path, sub] of [['Projects/Plan.md', undefined], ['Projects/Plan.md', 'Goals']]) {
+    assert.equal(noteLink(path, sub), `[[${idx.identity(path, sub).link}]]`);
+  }
+  assert.equal(idx.identity('Code/C#.md').link, 'Code/C#', 'the identity is unchanged for a path the agent form cannot carry');
 });

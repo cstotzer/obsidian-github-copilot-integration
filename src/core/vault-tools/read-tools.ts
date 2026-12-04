@@ -2,6 +2,7 @@
 // vault-read-tools, Decisions 5, 6 and 9). Both run inside the scope, never
 // throw, and log without note text.
 
+import { noteLink } from '../notes/note-identity';
 import type { PluginTool, PluginToolResult } from '../ports/copilot-runtime';
 import { argsObject, checkScoped, failed, scopeOf, type VaultToolContext } from './context';
 import { ambiguityClause, resolveNoteArg } from './note-ref';
@@ -17,13 +18,13 @@ export const READ_MAX_CHARS = 40_000;
 export const LIST_MAX_ENTRIES = 500;
 
 const READ_NOTE_DESCRIPTION =
-  'Read a Markdown note from the user\'s Obsidian vault. Give the note as its vault path, e.g. `Projects/Plan.md`, '
-  + 'or as a link, e.g. `[[Plan]]` or `[[Plan#Goals]]` to read only that section. '
+  'Read a Markdown note from the user\'s Obsidian vault. Give the note as its link, e.g. `[[Projects/Plan]]`, '
+  + 'or `[[Projects/Plan#Goals]]` to read only that section; a vault path works too. '
   + 'Give start_line and end_line (1-based, inclusive) to read only some lines. '
   + 'Long notes come in parts; the header line says how many lines the note has and from which line to read on.';
 
 const LIST_FOLDER_DESCRIPTION =
-  'List the subfolders and Markdown notes of a folder in the user\'s Obsidian vault: folders as full vault paths ending in `/`, notes as path and link. '
+  'List the subfolders and Markdown notes of a folder in the user\'s Obsidian vault: folders as full vault paths ending in `/`, notes as links from the vault root, e.g. `[[Projects/Plan]]`. '
   + 'Use `\'\'` or leave out the path for the vault root.';
 
 const isLineNumber = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1;
@@ -44,7 +45,7 @@ export function readNoteTool(ctx: VaultToolContext): PluginTool {
     parameters: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'The note: its vault path, e.g. `Projects/Plan.md`, or a link, e.g. `[[Plan]]` or `[[Plan#Goals]]` for one section.' },
+        path: { type: 'string', description: 'The note: its link, e.g. `[[Projects/Plan]]` or `[[Projects/Plan#Goals]]` for one section, or its vault path.' },
         start_line: { type: 'integer', minimum: 1, description: 'First line to read (1-based). Default: 1.' },
         end_line: { type: 'integer', minimum: 1, description: 'Last line to read (inclusive). Default: the last line.' },
       },
@@ -92,13 +93,12 @@ async function readNote(ctx: VaultToolContext, rawArgs: unknown): Promise<Plugin
 
   const lines = linesOf(text);
   const total = lines.length;
-  const linkText = ctx.port.linkTextOf(path);
-  const name = subpath?.type === 'heading' ? `[[${linkText}#${subpath.text}]]` : `[[${linkText}]]`;
+  const name = subpath?.type === 'heading' ? noteLink(path, subpath.text) : noteLink(path);
   const clause = ambiguityClause(link);
   const tail = clause === '' ? '' : ` · ${clause}`;
   if (total === 0) {
     ctx.log.debug(`${READ_NOTE} ${path}: empty, ${ctx.now() - started} ms`);
-    return { ok: true, text: `${path} · ${name} · empty note (0 lines)${tail}` };
+    return { ok: true, text: `${name} · empty note (0 lines)${tail}` };
   }
 
   // The range to read: the whole note, or the section; start_line and end_line narrow it.
@@ -137,7 +137,7 @@ async function readNote(ctx: VaultToolContext, rawArgs: unknown): Promise<Plugin
   }
   const cut = shownLast < last;
   const kind = section ? 'section lines' : 'lines';
-  let header = `${path} · ${name} · ${kind} ${first}–${shownLast} of ${total}`;
+  let header = `${name} · ${kind} ${first}–${shownLast} of ${total}`;
   if (lineCut) header += ` · line ${shownLast} is longer than ${READ_MAX_CHARS} characters and was cut`;
   if (cut) header += ` · cut: read on with start_line ${shownLast + 1}`;
   header += tail;
@@ -198,7 +198,7 @@ async function listFolder(ctx: VaultToolContext, rawArgs: unknown): Promise<Plug
   const folders = listing.folders.filter((f) => inScope(f, 'folder')).sort(byName);
   const notes = listing.notes.filter((n) => inScope(n, 'note')).sort(byName);
 
-  const entries = [...folders.map((f) => `${f}/`), ...notes.map((n) => `${n} · [[${ctx.port.linkTextOf(n)}]]`)];
+  const entries = [...folders.map((f) => `${f}/`), ...notes.map((n) => noteLink(n))];
   const kept = entries.slice(0, LIST_MAX_ENTRIES);
   const cut = entries.length > kept.length;
   const lines = [`${path}/`, ...(kept.length > 0 ? kept : ['(empty)'])];

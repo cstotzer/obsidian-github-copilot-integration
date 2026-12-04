@@ -36,8 +36,8 @@ test('search: path matches rank before content matches; content matches get an e
   const result = await search.handler({ query: 'quarterly review' }, call);
   assert.equal(result.ok, true);
   const out = result.text.split('\n');
-  assert.equal(out[0], 'Reviews/Quarterly Review.md · [[Quarterly Review]]');
-  assert.equal(out[1], 'Notes/Meeting.md · [[Meeting]] — "We held the quarterly review on Monday. More text."');
+  assert.equal(out[0], '[[Reviews/Quarterly Review]]');
+  assert.equal(out[1], '[[Notes/Meeting]] — "We held the quarterly review on Monday. More text."');
   assert.equal(out.length, 2, 'the config folder is never searched');
 });
 
@@ -56,19 +56,19 @@ test('search: tag #project matches #project and #project/alpha (any case) but no
   const { search } = setup();
   for (const tag of ['#project', 'project', 'PROJECT']) {
     const result = await search.handler({ tag }, call);
-    assert.equal(result.text, 'Projects/Base.md · [[Base]]\nProjects/Plan.md · [[Plan]]', tag);
+    assert.equal(result.text, '[[Projects/Base]]\n[[Projects/Plan]]', tag);
   }
   const both = await search.handler({ tag: '#project', query: 'plan' }, call);
-  assert.equal(both.text, 'Projects/Plan.md · [[Plan]]');
+  assert.equal(both.text, '[[Projects/Plan]]');
 });
 
 test('search: folder limits the candidates; limit caps the results', async () => {
   const { search } = setup();
   const inNotes = await search.handler({ query: 'quarterly', folder: 'Notes' }, call);
   assert.equal(inNotes.text.split('\n').length, 1);
-  assert.match(inNotes.text, /^Notes\/Meeting\.md · \[\[Meeting\]\] — /);
+  assert.match(inNotes.text, /^\[\[Notes\/Meeting\]\] — /);
   const limited = await search.handler({ tag: 'project', limit: 1 }, call);
-  assert.equal(limited.text, 'Projects/Base.md · [[Base]]\n… and 1 more (limit 1)');
+  assert.equal(limited.text, '[[Projects/Base]]\n… and 1 more (limit 1)');
   const refused = await search.handler({ query: 'x', folder: '.obsidian' }, call);
   assert.equal(refused.reason, 'refused: config');
   assert.equal((await search.handler({ query: 'x', limit: 51 }, call)).reason, 'invalid arguments');
@@ -105,7 +105,7 @@ test('search: the time limit stops the scan and says "searched k of m notes (tim
   const result = await search.handler({ query: 'needle' }, call);
   assert.equal(SEARCH_TIME_LIMIT_MS, 3000);
   const out = result.text.split('\n');
-  assert.equal(out[0], 'N/n003.md · [[n003]] — "needle"');
+  assert.equal(out[0], '[[N/n003]] — "needle"');
   assert.equal(out.at(-1), 'searched 30 of 120 notes (time limit)');
   assert.equal(ctx.yields, 0, 'fewer than 50 notes scanned: no yield');
 });
@@ -123,7 +123,7 @@ test('search: notes outside the scope are never read', async () => {
   const vault = fakeVault({ notes: { 'Projects/a.md': 'needle', 'Journal/b.md': 'needle', '.trash/c.md': 'needle', '.obsidian/d.md': 'needle' } });
   const { search } = setup({ vault, folders: ['Projects'] });
   const result = await search.handler({ query: 'needle' }, call);
-  assert.equal(result.text, 'Projects/a.md · [[a]] — "needle"');
+  assert.equal(result.text, '[[Projects/a]] — "needle"');
   assert.deepEqual([...vault.reads.keys()], ['Projects/a.md']);
 });
 
@@ -166,14 +166,15 @@ test('search: a root note, a path-only hit and two notes of one name show their 
   const vault = fakeVault({ notes: { 'Root.md': 'x', 'A/Twin.md': 'x', 'B/Twin.md': 'x' } });
   const { search } = setup({ vault });
   const result = await search.handler({ query: 'x' }, call);
-  assert.deepEqual(result.text.split('\n').sort(), ['A/Twin.md · [[A/Twin]] — "x"', 'B/Twin.md · [[B/Twin]] — "x"', 'Root.md · [[Root]] — "x"']);
+  assert.deepEqual(result.text.split('\n').sort(), ['[[A/Twin]] — "x"', '[[B/Twin]] — "x"', '[[Root]] — "x"']);
   const tagged = setup({ vault: fakeVault({ notes: { 'Root.md': '' }, tags: { 'Root.md': ['#t'] } }) });
-  assert.equal((await tagged.search.handler({ tag: 't' }, call)).text, 'Root.md · [[Root]]');
+  assert.equal((await tagged.search.handler({ tag: 't' }, call)).text, '[[Root]]');
 });
 
-test('search: the description says each result gives a path and a link', () => {
+test('search: the description says each result is a note link from the vault root, with no .md example', () => {
   const { search } = setup();
-  assert.match(search.description, /path and its link/);
+  assert.match(search.description, /one note per line as its link from the vault root, e\.g\. `\[\[Projects\/Plan\]\]`/);
+  assert.ok(!/\.md/.test(search.description), search.description);
 });
 
 test('search: the 50-result limit and the 160-character excerpt are unchanged', async () => {

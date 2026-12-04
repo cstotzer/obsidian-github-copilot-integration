@@ -3,6 +3,7 @@
 // inside the scope, optionally filtered by tag and folder. Bounded by a result
 // limit and a time limit; logs the query's length, never its text.
 
+import { noteLink } from '../notes/note-identity';
 import type { PluginTool, PluginToolResult } from '../ports/copilot-runtime';
 import { argsObject, checkScoped, failed, scopeOf, type VaultToolContext } from './context';
 import { invalidArguments, readFailed } from './results';
@@ -21,8 +22,8 @@ export const YIELD_EVERY = 50;
 
 const DESCRIPTION =
   'Search the Markdown notes of the user\'s Obsidian vault by text (matches paths and content; all words must appear), by tag, or both, '
-  + 'optionally inside one folder. Returns one note per line as its path and its link, with a short excerpt for a content match. '
-  + 'Use vault_read_note with either to read a result.';
+  + 'optionally inside one folder. Returns one note per line as its link from the vault root, e.g. `[[Projects/Plan]]`, with a short excerpt for a content match. '
+  + 'Use vault_read_note with the link to read a result.';
 
 interface Hit {
   path: string;
@@ -144,7 +145,7 @@ async function searchNotes(ctx: VaultToolContext, rawArgs: unknown): Promise<Plu
   }
 
   const shown = hits.slice(0, limit);
-  const named = (path: string) => `${path} · [[${ctx.port.linkTextOf(path)}]]`;
+  const named = (path: string) => noteLink(path);
   const lines = shown.map((hit) => (hit.excerpt === undefined ? named(hit.path) : `${named(hit.path)} — "${hit.excerpt}"`));
   if (lines.length === 0) lines.push('No notes found.');
   if (hits.length > shown.length) lines.push(`… and ${hits.length - shown.length} more (limit ${limit})`);

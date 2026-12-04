@@ -2,9 +2,10 @@
 // Decision 7). A write's tool call is bound to its conversation when its
 // approval card opens; an applied undo queues a note for that conversation;
 // the next message there takes the notes, which go before the prompt. In
-// memory only. Notes and log lines hold the path and the tool, never note text.
+// memory only. Notes hold the note's link and the tool, log lines its path, never note text.
 
 import type { Log } from '../diagnostics/logger';
+import { noteLink } from '../notes/note-identity';
 import type { UndoEntry } from './journal';
 
 /** How many tool call → conversation bindings are kept; the oldest is dropped beyond. */
@@ -15,8 +16,8 @@ const TAIL = '[End of plugin note]';
 
 function line(entry: UndoEntry): string {
   return entry.before === null
-    ? `- The user undid your ${entry.tool} of ${entry.path}. The note you created is in the trash and no longer in the vault. Check the vault again before you rely on it.`
-    : `- The user undid your ${entry.tool} of ${entry.path}. The note is back to its text from before your edit. Read it again before you rely on its content.`;
+    ? `- The user undid your ${entry.tool} of ${noteLink(entry.path)}. The note you created is in the trash and no longer in the vault. Check the vault again before you rely on it.`
+    : `- The user undid your ${entry.tool} of ${noteLink(entry.path)}. The note is back to its text from before your edit. Read it again before you rely on its content.`;
 }
 
 /** The block for the agent: one line per undo, in order. */
