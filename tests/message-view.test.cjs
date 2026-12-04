@@ -374,3 +374,12 @@ test('message view: the "+N" control counts the labels that do not fit and "show
   v.layoutContext();
   assert.ok(more.classes.has('is-hidden'));
 });
+
+test('baseline (note-link-replies): Copy and Insert pass a reply\'s content unchanged, a vault path included', () => {
+  const { el, calls } = view(reply({ content: 'see Projects/Plan.md and `Projects/Plan.md`' }));
+  const [copy, insert] = el.findAll('copilot-message-action-btn');
+  copy.click();
+  insert.click();
+  assert.deepEqual(calls.copy, ['see Projects/Plan.md and `Projects/Plan.md`']);
+  assert.deepEqual(calls.insert, ['see Projects/Plan.md and `Projects/Plan.md`']);
+});

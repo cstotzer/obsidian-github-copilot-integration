@@ -726,3 +726,26 @@ test('tool row: without a resolver, or without the vault tools service (missingN
   assert.equal(nul.container.querySelectorAll('a').length, 0);
   assert.equal(nul.row.find('copilot-transcript-summary').textContent, 'Ideas/New.md');
 });
+
+// ── Baseline for note-link-replies (tasks 1.1): reply paths stay as written ───
+
+test('baseline (note-link-replies): a reply\'s text item reaches renderMarkdown exactly as its markdown, paths included', async () => {
+  const { ctx, renders } = context({ notes: fakeNotes(['Projects/Plan.md']) });
+  const md = 'see Projects/Plan.md and `Projects/Plan.md`';
+  new TranscriptView(new FakeElement(), ctx).render([text('a', md)]);
+  await flush();
+  assert.deepEqual(renders, [md]);
+});
+
+test('baseline (note-link-replies): expanded reasoning and a todo title show a path as plain text', () => {
+  const { ctx } = context({ notes: fakeNotes(['Projects/Plan.md']), verbose: true });
+  const container = new FakeElement();
+  new TranscriptView(container, ctx).render([{ kind: 'reasoning', id: 'r', text: 'read Projects/Plan.md first', firstAt: 0, lastAt: 2000, done: true }]);
+  const body = container.find('copilot-transcript-reasoning-text');
+  assert.equal(body.textContent, 'read Projects/Plan.md first');
+  assert.equal(body.querySelectorAll('a').length, 0);
+  const el = new FakeElement();
+  new TodoList(el, ctx).render([{ id: 't', title: 'Update `Projects/Plan.md`', status: 'pending' }]);
+  assert.equal(el.find('copilot-todo-title').textContent, 'Update `Projects/Plan.md`');
+  assert.equal(el.querySelectorAll('a').length, 0);
+});

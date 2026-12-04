@@ -178,3 +178,10 @@ test('a not-resumed notice (conversation-resume) is saved and read back as it is
   assert.deepEqual(S.readSavedItems(JSON.parse(JSON.stringify(saved))), saved);
   assert.equal(saved[0].notice, 'not-resumed');
 });
+
+test('baseline (note-link-replies): a reply holding a vault path is saved as the agent wrote it', () => {
+  const md = 'see `Projects/Plan.md` and Projects/Plan.md#Goals';
+  const saved = S.toSavedItems([text('t', md)]);
+  assert.equal(saved[0].markdown, md);
+  assert.equal(S.readSavedItems(JSON.parse(JSON.stringify(saved)))[0].markdown, md);
+});
