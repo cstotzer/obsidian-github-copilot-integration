@@ -147,7 +147,7 @@ The tools that read or edit one note SHALL accept a vault path or an Obsidian no
 - **THEN** the descriptions of the read and edit tools give an example path and an example link
 
 ### Requirement: A link that fits more than one note says which note was used
-When a note link's name fits more than one Markdown note, the tool SHALL use the note Obsidian resolves the link to, and its result SHALL say that the link fits more than one note, name the note that was read or changed by its path, and and name the other fitting notes inside the scope, in a bounded list.
+When a note link's name fits more than one Markdown note, the tool SHALL use the note Obsidian resolves the link to, and its result SHALL say that the link fits more than one note, name the note that was read or changed by its path, and name the other fitting notes inside the scope, in a bounded list.
 
 #### Scenario: Two notes named "Plan"
 - **GIVEN** the vault has `Projects/Plan.md` and `Archive/Plan.md`, and Obsidian resolves `[[Plan]]` to `Projects/Plan.md`
