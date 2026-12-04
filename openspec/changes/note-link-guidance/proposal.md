@@ -55,7 +55,7 @@ None.
 
 ## Impact
 
-- Code: `src/core/notes/note-identity.ts` (one link formatter for agent and user); `src/core/vault-tools/` (`results.ts`, `note-ref.ts`, `read-tools.ts`, `search.ts`, `plan.ts`, `write-tools.ts`, `undo-notes.ts`, `notes-explorer.ts`); `src/core/vault-context/prompt.ts`; `src/core/chat-session/session-manager.ts` (rule and reminder texts); `src/core/ports/copilot-runtime.ts` (`SessionOptions.linkReminder`); `src/adapters/sdk/copilot-runtime.ts` and a new `src/adapters/sdk/prompt-hook.ts`; `main.ts` and `src/ui/chat/chat-context.ts` wiring; `VaultPort.linkTextOf` loses its last core callers and is removed.
+- Code: `src/core/notes/note-identity.ts` (one link formatter for agent and user); `src/core/vault-tools/` (`results.ts`, `note-ref.ts`, `scope.ts`, `read-tools.ts`, `search.ts`, `plan.ts`, `write-tools.ts`, `undo-notes.ts`, `notes-explorer.ts`); `src/core/vault-context/prompt.ts`; `src/core/chat-session/session-manager.ts` (rule and reminder texts); `src/core/ports/copilot-runtime.ts` (`SessionOptions.linkReminder`); `src/adapters/sdk/copilot-runtime.ts` and a new `src/adapters/sdk/prompt-hook.ts`; `main.ts` and `src/ui/chat/chat-context.ts` wiring; `VaultPort.linkTextOf` loses its last core callers and is removed.
 - Tests: vault-tools, vault-context, chat-session-manager and sdk-copilot-runtime tests; new `tests-integration/note-links.test.cjs`.
 - Docs: `docs/architecture.md`, `AGENTS.md`, `docs/adr/0034-…` (Accepted), `docs/adr/README.md`, ADR 0031's header (amended by 0034).
 - No dependencies, no SDK or CLI version change, no build patch change.

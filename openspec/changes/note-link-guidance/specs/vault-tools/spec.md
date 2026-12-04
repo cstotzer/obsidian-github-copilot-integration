@@ -128,7 +128,7 @@ A chat agent SHALL be able to create a Markdown note inside the scope with a giv
 - **THEN** no card opens, nothing is written, and the agent is told that `[[Projects/Ideas]]` exists and to use the edit tool
 
 ### Requirement: The agent edits a note by replacing one exact passage
-A chat agent SHALL be able to change a Markdown note inside the scope by giving a passage of its current text, which SHALL occur exactly once, and the text to put in its place. The call SHALL show an approval card with Allow once and Deny, and the note SHALL change only after Allow once. The card SHALL keep the note's vault path; the result SHALL name the note by its link from the vault root. A passage that does not occur, or occurs more than once, SHALL be refused without a card.
+A chat agent SHALL be able to change a Markdown note inside the scope by giving a passage of its current text, which SHALL occur exactly once, and the text to put in its place. The call SHALL show an approval card with Allow once and Deny, and the note SHALL change only after Allow once. The card SHALL name the note by its label; the result SHALL name the note by its link from the vault root. A passage that does not occur, or occurs more than once, SHALL be refused without a card.
 
 #### Scenario: Edit a note
 - **GIVEN** `Projects/Plan.md` contains "Status: draft" once
@@ -138,7 +138,7 @@ A chat agent SHALL be able to change a Markdown note inside the scope by giving 
 #### Scenario: Edit a note by its link
 - **GIVEN** `Projects/Plan.md` contains "Status: draft" once, and Obsidian resolves `[[Plan]]` to it
 - **WHEN** the agent edits `[[Plan]]`, replacing "Status: draft" with "Status: final"
-- **THEN** the approval card names `Projects/Plan.md`, and after Allow once that note changes and the agent is told `[[Projects/Plan]]` was edited
+- **THEN** the approval card names "Plan", linked to `Projects/Plan`, and after Allow once that note changes and the agent is told `[[Projects/Plan]]` was edited
 - **AND** Undo on the card restores `Projects/Plan.md`
 
 #### Scenario: Edit a note by a heading link

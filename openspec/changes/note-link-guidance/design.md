@@ -65,6 +65,7 @@ Every agent-facing text that names a Markdown note uses `noteLink()`. Links are 
 | Link outside scope | `` `[[Diary]]` names a note outside … Notes of that name inside them: Projects/Diary.md. Call again with one of these paths`` | `[[Diary]] names a note outside … Notes of that name inside them: [[Projects/Diary]]. Call again with one of these links` |
 | Link, other rule | `` `[[X]]` names a file the vault tools may not reach`` | `[[X]] names a file the vault tools may not reach` |
 | Path outside allowed folders (scope.ts) | `` `Journal/Diary.md` is outside the folders the user allows: `Projects` `` | note: `[[Journal/Diary]] is outside …`; folder: unchanged |
+| Markdown only (scope.ts, `markdown`) | ``vault tools read and write Markdown notes (`.md`) only`` | unchanged (names the file type, not a note; needed while create takes a path; accepted by Christoph on 2026-12-04, gate P round 2 F4) |
 | No path given (scope.ts, `type`) | ``give one such as `Folder/Note.md` `` | note: `give one such as [[Folder/Note]]`; folder: unchanged |
 | Heading not found | `Heading not found in Projects/Plan.md: [[Plan#Budget]]. Its headings: …` | `Heading not found in [[Projects/Plan]]: [[Plan#Budget]]. Its headings: …` |
 | Is a note (list) | `` `Projects/Plan.md` is a note; use vault_read_note.`` | `[[Projects/Plan]] is a note; use vault_read_note.` |
