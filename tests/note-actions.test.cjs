@@ -113,3 +113,65 @@ test('note actions: the resolver finds a link text through the metadata cache an
   assert.equal(resolver.vaultPathOf('Projects/A.md'), 'Projects/A.md');
   assert.equal(resolver.vaultPathOf('Nope.md'), null);
 });
+
+// ── Links of the plugin's own (data-note-path; note-link-display, Decision 5) ─
+
+const noteLink = (path, hrefText = path.replace(/\.md$/, '')) => link({ 'data-href': hrefText, 'data-note-path': path });
+
+test('note-path link: an existing note opens by its vault path; Cmd/Ctrl opens a new tab', () => {
+  const { notes, opened } = setup(['Projects/Plan.md']);
+  const el = noteLink('Projects/Plan.md');
+  notes.open(click(el));
+  notes.open(click(el, { metaKey: true }));
+  assert.deepEqual(opened, [['Projects/Plan.md', '', false], ['Projects/Plan.md', '', 'tab']]);
+});
+
+test('note-path link: a missing note never reaches openLinkText; the notice names its label; the debug line is the same', () => {
+  notices.length = 0;
+  const { notes, opened, entries } = setup(['A/Twin.md', 'B/Twin.md']);
+  notes.open(click(noteLink('B/Gone.md')));
+  notes.open(click(noteLink('A/Twin.md.bak')));
+  assert.deepEqual(opened, []);
+  assert.deepEqual(notices, ['Note not found: Gone', 'Note not found: Twin.md.bak']);
+  assert.equal(entries.filter((e) => e.text.startsWith('Tool path not found')).length, 2);
+});
+
+test('note-path link: drawn unresolved, then the note appears: the click opens it (checked at click time)', () => {
+  notices.length = 0;
+  const files = [];
+  const { notes, opened } = setup(files);
+  const el = noteLink('NLD/New.md');
+  el.addClass('is-unresolved');
+  notes.open(click(el));
+  assert.deepEqual(opened, []);
+  files.push('NLD/New.md');
+  notes.open(click(el));
+  assert.deepEqual(opened, [['NLD/New.md', '', false]]);
+});
+
+test('note-path link: a note whose name has dots opens by its vault path, or says "Note not found: 2026.12.04"', () => {
+  notices.length = 0;
+  const files = ['Journal/2026.12.04.md'];
+  const { notes, opened } = setup(files);
+  notes.open(click(noteLink('Journal/2026.12.04.md')));
+  assert.deepEqual(opened, [['Journal/2026.12.04.md', '', false]]);
+  files.length = 0;
+  notes.open(click(noteLink('Journal/2026.12.04.md')));
+  assert.equal(opened.length, 1);
+  assert.deepEqual(notices, ['Note not found: 2026.12.04']);
+});
+
+test('note-path link: the hover preview still gets the canonical link', () => {
+  const { notes, triggered } = setup(['Projects/Plan.md']);
+  notes.preview(click(noteLink('Projects/Plan.md')));
+  assert.equal(triggered[0][1].linktext, 'Projects/Plan');
+});
+
+test('the resolver: noteIdentity and noteExists follow the vault\'s note names', () => {
+  const { notes } = setup(['A/Twin.md', 'B/Twin.md', 'Plan.md']);
+  const resolver = notes.resolver();
+  assert.deepEqual(resolver.noteIdentity('A/Twin.md'), { link: 'A/Twin', label: 'A/Twin' });
+  assert.deepEqual(resolver.noteIdentity('Plan.md', '#Goals'), { link: 'Plan#Goals', label: 'Plan > Goals' });
+  assert.equal(resolver.noteExists('Plan.md'), true);
+  assert.equal(resolver.noteExists('Nope.md'), false);
+});

@@ -61,7 +61,9 @@ export class NoteActions {
     const link = target?.closest?.('a.internal-link') as HTMLElement | null;
     if (link) {
       const linktext = link.getAttribute('data-href') ?? link.getAttribute('href');
-      return linktext ? { el: link, linktext, kind: link.hasAttribute('data-tool-path') ? 'tool-path' : 'wikilink' } : null;
+      if (!linktext) return null;
+      const kind = link.hasAttribute('data-note-path') ? 'note-path' : link.hasAttribute('data-tool-path') ? 'tool-path' : 'wikilink';
+      return { el: link, linktext, kind };
     }
     const embed = target?.closest?.('.internal-embed[src]') as HTMLElement | null;
     const src = embed?.getAttribute('src');
@@ -71,15 +73,24 @@ export class NoteActions {
   /**
    * Opens a clicked note link from the vault root, as reading view does: a
    * missing note is created by `openLinkText`. Ctrl/Cmd or a middle click
-   * opens a new tab. A tool path opens only an existing file; when it is gone
-   * a notice says so.
+   * opens a new tab. A tool path or a note link of the plugin's own
+   * (`data-note-path`) opens only an existing file, checked at click time;
+   * when it is gone a notice says so and nothing is created.
    */
   open(event: MouseEvent): void {
     const link = this.linkOf(event);
     if (!link) return;
     event.preventDefault();
     let linktext = link.linktext;
-    if (link.kind === 'tool-path') {
+    if (link.kind === 'note-path') {
+      const path = link.el.getAttribute('data-note-path') ?? '';
+      if (!this.deps.app().vault.getFileByPath(path)) {
+        new Notice(`Note not found: ${this.resolver().noteIdentity(path).label}`);
+        this.log.debug('Tool path not found', { path });
+        return;
+      }
+      linktext = path;
+    } else if (link.kind === 'tool-path') {
       const path = this.resolver().vaultPathOf(link.linktext);
       if (!path) {
         new Notice(`File not found: ${link.linktext}`);

@@ -5,6 +5,7 @@
 // the resolver decides whether its note exists.
 
 import { findWikilinks, isExternalHref } from '../../core/chat/note-links';
+import type { NoteIdentity } from '../../core/notes/note-identity';
 import type { NoteResolver, RenderContext } from './context';
 
 export const UNRESOLVED_CLASS = 'is-unresolved';
@@ -29,6 +30,19 @@ export function noteLinkEl(linktext: string, display: string): HTMLElement {
 export function toolPathLinkEl(vaultPath: string, display: string): HTMLElement {
   const a = noteLinkEl(vaultPath, display);
   a.setAttribute('data-tool-path', '');
+  return a;
+}
+
+/**
+ * A note as the plugin shows it (note-link-display, Decision 5): its label,
+ * linking to its full path without `.md`; unresolved when it does not exist.
+ * `path` is the note's vault path with `.md`, kept in `data-note-path`: the
+ * mark that a click opens only an existing note and never creates one.
+ */
+export function noteIdentityLinkEl(identity: NoteIdentity, path: string, exists: boolean): HTMLElement {
+  const a = noteLinkEl(identity.link, identity.label);
+  a.setAttribute('data-note-path', path);
+  if (!exists) a.addClass(UNRESOLVED_CLASS);
   return a;
 }
 

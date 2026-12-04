@@ -4,7 +4,7 @@
 // target exists is decided by the UI's resolver.
 
 /** What kind of note link was opened (logged at debug). */
-export type NoteLinkKind = 'wikilink' | 'embed' | 'tool-path';
+export type NoteLinkKind = 'wikilink' | 'embed' | 'tool-path' | 'note-path';
 
 export type Segment =
   | { kind: 'text'; text: string }
