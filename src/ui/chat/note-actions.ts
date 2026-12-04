@@ -20,7 +20,7 @@ export interface NoteActionsDeps {
 
 export class NoteActions {
   constructor(
-    private readonly host: Pick<ChatViewHost, 'log'>,
+    private readonly host: Pick<ChatViewHost, 'log' | 'noteNames'>,
     private readonly deps: NoteActionsDeps,
   ) {}
 
@@ -46,6 +46,8 @@ export class NoteActions {
         }
         return null;
       },
+      noteIdentity: (path, subpath) => this.host.noteNames().identity(path, subpath),
+      noteExists: (path) => this.host.noteNames().has(path),
     };
   }
 

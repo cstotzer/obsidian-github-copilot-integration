@@ -3,6 +3,7 @@
 // MarkdownRenderer and setIcon; tests pass fakes.
 
 import type { Log } from '../../core/diagnostics/logger';
+import type { NoteIdentity } from '../../core/notes/note-identity';
 import type { PermissionAnswer } from '../../core/permissions/types';
 import type { UndoEntry, UndoOutcome } from '../../core/vault-tools/journal';
 
@@ -39,6 +40,10 @@ export interface NoteResolver {
   resolveNote(linktext: string): string | null;
   /** The vault path of the existing file a tool path names (design.md Decision 6), else null. */
   vaultPathOf(path: string): string | null;
+  /** A note's canonical link and shortest unique label (note-link-display, Decision 2); `path` is its vault path, `subpath` a heading or block. */
+  noteIdentity(path: string, subpath?: string): NoteIdentity;
+  /** Whether a note exists at the vault path `path`, for the resolved look when a link is drawn. */
+  noteExists(path: string): boolean;
 }
 
 export interface RenderContext {

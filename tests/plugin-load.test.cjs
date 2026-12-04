@@ -74,10 +74,10 @@ function createPlugin() {
   useRecordingLogger(plugin);
   // Field initializers do not run without the constructor.
   Object.defineProperty(plugin, 'toolRules', { value: new ToolRuleRegistry() });
-  const registered = { commands: [], commandObjects: [], tabs: 0, views: [], ribbon: 0, order: [] };
+  const registered = { commands: [], commandObjects: [], tabs: 0, views: [], ribbon: 0, order: [], vaultEvents: [] };
   plugin.manifest = { id: 'copilot-agents' };
   plugin.app = {
-    vault: { getName: () => 'Vault', adapter: {} },
+    vault: { getName: () => 'Vault', adapter: {}, on: (name, callback) => { registered.vaultEvents.push([name, callback]); return {}; } },
     workspace: { getLeavesOfType: () => [], on: () => ({}) },
   };
   plugin.loadSettings = async function () { this.settingsStore = storeWith({}); };
@@ -678,4 +678,28 @@ test('inline edit in replace mode runs the same action with replaceSelection: th
   assert.deepEqual(editorStubs.diffs, [[2, 14, 'Reply text.']], 'the diff was shown for the selection');
   assert.deepEqual(edits, [{ text: 'Reply text.', from: { line: 2, ch: 0 }, to: { line: 14, ch: 0 } }]);
   await finish();
+});
+
+test('note names: the vault\'s create, delete and rename events mark the name index stale (note-link-display, Decision 3)', async () => {
+  const { plugin, registered, gate } = createPlugin();
+  await plugin.onload();
+  assert.deepEqual(registered.vaultEvents.map(([name]) => name), ['create', 'delete', 'rename']);
+  let notes = ['A/Plan.md'];
+  plugin.obsidianVault = { notes: () => notes };
+  assert.equal(plugin.noteNames.identity('A/Plan.md').label, 'Plan');
+  notes = ['A/Plan.md', 'B/Plan.md'];
+  assert.equal(plugin.noteNames.identity('A/Plan.md').label, 'Plan', 'stale until an event');
+  for (const [name, callback] of registered.vaultEvents) {
+    plugin.noteNames.identity('A/Plan.md');
+    callback();
+    assert.equal(plugin.noteNames.identity('A/Plan.md').label, 'A/Plan', name);
+    notes = ['A/Plan.md'];
+    callback();
+    assert.equal(plugin.noteNames.identity('A/Plan.md').label, 'Plan', name);
+    notes = ['A/Plan.md', 'B/Plan.md'];
+    callback();
+  }
+  gate.resolve();
+  await settle();
+  await plugin.runtime.shutdown();
 });

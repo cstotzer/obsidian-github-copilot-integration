@@ -298,3 +298,17 @@ test('baseline: the line of an allowed-once vault write has its text and no butt
   assert.equal(el.find('copilot-permission-outcome').textContent, 'Allowed once: vault_edit_note VT/Plan.md');
   assert.equal(el.all().filter((e) => e.tagName === 'BUTTON').length, 0);
 });
+
+// ── A vault tool's card names its note (note-link-display, baseline 1.1) ──────
+
+test('baseline: a vault_read_note card shows its path as the main argument, and the answered line ends with it', () => {
+  const read = item({ requestKind: 'custom-tool', toolName: 'vault_read_note', mainArg: 'Projects/Plan.md', argsText: '{"path":"Projects/Plan.md"}', sessionScopeLabel: undefined });
+  assert.equal(mount(read).el.find('copilot-permission-main').textContent, 'Projects/Plan.md');
+  assert.equal(mount({ ...read, state: 'allowed-once' }).el.find('copilot-permission-outcome').textContent, 'Allowed once: vault_read_note Projects/Plan.md');
+});
+
+test('baseline: a path outside the scope shows as written on the card and the answered line', () => {
+  const read = item({ requestKind: 'custom-tool', toolName: 'vault_read_note', mainArg: 'Outside/Plan.md', argsText: '{}', sessionScopeLabel: undefined });
+  assert.equal(mount(read).el.find('copilot-permission-main').textContent, 'Outside/Plan.md');
+  assert.equal(mount({ ...read, state: 'allowed-once' }).el.find('copilot-permission-outcome').textContent, 'Allowed once: vault_read_note Outside/Plan.md');
+});

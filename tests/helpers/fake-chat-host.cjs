@@ -1,13 +1,16 @@
 // A ChatViewHost (src/ui/chat/chat-view-host.ts) for tests that build a chat view
 // without a plugin. `fakeChatHost(values)` takes the backing values under the names
 // the plugin's members had before the host existed (runtime, logger, activeNote,
-// canReadNote, linkTextOf, availableModels, vaultTools, conversations, chatData, settingsStore,
+// canReadNote, notePaths (the vault's note paths, for the name index), linkTextOf, availableModels, vaultTools, conversations, chatData, settingsStore,
 // messagesRemoved, refreshChatTitles, deleteConversation,
 // reportConversationSaveFailure). Every function reads `host.values` per call, so a
 // test changes what the view sees with `chat.host.values.X = v`, as it changed
 // `chat.plugin.X = v` before.
 const { recordingLogger } = require('./recording-log.cjs');
 const { storeWith } = require('./settings-store.cjs');
+const { loadSource } = require('./load-source.cjs');
+
+const { NoteNameIndex } = loadSource('core/notes/note-identity.ts');
 
 function fakeChatHost(values = {}) {
   const backing = {
@@ -15,6 +18,7 @@ function fakeChatHost(values = {}) {
     logger: null,
     activeNote: null,
     canReadNote: () => true,
+    notePaths: [],
     linkTextOf: (path) => path.replace(/\.md$/i, ''),
     availableModels: [],
     vaultTools: null,
@@ -29,6 +33,7 @@ function fakeChatHost(values = {}) {
   };
   // Lazy defaults: built on first use, so a test that passes its own never pays for them.
   const logger = () => (backing.logger ??= recordingLogger().logger);
+  const noteNames = () => (backing.noteNames ??= new NoteNameIndex(() => backing.notePaths, logger().forSource('chat-session')));
   const settings = () => (backing.settingsStore ??= storeWith({}));
   return {
     values: backing,
@@ -42,6 +47,7 @@ function fakeChatHost(values = {}) {
     chatSession: () => settings().get('chatSession'),
     onVaultToolsChange: (listener) => settings().subscribe('vaultTools', () => listener()),
     canReadNote: (path) => backing.canReadNote(path),
+    noteNames: () => noteNames(),
     linkTextOf: (path) => backing.linkTextOf(path),
     deleteConversation: (id) => backing.deleteConversation(id),
     messagesRemoved: (id, options) => backing.messagesRemoved(id, options),

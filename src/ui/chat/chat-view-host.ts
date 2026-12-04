@@ -5,6 +5,7 @@ import type { Log } from '../../core/diagnostics/logger';
 import type { ActiveNotePort } from '../../core/ports/active-note';
 import type { CatalogModel } from '../../core/ports/copilot-runtime';
 import type { CopilotSession } from '../../core/ports/copilot-session';
+import type { NoteNameIndex } from '../../core/notes/note-identity';
 import type { RuntimeManager } from '../../core/runtime/manager';
 import type { VaultTools } from '../../core/vault-tools/service';
 
@@ -27,6 +28,8 @@ export interface ChatViewHost {
   /** Calls `listener` when the vault tool settings change; returns the unsubscribe function. */
   onVaultToolsChange(listener: () => void): () => void;
   canReadNote(path: string): boolean;
+  /** The index of note names: a note's canonical link and shortest unique label (note-link-display). */
+  noteNames(): Pick<NoteNameIndex, 'identity' | 'has'>;
   /** Obsidian's shortest link text for a note path, without `.md` (a context item names its note by it). */
   linkTextOf(path: string): string;
   deleteConversation(id: string): Promise<boolean>;

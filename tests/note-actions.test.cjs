@@ -8,6 +8,7 @@ const { FakeElement } = require('./helpers/fake-dom.cjs');
 const notices = [];
 class Notice { constructor(message) { notices.push(message); } }
 class MarkdownView {}
+const { NoteNameIndex } = loadSource('core/notes/note-identity.ts');
 const { NoteActions } = loadSource('ui/chat/note-actions.ts', {
   obsidian: {
     Notice,
@@ -35,7 +36,8 @@ function setup(files = []) {
     },
   };
   const parent = {};
-  const notes = new NoteActions({ log: (source) => logger.forSource(source) }, { app: () => app, hoverParent: parent, hoverSource: 'copilot-chat' });
+  const noteNames = new NoteNameIndex(() => files.filter((f) => /\.md$/i.test(f)), logger.forSource('chat-session'));
+  const notes = new NoteActions({ log: (source) => logger.forSource(source), noteNames: () => noteNames }, { app: () => app, hoverParent: parent, hoverSource: 'copilot-chat' });
   return { notes, app, opened, triggered, entries, parent };
 }
 

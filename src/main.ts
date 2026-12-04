@@ -18,6 +18,7 @@ import { chatSection } from './core/chat/settings';
 import { chatSessionSection, type ChatSessionSettings } from './core/chat-session/settings';
 import { vaultToolsSection, type VaultToolsSettings } from './core/vault-tools/settings';
 import { undoNoticeText } from './core/vault-tools/journal';
+import { NoteNameIndex } from './core/notes/note-identity';
 import { effectiveFolders } from './core/vault-tools/scope';
 import { VaultTools } from './core/vault-tools/service';
 import { ObsidianVault } from './adapters/obsidian/vault';
@@ -134,6 +135,7 @@ export default class CopilotPlugin extends Plugin {
   /** The vault tools of chat sessions (vault-tools); null before onload(). */
   vaultTools: VaultTools | null = null;
   private obsidianVault?: ObsidianVault;
+  private noteNameIndex?: NoteNameIndex;
   private obsidianActiveNote?: ObsidianActiveNote;
   availableModels: CatalogModel[] = [];
   private editorActionsInstance?: EditorActions;
@@ -160,6 +162,11 @@ export default class CopilotPlugin extends Plugin {
 
   /** The note's link text for a context item; the path without `.md` before the vault tools exist (note-link-tools). */
   linkTextOf = (path: string): string => this.vaultTools?.linkTextOf(path) ?? path.replace(/\.md$/i, '');
+
+  /** The index every surface takes a note's canonical link and label from (note-link-display, ADR 0032). Built on first use. */
+  get noteNames(): NoteNameIndex {
+    return (this.noteNameIndex ??= new NoteNameIndex(() => this.vaultPort.notes(), this.logger.forSource('chat-session')));
+  }
 
   /** The vault behind the vault tools (vault-tools); reads Obsidian's vault only when used. */
   get vaultPort(): ObsidianVault {
@@ -205,6 +212,7 @@ export default class CopilotPlugin extends Plugin {
       chatSession: () => this.settingsStore.get('chatSession'),
       onVaultToolsChange: (listener) => this.settingsStore.subscribe('vaultTools', () => listener()),
       canReadNote: (path) => this.canReadNote(path),
+      noteNames: () => this.noteNames,
       linkTextOf: (path) => this.linkTextOf(path),
       deleteConversation: (id) => this.deleteConversation(id),
       messagesRemoved: (id, options) => this.messagesRemoved(id, options),
@@ -221,6 +229,10 @@ export default class CopilotPlugin extends Plugin {
     // "Environment variables" live in Obsidian's secret storage, not in data.json.
     this.useSecretStore(new ObsidianSecretStore(this.app));
     this.startVaultTools();
+    // A note created, deleted or renamed changes which names are unique: the next label lookup rebuilds the index (note-link-display, Decision 3).
+    for (const event of ['create', 'delete', 'rename'] as const) {
+      this.registerEvent(this.app.vault.on(event as 'create', () => this.noteNames.invalidate()));
+    }
     this.runtime = this.createRuntime();
     this.addSettingTab(this.createSettingTab());
 
