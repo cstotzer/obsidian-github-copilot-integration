@@ -23,6 +23,8 @@ export const UNDO_LABEL = 'Undo this edit. Available until Obsidian restarts.';
 export const DIFF_MAX_CHARS = 200_000;
 
 const fmt = (n: number) => n.toLocaleString('en-US');
+/** "1 line", "<n> lines" (singular only for exactly 1). */
+const lines = (n: number): string => `${fmt(n)} ${n === 1 ? 'line' : 'lines'}`;
 
 /** Lines of a text as the diff counts them: a final line break ends the last line. */
 function lineCount(text: string | null): number {
@@ -320,8 +322,8 @@ export class PermissionView implements EntryView<PermissionItem> {
   private renderDiff(detail: HTMLElement, diff: NonNullable<PermissionItem['diff']>): void {
     const { removed, added } = lineCounts(diff.before, diff.after);
     const rest = diff.before === null
-      ? ` · new note · ${fmt(lineCount(diff.after))} lines`
-      : ` · ${fmt(removed)} lines removed, ${fmt(added)} added`;
+      ? ` · new note · ${lines(lineCount(diff.after))}`
+      : ` · ${lines(removed)} removed, ${fmt(added)} added`;
     const header = detail.createDiv({ cls: 'copilot-permission-diff-header' });
     noteLink(header, this.ctx, diff.path);
     header.appendText(rest);

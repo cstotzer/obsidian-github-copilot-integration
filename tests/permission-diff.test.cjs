@@ -56,7 +56,7 @@ test('an open write card mounts the diff with before and after, under a header l
   assert.equal(diffStub.mounts.length, 1);
   assert.deepEqual(diffStub.mounts[0].diff, { before: EDIT.before, after: EDIT.after });
   const detail = el.find('copilot-permission-detail');
-  assert.equal(el.find('copilot-permission-diff-header').textContent, 'Plan · 1 lines removed, 1 added');
+  assert.equal(el.find('copilot-permission-diff-header').textContent, 'Plan · 1 line removed, 1 added');
   assert.ok(detail.find('copilot-permission-diff').find('cm-editor-stub'));
 });
 
@@ -184,7 +184,7 @@ function mountWithNotes(value, paths) {
 test('header of an edit: the note as a link, then "R lines removed, A added"', () => {
   const el = mountWithNotes(writeItem(), ['VT/Plan.md']);
   const header = el.find('copilot-permission-diff-header');
-  assert.equal(header.textContent, 'Plan · 1 lines removed, 1 added');
+  assert.equal(header.textContent, 'Plan · 1 line removed, 1 added');
   const [a] = header.querySelectorAll('a.internal-link');
   assert.equal(a.getAttribute('data-note-path'), 'VT/Plan.md');
   assert.equal(a.getAttribute('data-href'), 'VT/Plan');
@@ -197,5 +197,18 @@ test('header of a new note: the unresolved look, "new note · n lines"; same-nam
   assert.equal(header.textContent, 'Ideas · new note · 5 lines');
   assert.ok(header.querySelector('a').hasClass('is-unresolved'));
   const twin = mountWithNotes(writeItem({ diff: { ...EDIT, path: 'A/Twin.md' } }), ['A/Twin.md', 'B/Twin.md']);
-  assert.equal(twin.find('copilot-permission-diff-header').textContent, 'A/Twin · 1 lines removed, 1 added');
+  assert.equal(twin.find('copilot-permission-diff-header').textContent, 'A/Twin · 1 line removed, 1 added');
+});
+
+// ── One line is singular (note-link-display 4.3, Decision 4) ──────────────────
+
+test('header: "line" is singular for exactly 1, plural otherwise (0 included); "added" has no noun', () => {
+  const headerOf = (diff) => mount(writeItem({ diff: { path: 'VT/Plan.md', ...diff } })).el.find('copilot-permission-diff-header').textContent;
+  assert.equal(headerOf({ before: null, after: 'a\n' }), 'Plan · new note · 1 line');
+  assert.equal(headerOf({ before: null, after: 'a\nb\nc\nd\ne\n' }), 'Plan · new note · 5 lines');
+  assert.equal(headerOf({ before: 'a\nb\n', after: 'a\nB\n' }), 'Plan · 1 line removed, 1 added');
+  assert.equal(headerOf({ before: 'a\nb\n', after: 'a\nx\ny\nz\n' }), 'Plan · 1 line removed, 3 added');
+  assert.equal(headerOf({ before: 'a\nb\nc\n', after: 'a\nX\n' }), 'Plan · 2 lines removed, 1 added');
+  assert.equal(headerOf({ before: 'a\n', after: 'a\nb\n' }), 'Plan · 0 lines removed, 1 added');
+  assert.equal(headerOf({ before: 'a\nb\nc\n', after: 'a\nX\nY\n' }), 'Plan · 2 lines removed, 2 added');
 });
