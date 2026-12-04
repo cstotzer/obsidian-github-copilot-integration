@@ -112,7 +112,7 @@ class Row {
    * A note (`note`) shows as its identity link (label, `data-note-path`); any
    * other file keeps its shortened path (note-link-display, Decision 5).
    */
-  set(status: ItemStatus, name: string, summary: string, opts: { extra?: string; reason?: { text: string; cls: string } | null; tag?: string; startedAt: number; endedAt?: number; link?: { target: string; in: 'summary' | 'extra'; note: boolean } }): void {
+  set(status: ItemStatus, name: string, summary: string, opts: { extra?: string; reason?: { text: string; cls: string } | null; tag?: string; startedAt: number; endedAt?: number; link?: RowLink }): void {
     const icon = STATUS_ICONS[status];
     if (icon !== this.icon) {
       this.dot.empty();
@@ -131,8 +131,17 @@ class Row {
       if (text) {
         el.empty();
         const notes = this.ctx.notes;
-        // The target is a path the vault gave, so the note exists (and the click path is exact, note-link-display N2).
-        el.appendChild(opts.link.note && notes ? noteIdentityLinkEl(notes.noteIdentity(opts.link.target), opts.link.target, true) : toolPathLinkEl(opts.link.target, text));
+        const link = opts.link;
+        if (link.kind === 'plain') {
+          // A note the tool scope refuses: the text without `.md`, no link (note-link-display, Decision 5).
+          el.setText(text.replace(/\.md$/i, ''));
+        } else if (link.kind === 'missing' && notes) {
+          // A note that does not exist (yet): the unresolved identity link, which never creates it.
+          el.appendChild(noteIdentityLinkEl(notes.noteIdentity(link.target), link.target, false));
+        } else if (link.kind === 'found') {
+          // The target is a path the vault gave, so the note exists (and the click path is exact, note-link-display N2).
+          el.appendChild(link.note && notes ? noteIdentityLinkEl(notes.noteIdentity(link.target), link.target, true) : toolPathLinkEl(link.target, text));
+        }
       }
     }
     // The short reason (e.g. "refused: config"), once, in the ending's colour; the full text is in the expanded body.
@@ -152,6 +161,12 @@ function section(parent: HTMLElement, label: string): HTMLElement {
   el.createDiv({ cls: 'copilot-transcript-section-label', text: label });
   return el;
 }
+
+/** How a tool row shows its path argument: an existing file, a note that does not exist, or the refused note's text. */
+type RowLink =
+  | { kind: 'found'; target: string; in: 'summary' | 'extra'; note: boolean }
+  | { kind: 'missing'; target: string; in: 'summary' | 'extra' }
+  | { kind: 'plain'; in: 'summary' | 'extra' };
 
 export class ToolView implements EntryView<ToolItem> {
   private readonly row: Row;
@@ -175,10 +190,15 @@ export class ToolView implements EntryView<ToolItem> {
     const extra = item.title && item.mainArg && item.mainArg !== item.summary ? shortArg(item.mainArg) : undefined;
     // Resolved on each update, so a file the tool itself creates links once the call ends.
     const target = this.pathTarget(item);
+    const slot = item.title ? 'extra' as const : 'summary' as const;
     // A note shows as its link with its label; any other file keeps its shortened path (note-link-display, Decision 5).
-    const link = target
-      ? { target, in: item.title ? 'extra' as const : 'summary' as const, note: isNotePath(target) }
-      : undefined;
+    let link: RowLink | undefined;
+    if (target) link = { kind: 'found', target, in: slot, note: isNotePath(target) };
+    else {
+      // A path to a note that does not exist: the unresolved link, or the text without `.md` when the scope refuses it.
+      const missing = this.missingNote(item);
+      if (missing) link = missing.inScope ? { kind: 'missing', target: missing.path, in: slot } : { kind: 'plain', in: slot };
+    }
     this.row.set(item.status, item.name, item.summary, { extra, reason: rowReason(item), tag: item.mcpServer, startedAt: item.startedAt, endedAt: item.endedAt, link });
     this.el.toggleClass('is-denied', item.status === 'denied');
     this.progress.setText(item.status === 'running' && item.progress ? item.progress : '');
@@ -194,6 +214,12 @@ export class ToolView implements EntryView<ToolItem> {
     if (!item.mainArgIsPath || !item.mainArg || !this.ctx.notes) return null;
     if (isWrappedLink(item.mainArg)) return this.ctx.notes.resolveNote(linkTextOfArg(item.mainArg));
     return this.ctx.notes.vaultPathOf(item.mainArg);
+  }
+
+  /** The note a path argument names that does not exist yet (not an argument in `[[…]]`), else null. */
+  private missingNote(item: ToolItem): { path: string; inScope: boolean } | null {
+    if (!item.mainArgIsPath || !item.mainArg || isWrappedLink(item.mainArg)) return null;
+    return this.ctx.notes?.missingNote(item.mainArg) ?? null;
   }
 
   private toggle(): void {

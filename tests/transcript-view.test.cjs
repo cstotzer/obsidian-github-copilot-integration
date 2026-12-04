@@ -654,3 +654,75 @@ test('tool row: another vault file keeps its shortened path, linked; a link to n
   assert.equal(toolLinks(missing.row).length, 0);
   assert.equal(missing.row.find('copilot-transcript-summary').textContent, '[[Missing]]');
 });
+
+// ── A note that does not exist (note-link-display 6.3, Decision 5) ────────────
+
+const createRow = (mainArg, extra = {}, paths = ['Projects/Plan.md'], opts = {}) => {
+  const { ctx } = context({ notes: fakeNotes(paths, { basePath: '/Users/me/Vault', ...opts }) });
+  const container = new FakeElement();
+  const view = new TranscriptView(container, ctx);
+  const item = tool('n', { name: 'vault_create_note', title: undefined, summary: mainArg, mainArg, mainArgIsPath: true, ...extra });
+  view.render([item]);
+  return { container, block: container.find('copilot-transcript-tool'), row: rows(container)[0], ctx, view, item };
+};
+
+test('tool row: a create row for a missing in-scope note shows the unresolved identity link, no .md (running, denied, failed)', () => {
+  for (const status of ['running', 'denied', 'failed']) {
+    const { row } = createRow('Ideas/New.md', { status });
+    const [a] = noteRowLinks(row);
+    assert.equal(a.textContent, 'New', status);
+    assert.equal(a.getAttribute('data-note-path'), 'Ideas/New.md', status);
+    assert.ok(a.hasClass('is-unresolved'), status);
+    assert.ok(!row.textContent.includes('.md'), status);
+  }
+});
+
+test('tool row: after the note exists, the next update shows the resolved link', () => {
+  const { row, ctx, view, item, container } = createRow('Ideas/New.md', { status: 'running' });
+  assert.ok(noteRowLinks(row)[0].hasClass('is-unresolved'));
+  ctx.notes.files.add('Ideas/New.md');
+  view.render([{ ...item, status: 'succeeded' }]);
+  const [a] = noteRowLinks(rows(container)[0]);
+  assert.equal(a.getAttribute('data-note-path'), 'Ideas/New.md');
+  assert.equal(a.hasClass('is-unresolved'), false);
+});
+
+test('tool row: a note the scope refuses shows its text without .md, no link', () => {
+  const trash = createRow('.trash/Old.md', {}, [], { inScope: () => false });
+  assert.equal(trash.container.querySelectorAll('a').length, 0);
+  assert.equal(trash.row.find('copilot-transcript-summary').textContent, '.trash/Old');
+  const deep = createRow('Projects/2025/Archive/Old.md', { summary: '…/2025/Archive/Old.md' }, [], { inScope: () => false });
+  assert.equal(deep.container.querySelectorAll('a').length, 0);
+  assert.equal(deep.row.find('copilot-transcript-summary').textContent, '…/2025/Archive/Old');
+});
+
+test('tool row: [[Missing]], a path outside the vault and a missing .png stay as today', () => {
+  const link = createRow('[[Missing]]');
+  assert.equal(link.container.querySelectorAll('a').length, 0);
+  assert.equal(link.row.find('copilot-transcript-summary').textContent, '[[Missing]]');
+  const outside = createRow('/Users/me/Other/New.md', { summary: '…/Other/New.md' });
+  assert.equal(outside.container.querySelectorAll('a').length, 0);
+  assert.equal(outside.row.find('copilot-transcript-summary').textContent, '…/Other/New.md');
+  const png = createRow('assets/missing.png', { summary: '…/assets/missing.png' });
+  assert.equal(png.container.querySelectorAll('a').length, 0);
+  assert.equal(png.row.find('copilot-transcript-summary').textContent, '…/assets/missing.png');
+});
+
+test('tool row: IN shows the missing note\'s argument as written, as text', () => {
+  const { block, row } = createRow('Ideas/New.md');
+  row.dispatch('click', { target: row });
+  const pre = block.find('copilot-transcript-body').querySelector('pre');
+  assert.equal(pre.textContent, 'Ideas/New.md');
+  assert.equal(pre.querySelectorAll('a').length, 0);
+});
+
+test('tool row: without a resolver, or without the vault tools service (missingNote null), the row is unchanged', () => {
+  const { ctx } = context({});
+  const container = new FakeElement();
+  new TranscriptView(container, ctx).render([tool('n', { name: 'vault_create_note', title: undefined, summary: 'Ideas/New.md', mainArg: 'Ideas/New.md', mainArgIsPath: true })]);
+  assert.equal(container.querySelectorAll('a').length, 0);
+  assert.equal(rows(container)[0].find('copilot-transcript-summary').textContent, 'Ideas/New.md');
+  const nul = createRow('Ideas/New.md', {}, [], { inScope: () => null });
+  assert.equal(nul.container.querySelectorAll('a').length, 0);
+  assert.equal(nul.row.find('copilot-transcript-summary').textContent, 'Ideas/New.md');
+});

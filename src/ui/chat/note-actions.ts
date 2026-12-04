@@ -20,7 +20,7 @@ export interface NoteActionsDeps {
 
 export class NoteActions {
   constructor(
-    private readonly host: Pick<ChatViewHost, 'log' | 'noteNames'>,
+    private readonly host: Pick<ChatViewHost, 'log' | 'noteNames' | 'noteInScope'>,
     private readonly deps: NoteActionsDeps,
   ) {}
 
@@ -38,17 +38,29 @@ export class NoteActions {
       resolveNote: (linktext) => this.deps.app().metadataCache.getFirstLinkpathDest(getLinkpath(linktext), '')?.path ?? null,
       vaultPathOf: (path) => {
         const app = this.deps.app();
-        const adapter = app.vault.adapter as { getBasePath?: () => string };
-        const basePath = typeof adapter.getBasePath === 'function' ? adapter.getBasePath() : null;
-        for (const candidate of vaultPathCandidates(path, basePath, Platform.isWin ? 'win32' : 'other')) {
+        for (const candidate of this.candidates(path)) {
           const file = app.vault.getFileByPath(candidate);
           if (file) return file.path;
         }
         return null;
       },
+      missingNote: (arg) => {
+        const path = this.candidates(arg).find((candidate) => /\.md$/i.test(candidate));
+        if (!path) return null;
+        // Without the vault tools service the row keeps its text (note-link-display, Decision 5).
+        const inScope = this.host.noteInScope(path);
+        return inScope === null ? null : { path, inScope };
+      },
       noteIdentity: (path, subpath) => this.host.noteNames().identity(path, subpath),
       noteExists: (path) => this.host.noteNames().has(path),
     };
+  }
+
+  /** The vault paths a tool path may name, from the vault root. */
+  private candidates(path: string): string[] {
+    const adapter = this.deps.app().vault.adapter as { getBasePath?: () => string };
+    const basePath = typeof adapter.getBasePath === 'function' ? adapter.getBasePath() : null;
+    return vaultPathCandidates(path, basePath, Platform.isWin ? 'win32' : 'other');
   }
 
   /**

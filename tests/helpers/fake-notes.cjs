@@ -10,7 +10,7 @@ const { NoteNameIndex } = loadSource('core/notes/note-identity.ts');
 
 const quietLog = { error() {}, warn() {}, info() {}, debug() {} };
 
-function fakeNotes(paths, { basePath = '/vault', platform = 'other' } = {}) {
+function fakeNotes(paths, { basePath = '/vault', platform = 'other', inScope = () => true } = {}) {
   const files = new Set(paths);
   const names = new NoteNameIndex(() => [...files].filter((f) => /\.md$/i.test(f)), quietLog);
   const notes = {
@@ -26,6 +26,12 @@ function fakeNotes(paths, { basePath = '/vault', platform = 'other' } = {}) {
     vaultPathOf(path) {
       for (const c of vaultPathCandidates(path, basePath, platform)) if (files.has(c)) return c;
       return null;
+    },
+    missingNote(arg) {
+      const path = vaultPathCandidates(arg, basePath, platform).find((c) => /\.md$/i.test(c));
+      if (!path) return null;
+      const scope = inScope(path);
+      return scope === null ? null : { path, inScope: scope };
     },
     // A test may change `files` after the resolver was made: no stale index.
     noteIdentity: (path, subpath) => { names.invalidate(); return names.identity(path, subpath); },

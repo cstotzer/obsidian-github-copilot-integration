@@ -44,6 +44,12 @@ export interface NoteResolver {
   noteIdentity(path: string, subpath?: string): NoteIdentity;
   /** Whether a note exists at the vault path `path`, for the resolved look when a link is drawn. */
   noteExists(path: string): boolean;
+  /**
+   * For a tool's path argument that names no existing file: the vault path of the note it names (a `.md` path
+   * inside the vault folder), and whether the vault tools' scope allows it. Else null (not a note path, outside
+   * the vault folder, or no vault tools service).
+   */
+  missingNote(arg: string): { path: string; inScope: boolean } | null;
 }
 
 export interface RenderContext {

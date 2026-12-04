@@ -213,6 +213,7 @@ export default class CopilotPlugin extends Plugin {
       chatSession: () => this.settingsStore.get('chatSession'),
       onVaultToolsChange: (listener) => this.settingsStore.subscribe('vaultTools', () => listener()),
       canReadNote: (path) => this.canReadNote(path),
+      noteInScope: (path) => this.vaultTools?.canReadNote(path) ?? null,
       noteNames: () => this.noteNames,
       linkTextOf: (path) => this.linkTextOf(path),
       deleteConversation: (id) => this.deleteConversation(id),

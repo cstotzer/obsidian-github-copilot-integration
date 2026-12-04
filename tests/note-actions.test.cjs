@@ -19,7 +19,7 @@ const { NoteActions } = loadSource('ui/chat/note-actions.ts', {
   },
 });
 
-function setup(files = []) {
+function setup(files = [], { inScope = () => true } = {}) {
   const { logger, entries } = recordingLogger();
   const opened = [];
   const triggered = [];
@@ -37,7 +37,7 @@ function setup(files = []) {
   };
   const parent = {};
   const noteNames = new NoteNameIndex(() => files.filter((f) => /\.md$/i.test(f)), logger.forSource('chat-session'));
-  const notes = new NoteActions({ log: (source) => logger.forSource(source), noteNames: () => noteNames }, { app: () => app, hoverParent: parent, hoverSource: 'copilot-chat' });
+  const notes = new NoteActions({ log: (source) => logger.forSource(source), noteNames: () => noteNames, noteInScope: inScope }, { app: () => app, hoverParent: parent, hoverSource: 'copilot-chat' });
   return { notes, app, opened, triggered, entries, parent };
 }
 
@@ -184,4 +184,25 @@ test('"File not found: <path>" stays for a removed non-note file; "Note not foun
   assert.deepEqual(notices, ['File not found: assets/photo.png', 'Note not found: today']);
   assert.deepEqual(opened, []);
   assert.equal(entries.filter((e) => e.level === 'debug' && e.text.startsWith('Tool path not found')).length, 2, 'the debug line is the same for both');
+});
+
+test('the resolver: missingNote gives the .md vault path and the scope; null for a non-note, outside the vault, or without the service', () => {
+  const { notes } = setup(['Plan.md'], { inScope: (path) => !path.startsWith('.trash/') });
+  const resolver = notes.resolver();
+  assert.deepEqual(resolver.missingNote('Ideas/New.md'), { path: 'Ideas/New.md', inScope: true });
+  assert.deepEqual(resolver.missingNote('Ideas/New'), { path: 'Ideas/New.md', inScope: true });
+  assert.deepEqual(resolver.missingNote('Journal/2026.12.04.md'), { path: 'Journal/2026.12.04.md', inScope: true });
+  assert.deepEqual(resolver.missingNote('.trash/Old.md'), { path: '.trash/Old.md', inScope: false });
+  assert.equal(resolver.missingNote('assets/photo.png'), null);
+  assert.equal(resolver.missingNote('/Elsewhere/New.md'), null, 'absolute without a base path');
+  assert.equal(resolver.missingNote('../Out.md'), null);
+  assert.equal(setup([], { inScope: () => null }).notes.resolver().missingNote('Ideas/New.md'), null, 'no vault tools service');
+});
+
+test('note actions: a click on the unresolved link of a missing note says "Note not found: <label>" and creates nothing', () => {
+  notices.length = 0;
+  const { notes, opened } = setup([]);
+  notes.open(click(link({ 'data-href': 'Ideas/New', 'data-note-path': 'Ideas/New.md' })));
+  assert.deepEqual(notices, ['Note not found: New']);
+  assert.deepEqual(opened, []);
 });

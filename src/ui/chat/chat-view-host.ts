@@ -28,6 +28,8 @@ export interface ChatViewHost {
   /** Calls `listener` when the vault tool settings change; returns the unsubscribe function. */
   onVaultToolsChange(listener: () => void): () => void;
   canReadNote(path: string): boolean;
+  /** Whether the vault tools' scope allows the note at `path`, without a log line; null without the vault tools service. */
+  noteInScope(path: string): boolean | null;
   /** The index of note names: a note's canonical link and shortest unique label (note-link-display). */
   noteNames(): Pick<NoteNameIndex, 'identity' | 'has'>;
   /** Obsidian's shortest link text for a note path, without `.md` (a context item names its note by it). */
