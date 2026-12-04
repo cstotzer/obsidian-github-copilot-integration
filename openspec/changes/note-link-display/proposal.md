@@ -19,10 +19,10 @@ This is the first of four changes (`note-link-display`, `note-link-replies`, `no
 - **One UI element.** Every surface below draws the note as an Obsidian internal link: the label as its text, the canonical link as its target, the unresolved look when the note does not exist, hover preview and Cmd/Ctrl-click as other chat links.
 - **Surfaces:**
   - the approval card's main line and its "Allowed once" line, for a vault tool whose main argument names a note (read, edit, create); a vault tool's main argument that names no note in the scope shows as written without `.md`, as plain text;
-  - the write card header (`Pipapo · new note · 5 lines`, a new note in the unresolved look);
+  - the write card header (`Pipapo · new note · 5 lines`, a new note in the unresolved look; one line reads `1 line`, not `1 lines`);
   - the undo notices ("Undid the agent's edit of Pipapo.") with the note as a link; once it was trashed or is missing, the link shows unresolved, and a click never creates it but says the note was not found;
   - "File not found" for a removed tool path becomes "Note not found: Pipapo" for a note (still no link, still never creates a file); other files keep their path;
-  - the tool row's summary (replacing `noteNameOf`);
+  - the tool row's summary (replacing `noteNameOf`); a path to a note that does not exist (a note being created, or a denied create) shows its label as an unresolved link that never creates it, or, when the vault tools' scope refuses the path, the path without `.md` as text;
   - the context chips (the selection chip included), the restore chip (the label as a link, with a separate restore button), the selection of a queued message, and the labels under a sent message.
 - **Unchanged:** the tool row's IN (the argument as sent) and OUT (raw output), log lines, and everything sent to the agent.
 - **ADR 0032 (Accepted)**, "A note has one canonical link and is shown by its shortest unique label". It amends ADR 0031 point 3 for what the user sees only.
@@ -35,7 +35,7 @@ None.
 
 ### Modified Capabilities
 
-- `chat-session`: ADDED "A note the plugin shows is named by its shortest unique label and links to its full path", "A link to a note that does not exist never creates it"; MODIFIED "A tool call's path to a vault file links to it" (row label, "Note not found").
+- `chat-session`: ADDED "A note the plugin shows is named by its shortest unique label and links to its full path", "A link to a note that does not exist never creates it", "A tool call's path to a note that does not exist shows the note's label", "A tool call's path to a note the vault tools may not use shows without `.md`"; MODIFIED "A tool call's path to a vault file links to it" (row label, "Note not found").
 - `tool-permissions`: ADDED "An approval card names a vault tool's note by its label", "An approval card shows a vault tool's other main argument without `.md`" (the brief names the approval card under chat-session; its requirements live in tool-permissions, so the delta goes there).
 - `vault-tools`: ADDED "Write cards name the note by its label", "Undo notices name the note by its label"; MODIFIED "Undo is refused when the note changed since the write".
 - `vault-context`: ADDED "The labels under a message name each note by its label"; MODIFIED "The chat shows the note it sends as context", "The user removes the active note from the context", "Selected text can be sent to the chat".

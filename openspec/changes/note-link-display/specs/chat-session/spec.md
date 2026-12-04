@@ -48,10 +48,38 @@ On the surfaces named in "A note the plugin shows is named by its shortest uniqu
 - **THEN** the chat says that the note was not found
 - **AND** no note is created
 
+### Requirement: A tool call's path to a note that does not exist shows the note's label
+When a tool call's main argument is a path inside the vault folder to a note (`.md`) that does not exist, and the vault tools' scope allows that path, the row SHALL show the note's label as a link in the unresolved look, and a click on it SHALL NOT create the note. Once the note exists, the row SHALL link to it the next time it is updated or drawn. The expanded arguments SHALL show the argument as written.
+
+#### Scenario: A note the agent asks to create, before the card is answered
+- **GIVEN** the vault has no note named "New" and no `Ideas/New.md`
+- **WHEN** the agent asks to create `Ideas/New.md` and its card waits for an answer
+- **THEN** the row shows "New" as a link in the unresolved look, without `.md`
+- **AND** when the user clicks "New", the chat says that the note "New" was not found, and no note is created
+- **AND** the expanded arguments show `Ideas/New.md`
+
+#### Scenario: The note is created
+- **GIVEN** the row of a call that creates `Ideas/New.md` shows "New" in the unresolved look
+- **WHEN** the user allows the call and the note is created
+- **THEN** the row shows "New" as a link that opens `Ideas/New.md`
+
+#### Scenario: The create is denied
+- **GIVEN** the row of a call that creates `Ideas/New.md` shows "New" in the unresolved look
+- **WHEN** the user denies the call
+- **THEN** the row still shows "New" in the unresolved look, and a click on it creates no note
+
+### Requirement: A tool call's path to a note the vault tools may not use shows without `.md`
+When a tool call's main argument is a path inside the vault folder to a note (`.md`) that does not exist, and the vault tools' scope refuses that path (outside "Allowed folders", the trash, the config folder), the row SHALL show the argument without `.md`, as text and not a link. The expanded arguments SHALL show the argument as written.
+
+#### Scenario: A path in the trash
+- **WHEN** the agent calls a tool with `.trash/Old.md` as its main argument, and no file is there
+- **THEN** the row shows ".trash/Old" as text, not a link, without `.md`
+- **AND** the expanded arguments show `.trash/Old.md`
+
 ## MODIFIED Requirements
 
 ### Requirement: A tool call's path to a vault file links to it
-When a tool call's main argument names an existing vault file, by path or by a note link, the row and the expanded arguments SHALL link to that file. The row SHALL show a note by its label and another file as its shortened path; the expanded arguments SHALL show the argument as written. Any other argument SHALL show as text. Clicking such a link SHALL never create a file: when the file is gone, the chat SHALL say that the note or file was not found.
+When a tool call's main argument names an existing vault file, by path or by a note link, the row and the expanded arguments SHALL link to that file. The row SHALL show a note by its label and another file as its shortened path; the expanded arguments SHALL show the argument as written. Other arguments SHALL show as text, except a path to a missing note. Clicking such a link SHALL never create a file: when the file is gone, the chat SHALL say that the note or file was not found.
 
 #### Scenario: A tool reads a vault note
 - **GIVEN** the vault has "notes/today.md"

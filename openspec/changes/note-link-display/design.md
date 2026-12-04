@@ -87,6 +87,8 @@ The renderer: with `mainArgNote`, the card's main line is the note link (label a
 
 The write card header uses `diff.path` (the planned path, always a vault path): `<link> · new note · 5 lines` or `<link> · 2 lines removed, 3 added`; a new note's link has the unresolved look. Exact texts for the spec scenarios: `Plan · 2 lines removed, 2 added`, `Ideas · new note · 5 lines`.
 
+**One line is singular (UPDATE-3, G2, accepted by Christoph on 2026-12-04, gate V: "G2 fix").** The header counted `1 lines` (wording from 3018763, before this change). "line" is singular when its count is exactly 1, plural otherwise (0 included); "added" has no noun and stays as is. Exact texts: `Ideas · new note · 1 line`, `Plan · 1 line removed, 1 added`, `Plan · 1 line removed, 3 added`, `Plan · 2 lines removed, 1 added`, `Plan · 0 lines removed, 1 added`, next to the existing `Plan · 2 lines removed, 2 added` and `Ideas · new note · 5 lines`. One helper in `permission.ts` (`lines(n)` → `1 line` / `<n> lines`, with `fmt`) builds both texts. No spec scenario changes: the vault-tools requirement says "the number of lines" and the literal texts stay here (gate P, F-A). The "Too large to show as a diff: X → Y lines." line is not part of G2 and stays as it is.
+
 ### Decision 5 (Q5): One UI element, `noteIdentityLinkEl` in `src/ui/chat/note-links.ts` (accepted by Christoph on 2026-12-04 ("all as recommended"))
 
 ```ts
@@ -110,11 +112,32 @@ The hover preview keeps using `data-href` (the canonical link; Obsidian resolves
 
 Users:
 - approval card main line and answered line, write card header (Decision 4);
-- tool row summary (`data-note-path` from the resolved vault path; replaces `noteNameOf`; non-notes unchanged, with `data-tool-path`);
+- tool row summary (`data-note-path` from the resolved vault path; replaces `noteNameOf`; non-notes unchanged, with `data-tool-path`); a path to a note that does not exist: see "The tool row's note that does not exist" below;
 - labels under a sent message (link target changes from `Folder/Note.md` to `Folder/Note`; text from `name` to label, recomputed from the saved `path` at draw time; `· lines a-b` stays, e.g. `Ideas · lines 3-8`);
 - queued message's selection: `📎 <link> — preview…`;
 - chips: the note part of the chip text becomes the link (`<link> · 3 lines selected`, `<link> · reference`); the close button stays. The selection chip ("Send to Copilot Chat") names its source note the same way. The chip row is outside the messages container, so the chat view registers the same `NoteActions.open`/`preview` handlers on the chip row element;
 - the restore chip looks like a normal chip (gate P, Q-B, accepted by Christoph on 2026-12-04 ("all as recommended")): a `div.copilot-context-chip.is-restore` holding the note's label as `noteIdentityLinkEl` (click and Cmd/Ctrl-click open the note, through the chip row's `NoteActions` handlers) and a separate `+` button (`clickable-icon`, `aria-label` `Add <label> to the context`) that calls `restoreActive()`. A click on the link does not restore. No link sits inside a button, so both stay accessible. To build the link, `ChipRowState.removedActive` becomes `{ path, name } | null` (was the name only); `ChatContext.refresh()` (`src/ui/chat/chat-context.ts` 100) sets it from the active note's `path` and `name`.
+
+**The tool row's note that does not exist (UPDATE-3, G1, accepted by Christoph on 2026-12-04, gate V: "G1 fix").** `ToolView.pathTarget` (`src/ui/chat/renderers/blocks.ts`) found only existing files, so a `vault_create_note` row (running, waiting for its card, denied, refused, failed) and an agent's path to a missing note showed `Ideas/New.md` as text. Now, when `mainArgIsPath` is set, the argument is not in `[[…]]` and `vaultPathOf` finds no file, the row asks the resolver:
+
+```ts
+/**
+ * For a tool's path argument that names no existing file: the vault path of the note it
+ * names, when it is a `.md` path inside the vault folder (vault-relative, or absolute under
+ * the vault's base path, as `vaultPathOf` maps it; no `..` segment), and whether the vault
+ * tools' scope allows it. Else null (outside the vault folder, not `.md`, a `[[…]]` link).
+ */
+missingNote(arg: string): { path: string; inScope: boolean } | null;
+```
+
+`NoteResolver` (`src/ui/chat/context.ts`) gains it; `NoteActions.resolver()` implements it with the candidates of `vaultPathCandidates` (the first one ending in `.md`, any case) and `inScope` from the vault tools' scope check without a log line (`VaultToolsService.canReadNote(path)`, which runs `checkPath(path, 'note', scope)`), reached through the chat view's host like `noteNames()`. Without the vault tools service (or without a resolver) the row keeps today's text. The fake resolvers in `tests/helpers/` gain it.
+
+- `inScope`: the row shows `noteIdentityLinkEl(noteIdentity(path), path, false)`: the label in the unresolved look, `data-note-path` set to the path, as the write card header does for a new note. A click runs the `data-note-path` rule (Decision 5): `Note not found: <label>` and nothing created, or the note opens if it exists by then. Since the target is resolved on each update, the update that ends the call (the note was created) shows the resolved link; a denied, refused or failed call keeps the unresolved link. Exact texts: the row `New` (unresolved) for `Ideas/New.md`; its click `Note not found: New`.
+- not `inScope` (outside "Allowed folders", `.trash`, the config folder): the row's text without a trailing `.md` (any case, `/\.md$/i`), no link, the same rule as the card's first line (Decision 4, Q-C). Exact text: `.trash/Old` for `.trash/Old.md`; a longer path keeps its shortening, e.g. `…/Archive/Old` for `Projects/2025/Archive/Old.md`.
+- null: today's behaviour. A path outside the vault folder shows its shortened path as text; a non-note file that does not exist shows as text; `[[Missing]]` (a link that resolves to nothing) stays `[[Missing]]` as text (Proposed: its text has no `.md`, so it does not break the rule "users never see `.md`", and a link with no target path would have nothing to put in `data-note-path`; `note-link-create` may revisit it).
+- The expanded IN shows the argument as written, as text (no link for a note that does not exist); OUT is unchanged.
+
+The shape of `missingNote` and its wiring are implementation choices of this item (Proposed); the behaviour above is what Christoph accepted.
 
 ### Decision 6 (Q4): Notices with a note link (accepted by Christoph on 2026-12-04 ("all as recommended"))
 
@@ -174,6 +197,8 @@ Requirement, code today, code planned, test (existing, or added first in task 1.
 | chat-session: File not found | `src/ui/chat/note-actions.ts:83` | same, `Note not found: <label>` for a `data-note-path` link | `tests/note-actions.test.cjs:49`, `tests/chat-turns.test.cjs:1418` |
 | chat-session: no-create on every surface | `note-actions.ts:69-72,91` (plain link → `openLinkText`, creates a missing note); `vaultPathCandidates` `src/core/chat/note-links.ts:137` (no `.md` for a dotted name) | `data-note-path` checked at click time in `NoteActions.open` and `note-notice.ts` (Decision 5) | `tests/note-actions.test.cjs`, `tests/note-links.test.cjs` (3.1, 5.3, 6.1) |
 | chat-session: tool row name | `src/ui/chat/renderers/blocks.ts:176,290` `noteNameOf` | same file, `noteIdentity` | `tests/chat-turns.test.cjs` (data-tool-path rows, ~1405) |
+| chat-session: tool row, note that does not exist (G1) | `blocks.ts:193-197` `pathTarget` → null → `Row.set` shows the summary text with `.md` | `NoteResolver.missingNote` (`context.ts`, `note-actions.ts`, scope via `VaultToolsService.canReadNote`, `src/core/vault-tools/service.ts:91`); unresolved `noteIdentityLinkEl` or text without `.md` | `tests/chat-turns.test.cjs`, `tests/note-actions.test.cjs` (6.3) |
+| vault-tools: write card line counts (G2) | `src/ui/chat/renderers/permission.ts:322-324` `${fmt(n)} lines` | same file, `lines(n)` | `tests/permission-diff.test.cjs` (4.3) |
 | vault-context: chips | `src/ui/chat/context-chips.ts:31-44` `chipText` | label link in the chip | `tests/context-chips.test.cjs` |
 | vault-context: restore chip | `context-chips.ts:22-23,80-87`, `chat-context.ts:100` | label link + separate `+` button; `removedActive: { path, name }` | `tests/context-chips.test.cjs` (`is-restore`) |
 | vault-context: selection chip | `context-chips.ts:31-44` (`origin === 'pinned'`), `selection-label.ts:11` | label link for the source note | `tests/context-chips.test.cjs` |
