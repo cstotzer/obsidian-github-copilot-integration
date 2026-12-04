@@ -165,10 +165,10 @@ test('list: the root, folders first, without the config folder, .trash and non-M
   const { list } = setup({ vault });
   for (const args of [{}, { path: '' }, undefined]) {
     const result = await list.handler(args, { toolCallId: 'c' });
-    assert.deepEqual(result, { ok: true, text: '/\nalpha/\nZeta/\nA.md\nb.md' });
+    assert.deepEqual(result, { ok: true, text: '/\nalpha/\nZeta/\nA.md · [[A]]\nb.md · [[b]]' });
   }
   const sub = await list.handler({ path: 'alpha' }, { toolCallId: 'c' });
-  assert.equal(sub.text, 'alpha/\nalpha/y.md');
+  assert.equal(sub.text, 'alpha/\nalpha/y.md · [[y]]');
 });
 
 test('list: the 500-entry cap names how many were left out', async () => {
@@ -187,7 +187,7 @@ test('list: with Projects/Work allowed, the root shows only Projects/, Projects 
   const { list } = setup({ vault, folders: ['Projects/Work'] });
   assert.equal((await list.handler({}, { toolCallId: 'c' })).text, '/\nProjects/');
   assert.equal((await list.handler({ path: 'Projects' }, { toolCallId: 'c' })).text, 'Projects/\nProjects/Work/');
-  assert.equal((await list.handler({ path: 'Projects/Work' }, { toolCallId: 'c' })).text, 'Projects/Work/\nProjects/Work/w.md');
+  assert.equal((await list.handler({ path: 'Projects/Work' }, { toolCallId: 'c' })).text, 'Projects/Work/\nProjects/Work/w.md · [[w]]');
   assert.equal((await list.handler({ path: 'Journal' }, { toolCallId: 'c' })).reason, 'refused: allowed');
 });
 
@@ -402,4 +402,11 @@ test('log: a read by link logs the note part only, at debug; a refused link at w
   assert.deepEqual(entries.filter((e) => e.level === 'warn').map((e) => e.text), ['Path refused (allowed): vault_read_note [[Day]] → Diary/Day.md']);
   assert.ok(!/my goals/.test(logText()));
   assert.ok(!/Goals/.test(logText().replace(/## Goals/g, '')), 'no heading text in a log line');
+});
+
+test('list: notes show path and link, two notes of one name show Folder/Note, folders stay as they are; the description says so', async () => {
+  const vault = fakeVault({ notes: { 'Projects/Plan.md': '', 'Projects/Work/Twin.md': '', 'Projects/Twin.md': '' } });
+  const { list } = setup({ vault });
+  assert.equal((await list.handler({ path: 'Projects' }, { toolCallId: 'c' })).text, 'Projects/\nProjects/Work/\nProjects/Plan.md · [[Plan]]\nProjects/Twin.md · [[Projects/Twin]]');
+  assert.match(list.description, /notes as path and link/);
 });

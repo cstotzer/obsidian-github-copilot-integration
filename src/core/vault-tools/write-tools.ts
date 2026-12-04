@@ -9,6 +9,7 @@ import type { PrepareResult, ToolRule } from '../permissions/types';
 import type { PluginTool, PluginToolCall, PluginToolResult } from '../ports/copilot-runtime';
 import { checkScoped, refuseWriteWhenOff, scopeOf, type VaultToolContext } from './context';
 import type { UndoJournal } from './journal';
+import { ambiguityClause, notePathForDisplay } from './note-ref';
 import type { PendingWrites, WritePlan } from './pending';
 import { CONTENT_MAX_CHARS, CREATE_NOTE, EDIT_NOTE, NEW_TEXT_MAX_CHARS, OLD_TEXT_MAX_CHARS, planCreate, planEdit, type PlanResult, type WriteToolName } from './plan';
 import { NO_APPROVED_CHANGE, noteChanged, writeFailed } from './results';
@@ -21,7 +22,8 @@ const CREATE_DESCRIPTION =
   + 'The user sees the full text and must approve it. Fails if a note exists at the path; use vault_edit_note to change one.';
 
 const EDIT_DESCRIPTION =
-  'Change a note in the user\'s Obsidian vault by replacing one passage, in Obsidian Flavored Markdown. old_text must be copied exactly from the note\'s '
+  'Change a note in the user\'s Obsidian vault by replacing one passage, in Obsidian Flavored Markdown. Give the note as its vault path, '
+  + 'e.g. `Projects/Plan.md`, or as a link, e.g. `[[Plan]]`. old_text must be copied exactly from the note\'s '
   + 'current text (read it first with vault_read_note) and must occur exactly once; include surrounding lines to make it unique. '
   + 'The user sees a diff and must approve it. For several changes, call it once per change.';
 
@@ -44,7 +46,12 @@ export function writeRules(ctx: VaultToolContext, pending: PendingWrites): ToolR
   const rule = (name: WriteToolName, plan: (ctx: VaultToolContext, args: unknown) => Promise<PlanResult>): ToolRule => ({
     name,
     access: 'write',
-    describe: (args) => { const path = pathOf(args); return path === undefined ? {} : { mainArg: path }; },
+    // The edit rule shows the resolved path of a link (never one outside the scope); create takes a path only.
+    describe: (args) => {
+      const path = pathOf(args);
+      if (path === undefined) return {};
+      return { mainArg: name === EDIT_NOTE ? notePathForDisplay(ctx.port, scopeOf(ctx), path) : path };
+    },
     prepare: async (args, { toolCallId }) => toPrepareResult(await plan(ctx, args), toolCallId, ctx, pending),
     release: (toolCallId) => pending.release(toolCallId),
   });
@@ -77,7 +84,7 @@ export function editNoteTool(ctx: VaultToolContext, pending: PendingWrites, jour
     parameters: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'Vault path of the note, e.g. `Projects/Plan.md`.' },
+        path: { type: 'string', description: 'The note: its vault path, e.g. `Projects/Plan.md`, or a link, e.g. `[[Plan]]`.' },
         old_text: { type: 'string', minLength: 1, maxLength: OLD_TEXT_MAX_CHARS, description: 'The passage to replace, copied exactly from the note; it must occur once.' },
         new_text: { type: 'string', maxLength: NEW_TEXT_MAX_CHARS, description: 'The text to put in its place, in Obsidian Flavored Markdown, not wrapped in a code fence; empty to delete the passage.' },
       },
@@ -125,5 +132,6 @@ async function applyPlan(ctx: VaultToolContext, pending: PendingWrites, journal:
     return { ok: true, text: `Created ${plan.path} (${fmt(plan.after.length)} characters).`, applied };
   }
   ctx.log.info(`Write applied: ${tool} ${plan.path} (${fmt(plan.before.length)} → ${fmt(plan.after.length)} characters)`);
-  return { ok: true, text: `Edited ${plan.path}: replaced 1 passage (${fmt(plan.before.length)} → ${fmt(plan.after.length)} characters).`, applied };
+  const clause = ambiguityClause(plan.link);
+  return { ok: true, text: `Edited ${plan.path}: replaced 1 passage (${fmt(plan.before.length)} → ${fmt(plan.after.length)} characters).${clause === '' ? '' : ` ${clause}`}`, applied };
 }

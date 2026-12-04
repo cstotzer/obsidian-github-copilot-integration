@@ -242,3 +242,59 @@ test('the write tools describe note text as Obsidian Flavored Markdown, not in a
   assert.match(tool('vault_edit_note').parameters.properties.new_text.description, fenceRule);
 });
 
+
+// ── Edit by a link (note-link-tools 4.3) ──
+
+test('edit by link: the card, the write and the journal hold the resolved path; Undo restores it', async () => {
+  const { rules, tool, vault, tools } = setup();
+  const args = { path: '[[Plan]]', old_text: 'Status: draft', new_text: 'Status: final' };
+  const prepared = await rules.lookup('vault_edit_note').prepare(args, { toolCallId: 'l1' });
+  assert.deepEqual(prepared, { type: 'planned', preview: { path: 'VT/Plan.md', before: PLAN, after: '# Plan\nStatus: final\n' } });
+  const result = await tool('vault_edit_note').handler(args, { toolCallId: 'l1' });
+  assert.equal(result.ok, true);
+  assert.equal(result.text, 'Edited VT/Plan.md: replaced 1 passage (21 → 21 characters).');
+  assert.deepEqual(result.applied, { path: 'VT/Plan.md', before: PLAN, after: '# Plan\nStatus: final\n' });
+  assert.equal(tools.journal.entryFor('l1').path, 'VT/Plan.md');
+  assert.equal(vault.textOf('VT/Plan.md'), '# Plan\nStatus: final\n');
+  const outcome = await tools.journal.undo('l1', 'button');
+  assert.equal(outcome.type, 'undone');
+  assert.equal(vault.textOf('VT/Plan.md'), PLAN);
+});
+
+test('edit by link: a link that fits two notes adds the ambiguity clause to the result', async () => {
+  const { rules, tool } = setup({ notes: { 'VT/Plan.md': PLAN, 'Old/Plan.md': 'old' } });
+  const args = { path: '[[Plan]]', old_text: 'Status: draft', new_text: 'Status: final' };
+  const prepared = await rules.lookup('vault_edit_note').prepare(args, { toolCallId: 'l2' });
+  assert.equal(prepared.type, 'planned');
+  assert.equal(prepared.preview.path, 'VT/Plan.md', 'the fake picks the shortest path');
+  const result = await tool('vault_edit_note').handler(args, { toolCallId: 'l2' });
+  assert.equal(result.text, 'Edited VT/Plan.md: replaced 1 passage (21 → 21 characters). [[Plan]] fits 2 notes; this is the one Obsidian opens; others: Old/Plan.md');
+});
+
+test('edit by link: the other note is left out of the clause when it is outside the allowed folders', async () => {
+  const { rules, tool } = setup({ notes: { 'VT/Plan.md': PLAN, 'Old/Plan.md': 'old' }, folders: ['VT'] });
+  const args = { path: '[[Plan]]', old_text: 'Status: draft', new_text: 'Status: final' };
+  await rules.lookup('vault_edit_note').prepare(args, { toolCallId: 'l4' });
+  const result = await tool('vault_edit_note').handler(args, { toolCallId: 'l4' });
+  assert.equal(result.text, 'Edited VT/Plan.md: replaced 1 passage (21 → 21 characters).');
+});
+
+test('edit: describe gives the resolved path of a link, the raw argument when nothing resolves, and never the path of a note outside the scope', () => {
+  const notes = { 'VT/Plan.md': PLAN, 'Journal/Diary.md': 'x' };
+  const { rules } = setup({ notes, folders: ['VT'] });
+  const describe = (path) => rules.describe('vault_edit_note', { path });
+  assert.deepEqual(describe('[[Plan]]'), { mainArg: 'VT/Plan.md' });
+  assert.deepEqual(describe('VT/Plan.md'), { mainArg: 'VT/Plan.md' });
+  assert.deepEqual(describe('[[Missing]]'), { mainArg: '[[Missing]]' });
+  assert.deepEqual(describe('[[Diary]]'), { mainArg: '[[Diary]]' });
+  assert.deepEqual(rules.describe('vault_edit_note', {}), {});
+  assert.deepEqual(rules.describe('vault_create_note', { path: '[[Plan]]', content: 'x' }), { mainArg: '[[Plan]]' }, 'create takes paths only');
+});
+
+test('the edit tool description and path parameter show a path and a link', () => {
+  const { tool } = setup();
+  const edit = tool('vault_edit_note');
+  assert.match(edit.description, /`Projects\/Plan\.md`/);
+  assert.match(edit.description, /`\[\[Plan\]\]`/);
+  assert.match(edit.parameters.properties.path.description, /`\[\[Plan\]\]`/);
+});

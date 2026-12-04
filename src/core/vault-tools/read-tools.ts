@@ -23,7 +23,7 @@ const READ_NOTE_DESCRIPTION =
   + 'Long notes come in parts; the header line says how many lines the note has and from which line to read on.';
 
 const LIST_FOLDER_DESCRIPTION =
-  'List the subfolders and Markdown notes of a folder in the user\'s Obsidian vault, as full vault paths (folders end in `/`). '
+  'List the subfolders and Markdown notes of a folder in the user\'s Obsidian vault: folders as full vault paths ending in `/`, notes as path and link. '
   + 'Use `\'\'` or leave out the path for the vault root.';
 
 const isLineNumber = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1;
@@ -198,7 +198,7 @@ async function listFolder(ctx: VaultToolContext, rawArgs: unknown): Promise<Plug
   const folders = listing.folders.filter((f) => inScope(f, 'folder')).sort(byName);
   const notes = listing.notes.filter((n) => inScope(n, 'note')).sort(byName);
 
-  const entries = [...folders.map((f) => `${f}/`), ...notes];
+  const entries = [...folders.map((f) => `${f}/`), ...notes.map((n) => `${n} · [[${ctx.port.linkTextOf(n)}]]`)];
   const kept = entries.slice(0, LIST_MAX_ENTRIES);
   const cut = entries.length > kept.length;
   const lines = [`${path}/`, ...(kept.length > 0 ? kept : ['(empty)'])];

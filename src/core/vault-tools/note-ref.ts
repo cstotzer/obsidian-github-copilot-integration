@@ -77,7 +77,9 @@ export interface ResolvedLink {
 
 export type ResolvedNote =
   | { ok: true; path: string; link?: ResolvedLink }
-  | { ok: false; result: ToolFailure; kind: 'invalid' | 'not-found' | 'refused' };
+  | { ok: false; result: ToolFailure; kind: 'invalid' | 'refused' }
+  /** `written`: the link as the agent wrote it; `logName`: its note part only, for a log line. */
+  | { ok: false; result: ToolFailure; kind: 'not-found'; written: string; logName: string };
 
 /** The part of a link a log line may hold: the note, never the heading or the display text. */
 const logName = (linkpath: string, subpath: NoteSubpath | null) => `[[${linkpath}${subpath ? '#…' : ''}]]`;
@@ -139,7 +141,7 @@ export function resolveNoteArg(ctx: VaultToolContext, scope: ScopeContext, tool:
   const name = logName(parsed.linkpath, parsed.subpath);
   if (!resolution.resolved) {
     ctx.log.debug(`Link not resolved: ${tool} ${name}`);
-    return { ok: false, result: failed(ctx, tool, linkNotFound(parsed.written)), kind: 'not-found' };
+    return { ok: false, result: failed(ctx, tool, linkNotFound(parsed.written)), kind: 'not-found', written: parsed.written, logName: name };
   }
   const checked = checkResolved(scope, resolution as Resolution & { resolved: NonNullable<Resolution['resolved']> });
   if (!checked.ok) {

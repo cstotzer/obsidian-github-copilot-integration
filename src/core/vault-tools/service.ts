@@ -16,6 +16,7 @@ import { UndoJournal } from './journal';
 import { UndoNotes } from './undo-notes';
 import { PendingWrites } from './pending';
 import { NOTES_EXPLORER } from './notes-explorer';
+import { notePathForDisplay } from './note-ref';
 import { LIST_FOLDER, READ_NOTE, listFolderTool, readNoteTool } from './read-tools';
 import { SEARCH_NOTES, searchNotesTool } from './search';
 import { checkPath } from './scope';
@@ -103,9 +104,16 @@ export class VaultTools {
 
   /** Registers one rule per tool (read rules, and write rules with prepare and release), whatever the setting; a second call throws (one owner per name). */
   registerRules(registry: ToolRuleSink): void {
-    for (const name of [READ_NOTE, LIST_FOLDER]) {
-      registry.register({ name, access: 'read', describe: (args) => { const path = pathOf(args); return path === undefined ? {} : { mainArg: path }; } });
-    }
+    registry.register({ name: LIST_FOLDER, access: 'read', describe: (args) => { const path = pathOf(args); return path === undefined ? {} : { mainArg: path }; } });
+    // A link shows as the note it resolves to, unless that note is outside the scope (note-link-tools, Decision 9).
+    registry.register({
+      name: READ_NOTE,
+      access: 'read',
+      describe: (args) => {
+        const path = pathOf(args);
+        return path === undefined ? {} : { mainArg: notePathForDisplay(this.ctx.port, scopeOf(this.ctx), path) };
+      },
+    });
     registry.register({ name: SEARCH_NOTES, access: 'read', describe: describeSearch });
     for (const rule of writeRules(this.ctx, this.pending)) registry.register(rule);
   }
