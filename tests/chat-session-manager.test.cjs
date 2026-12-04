@@ -1324,7 +1324,7 @@ function planBuilder(text, calls = []) {
     calls.push(session.id);
     const built = prepareContext({
       port: { current: () => ({ path: 'Plan.md', name: 'Plan', text, selection: null }) },
-      activeRemoved: () => false, pinned: null, maxPromptTokens: 128_000, canRead: () => true, log: quietLog,
+      activeRemoved: () => false, pinned: null, maxPromptTokens: 128_000, canRead: () => true, linkTextOf: (path) => path.replace(/\.md$/i, ''), log: quietLog,
     }).build('Q', session);
     return { text: built.text, notes: built.notes };
   };

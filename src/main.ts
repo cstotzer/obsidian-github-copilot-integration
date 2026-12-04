@@ -158,6 +158,9 @@ export default class CopilotPlugin extends Plugin {
   /** Whether the agent's read tool may read the note at `path`: a too-large context item goes as a reference only then (vault-context). */
   canReadNote = (path: string): boolean => this.vaultTools?.canReadNote(path) ?? false;
 
+  /** The note's link text for a context item; the path without `.md` before the vault tools exist (note-link-tools). */
+  linkTextOf = (path: string): string => this.vaultTools?.linkTextOf(path) ?? path.replace(/\.md$/i, '');
+
   /** The vault behind the vault tools (vault-tools); reads Obsidian's vault only when used. */
   get vaultPort(): ObsidianVault {
     return (this.obsidianVault ??= new ObsidianVault(this.app));
@@ -202,6 +205,7 @@ export default class CopilotPlugin extends Plugin {
       chatSession: () => this.settingsStore.get('chatSession'),
       onVaultToolsChange: (listener) => this.settingsStore.subscribe('vaultTools', () => listener()),
       canReadNote: (path) => this.canReadNote(path),
+      linkTextOf: (path) => this.linkTextOf(path),
       deleteConversation: (id) => this.deleteConversation(id),
       messagesRemoved: (id, options) => this.messagesRemoved(id, options),
       refreshChatTitles: () => this.refreshChatTitles(),

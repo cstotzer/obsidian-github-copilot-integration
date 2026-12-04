@@ -23,6 +23,8 @@ export interface PrepareInput {
   pinned: PinnedSelection | null;
   maxPromptTokens: number | undefined;
   canRead: (path: string) => boolean;
+  /** Obsidian's shortest link text for a note path, without `.md`. */
+  linkTextOf: (path: string) => string;
   log: Log;
 }
 
@@ -62,7 +64,7 @@ export function prepareContext(input: PrepareInput): PreparedContext {
       const notes = items
         .filter((item) => item.kind === 'note' && item.delivery === 'inline')
         .map((item) => ({ path: item.path, fingerprint: fingerprint(item.text) }));
-      return { text: buildPrompt(items, userText), notes, labels: items.map(labelOf) };
+      return { text: buildPrompt(items, userText, input.linkTextOf), notes, labels: items.map(labelOf) };
     },
   };
 }
