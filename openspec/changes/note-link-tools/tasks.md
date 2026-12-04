@@ -8,7 +8,7 @@ Every group ends with `npm test` and `npm run build:release` passing. Run each c
 
 ## 1. Baseline first
 
-- [ ] 1.1 Check that the touched requirements have tests against the current code (design.md, Evidence) and add the missing ones before changing code: the exact read header `Projects/Plan.md · lines 1–N of N`; the exact list entry and search line forms (bare path, `path — "excerpt"`); "Note not found: …" for read and the edit refusal "no note exists at …"; read and edit refused outside "Allowed folders" with the warn line; `describe()` of `vault_edit_note` returns the raw path; the exact context-item text `"Plan" (Projects/Plan.md)` and with lines; a tool row's path argument is shortened and linked. Verify: `npm test` and `npm run build:release` pass.
+- [x] 1.1 Check that the touched requirements have tests against the current code (design.md, Evidence) and add the missing ones before changing code: the exact read header `Projects/Plan.md · lines 1–N of N`; the exact list entry and search line forms (bare path, `path — "excerpt"`); "Note not found: …" for read and the edit refusal "no note exists at …"; read and edit refused outside "Allowed folders" with the warn line; `describe()` of `vault_edit_note` returns the raw path; the exact context-item text `"Plan" (Projects/Plan.md)` and with lines; a tool row's path argument is shortened and linked. Verify: `npm test` and `npm run build:release` pass.
 
 ## 2. Port and adapter
 

@@ -118,6 +118,15 @@ test('refusals start with "Not a user decision: the plugin refused this call bec
 
 });
 
+test('read: outside the allowed folders is refused by the scope, with its warn line and nothing read', async () => {
+  const { read, vault, entries } = setup({ folders: ['Projects'] });
+  const result = await read.handler({ path: 'Top.md' }, { toolCallId: 'c' });
+  assert.equal(result.reason, 'refused: allowed');
+  assert.ok(result.forModel.startsWith(REFUSAL), result.forModel);
+  assert.equal(vault.readCount, 0);
+  assert.deepEqual(entries.filter((e) => e.level === 'warn').map((e) => e.text), ['Path refused (allowed): vault_read_note Top.md']);
+});
+
 test('read and list succeed with note changes off and log no toggle line (vault-write-toggle)', async () => {
   const { read, list, entries } = setup({ enabled: false });
   assert.equal((await read.handler({ path: 'Top.md' }, { toolCallId: 'c' })).ok, true);
