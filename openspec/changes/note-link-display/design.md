@@ -90,17 +90,27 @@ The write card header uses `diff.path` (the planned path, always a vault path): 
 ### Decision 5 (Q5): One UI element, `noteIdentityLinkEl` in `src/ui/chat/note-links.ts` (accepted by Christoph on 2026-12-04 ("all as recommended"))
 
 ```ts
-/** A note as the plugin shows it: its label, linking to its full path; unresolved when it does not exist. */
-export function noteIdentityLinkEl(identity: NoteIdentity, exists: boolean, opts?: { toolPath?: boolean }): HTMLElement;
+/**
+ * A note as the plugin shows it: its label, linking to its full path; unresolved when it
+ * does not exist. `path` is the note's vault path with `.md`.
+ */
+export function noteIdentityLinkEl(identity: NoteIdentity, path: string, exists: boolean): HTMLElement;
 ```
 
-It reuses `noteLinkEl(identity.link, identity.label)` (so `data-href`/`href` are the full path and `NoteActions` handles click, Cmd/Ctrl-click, middle click and hover preview exactly as for reply links) and adds `is-unresolved` when `!exists`. `toolPath` adds `data-tool-path`, so a tool row's link never creates a file (unchanged rule).
+It reuses `noteLinkEl(identity.link, identity.label)` (so `data-href`/`href` are the canonical link, the full path without `.md`, and `NoteActions` handles Cmd/Ctrl-click, middle click and hover preview as for reply links) and adds `is-unresolved` when `!exists`.
 
-`NoteResolver` (`src/ui/chat/context.ts`) gains `noteIdentity(path, subpath?)` and `noteExists(path)`, backed by the plugin's single `NoteNameIndex`. Without a resolver (previews), surfaces show the file name without `.md` as text: no link, as other links there today.
+**The no-create mark (UPDATE-2, F-E and F-G).** Every `noteIdentityLinkEl` also carries `data-note-path="<vault path with .md>"`, on every surface (cards, write card header, tool row, chips, restore chip, labels, queued selection, notices). It is both the no-create mark and how a click finds the note: the canonical link has no `.md`, so for a note whose name has dots (`Journal/2026.12.04.md` → `Journal/2026.12.04`) it cannot be turned back into a path by `vaultPathCandidates` (which adds `.md` only when the last segment has no dot), and it cannot tell a note from another file. `NoteActions.open` handles a link with `data-note-path` before anything else:
+- it checks **at click time** whether a file is at that path (`app.vault.getFileByPath(path)`, read live, not the name index, which may be stale), so a note created or restored after the link was drawn opens, and one deleted after it was drawn does not;
+- when the note exists, it opens that vault path (`workspace.openLinkText(path, '', Keymap.isModEvent(event))`), Cmd/Ctrl or a middle click in a new tab;
+- when it does not, it never calls `openLinkText` (which would create the note), shows `Note not found: <label>` as plain text, with `<label>` the resolver's `noteIdentity(path).label` at click time, and logs the existing debug line `Tool path not found` with the path.
+
+The hover preview keeps using `data-href` (the canonical link; Obsidian resolves a link without `.md`, dots included). `data-tool-path` stays only on a tool row's link to a file that is not a note (`toolPathLinkEl`, unchanged: `vaultPathOf` at click time, `File not found: <path>` when gone). A note's tool row link carries `data-note-path` instead, never both. A plain reply link (no mark) keeps today's behaviour, out of this change. Both marks are implementation details of accepted Decisions 5 and 6, not a new decision.
+
+`NoteResolver` (`src/ui/chat/context.ts`) gains `noteIdentity(path, subpath?)` and `noteExists(path)`, backed by the plugin's single `NoteNameIndex`; `noteExists` gives the look when the link is drawn, the click checks again as above. Without a resolver (previews), surfaces show the file name without `.md` as text: no link, as other links there today.
 
 Users:
 - approval card main line and answered line, write card header (Decision 4);
-- tool row summary (`toolPath: true`; replaces `noteNameOf`; non-notes unchanged);
+- tool row summary (`data-note-path` from the resolved vault path; replaces `noteNameOf`; non-notes unchanged, with `data-tool-path`);
 - labels under a sent message (link target changes from `Folder/Note.md` to `Folder/Note`; text from `name` to label, recomputed from the saved `path` at draw time; `· lines a-b` stays, e.g. `Ideas · lines 3-8`);
 - queued message's selection: `📎 <link> — preview…`;
 - chips: the note part of the chip text becomes the link (`<link> · 3 lines selected`, `<link> · reference`); the close button stays. The selection chip ("Send to Copilot Chat") names its source note the same way. The chip row is outside the messages container, so the chat view registers the same `NoteActions.open`/`preview` handlers on the chip row element;
@@ -124,13 +134,13 @@ The UI builds the notice in `src/ui/chat/note-notice.ts`:
 export function showNoteNotice(parts: NoticePart[], deps: { identity, exists, open(link, newTab), log }): void;
 ```
 
-It builds a `DocumentFragment` (Obsidian's `Notice` accepts one): text parts as text; every note part as `noteIdentityLinkEl`, in the unresolved look when the note does not exist at build time (trashed, missing). The link has its own click listener (a notice is outside the chat view, so the delegated handler does not reach it; no hover preview, as notices close on their own). The listener checks whether the note exists **at click time**, not only at build time: when it exists, it calls `workspace.openLinkText(link, '', Keymap.isModEvent(e))`; when it does not, it never creates it (that would undo the user's undo) and shows `Note not found: <label>` as plain text, the same text and no-create rule as a tool row's `data-tool-path` link. That notice is itself plain text. If building the fragment throws, it logs an error and shows the same parts as plain text with labels replaced by the path without `.md` (Decision 7). This replaces the earlier pick of plain text for a gone note (gate P, Q-A, accepted by Christoph on 2026-12-04 ("all as recommended")).
+It builds a `DocumentFragment` (Obsidian's `Notice` accepts one): text parts as text; every note part as `noteIdentityLinkEl` (so it carries `data-note-path`, Decision 5), in the unresolved look when the note does not exist at build time (trashed, missing). The link has its own click listener (a notice is outside the chat view, so the delegated handler does not reach it; no hover preview, as notices close on their own). The listener follows the same rule as `NoteActions.open` for `data-note-path` (Decision 5): it checks whether a file is at the note's vault path **at click time** (`deps.exists`, read live from the vault), not only at build time; when it exists, it calls `open(path, Keymap.isModEvent(e))` with the vault path, not the canonical link (dotted names); when it does not, it never creates it (that would undo the user's undo) and shows `Note not found: <label>` as plain text. That notice is itself plain text. If building the fragment throws, it logs an error and shows the same parts as plain text with labels replaced by the path without `.md` (Decision 7). This replaces the earlier pick of plain text for a gone note (gate P, Q-A, accepted by Christoph on 2026-12-04 ("all as recommended")).
 
 Exact texts for the spec scenarios: `Undid the agent's edit of Plan.`, `Moved Ideas to the trash.`, `Plan changed since the agent's edit; not undone.`, `Ideas no longer exists; not undone.`, `Note not found: Ideas`.
 
 `UndoHost.notify(text)` becomes `notify(parts)`; `undoHostFor` and `main.ts`'s `undoLastAgentEdit` call `showNoteNotice`.
 
-**"File not found".** `NoteActions.open` for a `data-tool-path` link whose file is gone: for a `.md` path, `Note not found: <label>` in plain text (the note is gone, and the rule "never create a file" holds), e.g. `Note not found: today`; for another file, `File not found: <path>` as today, e.g. `File not found: assets/photo.png`. Same debug log line as today.
+**"File not found".** Which notice a gone file gives is decided by the link's mark, not by its target (UPDATE-2, F-G): a `data-note-path` link (every note link of Decision 5, the tool row's included) gives `Note not found: <label>` in plain text (the note is gone, and the rule "never create a file" holds), e.g. `Note not found: today`, also for a dotted name (`Note not found: 2026.12.04`); a `data-tool-path` link (a file that is not a note) gives `File not found: <path>` as today, e.g. `File not found: assets/photo.png`. Same debug log line as today for both.
 
 ### Decision 7: Log points (accepted by Christoph on 2026-12-04 ("all as recommended"))
 
@@ -161,7 +171,8 @@ Requirement, code today, code planned, test (existing, or added first in task 1.
 | vault-tools: write card header | `permission.ts:285-286` `${diff.path} · new note · …` | same, link + text | `tests/permission-diff.test.cjs:63` |
 | vault-tools: undo notices | `src/core/vault-tools/journal.ts:61` `undoNoticeText` | `undoNoticeParts` + `src/ui/chat/note-notice.ts` (link always; existence checked at click) | `tests/vault-undo-journal.test.cjs:45,56`; `tests/vault-undo-card.test.cjs` |
 | vault-tools: command notice | `src/main.ts:655` | `showNoteNotice` | `tests/plugin-load.test.cjs` (command); add notice text case (1.1) |
-| chat-session: File not found | `src/ui/chat/note-actions.ts:83` | same, `Note not found: <label>` for `.md` | `tests/note-actions.test.cjs:49`, `tests/chat-turns.test.cjs:1418` |
+| chat-session: File not found | `src/ui/chat/note-actions.ts:83` | same, `Note not found: <label>` for a `data-note-path` link | `tests/note-actions.test.cjs:49`, `tests/chat-turns.test.cjs:1418` |
+| chat-session: no-create on every surface | `note-actions.ts:69-72,91` (plain link → `openLinkText`, creates a missing note); `vaultPathCandidates` `src/core/chat/note-links.ts:137` (no `.md` for a dotted name) | `data-note-path` checked at click time in `NoteActions.open` and `note-notice.ts` (Decision 5) | `tests/note-actions.test.cjs`, `tests/note-links.test.cjs` (3.1, 5.3, 6.1) |
 | chat-session: tool row name | `src/ui/chat/renderers/blocks.ts:176,290` `noteNameOf` | same file, `noteIdentity` | `tests/chat-turns.test.cjs` (data-tool-path rows, ~1405) |
 | vault-context: chips | `src/ui/chat/context-chips.ts:31-44` `chipText` | label link in the chip | `tests/context-chips.test.cjs` |
 | vault-context: restore chip | `context-chips.ts:22-23,80-87`, `chat-context.ts:100` | label link + separate `+` button; `removedActive: { path, name }` | `tests/context-chips.test.cjs` (`is-restore`) |
