@@ -23,6 +23,11 @@ Copy and Insert SHALL use the reply's text as Markdown source: the text the agen
 - **THEN** the text holds "see [[Tools/File Formats/Pipapo|Pipapo]]" and "[[Tools/File Formats/Pipapo|Pipapo]]"
 - **AND** the saved reply still holds the agent's text
 
+#### Scenario: Reply with a Markdown link labelled with its own path
+- **GIVEN** the vault has `Projects/Plan.md` and no other note named "Plan", and a completed reply says "[Projects/Plan.md](Projects/Plan.md)" and "[the plan](Projects/Plan.md)"
+- **WHEN** the user clicks Copy
+- **THEN** the text holds "[[Projects/Plan|Plan]]" and "[the plan](Projects/Plan.md)"
+
 #### Scenario: Reply with a code block
 - **GIVEN** a completed reply has a fenced code block holding `Projects/Plan.md`
 - **WHEN** the user clicks Copy

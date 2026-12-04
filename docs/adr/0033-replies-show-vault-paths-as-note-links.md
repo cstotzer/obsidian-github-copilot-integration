@@ -10,12 +10,12 @@ The product rule of 2026-12-01 was "no home-made link detection": the chat shows
 
 ## Decision
 
-Decided by Christoph (BRIEF (rework) thread, 2026-12-04 19:40Z, picks 5 to 8 and 10; "all as recommended"):
+Decided by Christoph (BRIEF (rework) thread, 2026-12-04 19:40Z, picks 5 to 8 and 10; "all as recommended"), with the gate P answers of 2026-12-04 21:23Z ("All picks accepted": missing notes, subpaths, case, Markdown links labelled with their path):
 
-1. **Display-time safety net.** Before a reply, its reasoning text or a todo item is shown, one pure core function rewrites vault paths of **existing notes** (vault-relative, or absolute inside the vault folder) into `[[<full path>|<shortest unique label>]]`, and gives the agent's wikilinks without a label of their own that label. Only exact existing notes convert; code blocks, URLs, links, embeds, HTML, math, bare note names, attachments and missing notes stay as written.
+1. **Display-time safety net.** Before a reply, its reasoning text or a todo item is shown, one pure core function rewrites vault paths of notes (vault-relative, or absolute inside the vault folder; with a `#heading` or `#^block` as a heading or block link) into `[[<full path>|<shortest unique label>]]`, gives the agent's wikilinks without a label of their own that label, and does the same for a Markdown link labelled with its own path. A path converts when it names an existing note exactly, or in another case when exactly one note matches without case. A `.md` path to a note that does not exist shows as an unresolved link with its short label, never with `.md`, only where the path is unambiguous (a code span holding only it, or a prose token without spaces). Code blocks, URLs, links with their own label, embeds, HTML, math, bare note names, attachments and missing-note paths with spaces in prose stay as written.
 2. **The saved text is the agent's.** The saved conversation, prompt history and everything sent to the agent keep the text as the agent wrote it; conversion is redone at each display, against the vault as it is then.
 3. **Copy and Insert give the converted text**, so pasted replies carry note links.
-4. **This reverses the 2026-12-01 rule for vault paths of existing notes in agent text only**, and amends ADR 0031's rejected alternative "Renderer rewriting of paths into links" in the same scope. The user's own message and plugin-made surfaces are not affected.
+4. **This reverses the 2026-12-01 rule for vault paths of notes in agent text only** (existing notes, and missing ones where the path is unambiguous), and amends ADR 0031's rejected alternative "Renderer rewriting of paths into links" in the same scope. The user's own message and plugin-made surfaces are not affected.
 
 ## Alternatives considered
 
@@ -28,6 +28,6 @@ Decided by Christoph (BRIEF (rework) thread, 2026-12-04 19:40Z, picks 5 to 8 and
 ## Consequences
 
 - A reply can show a link where the agent wrote a path; the full path stays visible in the hover preview and in the saved conversation.
-- The rule is tied to existing notes: paths of notes that do not exist and of attachments stay paths (known gaps) until `note-link-create` decides what a click on a missing note does.
+- Paths of attachments, and missing-note paths with spaces in prose, stay paths (known gaps). A missing-note link in a reply acts as the agent's own unresolved wikilinks do (reading view); in reasoning and todo items its click only says the note is not found. `note-link-create` decides what a click on a missing note finally does.
 - `note-link-guidance` can ask the agent for full-folder links only, since the user sees them with short labels.
 - Every later surface that shows agent text uses the same core function.
