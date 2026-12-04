@@ -280,6 +280,17 @@ test('edit by link: [[Plan]] plans against the resolved path; a heading in the l
   assert.equal(vault.readCount, 0);
 });
 
+test('edit by link: [[Folder/Note]] plans against that note, also when the name fits two notes', async () => {
+  const vault = fakeVault({ notes: { 'A/Twin.md': 'a draft', 'B/Twin.md': 'b draft' } });
+  const { ctx } = vaultToolContext({ vault });
+  for (const [path, expected] of [['[[A/Twin]]', 'A/Twin.md'], ['[[B/Twin]]', 'B/Twin.md'], ['B/Twin', 'B/Twin.md'], ['[[B/Twin|the other]]', 'B/Twin.md']]) {
+    const result = await P.planEdit(ctx, { path, old_text: 'draft', new_text: 'final' });
+    assert.equal(result.ok, true, path);
+    assert.equal(result.plan.path, expected, path);
+    assert.equal(result.plan.link.fits, 1, `${path}: a folder-qualified link fits one note`);
+  }
+});
+
 test('edit by link: a heading link finds a passage outside the section (the whole note is searched)', async () => {
   const vault = fakeVault({ notes: { 'VT/Plan.md': 'Status: draft\n## Goals\ngoal\n' }, headings: { 'VT/Plan.md': [{ text: 'Goals', level: 2, line: 2 }] } });
   const t = vaultToolContext({ vault });
