@@ -253,7 +253,7 @@ test('the resolver: notePathOf with a POSIX and a Windows vault folder', () => {
   }
 });
 
-test('note actions: a click on a missing note\'s link made for reasoning text shows the notice and never reaches openLinkText (note-link-replies 4.1)', () => {
+test('note actions: a click on a missing note\'s link made for reasoning text creates it like a reply\'s link; an existing one opens (note-link-create 1.2, Decision 7)', () => {
   const { createEl, createSpan } = require('./helpers/fake-dom.cjs');
   const { fakeNotes } = require('./helpers/fake-notes.cjs');
   globalThis.createEl = createEl;
@@ -265,8 +265,30 @@ test('note actions: a click on a missing note\'s link made for reasoning text sh
   appendPlainWithNoteLinks(el, 'Write `Ideas/New.md` and Plan.md', { notes: fakeNotes(['Plan.md']), log: { warn() {}, error() {}, info() {}, debug() {} } }, 'r1');
   const [missing, existing] = el.querySelectorAll('a.internal-link');
   notes.open(click(missing));
-  assert.deepEqual(notices, ['Note not found: New']);
-  assert.deepEqual(opened, []);
+  assert.deepEqual(notices, []);
+  assert.deepEqual(opened, [['Ideas/New', '', false]], 'the link target without .md, from no note');
   notes.open(click(existing));
-  assert.deepEqual(opened.map((o) => o[0]), ['Plan.md']);
+  assert.deepEqual(opened.map((o) => o[0]), ['Ideas/New', 'Plan.md']);
+});
+
+test('note actions: a missing note with the create mark opens through openLinkText with Cmd/Ctrl in a new tab, and logs "Note link opened"', () => {
+  notices.length = 0;
+  const { notes, opened, entries } = setup([]);
+  const el = link({ 'data-href': 'Ideas/New', 'data-note-path': 'Ideas/New.md', 'data-note-create': '' });
+  notes.open(click(el, { metaKey: true }));
+  assert.deepEqual(opened, [['Ideas/New', '', 'tab']]);
+  assert.deepEqual(notices, []);
+  const line = entries.find((e) => e.text.startsWith('Note link opened'));
+  assert.equal(line.level, 'debug');
+});
+
+test('note actions: the mark never makes an existing note open differently, and without it the notice stays', () => {
+  notices.length = 0;
+  const { notes, opened } = setup(['Ideas/New.md']);
+  notes.open(click(link({ 'data-href': 'Ideas/New', 'data-note-path': 'Ideas/New.md', 'data-note-create': '' })));
+  assert.deepEqual(opened, [['Ideas/New.md', '', false]]);
+  const gone = setup([]);
+  gone.notes.open(click(link({ 'data-href': 'Ideas/New', 'data-note-path': 'Ideas/New.md' })));
+  assert.deepEqual(gone.opened, []);
+  assert.deepEqual(notices, ['Note not found: New']);
 });

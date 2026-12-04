@@ -153,6 +153,17 @@ test('appendPlainWithNoteLinks: a missing note gets the unresolved look and the 
   assert.ok(a.hasClass('is-unresolved'));
 });
 
+test('appendPlainWithNoteLinks sets data-note-create on a missing note only; noteIdentityLinkEl never does (note-link-create 1.2)', () => {
+  const { ctx } = context(fakeNotes(['Plan.md']));
+  const el = new FakeElement('div');
+  appendPlainWithNoteLinks(el, 'Write `Ideas/New.md` and Plan.md', ctx, 'r1');
+  const [missing, existing] = el.querySelectorAll('a.internal-link');
+  assert.equal(missing.hasAttribute('data-note-create'), true);
+  assert.equal(existing.hasAttribute('data-note-create'), false);
+  assert.equal(noteIdentityLinkEl({ link: 'NLD/New', label: 'New' }, 'NLD/New.md', false).hasAttribute('data-note-create'), false);
+  assert.equal(noteIdentityLinkEl({ link: 'NLD/New', label: 'New' }, 'NLD/New.md', true).hasAttribute('data-note-create'), false);
+});
+
 test('appendPlainWithNoteLinks: shows again replace the content; text without a path is one text', () => {
   const { ctx } = context(fakeNotes(['Plan.md']));
   const el = new FakeElement('div');

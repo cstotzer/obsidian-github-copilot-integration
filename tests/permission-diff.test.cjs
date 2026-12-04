@@ -63,7 +63,7 @@ test('an open write card mounts the diff with before and after, under a header l
 test('a new note: header "new note · n lines", and before stays null (all added)', () => {
   const { el } = mount(writeItem({ toolName: 'vault_create_note', diff: { path: 'VT/New.md', before: null, after: 'a\nb\nc\nd\ne\n' } }));
   assert.equal(diffStub.mounts[0].diff.before, null);
-  assert.equal(el.find('copilot-permission-diff-header').textContent, 'New · new note · 5 lines');
+  assert.equal(el.find('copilot-permission-diff-header').textContent, 'New · new note in VT · 5 lines');
 });
 
 test('a resolved card shows no diff, and the open card\'s view is destroyed on answer', () => {
@@ -194,18 +194,30 @@ test('header of an edit: the note as a link, then "R lines removed, A added"', (
 test('header of a new note: the unresolved look, "new note · n lines"; same-named notes tell themselves apart', () => {
   const el = mountWithNotes(writeItem({ toolName: 'vault_create_note', diff: { path: 'VT/Ideas.md', before: null, after: 'a\nb\nc\nd\ne\n' } }), ['VT/Plan.md']);
   const header = el.find('copilot-permission-diff-header');
-  assert.equal(header.textContent, 'Ideas · new note · 5 lines');
+  assert.equal(header.textContent, 'Ideas · new note in VT · 5 lines');
   assert.ok(header.querySelector('a').hasClass('is-unresolved'));
   const twin = mountWithNotes(writeItem({ diff: { ...EDIT, path: 'A/Twin.md' } }), ['A/Twin.md', 'B/Twin.md']);
   assert.equal(twin.find('copilot-permission-diff-header').textContent, 'A/Twin · 1 line removed, 1 added');
+});
+
+// ── The new-note line names its folder (note-link-create 1.2, Decision 5) ──────
+
+test('a new note names its folder, or the vault root; a nested folder is named whole; edits are unchanged', () => {
+  const header = (path) => mount(writeItem({ toolName: 'vault_create_note', diff: { path, before: null, after: 'a\nb\nc\n' } })).el.find('copilot-permission-diff-header');
+  assert.equal(header('Inbox/Ideas.md').textContent, 'Ideas · new note in Inbox · 3 lines');
+  assert.equal(header('Some Folder/Deep/Scratch.md').textContent, 'Scratch · new note in Some Folder/Deep · 3 lines');
+  assert.equal(header('Ideas.md').textContent, 'Ideas · new note at the vault root · 3 lines');
+  const linked = mountWithNotes(writeItem({ toolName: 'vault_create_note', diff: { path: 'Inbox/Ideas.md', before: null, after: 'a\n' } }), []);
+  assert.equal(linked.find('copilot-permission-diff-header').querySelectorAll('a').length, 1, 'the folder is text, not a link');
+  assert.equal(mount(writeItem()).el.find('copilot-permission-diff-header').textContent, 'Plan · 1 line removed, 1 added');
 });
 
 // ── One line is singular (note-link-display 4.3, Decision 4) ──────────────────
 
 test('header: "line" is singular for exactly 1, plural otherwise (0 included); "added" has no noun', () => {
   const headerOf = (diff) => mount(writeItem({ diff: { path: 'VT/Plan.md', ...diff } })).el.find('copilot-permission-diff-header').textContent;
-  assert.equal(headerOf({ before: null, after: 'a\n' }), 'Plan · new note · 1 line');
-  assert.equal(headerOf({ before: null, after: 'a\nb\nc\nd\ne\n' }), 'Plan · new note · 5 lines');
+  assert.equal(headerOf({ before: null, after: 'a\n' }), 'Plan · new note in VT · 1 line');
+  assert.equal(headerOf({ before: null, after: 'a\nb\nc\nd\ne\n' }), 'Plan · new note in VT · 5 lines');
   assert.equal(headerOf({ before: 'a\nb\n', after: 'a\nB\n' }), 'Plan · 1 line removed, 1 added');
   assert.equal(headerOf({ before: 'a\nb\n', after: 'a\nx\ny\nz\n' }), 'Plan · 1 line removed, 3 added');
   assert.equal(headerOf({ before: 'a\nb\nc\n', after: 'a\nX\n' }), 'Plan · 2 lines removed, 1 added');
