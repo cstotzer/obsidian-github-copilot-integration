@@ -227,8 +227,13 @@ function closingParen(m: string, from: number): number {
   return closing(m, from, '(', ')');
 }
 
-const isStartBoundary = (s: string, p: number, lineStart: number): boolean =>
-  !WS.test(s[p]) && (p === lineStart || WS.test(s[p - 1]) || START_CHARS.includes(s[p - 1]));
+/** A bar that separates cells: only in a table block, and not an escaped `\|`. */
+const isCellBar = (scan: Scan, p: number): boolean => scan.table && scan.s[p] === '|' && scan.s[p - 1] !== '\\';
+
+const isStartBoundary = (scan: Scan, p: number, lineStart: number): boolean => {
+  const { s } = scan;
+  return !WS.test(s[p]) && (p === lineStart || WS.test(s[p - 1]) || START_CHARS.includes(s[p - 1]) || isCellBar(scan, p - 1));
+};
 
 interface Scan {
   s: string;
@@ -407,14 +412,14 @@ function pathEnd(scan: Scan, from: number, to: number, at: number): { end: numbe
   const end = at + 3;
   if (end >= to) return scan.open && end === textEnd ? null : { end, sub: '' };
   const c = s[end];
-  if (WS.test(c) || END_CHARS.includes(c)) return { end, sub: '' };
+  if (WS.test(c) || END_CHARS.includes(c) || isCellBar(scan, end)) return { end, sub: '' };
   if (c === '.') {
     if (end + 1 >= to) return scan.open && to === textEnd ? null : { end, sub: '' };
     return WS.test(s[end + 1]) ? { end, sub: '' } : null;
   }
   if (c !== '#') return null;
   let j = end + 1;
-  while (j < to && !WS.test(s[j])) j++;
+  while (j < to && !WS.test(s[j]) && !isCellBar(scan, j)) j++;
   const reachedEnd = j === to && to === textEnd;
   while (j > end + 1 && (END_CHARS.includes(s[j - 1]) || s[j - 1] === '.')) j--;
   const sub = s.slice(end, j);
@@ -449,7 +454,7 @@ function scanRun(scan: Scan, from: number, to: number): void {
     let found = false;
     // The longest start that names an existing note.
     for (let p = Math.max(consumed, from, at + 3 - MAX_START); p < at && !found; p++) {
-      if (!isStartBoundary(s, p, lineStart)) continue;
+      if (!isStartBoundary(scan, p, lineStart)) continue;
       const note = lookup.notePath(s.slice(p, at + 3));
       if (note?.exists) {
         scan.edits.push(noteEdit(scan, p, ending.end, note.path, true, ending.sub, 'path'));
@@ -460,8 +465,10 @@ function scanRun(scan: Scan, from: number, to: number): void {
     if (found) continue;
     // Else the token that ends here, a missing note when the path is unambiguous.
     let p = at;
-    while (p > Math.max(consumed, from) && !WS.test(s[p - 1]) && !MISSING_OPEN.includes(s[p - 1])) p--;
-    if (p === at || !isStartBoundary(s, p, lineStart) || s[p] === '~') continue;
+    while (p > Math.max(consumed, from) && !WS.test(s[p - 1]) && !MISSING_OPEN.includes(s[p - 1]) && !isCellBar(scan, p - 1)) p--;
+    if (p === at || !isStartBoundary(scan, p, lineStart) || s[p] === '~') continue;
+    // An escaped bar left in the token is no part of a note's name.
+    if (scan.table && s.slice(p, at).includes('|')) continue;
     // A name without a folder after a word with one may be the tail of a path with spaces: that stays.
     if (!/[\\/]/.test(s.slice(p, at)) && /[\\/]/.test(previousWord(s, p, lineStart))) continue;
     const note = lookup.notePath(s.slice(p, at + 3));
@@ -472,7 +479,7 @@ function scanRun(scan: Scan, from: number, to: number): void {
   }
 
   // Tokens without `.md` that are exactly an existing note's path.
-  for (const match of s.slice(from, to).matchAll(/\S+/g)) {
+  for (const match of s.slice(from, to).matchAll(scan.table ? /(?:\\\||[^\s|])+/g : /\S+/g)) {
     let ts = from + (match.index ?? 0);
     let te = ts + match[0].length;
     const touchesEnd = scan.open && te === textEnd;
