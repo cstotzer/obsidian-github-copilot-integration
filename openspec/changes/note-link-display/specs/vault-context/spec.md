@@ -11,7 +11,7 @@ Each label under a sent message SHALL name its note by the note's label (the sho
 #### Scenario: A selection's label
 - **GIVEN** a message was sent with lines 3 to 8 of `Projects/Ideas.md` selected, the only note named "Ideas"
 - **WHEN** the message is shown
-- **THEN** its label reads "Ideas · lines 3-8", with "Ideas" linking to `Projects/Ideas`
+- **THEN** its label names "Ideas" as a link to `Projects/Ideas`, followed by the selected lines 3 to 8
 
 ## MODIFIED Requirements
 
@@ -38,7 +38,7 @@ The chat SHALL show the context items the next message would carry as chips in o
 - **THEN** the note opens in a new tab, and the chip stays
 
 ### Requirement: The user removes the active note from the context
-The active-note chip SHALL have a close button. After it is used, messages SHALL NOT carry that note while it stays the active note, and the chip row SHALL offer a restore chip with the note's label that brings it back. When another note becomes active, its chip SHALL show as usual. The removal SHALL belong to the chat view and SHALL NOT be saved.
+The active-note chip SHALL have a close button. After it is used, messages SHALL NOT carry that note while it stays the active note, and the chip row SHALL offer a restore chip that names the note by its label as a link to the note, with a separate button that brings it back. A click on the label SHALL open the note and SHALL NOT restore it. When another note becomes active, its chip SHALL show as usual. The removal SHALL belong to the chat view and SHALL NOT be saved.
 
 #### Scenario: Remove the note and ask twice
 - **GIVEN** the active note is "Diary" and its chip shows
@@ -47,8 +47,14 @@ The active-note chip SHALL have a close button. After it is used, messages SHALL
 
 #### Scenario: Restore the note
 - **GIVEN** the user removed the chip of the active note "Diary"
-- **WHEN** the user clicks the restore chip and sends a message
+- **WHEN** the user clicks the restore chip's button and sends a message
 - **THEN** the message carries "Diary"
+
+#### Scenario: Open the removed note from the restore chip
+- **GIVEN** the user removed the chip of the active note "Diary"
+- **WHEN** the user clicks "Diary" on the restore chip with Cmd/Ctrl held
+- **THEN** the note opens in a new tab
+- **AND** the restore chip stays, and the next message does not carry "Diary"
 
 #### Scenario: Another note becomes active
 - **GIVEN** the user removed the chip of the active note "Diary"
@@ -58,4 +64,21 @@ The active-note chip SHALL have a close button. After it is used, messages SHALL
 #### Scenario: The restore chip of a note with a shared name
 - **GIVEN** the vault has `Work/Diary.md` and `Home/Diary.md`, and `Work/Diary.md` is active
 - **WHEN** the user removes its chip
-- **THEN** the restore chip reads "+ Work/Diary"
+- **THEN** the restore chip names "Work/Diary" as a link to `Work/Diary`
+
+### Requirement: Selected text can be sent to the chat
+When text is selected in a note, the editor's context menu SHALL offer "Send to Copilot Chat". Choosing it SHALL open or focus the chat, show a selection chip in the chip row that names the source note by its label as a link to the note, with the start of the selected text, and put the focus into the chat input. A second selection sent this way SHALL replace the first. Without a selection the menu item SHALL NOT be shown.
+
+#### Scenario: Send a selection with the chat closed
+- **GIVEN** no chat view is open and the user selected a paragraph in "Meeting notes"
+- **WHEN** the user right-clicks and chooses "Send to Copilot Chat"
+- **THEN** the chat opens with a selection chip naming "Meeting notes" and showing the start of the paragraph, and the input has the focus
+
+#### Scenario: No selection
+- **WHEN** the user right-clicks in a note without selecting text
+- **THEN** the context menu has no "Send to Copilot Chat" item
+
+#### Scenario: A selection from one of two notes with the same name
+- **GIVEN** the vault has `Work/Plan.md` and `Home/Plan.md`
+- **WHEN** the user selects text in `Work/Plan.md` and chooses "Send to Copilot Chat"
+- **THEN** the selection chip names "Work/Plan" as a link to `Work/Plan`

@@ -1,6 +1,6 @@
 # 0032. A note has one canonical link and is shown by its shortest unique label
 
-- Status: Proposed
+- Status: Accepted (by Christoph on 2026-12-04, "all as recommended", gate P of note-link-display)
 - Date: 2026-12-04
 - Capabilities: chat-session, tool-permissions, vault-tools, vault-context; constrains semantic-context and every later change that shows a note to the user
 
@@ -30,4 +30,4 @@ Decided by Christoph (BRIEF (rework) thread, 2026-12-04 19:40Z: "pick 2 as full-
 - `note-link-replies`, `note-link-guidance`, `note-link-create` and `note-link-input` use this function and this element for every note they show.
 - Labels depend on the whole vault: they come from a name index rebuilt after notes are created, deleted or renamed. A label already on screen keeps its text until that surface is drawn again; its link stays exact.
 - A note at the vault root may share its label with the name another note ends with (`Plan` and `Archive/Plan`); the labels still differ and the links are exact.
-- Notices name a note that no longer exists as plain text, because a link would create it again.
+- A link to a note that no longer exists (a notice after an undo, a tool row) shows unresolved and never creates the note: a click says the note was not found.

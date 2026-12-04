@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: A note the plugin shows is named by its shortest unique label and links to its full path
-Wherever the plugin itself names a vault note to the user, it SHALL show the note's label as a link to the note's full path from the vault root. The label SHALL be the file name without `.md`, with folder parts added from the right only while another note has the same name, ignoring case. It SHALL NOT depend on Obsidian's "New link format". A note that does not exist SHALL show as unresolved. Raw tool input and output and log lines are not affected.
+On the cards, undo notices, tool row, context chips (restore chip included), labels under a message and a queued message's selection, the plugin SHALL name a vault note by its label, linked to its full path from the vault root. The label SHALL be the file name without `.md`, with folder parts added from the right only while another note has the same name, ignoring case, and SHALL NOT depend on Obsidian's "New link format". Raw tool input and output and log lines are not affected.
 
 #### Scenario: A note with a unique name
 - **GIVEN** the vault has `Tools/File Formats/Pipapo.md` and no other note named "Pipapo"
@@ -38,6 +38,15 @@ Wherever the plugin itself names a vault note to the user, it SHALL show the not
 - **WHEN** the user creates `Archive/Pipapo.md` and then clicks the label
 - **THEN** `Tools/File Formats/Pipapo.md` opens
 - **AND** when that part of the chat is drawn again, it shows "File Formats/Pipapo"
+
+### Requirement: A link to a note that does not exist never creates it
+On the surfaces named in "A note the plugin shows is named by its shortest unique label and links to its full path", a note that does not exist SHALL show as unresolved, and a click on its link SHALL NOT create the note, unless a later change says otherwise. Instead, a notice SHALL say that the note was not found, naming it by its label as plain text.
+
+#### Scenario: A link to a note that does not exist
+- **GIVEN** the plugin shows `Ideas/Plan.md`, which does not exist, as an unresolved link
+- **WHEN** the user clicks it
+- **THEN** the chat says that the note was not found
+- **AND** no note is created
 
 ## MODIFIED Requirements
 
@@ -78,11 +87,11 @@ When a tool call's main argument names an existing vault file, by path or by a n
 #### Scenario: The file was removed after the row was shown
 - **GIVEN** a tool row links "notes/today.md"
 - **WHEN** the file is deleted and the user then clicks the link
-- **THEN** the chat says "Note not found: today"
+- **THEN** the chat says that the note was not found, naming it by its label "today" as text
 - **AND** no file is created
 
 #### Scenario: A file that is not a note was removed after the row was shown
 - **GIVEN** a tool row links "assets/photo.png"
 - **WHEN** the file is deleted and the user then clicks the link
-- **THEN** the chat says "File not found: assets/photo.png"
+- **THEN** the chat says that the file was not found, naming it by its path "assets/photo.png"
 - **AND** no file is created
