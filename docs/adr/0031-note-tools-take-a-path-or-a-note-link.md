@@ -2,6 +2,7 @@
 
 - Status: Accepted (Christoph, 2026-12-04, "Yes all clear!")
 - Amended by [0033](0033-replies-show-vault-paths-as-note-links.md): vault paths of notes in agent text are shown as note links (its rejected alternative "Renderer rewriting of paths into links")
+- Amended by [0034](0034-the-agent-sees-notes-only-as-full-folder-links.md): what the agent sees names notes only by their full-folder link (point 3)
 - Date: 2026-12-04
 - Capabilities: vault-tools, vault-context; constrains semantic-context and future note tools
 

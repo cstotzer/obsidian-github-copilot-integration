@@ -1,6 +1,6 @@
 # 0034. The agent sees notes only as full-folder links
 
-- Status: Proposed (note-link-guidance, 2026-12-04)
+- Status: Accepted (Christoph, 2026-12-04, gate P of note-link-guidance: "All as recommended")
 - Amends: [0031](0031-note-tools-take-a-path-or-a-note-link.md) point 3
 - Date: 2026-12-04
 - Capabilities: vault-tools, vault-context, chat-session; constrains semantic-context and every later tool or prompt text that names a note to the agent
@@ -13,7 +13,7 @@ ADR 0031 point 3 has every tool result and context item name a note by its path 
 
 1. **Every text the plugin sends to the agent that names a Markdown note names it by its canonical link** `[[Folder/Sub/Note]]`, a heading as `[[Folder/Sub/Note#Heading]]`: tool results, refusals and errors, context items, undo notes and the tool descriptions' examples. The link comes from the one formatter in `src/core/notes/note-identity.ts` (ADR 0032 point 3). Links are not put in backticks.
 2. **Folders stay folder paths** (a folder is not a note): listings end them in `/`.
-3. **Exceptions, where only a path works:** the create tool's argument and its "exists with a different case" refusal (the create tool takes a path until `note-link-create`), and a note whose path holds `[`, `]`, `|`, `#` or `^`, which a wikilink cannot carry; these give the vault path.
+3. **Exceptions, where only a path works:** the create tool's own path argument and its description (the create tool takes a path until `note-link-create`), and a note whose path holds `[`, `]`, `|`, `#` or `^`, which a wikilink cannot carry; these give the vault path. The create tool's "exists with a different case" refusals are not exceptions: a note is named by its link with a pointer to the edit tool, a folder by its folder path.
 4. **Unchanged from ADR 0031:** tools accept a path or a link (point 1), links resolve from the vault root and pass the scope check (point 2), and cards, the undo journal and log lines keep paths (point 4).
 5. **The agent is reminded every chat turn** with one fixed line through the SDK hook `onUserPromptSubmitted` (`additionalContext`), for chat root prompts only: not sub-agent prompts, not editor actions or inline edits. The user's text is never modified. The text lives in core and reaches the SDK adapter as `SessionOptions.linkReminder`. This is not a general per-turn context channel: a later change that needs one widens the option with its own ADR.
 

@@ -25,7 +25,7 @@ Every chat session SHALL get a system message saying that it is an assistant ins
 
 #### Scenario: Note content is Obsidian Flavored Markdown
 - **WHEN** a chat session is created, with "Agents can change notes" on or off
-- **THEN** its system message tells the model that notes are Obsidian Flavored Markdown, for everything written into a note and for note content given in a reply; to put properties in YAML frontmatter at the very top between `---` lines, with `tags` and `aliases` as lists; to write tags as `#tag` or `#parent/child`; to embed with `![[Note]]`, `![[Note#Heading]]` or `![[image.png]]`; to write callouts as `> [!note] Title`; never to wrap a note's text in a code fence; and, when editing, to keep the note's existing conventions
+- **THEN** its system message tells the model that notes are Obsidian Flavored Markdown, for everything written into a note and for note content given in a reply; to put properties in YAML frontmatter at the very top between `---` lines, with `tags` and `aliases` as lists; to write tags as `#tag` or `#parent/child`; to embed with full-folder links such as `![[Projects/Plan]]`, `![[Projects/Plan#Goals]]` or `![[image.png]]`, with no bare `![[Note]]` example; to write callouts as `> [!note] Title`; never to wrap a note's text in a code fence; and, when editing, to keep the note's existing conventions
 
 ## ADDED Requirements
 

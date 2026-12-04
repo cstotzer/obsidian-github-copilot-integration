@@ -98,7 +98,14 @@ A vault tool call that cannot be done SHALL fail with a message for the agent th
 #### Scenario: A create whose path exists with a different case
 - **GIVEN** `projects/ideas.md` exists
 - **WHEN** the agent creates `Projects/Ideas.md`
-- **THEN** the refusal names `projects/ideas.md` as a path to use, since the create tool takes a path
+- **THEN** no card opens, and the refusal names `[[projects/ideas]]`, says it exists with a different case and tells the agent to use the edit tool
+- **AND** it does not contain `projects/ideas.md`
+
+#### Scenario: A create under a folder that exists with a different case
+- **GIVEN** the folder `projects` exists and holds no `Ideas.md`
+- **WHEN** the agent creates `Projects/Ideas.md`
+- **THEN** no card opens, and the refusal names the folder `projects/` by its path, says it exists with a different case and tells the agent to create the note under that folder
+- **AND** it does not contain `.md`
 
 #### Scenario: A folder is named by its path
 - **WHEN** the agent reads `Projects`, which is a folder

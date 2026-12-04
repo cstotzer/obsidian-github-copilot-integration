@@ -14,10 +14,10 @@ This is change 3 of 4 (`note-link-display` → `note-link-replies` → **`note-l
   - context items (inline, reference, unchanged, left out);
   - undo notes;
   - the examples in the tool descriptions.
-  Folders stay folder paths ending in `/`. **BREAKING for the agent only:** result lines lose the `path · ` part that `note-link-tools` added (ADR 0031 point 3 is amended by a new Proposed ADR 0034).
-- Tools keep accepting a path or a link (ADR 0031 point 1). `vault_create_note` keeps taking a path; its result and refusals name the note by its link, except the one refusal that asks the agent to retry with a differently cased path.
+  Folders stay folder paths ending in `/`. **BREAKING for the agent only:** result lines lose the `path · ` part that `note-link-tools` added (ADR 0031 point 3 is amended by ADR 0034, accepted at gate P).
+- Tools keep accepting a path or a link (ADR 0031 point 1). `vault_create_note` keeps taking a path; its result and refusals name the note by its link; when a note exists with a different case it is named by its link with a pointer to the edit tool, and a folder on the path with a different case by its folder path.
 - Paths stay where the plugin keeps them: approval and write cards, the undo journal, log lines (ADR 0031 point 4).
-- **The rule.** The link sentence of both chat system messages and of the Notes Explorer's prompt becomes unconditional: every note the agent mentions is written as its link exactly as the tools give it, never as a path or in backticks, with one example.
+- **The rule.** The link sentence of both chat system messages and of the Notes Explorer's prompt becomes unconditional: every note the agent mentions is written as its link exactly as the tools give it, never as a path or in backticks, with one example. The system message's Obsidian Flavored Markdown sentence shows its embed examples in the same full-folder form (`![[Projects/Plan]]`), so the system message shows one link form.
 - **The per-turn reminder.** Each chat turn, also in a resumed session, gets one short reminder line through the SDK hook `onUserPromptSubmitted` (`additionalContext`). Chat sessions only; never sub-agent prompts, editor actions or inline edits. The user's text is never changed.
 - **The counting test.** A new opt-in integration test asks five note questions against a fixture vault and reports how many `[[` links and how many note paths the replies hold; it asserts only that links outnumber paths.
 - AGENTS.md Pitfalls: re-check the reminder hook after every CLI or SDK update. `docs/architecture.md`: the agent-facing link form and the new hook.
@@ -32,7 +32,7 @@ None.
 
 - `vault-tools`: results, refusals, undo notes and tool descriptions name notes by their full-folder link instead of path and shortest link.
 - `vault-context`: context items name their note by its full-folder link instead of shortest link and path.
-- `chat-session`: the system message's link rule becomes unconditional; each chat turn reminds the agent to link notes; the reminder is logged without its text.
+- `chat-session`: the system message's link rule becomes unconditional and its embed examples use full-folder links; each chat turn reminds the agent to link notes; the reminder is logged without its text.
 
 ## Settings and log output
 
@@ -57,5 +57,5 @@ None.
 
 - Code: `src/core/notes/note-identity.ts` (one link formatter for agent and user); `src/core/vault-tools/` (`results.ts`, `note-ref.ts`, `read-tools.ts`, `search.ts`, `plan.ts`, `write-tools.ts`, `undo-notes.ts`, `notes-explorer.ts`); `src/core/vault-context/prompt.ts`; `src/core/chat-session/session-manager.ts` (rule and reminder texts); `src/core/ports/copilot-runtime.ts` (`SessionOptions.linkReminder`); `src/adapters/sdk/copilot-runtime.ts` and a new `src/adapters/sdk/prompt-hook.ts`; `main.ts` and `src/ui/chat/chat-context.ts` wiring; `VaultPort.linkTextOf` loses its last core callers and is removed.
 - Tests: vault-tools, vault-context, chat-session-manager and sdk-copilot-runtime tests; new `tests-integration/note-links.test.cjs`.
-- Docs: `docs/architecture.md`, `AGENTS.md`, `docs/adr/0034-…` (Proposed), `docs/adr/README.md`, ADR 0031's header (amended by 0034).
+- Docs: `docs/architecture.md`, `AGENTS.md`, `docs/adr/0034-…` (Accepted), `docs/adr/README.md`, ADR 0031's header (amended by 0034).
 - No dependencies, no SDK or CLI version change, no build patch change.
