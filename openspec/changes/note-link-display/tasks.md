@@ -36,7 +36,7 @@ Every group ends with `npm test` and `npm run build:release` passing. Run each c
 
 ## 7. Docs and checks
 
-- [ ] 7.1 `docs/architecture.md`: `src/core/notes/` (formatter and index, who uses it), `noteIdentityLinkEl`, `note-notice.ts`, the `mainArgNote` path from rule to card, the index's vault events in `main.ts`; ADR 0032 linked, **Accepted**. Verify: `npm run lint`, `npm run typecheck`, `npm test` and `npm run build:release` pass.
+- [x] 7.1 `docs/architecture.md`: `src/core/notes/` (formatter and index, who uses it), `noteIdentityLinkEl`, `note-notice.ts`, the `mainArgNote` path from rule to card, the index's vault events in `main.ts`; ADR 0032 linked, **Accepted**. Verify: `npm run lint`, `npm run typecheck`, `npm test` and `npm run build:release` pass.
 - [ ] 7.2 Manual checks in the dev Obsidian (run in VERIFY; AGENTS.md "Manual checks in Obsidian", `obsidian-ui` MCP, screenshots `.ui-checks/note-link-display-<step>.png`). Record each with its steps and result here:
   - (a) Ask the agent to read a note by `[[…]]` and then edit it: the read row, the edit card's first line, the write card header and the "Allowed once" line all show the note's label as a link, without `.md`; hovering with Cmd/Ctrl shows the preview.
   - (b) Create `NLD/A/Twin.md` and `NLD/B/Twin.md`; ask to read each by path; open each as the active note; send a message with each: the tool rows, chips and labels read `A/Twin` and `B/Twin`.
