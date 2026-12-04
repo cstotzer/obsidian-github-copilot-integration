@@ -161,9 +161,6 @@ export default class CopilotPlugin extends Plugin {
   /** Whether the agent's read tool may read the note at `path`: a too-large context item goes as a reference only then (vault-context). */
   canReadNote = (path: string): boolean => this.vaultTools?.canReadNote(path) ?? false;
 
-  /** The note's link text for a context item; the path without `.md` before the vault tools exist (note-link-tools). */
-  linkTextOf = (path: string): string => this.vaultTools?.linkTextOf(path) ?? path.replace(/\.md$/i, '');
-
   /** The index every surface takes a note's canonical link and label from (note-link-display, ADR 0032). Built on first use. */
   get noteNames(): NoteNameIndex {
     return (this.noteNameIndex ??= new NoteNameIndex(() => this.vaultPort.notes(), this.logger.forSource('chat-session')));
@@ -215,7 +212,6 @@ export default class CopilotPlugin extends Plugin {
       canReadNote: (path) => this.canReadNote(path),
       noteInScope: (path) => this.vaultTools?.canReadNote(path) ?? null,
       noteNames: () => this.noteNames,
-      linkTextOf: (path) => this.linkTextOf(path),
       deleteConversation: (id) => this.deleteConversation(id),
       messagesRemoved: (id, options) => this.messagesRemoved(id, options),
       refreshChatTitles: () => this.refreshChatTitles(),

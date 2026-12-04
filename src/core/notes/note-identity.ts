@@ -19,6 +19,27 @@ export function isNotePath(path: string): boolean {
 
 const withoutExtension = (path: string): string => path.replace(/\.md$/i, '');
 
+/** The link target: the path without `.md`, plus `#subpath` when given. The one place that strips `.md` and joins the subpath. */
+function linkTarget(path: string, subpath?: string): string {
+  const base = withoutExtension(path);
+  const sub = subpath?.replace(/^#/, '') ?? '';
+  return sub === '' ? base : `${base}#${sub}`;
+}
+
+/** Characters that end or split a wikilink target; a path holding one cannot be written as a link (note-link-guidance, Decision 2). */
+const NOT_IN_A_LINK = /[[\]|#^]/;
+
+/**
+ * A note as the agent reads it (note-link-guidance, Decision 2): its full-folder
+ * wikilink `[[Folder/Sub/Note]]`, or `[[Folder/Sub/Note#Heading]]`. A path
+ * a wikilink cannot carry (`Code/C#.md`) stays its vault path in backticks,
+ * the only form the tools take back. Pure.
+ */
+export function noteLink(path: string, subpath?: string): string {
+  if (NOT_IN_A_LINK.test(withoutExtension(path))) return `\`${path}\``;
+  return `[[${linkTarget(path, subpath)}]]`;
+}
+
 /**
  * Index of note names, built from a list of note paths on first use and again
  * after `invalidate()`. A label lookup is a map lookup plus a suffix check over
@@ -54,16 +75,11 @@ export class NoteNameIndex {
   }
 
   identity(path: string, subpath?: string): NoteIdentity {
-    const base = withoutExtension(path);
-    const segments = base.split('/');
+    const segments = withoutExtension(path).split('/');
     let label = this.shortest(segments);
-    let link = base;
     const sub = subpath?.replace(/^#/, '') ?? '';
-    if (sub !== '') {
-      link = `${base}#${sub}`;
-      label = `${label} > ${sub}`;
-    }
-    return { link, label };
+    if (sub !== '') label = `${label} > ${sub}`;
+    return { link: linkTarget(path, subpath), label };
   }
 
   private build(): Map<string, string[][]> {

@@ -32,8 +32,6 @@ export interface ChatViewHost {
   noteInScope(path: string): boolean | null;
   /** The index of note names: a note's canonical link and shortest unique label (note-link-display). */
   noteNames(): Pick<NoteNameIndex, 'identity' | 'has' | 'pathsIgnoringCase'>;
-  /** Obsidian's shortest link text for a note path, without `.md` (a context item names its note by it). */
-  linkTextOf(path: string): string;
   deleteConversation(id: string): Promise<boolean>;
   messagesRemoved(id: string, options: { reset: boolean }): void;
   refreshChatTitles(): void;

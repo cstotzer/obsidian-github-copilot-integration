@@ -108,8 +108,6 @@ function folderVault(root) {
       }).sort((a, b) => a.length - b.length || (a < b ? -1 : 1));
       return matches.length === 0 ? null : { path: matches[0], matches };
     },
-    // Only the baseline run needs this (note-link-guidance removes it from the port).
-    linkTextOf: (p) => p.replace(/\.md$/i, ''),
     headingSection(p, heading) {
       const list = headingsIn(fs.readFileSync(full(p), 'utf8'));
       const at = list.findIndex((h) => h.text.toLowerCase() === heading.toLowerCase());

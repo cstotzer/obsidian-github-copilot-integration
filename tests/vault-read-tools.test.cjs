@@ -309,7 +309,7 @@ test('read: a link to nothing fails "No note found for [[X]]" and a link outside
   const outside = await readCall(read, { path: '[[Day]]' });
   assert.equal(outside.reason, 'refused: allowed');
   assert.ok(!outside.forModel.includes('Diary/Day.md'));
-  assert.match(outside.forModel, /`\[\[Day\]\]` names a note outside the folders the user allows/);
+  assert.match(outside.forModel, /\[\[Day\]\] names a note outside the folders the user allows/);
   assert.equal(vault.readCount, 0);
 });
 

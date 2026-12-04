@@ -111,7 +111,7 @@ test('chat context: without a chip row refresh does nothing, and without an inpu
   assert.equal(context.selection, null);
 });
 
-test('chat context: the prompt of a send names the note by the host\'s link text (note-link-tools 5.1)', () => {
+test('chat context: the prompt of a send names the note by its full-folder link (note-link-guidance)', () => {
   const { context } = setup({ note: noteSnapshot() });
   const { SentNotes } = loadSource('core/vault-context/sent-notes.ts');
   const built = context.prepare(null, 'auto').build('hi', { id: 's1', sent: new SentNotes() });

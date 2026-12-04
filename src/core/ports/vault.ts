@@ -32,8 +32,6 @@ export interface VaultPort {
 
   /** Obsidian's pick for `linkpath` from the vault root (any file type), and every Markdown note the name fits. */
   resolveLink(linkpath: string): { path: string; matches: string[] } | null;
-  /** Obsidian's shortest link text for the note from the vault root, without `.md`. */
-  linkTextOf(path: string): string;
   /** The 1-based first and last line of a heading's section, as Obsidian resolves `#heading`; `endLine` null runs to the note's end. Null when the note has no such heading. */
   headingSection(path: string, heading: string): { startLine: number; endLine: number | null } | null;
   /** The note's headings in order (text and level 1–6), from the metadata cache. */

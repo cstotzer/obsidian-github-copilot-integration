@@ -66,7 +66,7 @@ test('search: folder limits the candidates; limit caps the results', async () =>
   const { search } = setup();
   const inNotes = await search.handler({ query: 'quarterly', folder: 'Notes' }, call);
   assert.equal(inNotes.text.split('\n').length, 1);
-  assert.match(inNotes.text, /^Notes\/Meeting\.md · \[\[Meeting\]\] — /);
+  assert.match(inNotes.text, /^\[\[Notes\/Meeting\]\] — /);
   const limited = await search.handler({ tag: 'project', limit: 1 }, call);
   assert.equal(limited.text, '[[Projects/Base]]\n… and 1 more (limit 1)');
   const refused = await search.handler({ query: 'x', folder: '.obsidian' }, call);

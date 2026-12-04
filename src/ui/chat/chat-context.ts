@@ -31,7 +31,7 @@ export class ChatContext {
   private stopListeners: (() => void) | null = null;
 
   constructor(
-    private readonly host: Pick<ChatViewHost, 'activeNote' | 'canReadNote' | 'linkTextOf' | 'models' | 'onVaultToolsChange' | 'log'>,
+    private readonly host: Pick<ChatViewHost, 'activeNote' | 'canReadNote' | 'models' | 'onVaultToolsChange' | 'log'>,
     private readonly deps: ChatContextDeps,
   ) {}
 
@@ -152,7 +152,6 @@ export class ChatContext {
       pinned: selection ? pinnedOf(selection) : null,
       maxPromptTokens: this.host.models().find((m) => m.id === model)?.maxPromptTokens,
       canRead: (path) => this.host.canReadNote(path),
-      linkTextOf: (path) => this.host.linkTextOf(path),
       log: this.host.log('vault-context'),
     });
   }

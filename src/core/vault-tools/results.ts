@@ -6,6 +6,7 @@
 // `refused: true` and a reason "refused: <reason>" (tool-block-outcomes,
 // Decision 7), so its block shows as refused, not failed.
 
+import { noteLink } from '../notes/note-identity';
 import type { PluginToolResult } from '../ports/copilot-runtime';
 import { REFUSAL_PREFIX } from '../permissions/feedback';
 import type { ScopeRule } from './scope';
@@ -33,7 +34,7 @@ export function scopeRefused(rule: ScopeRule, message: string): ToolFailure {
 export const NOTE_CHANGES_OFF: ToolFailure = refused('note changes off', 'changing notes is turned off in the plugin settings');
 
 export function noteNotFound(path: string): ToolFailure {
-  return { ok: false, forModel: `Note not found: ${path}. Use vault_list_folder or vault_search_notes to find it.`, reason: 'not found' };
+  return { ok: false, forModel: `Note not found: ${noteLink(path)}. Use vault_list_folder or vault_search_notes to find it.`, reason: 'not found' };
 }
 
 /** A link that resolves to nothing (note-link-tools, Decision 4); `written` is `[[X]]`. */
@@ -46,16 +47,16 @@ export function linkNotFound(written: string): ToolFailure {
  * `inScope` are notes of the same name inside them (at most a few, `more` left out).
  */
 export function linkOutsideScope(written: string, folders: readonly string[], inScope: readonly string[], more: number): ToolFailure {
-  let message = `\`${written}\` names a note outside the folders the user allows: ${folders.map((f) => `\`${f}\``).join(', ')}`;
+  let message = `${written} names a note outside the folders the user allows: ${folders.map((f) => `\`${f}\``).join(', ')}`;
   if (inScope.length > 0) {
-    message += `. Notes of that name inside them: ${inScope.join(', ')}${more > 0 ? ` and ${more} more` : ''}. Call again with one of these paths`;
+    message += `. Notes of that name inside them: ${inScope.map((path) => noteLink(path)).join(', ')}${more > 0 ? ` and ${more} more` : ''}. Call again with one of these links`;
   }
   return refused('allowed', message);
 }
 
 /** A link whose note another scope rule refuses (config folder, trash, location). */
 export function linkOtherRule(rule: ScopeRule, written: string): ToolFailure {
-  return refused(rule, `\`${written}\` names a file the vault tools may not reach`);
+  return refused(rule, `${written} names a file the vault tools may not reach`);
 }
 
 /** The heading of a link is not in the note; lists its headings, at most 50 (note-link-tools, Decision 5). */
@@ -63,7 +64,7 @@ export function headingNotFound(path: string, written: string, headings: readonl
   const shown = headings.slice(0, HEADINGS_MAX).map((h) => `${'#'.repeat(h.level)} ${h.text}`);
   const more = headings.length - shown.length;
   const list = headings.length === 0 ? 'It has no headings.' : `Its headings: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
-  return { ok: false, forModel: `Heading not found in ${path}: ${written}. ${list}`, reason: 'heading not found' };
+  return { ok: false, forModel: `Heading not found in ${noteLink(path)}: ${written}. ${list}`, reason: 'heading not found' };
 }
 
 /** A block link (`#^id`) is not read (note-link-tools, Decision 5); `name` is `[[Plan]]`. */
@@ -80,7 +81,7 @@ export function isAFolder(path: string): ToolFailure {
 }
 
 export function isANote(path: string): ToolFailure {
-  return { ok: false, forModel: `\`${path}\` is a note; use vault_read_note.`, reason: 'is a note' };
+  return { ok: false, forModel: `${noteLink(path)} is a note; use vault_read_note.`, reason: 'is a note' };
 }
 
 /** `problem`: what is wrong with the arguments, as a sentence. */
@@ -90,7 +91,7 @@ export function invalidArguments(problem: string): ToolFailure {
 
 /** A vault read that threw inside the plugin. */
 export function readFailed(path: string): ToolFailure {
-  return { ok: false, forModel: `Reading ${path} failed inside the plugin. Tell the user; do not retry.`, reason: 'failed inside the plugin' };
+  return { ok: false, forModel: `Reading ${noteLink(path)} failed inside the plugin. Tell the user; do not retry.`, reason: 'failed inside the plugin' };
 }
 
 // ── Writes (vault-write-tools design.md, Decision 6) ──
@@ -103,14 +104,14 @@ export const NO_APPROVED_CHANGE: ToolFailure = refused(
 
 /** The note is no longer as the card showed it (or, for a new note, now exists). */
 export function noteChanged(path: string): ToolFailure {
-  return refused('note changed', `\`${path}\` changed after the change was proposed, so nothing was written. Read the note again and propose the change again`);
+  return refused('note changed', `${noteLink(path)} changed after the change was proposed, so nothing was written. Read the note again and propose the change again`);
 }
 
 /** A vault write that threw inside the plugin. */
 export function writeFailed(path: string): ToolFailure {
   return {
     ok: false,
-    forModel: `Writing ${path} failed inside the plugin; nothing may have been written. Tell the user; do not retry.`,
+    forModel: `Writing ${noteLink(path)} failed inside the plugin; nothing may have been written. Tell the user; do not retry.`,
     reason: 'write failed',
   };
 }

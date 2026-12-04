@@ -110,19 +110,6 @@ function fakeVault({ notes = {}, files = [], folders = [], tags = {}, configDir 
       candidates.sort((x, y) => (x.type === y.type ? 0 : x.type === 'note' ? -1 : 1) || x.p.length - y.p.length || (x.p < y.p ? -1 : 1));
       return { path: candidates[0].p, matches };
     },
-    /** The shortest suffix of the path (by segments, without `.md`) that no other note's path ends in. */
-    linkTextOf(path) {
-      const bare = (p) => p.replace(/\.md$/i, '');
-      if (entries.get(path) !== 'note') return bare(path);
-      const parts = bare(path).split('/');
-      const others = [...entries].filter(([p, type]) => type === 'note' && p !== path).map(([p]) => bare(p).toLowerCase());
-      for (let i = parts.length - 1; i >= 0; i--) {
-        const text = parts.slice(i).join('/');
-        const lower = text.toLowerCase();
-        if (!others.some((o) => o === lower || o.endsWith(`/${lower}`))) return text;
-      }
-      return bare(path);
-    },
     headingSection(path, heading) {
       const list = headings[path] ?? [];
       const at = list.findIndex((h) => h.text.toLowerCase() === heading.toLowerCase());

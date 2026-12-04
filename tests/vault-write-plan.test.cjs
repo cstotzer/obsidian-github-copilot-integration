@@ -218,7 +218,7 @@ test('every refusal reads correctly after "because" (no capital, one closing ful
   ];
   for (const r of results) {
     const rest = r.feedback.slice(PREFIX.length);
-    assert.ok(/^[a-z`\[]/.test(rest), rest);
+    assert.ok(/^[a-z`[]/.test(rest), rest);
     assert.ok(!rest.endsWith('..'), rest);
   }
 });
@@ -320,7 +320,7 @@ test('edit by link: a link to nothing is refused as a missing note, naming the l
 test('edit by link: outside "Allowed folders" is refused before any read, without the path, with the warn line', async () => {
   const { ctx, vault, entries } = setup({ 'Journal/Diary.md': 'private', 'Projects/Plan.md': 'x' }, { folders: ['Projects'] });
   const result = await P.planEdit(ctx, { path: '[[Diary]]', old_text: 'private', new_text: 'public' });
-  refused(result, /`\[\[Diary\]\]` names a note outside the folders the user allows: `Projects`/);
+  refused(result, /\[\[Diary\]\] names a note outside the folders the user allows: `Projects`/);
   assert.ok(!result.feedback.includes('Journal/Diary.md'));
   assert.equal(result.reason, 'refused: allowed');
   assert.equal(vault.freshReads, 0);

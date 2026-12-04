@@ -88,12 +88,6 @@ export class ObsidianVault implements VaultPort {
     return { path: file.path, matches };
   }
 
-  linkTextOf(path: string): string {
-    const file = this.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof TFile)) return path.replace(/\.md$/i, '');
-    return this.app.metadataCache.fileToLinktext(file, '', true);
-  }
-
   headingSection(path: string, heading: string): { startLine: number; endLine: number | null } | null {
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile)) return null;

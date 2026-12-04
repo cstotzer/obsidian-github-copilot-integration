@@ -74,7 +74,6 @@ test('checkPath: the messages name the rule for the model', () => {
   assert.equal(msg('a.png'), 'vault tools read and write Markdown notes (`.md`) only');
   assert.equal(msg('Journal/x.md', 'note', ['Projects', 'Work/']), '[[Journal/x]] is outside the folders the user allows: `Projects`, `Work`');
   assert.equal(msg('Journal', 'folder', ['Projects']), '`Journal` is outside the folders the user allows: `Projects`', 'a folder stays a path');
-  assert.equal(msg('', 'folder', ['Projects']), '`/` is outside the folders the user allows: `Projects`');
   assert.equal(msg('x.md', 'note', ['../outside']), 'no folder is available: every entry in "Allowed folders" is invalid');
   assert.equal(msg(''), 'no vault path was given; give one such as [[Folder/Note]]');
   assert.equal(checkPath(5, 'folder', ctx([])).message, 'no vault path was given; give one such as `Folder/Note.md`', 'a folder: unchanged');

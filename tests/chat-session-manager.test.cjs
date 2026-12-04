@@ -648,7 +648,7 @@ test('undo notes: a note queued while a turn runs is not in that turn and goes w
   });
   assert.equal(session.sent[0], 'first');
   await turnWith(manager, sessions, t, 'second');
-  assert.match(session.sent[1], /VT\/Plan\.md[\s\S]*\n\nsecond$/);
+  assert.match(session.sent[1], /\[\[VT\/Plan\]\][\s\S]*\n\nsecond$/);
 });
 
 // ── Obsidian Markdown guidance (obsidian-markdown-guidance) ──────────────────

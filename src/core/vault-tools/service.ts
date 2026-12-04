@@ -92,15 +92,6 @@ export class VaultTools {
     return checkPath(path, 'note', scopeOf(this.ctx)).ok;
   }
 
-  /** The note's link text from the vault root, without `.md` (a context item names its note by it); the path without `.md` when the port cannot say. */
-  linkTextOf(path: string): string {
-    try {
-      return this.ctx.port.linkTextOf(path);
-    } catch {
-      return path.replace(/\.md$/i, '');
-    }
-  }
-
   /** The tools for a new chat session: the three read tools, and the two write tools while note changes are on. */
   tools(): readonly PluginTool[] {
     return this.writesEnabled ? this.all : this.all.filter((tool) => tool.access === 'read');

@@ -5,6 +5,7 @@
 // Handlers never throw and log without note text. An applied write goes into
 // the undo journal (vault-undo design.md, Decision 1).
 
+import { noteLink } from '../notes/note-identity';
 import type { PrepareResult, ToolRule } from '../permissions/types';
 import type { PluginTool, PluginToolCall, PluginToolResult } from '../ports/copilot-runtime';
 import { checkScoped, refuseWriteWhenOff, scopeOf, type VaultToolContext } from './context';
@@ -23,8 +24,8 @@ const CREATE_DESCRIPTION =
   + 'The user sees the full text and must approve it. Fails if a note exists at the path; use vault_edit_note to change one.';
 
 const EDIT_DESCRIPTION =
-  'Change a note in the user\'s Obsidian vault by replacing one passage, in Obsidian Flavored Markdown. Give the note as its vault path, '
-  + 'e.g. `Projects/Plan.md`, or as a link, e.g. `[[Plan]]`. old_text must be copied exactly from the note\'s '
+  'Change a note in the user\'s Obsidian vault by replacing one passage, in Obsidian Flavored Markdown. Give the note as its link, '
+  + 'e.g. `[[Projects/Plan]]`; a vault path works too. old_text must be copied exactly from the note\'s '
   + 'current text (read it first with vault_read_note) and must occur exactly once; include surrounding lines to make it unique. '
   + 'The user sees a diff and must approve it. For several changes, call it once per change.';
 
@@ -87,7 +88,7 @@ export function editNoteTool(ctx: VaultToolContext, pending: PendingWrites, jour
     parameters: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'The note: its vault path, e.g. `Projects/Plan.md`, or a link, e.g. `[[Plan]]`.' },
+        path: { type: 'string', description: 'The note: its link, e.g. `[[Projects/Plan]]`, or its vault path.' },
         old_text: { type: 'string', minLength: 1, maxLength: OLD_TEXT_MAX_CHARS, description: 'The passage to replace, copied exactly from the note; it must occur once.' },
         new_text: { type: 'string', maxLength: NEW_TEXT_MAX_CHARS, description: 'The text to put in its place, in Obsidian Flavored Markdown, not wrapped in a code fence; empty to delete the passage.' },
       },
@@ -132,9 +133,9 @@ async function applyPlan(ctx: VaultToolContext, pending: PendingWrites, journal:
   journal.record({ id: call.toolCallId, tool, ...applied });
   if (plan.before === null) {
     ctx.log.info(`Write applied: ${tool} ${plan.path} (new, ${fmt(plan.after.length)} characters)`);
-    return { ok: true, text: `Created ${plan.path} (${fmt(plan.after.length)} characters).`, applied };
+    return { ok: true, text: `Created ${noteLink(plan.path)} (${fmt(plan.after.length)} characters).`, applied };
   }
   ctx.log.info(`Write applied: ${tool} ${plan.path} (${fmt(plan.before.length)} → ${fmt(plan.after.length)} characters)`);
   const clause = ambiguityClause(plan.link);
-  return { ok: true, text: `Edited ${plan.path}: replaced 1 passage (${fmt(plan.before.length)} → ${fmt(plan.after.length)} characters).${clause === '' ? '' : ` ${clause}`}`, applied };
+  return { ok: true, text: `Edited ${noteLink(plan.path)}: replaced 1 passage (${fmt(plan.before.length)} → ${fmt(plan.after.length)} characters).${clause === '' ? '' : ` ${clause}`}`, applied };
 }

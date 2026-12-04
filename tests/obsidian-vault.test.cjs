@@ -11,7 +11,6 @@ class TFolder extends TAbstractFile { constructor(path) { super(path); this.chil
 
 const searched = [];
 const resolved = [];
-const linktexts = [];
 const obsidian = {
   TFile,
   TFolder,
@@ -66,10 +65,6 @@ function app({ twin = false } = {}) {
       getFirstLinkpathDest: (linkpath, source) => {
         resolved.push([linkpath, source]);
         return { Plan: files.get('VT/Plan.md'), 'photo.png': files.get('Attachments/photo.png'), 'Plan.md': files.get('VT/Plan.md') }[linkpath] ?? null;
-      },
-      fileToLinktext: (file, source, omitMdExtension) => {
-        linktexts.push([file.path, source, omitMdExtension]);
-        return file.path === 'VT/Plan.md' ? 'VT/Plan' : file.path.replace(/\.md$/, '');
       },
     },
   };
@@ -126,14 +121,6 @@ test('resolveLink asks getFirstLinkpathDest from the root and lists every Markdo
   assert.deepEqual(vault.resolveLink('Plan.md'), { path: 'VT/Plan.md', matches: ['VT/Plan.md', 'Other/Plan.md'] });
   assert.deepEqual(vault.resolveLink('photo.png'), { path: 'Attachments/photo.png', matches: [] });
   assert.equal(vault.resolveLink('Missing'), null);
-});
-
-test('linkTextOf is fileToLinktext from the root without .md; a path that is no file gives the path without .md', () => {
-  const vault = new ObsidianVault(app({ twin: true }));
-  assert.equal(vault.linkTextOf('VT/Plan.md'), 'VT/Plan');
-  assert.deepEqual(linktexts.at(-1), ['VT/Plan.md', '', true]);
-  assert.equal(vault.linkTextOf('Gone/Missing.md'), 'Gone/Missing');
-  assert.equal(vault.linkTextOf('VT'), 'VT', 'a folder is no file');
 });
 
 test('headingSection maps resolveSubpath to 1-based lines; null without a file, a cache, a heading, or for a block', () => {
