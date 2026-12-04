@@ -97,7 +97,7 @@ export class ChatContext {
     this.trackActiveNote(note);
     const source = this.contextSource(note, this.selection);
     const items = previewContext(source, this.maxPromptTokens(), (path) => this.host.canReadNote(path));
-    chipRow.render({ items, removedActive: source.activeRemoved && note ? note.name : null });
+    chipRow.render({ items, removedActive: source.activeRemoved && note ? { path: note.path, name: note.name } : null });
   }
 
   /** Pins `selection` to the next message and focuses the input ("Send to Copilot Chat"). */

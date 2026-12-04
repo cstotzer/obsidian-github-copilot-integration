@@ -3641,10 +3641,10 @@ test('context chips: removing the chip leaves a restore chip; the removal lasts 
   // The close button's action, as buildUI wires it.
   chat.context.removedPath = chat.context.lastActivePath;
   chat.context.refresh();
-  assert.deepEqual(chipsOf(chat), { items: [], removedActive: 'Diary' });
+  assert.deepEqual(chipsOf(chat), { items: [], removedActive: { path: 'Diary.md', name: 'Diary' } });
   port.fire();
   chat.context.refresh();
-  assert.deepEqual(chipsOf(chat), { items: [], removedActive: 'Diary' }, 'still removed while Diary stays active');
+  assert.deepEqual(chipsOf(chat), { items: [], removedActive: { path: 'Diary.md', name: 'Diary' } }, 'still removed while Diary stays active');
   port.note = noteSnapshot({ path: 'Plan.md', name: 'Plan' });
   chat.context.refresh();
   assert.deepEqual(itemNames(chat), ['active:Plan'], 'another note shows as usual');
@@ -3668,9 +3668,9 @@ test('context chips: the real chip row\'s close and restore buttons remove and r
   chat.context.refresh();
   assert.deepEqual(el.findAll('copilot-context-label').map((l) => l.textContent), ['Diary']);
   el.find('copilot-context-remove').click();
-  assert.equal(el.find('is-restore').textContent, '+ Diary');
+  assert.equal(el.find('is-restore').textContent, 'Diary+');
   assert.equal(el.findAll('copilot-context-label').length, 0);
-  el.find('is-restore').click();
+  el.find('copilot-context-add').click();
   assert.deepEqual(el.findAll('copilot-context-label').map((l) => l.textContent), ['Diary']);
 });
 
@@ -3680,7 +3680,7 @@ test('context chips: with "autoIncludeContext" off every newly active note start
   chat.chipRow = { renders: [], render(state) { this.renders.push(state); }, get last() { return this.renders.at(-1); } };
   chat.host.values.activeNote.note = noteSnapshot({ path: 'A.md', name: 'A' });
   chat.context.refresh();
-  assert.deepEqual(chipsOf(chat), { items: [], removedActive: 'A' });
+  assert.deepEqual(chipsOf(chat), { items: [], removedActive: { path: 'A.md', name: 'A' } });
   chat.context.removedPath = null; // the restore chip
   chat.context.refresh();
   assert.deepEqual(itemNames(chat), ['active:A']);

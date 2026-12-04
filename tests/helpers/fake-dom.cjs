@@ -199,4 +199,7 @@ FakeElement.focused = null;
 const createEl = (tag, options) => new FakeElement(tag, typeof options === 'string' ? { cls: options } : options);
 const createSpan = (options) => new FakeElement('span', options);
 
+// Obsidian's global `createEl`: the plugin's note links are built with it (note-link-display).
+globalThis.createEl ??= createEl;
+
 module.exports = { FakeElement, FakeText, setIcon, createDiv, createEl, createSpan, fakeDocument };

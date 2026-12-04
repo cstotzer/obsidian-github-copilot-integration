@@ -76,7 +76,7 @@ async function openView({ note = null } = {}) {
   containerEl.createDiv();
   containerEl.createDiv();
   view.containerEl = containerEl;
-  view.app = { workspace: { openLinkText: async (...args) => { opened.push(args); }, trigger() {} }, metadataCache: {}, vault: { adapter: {} } };
+  view.app = { workspace: { openLinkText: async (...args) => { opened.push(args); }, trigger() {} }, metadataCache: {}, vault: { adapter: {}, getFileByPath: (path) => ({ path }) } };
   view.registerDomEvent = (el, type, handler) => el.addEventListener(type, handler);
   await view.onOpen();
   const content = containerEl.children[1];
@@ -188,7 +188,7 @@ test('wiring: the chip of the active note shows and its × removes it', async ()
   row.find('copilot-context-remove').click();
   assert.equal(row.findAll('copilot-context-chip').filter((c) => !c.classes.has('is-restore')).length, 0);
   assert.equal(row.findAll('is-restore').length, 1, 'the restore chip is shown');
-  row.find('is-restore').click();
+  row.find('copilot-context-add').click();
   assert.equal(row.findAll('copilot-context-chip').filter((c) => !c.classes.has('is-restore')).length, 1);
 });
 
@@ -201,4 +201,20 @@ test('wiring: a click on a note link in the messages opens it', async () => {
   await settle();
   assert.equal(prevented, 1);
   assert.deepEqual(ui.opened, [['Plan', '', false]]);
+});
+
+test('wiring: the chips\' note links open the note like the messages\' links; the restore chip\'s link opens without restoring (note-link-display)', async () => {
+  const ui = await openView({ note: noteSnapshot() });
+  const row = ui.content.find('copilot-context-row');
+  const link = row.find('copilot-context-label').querySelector('a.internal-link');
+  assert.equal(link.getAttribute('data-note-path'), 'Plan.md');
+  row.dispatch('click', { target: link });
+  assert.deepEqual(ui.opened, [['Plan.md', '', false]]);
+  row.find('copilot-context-remove').click();
+  const restoreLink = row.find('is-restore').querySelector('a.internal-link');
+  row.dispatch('click', { target: restoreLink });
+  assert.equal(ui.opened.length, 2);
+  assert.equal(row.findAll('is-restore').length, 1, 'a click on the link does not restore');
+  row.find('copilot-context-add').click();
+  assert.equal(row.findAll('is-restore').length, 0);
 });

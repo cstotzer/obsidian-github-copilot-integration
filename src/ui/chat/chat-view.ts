@@ -296,11 +296,18 @@ export class CopilotChatView extends ItemView {
     const inputContainer = container.createDiv({ cls: 'copilot-chat-input-container' });
 
     // The context chips (vault-context): empty and hidden until there is one.
-    this.chipRow = new ContextChipRow(inputContainer.createDiv(), { setIcon }, {
+    this.chipRow = new ContextChipRow(inputContainer.createDiv(), { setIcon, notes: this.notes.resolver() }, {
       removeActive: () => this.context.removeActive(),
       restoreActive: () => this.context.restoreActive(),
       removePinned: () => this.context.clearSelection(),
     });
+    // The chips' note links sit outside the messages container: the same open, new tab and preview handlers (note-link-display).
+    const chipEl = this.chipRow.el;
+    this.registerDomEvent(chipEl, 'click', (event) => this.notes.open(event));
+    this.registerDomEvent(chipEl, 'auxclick', (event) => {
+      if (event.button === 1) this.notes.open(event);
+    });
+    this.registerDomEvent(chipEl, 'mouseover', (event) => this.notes.preview(event));
 
     // Input row (editor + send button side by side)
     const inputRow = inputContainer.createDiv({ cls: 'copilot-chat-input-row' });

@@ -5,7 +5,8 @@
 import type { ContextItem } from '../../core/vault-context/items';
 import { approximateChars } from '../../core/vault-context/prompt';
 import type { RenderContext } from './context';
-import { selectionLabel } from './selection-label';
+import { contextNoteLinkEl } from './note-links';
+import { appendSelectionLabel, selectionLabel } from './selection-label';
 
 export interface ChipRowActions {
   /** × on the active-note chip: the note leaves the context while it stays active. */
@@ -19,14 +20,14 @@ export interface ChipRowActions {
 export interface ChipRowState {
   /** The items the next message would carry, with their delivery. */
   items: readonly ContextItem[];
-  /** The name of the active note whose chip was removed; null when it was not. */
-  removedActive: string | null;
+  /** The active note whose chip was removed (vault path and name); null when it was not. */
+  removedActive: { path: string; name: string } | null;
 }
 
 export const REFERENCE_TOOLTIP = (chars: number): string => `Too large to include (about ${approximateChars(chars)} characters). Copilot reads it with the vault tools.`;
 export const LEFT_OUT_TOOLTIP = 'Too large to include, and outside the folders the vault tools may read. Not sent.';
 
-/** The text of an item's chip. */
+/** The text of an item's chip (the chip itself shows the note as a link). */
 export function chipText(item: ContextItem): string {
   let text: string;
   if (item.origin === 'pinned') {
@@ -45,7 +46,7 @@ export function chipText(item: ContextItem): string {
 export class ContextChipRow {
   constructor(
     readonly el: HTMLElement,
-    private readonly ctx: Pick<RenderContext, 'setIcon'>,
+    private readonly ctx: Pick<RenderContext, 'setIcon' | 'notes'>,
     private readonly actions: ChipRowActions,
   ) {
     el.addClass('copilot-context-row');
@@ -68,7 +69,7 @@ export class ContextChipRow {
     const chip = this.el.createDiv({ cls: classes.join(' ') });
     if (item.delivery === 'reference') chip.setAttribute('aria-label', REFERENCE_TOOLTIP(item.chars));
     if (item.delivery === 'left-out') chip.setAttribute('aria-label', LEFT_OUT_TOOLTIP);
-    chip.createSpan({ cls: 'copilot-context-label', text: chipText(item) });
+    this.fillLabel(chip.createSpan({ cls: 'copilot-context-label' }), item);
     const pinned = item.origin === 'pinned';
     const close = chip.createEl('button', {
       cls: 'clickable-icon copilot-context-remove',
@@ -78,12 +79,32 @@ export class ContextChipRow {
     close.addEventListener('click', () => (pinned ? this.actions.removePinned() : this.actions.removeActive()));
   }
 
-  private restoreChip(name: string): void {
-    const chip = this.el.createEl('button', {
-      cls: 'copilot-context-chip is-restore',
-      text: `+ ${name}`,
-      attr: { 'aria-label': `Add ${name} to the context` },
+  /** The chip's text with the note as a link: `<link>`, `<link> · 3 lines selected`, `📎 <link> — start`, and the delivery suffix. */
+  private fillLabel(el: HTMLElement, item: ContextItem): void {
+    const notes = this.ctx.notes;
+    if (item.origin === 'pinned') {
+      appendSelectionLabel(el, { text: item.text, sourceFile: item.name, path: item.path }, notes);
+    } else {
+      el.appendChild(contextNoteLinkEl(notes, item.path, item.name));
+      if (item.kind === 'selection' && item.lines) {
+        const count = item.lines[1] - item.lines[0] + 1;
+        el.appendText(` · ${count} ${count === 1 ? 'line' : 'lines'} selected`);
+      }
+    }
+    if (item.delivery === 'reference') el.appendText(' · reference');
+    if (item.delivery === 'left-out') el.appendText(' · not sent');
+  }
+
+  /** A muted chip: the removed note as a link (it opens the note), and a separate "+" button that brings it back. */
+  private restoreChip(note: { path: string; name: string }): void {
+    const chip = this.el.createDiv({ cls: 'copilot-context-chip is-restore' });
+    const link = contextNoteLinkEl(this.ctx.notes, note.path, note.name);
+    chip.createSpan({ cls: 'copilot-context-restore-label' }).appendChild(link);
+    const add = chip.createEl('button', {
+      cls: 'clickable-icon copilot-context-add',
+      text: '+',
+      attr: { 'aria-label': `Add ${link.textContent ?? note.name} to the context` },
     });
-    chip.addEventListener('click', () => this.actions.restoreActive());
+    add.addEventListener('click', () => this.actions.restoreActive());
   }
 }

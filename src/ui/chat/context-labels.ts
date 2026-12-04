@@ -5,7 +5,7 @@
 // note as other links in the chat do.
 import type { ContextLabel, Delivery } from '../../core/vault-context/items';
 import type { RenderContext } from './context';
-import { noteLinkEl } from './note-links';
+import { contextNoteLinkEl } from './note-links';
 
 export const DELIVERY_TOOLTIPS: Record<Exclude<Delivery, 'inline'>, string> = {
   reference: 'Sent as a reference',
@@ -31,7 +31,7 @@ export class ContextLabelLine {
   private hidden = 0;
   private expanded = false;
 
-  constructor(labels: readonly ContextLabel[], private readonly ctx: Pick<RenderContext, 'setIcon'>) {
+  constructor(labels: readonly ContextLabel[], private readonly ctx: Pick<RenderContext, 'setIcon' | 'notes'>) {
     this.el = createDiv({ cls: 'copilot-message-context' });
     this.chipsEl = this.el.createDiv({ cls: 'copilot-message-context-labels' });
     for (const label of labels) this.chip(label);
@@ -72,7 +72,9 @@ export class ContextLabelLine {
     const chip = this.chipsEl.createDiv({ cls: `copilot-message-context-label${label.kind === 'selection' ? ' is-selection' : ''}` });
     const icon = chip.createSpan({ cls: 'copilot-message-context-icon' });
     this.ctx.setIcon(icon, label.kind === 'selection' ? 'text-select' : 'file-text');
-    chip.appendChild(noteLinkEl(label.path, labelText(label)));
+    // The note's label as a link to its full path; the lines follow as text (note-link-display, Decision 5).
+    chip.appendChild(contextNoteLinkEl(this.ctx.notes, label.path, label.name));
+    if (label.lines) chip.appendText(` · lines ${label.lines[0]}-${label.lines[1]}`);
     if (label.delivery !== 'inline') {
       const mark = chip.createSpan({ cls: `copilot-message-context-delivery is-${label.delivery}`, attr: { 'aria-label': DELIVERY_TOOLTIPS[label.delivery] } });
       this.ctx.setIcon(mark, DELIVERY_ICONS[label.delivery]);

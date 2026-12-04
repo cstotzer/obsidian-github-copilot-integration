@@ -462,9 +462,11 @@
 }
 
 /* A link to a missing note in the user's message (note-links): Obsidian's unresolved look,
-   which it applies only inside .markdown-rendered; the plain fallback needs it too. */
+   which it applies only inside .markdown-rendered; the plain fallback needs it too.
+   The plugin's own note links (data-note-path: cards, chips, labels, notices) take it everywhere. */
 .copilot-message-prompt .internal-link.is-unresolved,
-.copilot-transcript-user .internal-link.is-unresolved {
+.copilot-transcript-user .internal-link.is-unresolved,
+.internal-link.is-unresolved[data-note-path] {
   opacity: var(--link-unresolved-opacity);
   color: var(--link-unresolved-color);
   text-decoration-color: var(--link-unresolved-decoration-color);
@@ -752,17 +754,18 @@
 .copilot-context-chip.is-restore {
   border: 1px dashed var(--background-modifier-border);
   background: transparent;
-  cursor: pointer;
   box-shadow: none;
 }
 
-.copilot-context-label {
+.copilot-context-label,
+.copilot-context-restore-label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.copilot-context-remove {
+.copilot-context-remove,
+.copilot-context-add {
   flex-shrink: 0;
   padding: var(--size-2-1);
 }

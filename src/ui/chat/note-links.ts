@@ -46,6 +46,15 @@ export function noteIdentityLinkEl(identity: NoteIdentity, path: string, exists:
   return a;
 }
 
+/**
+ * The note link of a context surface (chips, labels, queued selection): the resolver's identity and existence;
+ * without a resolver, the note's own name as the label and the link to its path without `.md` (note-link-display).
+ */
+export function contextNoteLinkEl(notes: NoteResolver | undefined, path: string, name: string): HTMLElement {
+  if (notes) return noteIdentityLinkEl(notes.noteIdentity(path), path, notes.noteExists(path));
+  return noteIdentityLinkEl({ link: path.replace(/\.md$/i, ''), label: name }, path, true);
+}
+
 /** Builds plain text into `el` with a link for each wikilink and embed. Throws if the finder does. */
 function buildPlainWithLinks(el: HTMLElement, text: string, notes: NoteResolver): void {
   for (const seg of findWikilinks(text)) {
