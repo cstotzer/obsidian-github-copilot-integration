@@ -5,13 +5,18 @@
 // whole text is rendered once into a fresh element that replaces the blocks.
 // A render that fails falls back to plain text, with one warn line per item.
 // A render that succeeds gets the unresolved look on its links (note-links,
-// design.md Decision 3).
+// design.md Decision 3). An optional `prepare` rewrites each piece of Markdown
+// before it renders (note-link-replies, Decision 6); when it throws, the text
+// renders as it is, with one warn line per item.
 
 import { displayOpenBlock, splitBlocks } from '../../core/chat/transcript/markdown-blocks';
 import type { RenderContext } from './context';
 import { markUnresolved } from './note-links';
 
 export const OPEN_BLOCK_MS = 100;
+
+/** Rewrites Markdown before it renders; `open`: the text is the streaming open block. */
+export type PrepareMarkdown = (markdown: string, open: boolean) => string;
 
 export class MarkdownStream {
   private closedEls: HTMLElement[] = [];
@@ -23,12 +28,14 @@ export class MarkdownStream {
   private openPending = false;
   private finalText: string | null = null;
   private warned = false;
+  private prepareWarned = false;
   private destroyed = false;
 
   constructor(
     private readonly el: HTMLElement,
     private readonly ctx: RenderContext,
     private readonly id: string,
+    private readonly prepare?: PrepareMarkdown,
   ) {}
 
   update(markdown: string, streaming: boolean): void {
@@ -83,7 +90,7 @@ export class MarkdownStream {
         if (text === this.renderedOpen) continue;
         // Render into a new element and swap, so the old text stays until the new one is there.
         const next = this.el.createDiv({ cls: 'copilot-md-block copilot-md-open' });
-        await this.render(text, next);
+        await this.render(text, next, true);
         if (this.destroyed || this.finalText !== null) {
           next.remove();
           return;
@@ -114,9 +121,23 @@ export class MarkdownStream {
     });
   }
 
-  private async render(markdown: string, target: HTMLElement): Promise<void> {
+  /** The Markdown as it renders: through `prepare`, or as it is when that is absent or throws. */
+  private prepared(markdown: string, open: boolean): string {
+    if (!this.prepare) return markdown;
     try {
-      await this.ctx.renderMarkdown(markdown, target);
+      return this.prepare(markdown, open);
+    } catch (error) {
+      if (!this.prepareWarned) {
+        this.prepareWarned = true;
+        this.ctx.log.warn('Note paths could not be shown as links, showing the text unchanged', { id: this.id }, error);
+      }
+      return markdown;
+    }
+  }
+
+  private async render(markdown: string, target: HTMLElement, open = false): Promise<void> {
+    try {
+      await this.ctx.renderMarkdown(this.prepared(markdown, open), target);
     } catch (error) {
       target.empty();
       target.textContent = markdown;

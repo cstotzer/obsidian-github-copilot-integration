@@ -9,23 +9,24 @@ const notices = [];
 class Notice { constructor(message) { notices.push(message); } }
 class MarkdownView {}
 const { NoteNameIndex } = loadSource('core/notes/note-identity.ts');
+const platform = { isWin: false };
 const { NoteActions } = loadSource('ui/chat/note-actions.ts', {
   obsidian: {
     Notice,
     MarkdownView,
     Keymap: { isModEvent: (event) => (event.metaKey ? 'tab' : false) },
     getLinkpath: (linktext) => linktext.split('#')[0],
-    Platform: { isWin: false },
+    Platform: platform,
   },
 });
 
-function setup(files = [], { inScope = () => true } = {}) {
+function setup(files = [], { inScope = () => true, basePath } = {}) {
   const { logger, entries } = recordingLogger();
   const opened = [];
   const triggered = [];
   const app = {
     metadataCache: { getFirstLinkpathDest: (linkpath) => (files.includes(`${linkpath}.md`) ? { path: `${linkpath}.md` } : null) },
-    vault: { adapter: {}, getFileByPath: (path) => (files.includes(path) ? { path } : null) },
+    vault: { adapter: basePath ? { getBasePath: () => basePath } : {}, getFileByPath: (path) => (files.includes(path) ? { path } : null) },
     workspace: {
       openLinkText: async (...args) => { opened.push(args); },
       trigger: (...args) => triggered.push(args),
@@ -205,4 +206,49 @@ test('note actions: a click on the unresolved link of a missing note says "Note 
   notes.open(click(link({ 'data-href': 'Ideas/New', 'data-note-path': 'Ideas/New.md' })));
   assert.deepEqual(notices, ['Note not found: New']);
   assert.deepEqual(opened, []);
+});
+
+// ── notePathOf (note-link-replies, Decision 2) ────────────────────────────────
+
+test('the resolver: notePathOf gives the exact note, with or without .md', () => {
+  const { notes } = setup(['Projects/Plan.md', 'Root.md']);
+  const resolver = notes.resolver();
+  assert.deepEqual(resolver.notePathOf('Projects/Plan.md'), { path: 'Projects/Plan.md', exists: true });
+  assert.deepEqual(resolver.notePathOf('Projects/Plan'), { path: 'Projects/Plan.md', exists: true });
+  assert.deepEqual(resolver.notePathOf('Root.md'), { path: 'Root.md', exists: true });
+});
+
+test('the resolver: notePathOf in another case finds the one note; two notes that differ by case give null', () => {
+  const one = setup(['Projects/Plan.md']).notes.resolver();
+  assert.deepEqual(one.notePathOf('projects/plan.md'), { path: 'Projects/Plan.md', exists: true });
+  assert.deepEqual(one.notePathOf('PROJECTS/PLAN'), { path: 'Projects/Plan.md', exists: true });
+  const two = setup(['Notes/plan.md', 'notes/Plan.md']).notes.resolver();
+  assert.equal(two.notePathOf('NOTES/PLAN.md'), null);
+  assert.deepEqual(two.notePathOf('Notes/plan.md'), { path: 'Notes/plan.md', exists: true }, 'the exact note still wins');
+});
+
+test('the resolver: notePathOf for a missing note gives its .md path with exists false; null outside the vault or for a non-note', () => {
+  const resolver = setup(['Plan.md']).notes.resolver();
+  assert.deepEqual(resolver.notePathOf('Ideas/New.md'), { path: 'Ideas/New.md', exists: false });
+  assert.deepEqual(resolver.notePathOf('README.md'), { path: 'README.md', exists: false });
+  assert.equal(resolver.notePathOf('assets/photo.png'), null);
+  assert.equal(resolver.notePathOf('Plan.md.bak'), null);
+  assert.equal(resolver.notePathOf('../Out.md'), null);
+  assert.equal(resolver.notePathOf('/etc/hosts.md'), null, 'absolute without a base path');
+});
+
+test('the resolver: notePathOf with a POSIX and a Windows vault folder', () => {
+  const posix = setup(['Projects/Plan.md'], { basePath: '/Users/me/Vault' }).notes.resolver();
+  assert.deepEqual(posix.notePathOf('/Users/me/Vault/Projects/Plan.md'), { path: 'Projects/Plan.md', exists: true });
+  assert.deepEqual(posix.notePathOf('/Users/me/Vault/Projects/New.md'), { path: 'Projects/New.md', exists: false });
+  assert.equal(posix.notePathOf('/Users/me/Other/Projects/Plan.md'), null);
+  assert.equal(posix.notePathOf('/users/me/vault/Projects/Plan.md'), null, 'POSIX compares exactly');
+  platform.isWin = true;
+  try {
+    const win = setup(['Projects/Plan.md'], { basePath: 'C:\\Users\\me\\Vault' }).notes.resolver();
+    assert.deepEqual(win.notePathOf('c:\\users\\me\\vault\\Projects\\Plan.md'), { path: 'Projects/Plan.md', exists: true });
+    assert.equal(win.notePathOf('D:\\Other\\Plan.md'), null);
+  } finally {
+    platform.isWin = false;
+  }
 });

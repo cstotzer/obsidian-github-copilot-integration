@@ -11,7 +11,7 @@ const { recordingLogger } = require('./helpers/recording-log.cjs');
 globalThis.createDiv = createDiv;
 globalThis.createEl = createEl;
 globalThis.createSpan = createSpan;
-const { markUnresolved } = loadSource('ui/chat/note-links.ts');
+const { markUnresolved, noteLookupOf } = loadSource('ui/chat/note-links.ts');
 
 function context(notes = fakeNotes(['Plan.md', 'Projects/Plan.md', 'Folder/My Note.md'])) {
   const rec = recordingLogger();
@@ -114,4 +114,15 @@ test('noteIdentityLinkEl: a note that does not exist is unresolved, and keeps it
   assert.ok(a.hasClass('is-unresolved'));
   assert.equal(a.getAttribute('data-note-path'), 'NLD/New.md');
   assert.equal(a.getAttribute('data-href'), 'NLD/New');
+});
+
+test('noteLookupOf: notePath and identity come from the resolver; resolveLink gives notes only', () => {
+  const lookup = noteLookupOf(fakeNotes(['Projects/Plan.md', 'Archive/Plan.md', 'assets/logo.png'], { basePath: '/v' }));
+  assert.deepEqual(lookup.notePath('Projects/Plan'), { path: 'Projects/Plan.md', exists: true });
+  assert.deepEqual(lookup.notePath('Ideas/New.md'), { path: 'Ideas/New.md', exists: false });
+  assert.equal(lookup.notePath('/elsewhere/x.md'), null);
+  assert.deepEqual(lookup.identity('Projects/Plan.md', '#Goals'), { link: 'Projects/Plan#Goals', label: 'Projects/Plan > Goals' });
+  assert.equal(lookup.resolveLink('Projects/Plan#Goals'), 'Projects/Plan.md');
+  assert.equal(lookup.resolveLink('assets/logo.png'), null, 'a file that is not a note');
+  assert.equal(lookup.resolveLink('Missing'), null);
 });

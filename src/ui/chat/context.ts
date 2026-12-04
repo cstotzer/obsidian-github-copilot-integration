@@ -40,6 +40,13 @@ export interface NoteResolver {
   resolveNote(linktext: string): string | null;
   /** The vault path of the existing file a tool path names (design.md Decision 6), else null. */
   vaultPathOf(path: string): string | null;
+  /**
+   * The note a written path names, for converting paths in a reply (note-link-replies, Decision 2): relative or
+   * absolute inside the vault folder, with or without `.md`. The existing note's vault path (exact, else the one
+   * note that matches without case); for a `.md` path inside the vault with no such note, that path with
+   * `exists: false`; else null (not a note path, outside the vault, or two or more notes match without case).
+   */
+  notePathOf(written: string): { path: string; exists: boolean } | null;
   /** A note's canonical link and shortest unique label (note-link-display, Decision 2); `path` is its vault path, `subpath` a heading or block. */
   noteIdentity(path: string, subpath?: string): NoteIdentity;
   /** Whether a note exists at the vault path `path`, for the resolved look when a link is drawn. */

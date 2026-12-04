@@ -5,7 +5,8 @@
 // the resolver decides whether its note exists.
 
 import { findWikilinks, isExternalHref } from '../../core/chat/note-links';
-import type { NoteIdentity } from '../../core/notes/note-identity';
+import type { NoteLookup } from '../../core/chat/note-paths';
+import { isNotePath, type NoteIdentity } from '../../core/notes/note-identity';
 import type { NoteResolver, RenderContext } from './context';
 
 export const UNRESOLVED_CLASS = 'is-unresolved';
@@ -118,4 +119,16 @@ export function markUnresolved(el: HTMLElement, ctx: Pick<RenderContext, 'notes'
   } catch (error) {
     ctx.log.error('Unresolved links could not be marked', { message: messageId }, error);
   }
+}
+
+/** The converter's view of the vault (note-link-replies, Decision 2), from the chat's resolver. */
+export function noteLookupOf(notes: NoteResolver): NoteLookup {
+  return {
+    notePath: (written) => notes.notePathOf(written),
+    resolveLink: (linktext) => {
+      const path = notes.resolveNote(linktext);
+      return path && isNotePath(path) ? path : null;
+    },
+    identity: (path, subpath) => notes.noteIdentity(path, subpath),
+  };
 }
