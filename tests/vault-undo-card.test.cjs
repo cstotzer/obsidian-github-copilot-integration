@@ -58,7 +58,7 @@ const undoButton = (el) => el.find('copilot-permission-undo');
 test('no entry (a reload, beyond the cap, not applied) → no button, the line unchanged', () => {
   const { el } = mount(card(), fakeUndoHost());
   assert.equal(undoButton(el), null);
-  assert.equal(el.find('copilot-permission-outcome').textContent, 'Allowed once: vault_edit_note VT/Plan.md');
+  assert.equal(el.find('copilot-permission-outcome').textContent, 'Allowed once: vault_edit_note VT/Plan');
 });
 
 test('no undo host (a preview) → no button', () => {
@@ -96,7 +96,7 @@ test('a click calls undo with the tool call id and shows the notice text', async
 test('undone → "Undone" after the line text, no button', () => {
   const { el } = mount(card(), fakeUndoHost({ c1: entry({ state: 'undone' }) }));
   assert.equal(undoButton(el), null);
-  assert.equal(el.find('copilot-permission-outcome').textContent, 'Allowed once: vault_edit_note VT/Plan.md · Undone');
+  assert.equal(el.find('copilot-permission-outcome').textContent, 'Allowed once: vault_edit_note VT/Plan · Undone');
 });
 
 test('a denied or open card has no button, even with an entry for its call', () => {
@@ -132,7 +132,7 @@ test('a journal event re-renders only the line of that entry\'s card, also insid
 
   host.entries.c3 = entry({ id: 'c3', state: 'undone' });
   host.emit('c3');
-  assert.match(lines()[2].textContent, /VT\/Sub\.md · from sub-agent general · Undone$/);
+  assert.match(lines()[2].textContent, /VT\/Sub · from sub-agent general · Undone$/);
 });
 
 test('destroy() unsubscribes', () => {

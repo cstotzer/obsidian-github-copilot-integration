@@ -13,6 +13,7 @@ import { lineCounts } from '../../../core/vault-tools/plan';
 import type { RenderContext } from '../context';
 import { RENDER_ERROR_TEXT, type EntryView } from '../keyed-list';
 import { STATUS_ICONS } from './blocks';
+import { noteIdentityLinkEl } from '../note-links';
 import { mountDiffView, type DiffViewHandle } from './diff-view';
 
 /** The Undo button's accessible name and tooltip (Obsidian shows `aria-label` as the tooltip). */
@@ -30,6 +31,28 @@ function lineCount(text: string | null): number {
 }
 
 const displayName = (item: PermissionItem): string => item.toolTitle ?? item.toolName;
+
+/** A note's file name without `.md`: what a card shows where no link can be built. */
+const noteFileName = (path: string): string => path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, '');
+
+/**
+ * The note's link for a card (note-link-display, Decision 4): its label, linking to its full path, unresolved
+ * when the note does not exist. Without a resolver, the file name without `.md` as text.
+ */
+function noteLink(parent: HTMLElement, ctx: RenderContext, path: string): void {
+  const notes = ctx.notes;
+  if (!notes) {
+    parent.appendText(noteFileName(path));
+    return;
+  }
+  parent.appendChild(noteIdentityLinkEl(notes.noteIdentity(path), path, notes.noteExists(path)));
+}
+
+/** A vault tool's main argument as a card shows it when it names no note the card can link: a trailing `.md` removed (Decision 4). */
+function mainArgText(item: PermissionItem): string {
+  const arg = item.mainArg ?? '';
+  return item.toolName.startsWith('vault_') ? arg.replace(/\.md$/i, '') : arg;
+}
 
 /** `· from sub-agent <label>` for a card a sub-agent's call raised; empty otherwise. */
 export function fromSubagent(item: PermissionItem): string {
@@ -52,7 +75,7 @@ function baseOutcomeText(item: PermissionItem): string {
   const scope = item.sessionScopeLabel ? ` (${item.sessionScopeLabel})` : '';
   switch (item.state) {
     case 'allowed-once':
-      return `${label}: ${name}${item.mainArg ? ` ${item.mainArg}` : ''}`;
+      return `${label}: ${name}${argText(item) ? ` ${argText(item)}` : ''}`;
     case 'allowed-session':
     case 'allowed-by-session':
       return `${label}${scope}: ${name}`;
@@ -70,6 +93,11 @@ function baseOutcomeText(item: PermissionItem): string {
       // A state from a newer version.
       return `Answered: ${name}`;
   }
+}
+
+/** The main argument in the answered line: the note's file name when the card had one, else the argument. */
+function argText(item: PermissionItem): string {
+  return item.mainArgNote ? noteFileName(item.mainArgNote) : mainArgText(item);
 }
 
 function marker(item: PermissionItem): { cls: string; icon: string } {
@@ -154,7 +182,16 @@ export class PermissionView implements EntryView<PermissionItem> {
     this.el.removeClass('is-open');
     const line = this.el.createDiv({ cls: 'copilot-permission-outcome' });
     this.dot(line);
-    line.createSpan({ text: outcomeText(this.item) });
+    const item = this.item;
+    const notes = this.ctx.notes;
+    if (item.state === 'allowed-once' && item.mainArgNote && notes) {
+      // The note as a link at the end of the line, in the words baseOutcomeText gives (note-link-display, Decision 4).
+      const text = line.createSpan({ text: `${cardLineLabel(item.state)}: ${displayName(item)} ` });
+      noteLink(text, this.ctx, item.mainArgNote);
+      if (fromSubagent(item)) text.appendText(` ${fromSubagent(item)}`);
+    } else {
+      line.createSpan({ text: outcomeText(item) });
+    }
     this.renderUndo(line);
   }
 
@@ -198,7 +235,8 @@ export class PermissionView implements EntryView<PermissionItem> {
     if (item.readOnlyHint) header.createSpan({ cls: 'copilot-transcript-tag copilot-permission-readonly', text: 'read-only (server says)' });
     if (item.subagentLabel) header.createSpan({ cls: 'copilot-permission-subagent', text: fromSubagent(item) });
 
-    if (item.mainArg) card.createEl('pre', { cls: 'copilot-permission-main', text: item.mainArg });
+    if (item.mainArgNote) noteLink(card.createEl('pre', { cls: 'copilot-permission-main' }), this.ctx, item.mainArgNote);
+    else if (item.mainArg) card.createEl('pre', { cls: 'copilot-permission-main', text: mainArgText(item) });
     if (item.reason) card.createDiv({ cls: 'copilot-permission-reason', text: item.reason });
 
     if (item.argsText) {
@@ -281,10 +319,12 @@ export class PermissionView implements EntryView<PermissionItem> {
   /** The header line and the diff; too large → its size; a failure → a line and an error, the card stays answerable. */
   private renderDiff(detail: HTMLElement, diff: NonNullable<PermissionItem['diff']>): void {
     const { removed, added } = lineCounts(diff.before, diff.after);
-    const header = diff.before === null
-      ? `${diff.path} · new note · ${fmt(lineCount(diff.after))} lines`
-      : `${diff.path} · ${fmt(removed)} lines removed, ${fmt(added)} added`;
-    detail.createDiv({ cls: 'copilot-permission-diff-header', text: header });
+    const rest = diff.before === null
+      ? ` · new note · ${fmt(lineCount(diff.after))} lines`
+      : ` · ${fmt(removed)} lines removed, ${fmt(added)} added`;
+    const header = detail.createDiv({ cls: 'copilot-permission-diff-header' });
+    noteLink(header, this.ctx, diff.path);
+    header.appendText(rest);
     if ((diff.before?.length ?? 0) > DIFF_MAX_CHARS || diff.after.length > DIFF_MAX_CHARS) {
       detail.createDiv({
         cls: 'copilot-permission-diff-toolarge',

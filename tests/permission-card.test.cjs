@@ -269,7 +269,7 @@ test('sub-agent: the open card\'s header and the one line name the sub-agent', (
   assert.equal(el.find('copilot-permission-subagent').textContent, '· from sub-agent general: Tidy notes');
   assert.match(el.find('copilot-permission-header').textContent, /^Allow vault_edit_note\?· from sub-agent general: Tidy notes$/);
   const { el: line } = mount(item({ ...extra, state: 'allowed-once' }));
-  assert.equal(line.find('copilot-permission-outcome').textContent, 'Allowed once: vault_edit_note VT/Plan.md · from sub-agent general: Tidy notes');
+  assert.equal(line.find('copilot-permission-outcome').textContent, 'Allowed once: vault_edit_note VT/Plan · from sub-agent general: Tidy notes');
   const { el: denied } = mount(item({ ...extra, state: 'denied-closed', mainArg: undefined }));
   assert.equal(denied.find('copilot-permission-outcome').textContent, 'Cancelled: vault_edit_note (the chat was closed) · from sub-agent general: Tidy notes');
   const { el: byYou } = mount(item({ ...extra, state: 'denied-user', comment: 'keep it', mainArg: undefined }));
@@ -295,20 +295,79 @@ test('a saved card line from an earlier version shows with the new words (its sa
 test('baseline: the line of an allowed-once vault write has its text and no buttons', () => {
   const write = { requestKind: 'custom-tool', toolName: 'vault_edit_note', mainArg: 'VT/Plan.md', sessionScopeLabel: undefined, state: 'allowed-once' };
   const { el } = mount(item(write));
-  assert.equal(el.find('copilot-permission-outcome').textContent, 'Allowed once: vault_edit_note VT/Plan.md');
+  assert.equal(el.find('copilot-permission-outcome').textContent, 'Allowed once: vault_edit_note VT/Plan');
   assert.equal(el.all().filter((e) => e.tagName === 'BUTTON').length, 0);
 });
 
-// ── A vault tool's card names its note (note-link-display, baseline 1.1) ──────
+// ── A vault tool's card names its note (note-link-display, Decision 4) ───────
 
-test('baseline: a vault_read_note card shows its path as the main argument, and the answered line ends with it', () => {
-  const read = item({ requestKind: 'custom-tool', toolName: 'vault_read_note', mainArg: 'Projects/Plan.md', argsText: '{"path":"Projects/Plan.md"}', sessionScopeLabel: undefined });
-  assert.equal(mount(read).el.find('copilot-permission-main').textContent, 'Projects/Plan.md');
-  assert.equal(mount({ ...read, state: 'allowed-once' }).el.find('copilot-permission-outcome').textContent, 'Allowed once: vault_read_note Projects/Plan.md');
+const { fakeNotes } = require('./helpers/fake-notes.cjs');
+globalThis.createEl = require('./helpers/fake-dom.cjs').createEl;
+
+const readItem = (extra = {}) => item({ requestKind: 'custom-tool', toolName: 'vault_read_note', mainArg: 'Projects/Plan.md', argsText: '{\n  "path": "Projects/Plan.md"\n}', sessionScopeLabel: undefined, ...extra });
+function cardWith(value, paths, state) {
+  const c = context();
+  if (paths) c.ctx.notes = fakeNotes(paths);
+  const el = new FakeElement();
+  new PermissionView(el, { ...value, ...(state ? { state } : {}) }, c.ctx);
+  return el;
+}
+
+test('a read card with its note: the main line is the note link (label, no .md), unresolved when the note is missing', () => {
+  const el = cardWith(readItem({ mainArgNote: 'Projects/Plan.md' }), ['Projects/Plan.md']);
+  const main = el.find('copilot-permission-main');
+  const [a] = main.querySelectorAll('a.internal-link');
+  assert.equal(main.textContent, 'Plan');
+  assert.equal(a.getAttribute('data-href'), 'Projects/Plan');
+  assert.equal(a.getAttribute('data-note-path'), 'Projects/Plan.md');
+  assert.equal(a.hasClass('is-unresolved'), false);
+  const missing = cardWith(readItem({ mainArgNote: 'Projects/Gone.md' }), ['Projects/Plan.md']);
+  assert.ok(missing.find('copilot-permission-main').querySelector('a').hasClass('is-unresolved'));
 });
 
-test('baseline: a path outside the scope shows as written on the card and the answered line', () => {
-  const read = item({ requestKind: 'custom-tool', toolName: 'vault_read_note', mainArg: 'Outside/Plan.md', argsText: '{}', sessionScopeLabel: undefined });
-  assert.equal(mount(read).el.find('copilot-permission-main').textContent, 'Outside/Plan.md');
-  assert.equal(mount({ ...read, state: 'allowed-once' }).el.find('copilot-permission-outcome').textContent, 'Allowed once: vault_read_note Outside/Plan.md');
+test('same-named notes: each card shows its folder part', () => {
+  const paths = ['A/Twin.md', 'B/Twin.md'];
+  assert.equal(cardWith(readItem({ mainArgNote: 'A/Twin.md', mainArg: 'A/Twin.md' }), paths).find('copilot-permission-main').textContent, 'A/Twin');
+  assert.equal(cardWith(readItem({ mainArgNote: 'B/Twin.md', mainArg: 'B/Twin.md' }), paths).find('copilot-permission-main').textContent, 'B/Twin');
+});
+
+test('the answered line ends with the note link; the Arguments section keeps the path as sent', () => {
+  const el = cardWith(readItem({ mainArgNote: 'Projects/Plan.md' }), ['Projects/Plan.md'], 'allowed-once');
+  const line = el.find('copilot-permission-outcome');
+  assert.equal(line.textContent, 'Allowed once: vault_read_note Plan');
+  const [a] = line.querySelectorAll('a.internal-link');
+  assert.equal(a.getAttribute('data-note-path'), 'Projects/Plan.md');
+  const open = cardWith(readItem({ mainArgNote: 'Projects/Plan.md' }), ['Projects/Plan.md']);
+  open.find('copilot-permission-args-toggle').click();
+  assert.equal(open.find('copilot-permission-args-text').textContent, '{\n  "path": "Projects/Plan.md"\n}');
+});
+
+test('a sub-agent\'s answered line keeps its ending after the link', () => {
+  const el = cardWith(readItem({ mainArgNote: 'Projects/Plan.md', subagentLabel: 'general' }), ['Projects/Plan.md'], 'allowed-once');
+  assert.equal(el.find('copilot-permission-outcome').textContent, 'Allowed once: vault_read_note Plan · from sub-agent general');
+});
+
+test('without a note: a vault tool\'s argument shows without .md as text, no link, on the card and the answered line', () => {
+  for (const mainArg of ['Projects/Plan.md', 'Projects/Plan.MD', '[[Missing]]', 'Outside/Plan.md']) {
+    const shown = mainArg.replace(/\.md$/i, '');
+    const el = cardWith(readItem({ mainArg }), ['Projects/Plan.md']);
+    assert.equal(el.find('copilot-permission-main').textContent, shown, mainArg);
+    assert.equal(el.querySelectorAll('a').length, 0, mainArg);
+    const line = cardWith(readItem({ mainArg }), ['Projects/Plan.md'], 'allowed-once');
+    assert.equal(line.find('copilot-permission-outcome').textContent, `Allowed once: vault_read_note ${shown}`, mainArg);
+    assert.equal(line.querySelectorAll('a').length, 0, mainArg);
+  }
+});
+
+test('a URL card and a saved line are unchanged', () => {
+  const url = cardWith(item({ mainArg: 'https://example.com/a.md' }), ['x.md']);
+  assert.equal(url.find('copilot-permission-main').textContent, 'https://example.com/a.md');
+  const saved = cardWith(item({ mainArg: undefined, toolName: 'vault_read_note', requestKind: 'custom-tool' }), ['x.md'], 'allowed-once');
+  assert.equal(saved.find('copilot-permission-outcome').textContent, 'Allowed once: vault_read_note');
+});
+
+test('without a resolver, the card shows the file name without .md as text', () => {
+  const el = cardWith(readItem({ mainArgNote: 'Projects/Plan.md' }));
+  assert.equal(el.find('copilot-permission-main').textContent, 'Plan');
+  assert.equal(el.querySelectorAll('a').length, 0);
 });
