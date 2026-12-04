@@ -51,6 +51,11 @@ Known gaps this change touches (proposal.md, Known gaps): partly fixes "chat-ses
   - (g) Pass: after a new conversation and reopening this one from the history, the reply showed the same 15 links (same `data-href`, both missing ones unresolved) (`-g-reopened.png`). The saved file `conversations/<id>.json` held the agent's text (`see NLR/My Plan.md, \`NLR/Plan.md\`` three times) and no `[[NLR/Plan|`.
   - (h) Pass: `browser_console_messages` level error, whole session: 0 errors (9 warnings, all from the Smart Connections plugin).
 
+## Accepted warnings
+
+- **W1 (VERIFY-1), a path in a compact table cell stays a path.** A cell written without spaces next to the bars (`|NLR/Plan.md|`) keeps the path, because `|` is not a path start or end character in Decision 4; a cell with spaces (`| NLR/Plan.md |`) converts. Accepted by Christoph at gate V on 2026-12-04 (22:02Z, "v1 a"): accepted as a known gap for this change, fixed right after the merge by a fast track that adds `|` as a start and end character inside table rows. Reason: the form is rare in agent tables, and the fix is small and needs no spec change, so it does not justify another UPDATE, gate P, APPLY and VERIFY round here.
+- **(human) reasoning text with a path** (5.2 e) was not checked live; Christoph checks it after the merge (gate V, 2026-12-04, "v2 ok"). Unit tests in `tests/transcript-view.test.cjs` cover it.
+
 ## Workflow follow-up
 
 - VERIFY runs `openspec-verify-change` and the manual checks of 5.2; ARCHIVE syncs the delta specs and opens the draft PR into `release/1.5`.
