@@ -12,6 +12,7 @@
 import type { ItemStatus, SubagentItem, ToolItem, TranscriptItem } from '../../../core/chat/transcript/items';
 import { detailLabel, endingClass, shortReason } from '../../../core/chat/transcript/ending';
 import { foldedCalls, type FoldedItem } from '../../../core/chat/transcript/fold';
+import { isWrappedLink } from '../../../core/chat/transcript/summary';
 import type { RenderContext } from '../context';
 import type { EntryView } from '../keyed-list';
 import { formatDuration, formatTime } from '../format';
@@ -106,9 +107,10 @@ class Row {
 
   /**
    * `link`: the vault path the shown path links to (note-links, design.md
-   * Decision 6), in the summary, or in the extra span when there is a title.
+   * Decision 6), in the summary, or in the extra span when there is a title;
+   * `text` replaces the shown text (a note's name, note-link-tools Decision 9).
    */
-  set(status: ItemStatus, name: string, summary: string, opts: { extra?: string; reason?: { text: string; cls: string } | null; tag?: string; startedAt: number; endedAt?: number; link?: { target: string; in: 'summary' | 'extra' } }): void {
+  set(status: ItemStatus, name: string, summary: string, opts: { extra?: string; reason?: { text: string; cls: string } | null; tag?: string; startedAt: number; endedAt?: number; link?: { target: string; in: 'summary' | 'extra'; text?: string } }): void {
     const icon = STATUS_ICONS[status];
     if (icon !== this.icon) {
       this.dot.empty();
@@ -126,7 +128,7 @@ class Row {
       const text = el.textContent ?? '';
       if (text) {
         el.empty();
-        el.appendChild(toolPathLinkEl(opts.link.target, text));
+        el.appendChild(toolPathLinkEl(opts.link.target, opts.link.text ?? text));
       }
     }
     // The short reason (e.g. "refused: config"), once, in the ending's colour; the full text is in the expanded body.
@@ -169,16 +171,24 @@ export class ToolView implements EntryView<ToolItem> {
     const extra = item.title && item.mainArg && item.mainArg !== item.summary ? shortArg(item.mainArg) : undefined;
     // Resolved on each update, so a file the tool itself creates links once the call ends.
     const target = this.pathTarget(item);
-    const link = target ? { target, in: item.title ? 'extra' as const : 'summary' as const } : undefined;
+    // A note shows as its name without `.md`; any other file keeps its shortened path (note-link-tools, Decision 9).
+    const link = target
+      ? { target, in: item.title ? 'extra' as const : 'summary' as const, ...(/\.md$/i.test(target) ? { text: noteNameOf(target) } : {}) }
+      : undefined;
     this.row.set(item.status, item.name, item.summary, { extra, reason: rowReason(item), tag: item.mcpServer, startedAt: item.startedAt, endedAt: item.endedAt, link });
     this.el.toggleClass('is-denied', item.status === 'denied');
     this.progress.setText(item.status === 'running' && item.progress ? item.progress : '');
     if (this.expanded) this.renderBody();
   }
 
-  /** The existing vault file the call's path argument names (note-links, design.md Decision 6), else null. */
+  /**
+   * The existing vault file the call's path argument names (note-links, design.md
+   * Decision 6), else null. An argument in `[[…]]` is resolved as a link, its
+   * display text dropped (note-link-tools, Decision 9).
+   */
   private pathTarget(item: ToolItem): string | null {
     if (!item.mainArgIsPath || !item.mainArg || !this.ctx.notes) return null;
+    if (isWrappedLink(item.mainArg)) return this.ctx.notes.resolveNote(linkTextOfArg(item.mainArg));
     return this.ctx.notes.vaultPathOf(item.mainArg);
   }
 
@@ -267,6 +277,18 @@ export class ToolView implements EntryView<ToolItem> {
     }
     if (isOutput && item.truncated?.output) outEl.createDiv({ cls: 'copilot-transcript-truncated', text: `${item.truncated.output} more characters not saved` });
   }
+}
+
+/** The link text inside `[[…]]`, without the embed mark and the display text. */
+function linkTextOfArg(value: string): string {
+  const inner = value.trim().replace(/^!?\[\[/, '').replace(/\]\]$/, '');
+  const bar = inner.indexOf('|');
+  return (bar === -1 ? inner : inner.slice(0, bar)).replace(/\\$/, '').trim();
+}
+
+/** A note's name: its file name without `.md`. */
+function noteNameOf(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, '');
 }
 
 function shortArg(value: string): string {

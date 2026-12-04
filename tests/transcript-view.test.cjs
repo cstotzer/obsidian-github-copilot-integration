@@ -545,11 +545,11 @@ function toolRow(item, paths = ['notes/today.md']) {
 }
 const toolLinks = (el) => el.querySelectorAll('a.internal-link[data-tool-path]');
 
-test('tool row: a path to a vault file is a link with the shortened text', () => {
+test('tool row: a path to a vault note is a link with the note\'s name, without .md', () => {
   const { row } = toolRow(tool('t', { title: undefined, summary: '…/x/today.md', mainArg: '/Users/me/Vault/notes/today.md', mainArgIsPath: true }), ['x/today.md', 'notes/today.md']);
   const [a] = toolLinks(row);
   assert.equal(a.getAttribute('data-href'), 'notes/today.md');
-  assert.equal(a.textContent, '…/x/today.md');
+  assert.equal(a.textContent, 'today');
   assert.ok(a.parentElement.classes.has('copilot-transcript-summary'));
 });
 
@@ -557,7 +557,7 @@ test('tool row: with a title, the extra span holds the link', () => {
   const { row } = toolRow(tool('t', { title: 'Viewing file', summary: 'Viewing file', mainArg: 'notes/today.md', mainArgIsPath: true }));
   const [a] = toolLinks(row);
   assert.ok(a.parentElement.classes.has('copilot-transcript-arg'));
-  assert.equal(a.textContent, 'notes/today.md');
+  assert.equal(a.textContent, 'today');
   assert.equal(row.find('copilot-transcript-summary').textContent, 'Viewing file');
 });
 
@@ -587,4 +587,47 @@ test('tool row: a path outside the vault, and a tool item without the flag, stay
   assert.equal(old.container.querySelectorAll('a').length, 0);
   old.row.dispatch('click', { target: old.row });
   assert.equal(old.block.querySelectorAll('a').length, 0);
+});
+
+// ── The row names a note by its name (note-link-tools 5.2, Decision 9) ────────
+
+test('tool row: a Projects/Plan.md argument and a [[Plan|the plan]] argument both show Plan, linked to the note, no brackets', () => {
+  for (const mainArg of ['Projects/Plan.md', '[[Plan|the plan]]', '[[Plan]]', '[[Projects/Plan#Goals]]']) {
+    const summary = mainArg.startsWith('[[') ? mainArg : '…/Projects/Plan.md';
+    const { row } = toolRow(tool('t', { title: undefined, summary, mainArg, mainArgIsPath: true }), ['Projects/Plan.md']);
+    const [a] = toolLinks(row);
+    assert.equal(a.textContent, 'Plan', mainArg);
+    assert.equal(a.getAttribute('data-href'), 'Projects/Plan.md', mainArg);
+    assert.ok(a.hasAttribute('data-tool-path'), mainArg);
+    assert.ok(!row.textContent.includes('['), `no brackets: ${mainArg}`);
+  }
+});
+
+test('tool row: with a title, the extra span holds the note\'s name for a link argument', () => {
+  const { row } = toolRow(tool('t', { title: 'Reading', summary: 'Reading', mainArg: '[[Plan|the plan]]', mainArgIsPath: true }), ['Projects/Plan.md']);
+  const [a] = toolLinks(row);
+  assert.ok(a.parentElement.classes.has('copilot-transcript-arg'));
+  assert.equal(a.textContent, 'Plan');
+  assert.equal(row.find('copilot-transcript-summary').textContent, 'Reading');
+});
+
+test('tool row: expanded, the IN section shows each argument as written, linked', () => {
+  for (const [mainArg, written] of [['Projects/Plan.md', 'Projects/Plan.md'], ['[[Plan|the plan]]', '[[Plan|the plan]]']]) {
+    const { block, row } = toolRow(tool('t', { summary: mainArg, mainArg, mainArgIsPath: true }), ['Projects/Plan.md']);
+    row.dispatch('click', { target: row });
+    const pre = block.find('copilot-transcript-body').querySelector('pre');
+    const [a] = toolLinks(pre);
+    assert.equal(a.textContent, written);
+    assert.equal(a.getAttribute('data-href'), 'Projects/Plan.md');
+  }
+});
+
+test('tool row: another vault file keeps its shortened path, linked; a link to nothing stays text, whole', () => {
+  const photo = toolRow(tool('t', { title: undefined, summary: '…/assets/photo.png', mainArg: '/Users/me/Vault/assets/photo.png', mainArgIsPath: true }), ['assets/photo.png']);
+  const [a] = toolLinks(photo.row);
+  assert.equal(a.textContent, '…/assets/photo.png');
+  assert.equal(a.getAttribute('data-href'), 'assets/photo.png');
+  const missing = toolRow(tool('u', { title: undefined, summary: '[[Missing]]', mainArg: '[[Missing]]', mainArgIsPath: true }), ['Projects/Plan.md']);
+  assert.equal(toolLinks(missing.row).length, 0);
+  assert.equal(missing.row.find('copilot-transcript-summary').textContent, '[[Missing]]');
 });
