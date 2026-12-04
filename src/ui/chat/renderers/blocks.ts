@@ -16,7 +16,8 @@ import { isWrappedLink } from '../../../core/chat/transcript/summary';
 import type { RenderContext } from '../context';
 import type { EntryView } from '../keyed-list';
 import { formatDuration, formatTime } from '../format';
-import { markUnresolved, toolPathLinkEl } from '../note-links';
+import { isNotePath } from '../../../core/notes/note-identity';
+import { markUnresolved, noteIdentityLinkEl, toolPathLinkEl } from '../note-links';
 
 export const OUTPUT_PREVIEW_LINES = 40;
 export const OUTPUT_PREVIEW_CHARS = 4_000;
@@ -107,10 +108,11 @@ class Row {
 
   /**
    * `link`: the vault path the shown path links to (note-links, design.md
-   * Decision 6), in the summary, or in the extra span when there is a title;
-   * `text` replaces the shown text (a note's name, note-link-tools Decision 9).
+   * Decision 6), in the summary, or in the extra span when there is a title.
+   * A note (`note`) shows as its identity link (label, `data-note-path`); any
+   * other file keeps its shortened path (note-link-display, Decision 5).
    */
-  set(status: ItemStatus, name: string, summary: string, opts: { extra?: string; reason?: { text: string; cls: string } | null; tag?: string; startedAt: number; endedAt?: number; link?: { target: string; in: 'summary' | 'extra'; text?: string } }): void {
+  set(status: ItemStatus, name: string, summary: string, opts: { extra?: string; reason?: { text: string; cls: string } | null; tag?: string; startedAt: number; endedAt?: number; link?: { target: string; in: 'summary' | 'extra'; note: boolean } }): void {
     const icon = STATUS_ICONS[status];
     if (icon !== this.icon) {
       this.dot.empty();
@@ -128,7 +130,9 @@ class Row {
       const text = el.textContent ?? '';
       if (text) {
         el.empty();
-        el.appendChild(toolPathLinkEl(opts.link.target, opts.link.text ?? text));
+        const notes = this.ctx.notes;
+        // The target is a path the vault gave, so the note exists (and the click path is exact, note-link-display N2).
+        el.appendChild(opts.link.note && notes ? noteIdentityLinkEl(notes.noteIdentity(opts.link.target), opts.link.target, true) : toolPathLinkEl(opts.link.target, text));
       }
     }
     // The short reason (e.g. "refused: config"), once, in the ending's colour; the full text is in the expanded body.
@@ -171,9 +175,9 @@ export class ToolView implements EntryView<ToolItem> {
     const extra = item.title && item.mainArg && item.mainArg !== item.summary ? shortArg(item.mainArg) : undefined;
     // Resolved on each update, so a file the tool itself creates links once the call ends.
     const target = this.pathTarget(item);
-    // A note shows as its name without `.md`; any other file keeps its shortened path (note-link-tools, Decision 9).
+    // A note shows as its link with its label; any other file keeps its shortened path (note-link-display, Decision 5).
     const link = target
-      ? { target, in: item.title ? 'extra' as const : 'summary' as const, ...(/\.md$/i.test(target) ? { text: noteNameOf(target) } : {}) }
+      ? { target, in: item.title ? 'extra' as const : 'summary' as const, note: isNotePath(target) }
       : undefined;
     this.row.set(item.status, item.name, item.summary, { extra, reason: rowReason(item), tag: item.mcpServer, startedAt: item.startedAt, endedAt: item.endedAt, link });
     this.el.toggleClass('is-denied', item.status === 'denied');
@@ -284,11 +288,6 @@ function linkTextOfArg(value: string): string {
   const inner = value.trim().replace(/^!?\[\[/, '').replace(/\]\]$/, '');
   const bar = inner.indexOf('|');
   return (bar === -1 ? inner : inner.slice(0, bar)).replace(/\\$/, '').trim();
-}
-
-/** A note's name: its file name without `.md`. */
-function noteNameOf(path: string): string {
-  return path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, '');
 }
 
 function shortArg(value: string): string {

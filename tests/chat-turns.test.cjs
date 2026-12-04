@@ -1422,6 +1422,19 @@ test('chat view: a tool-path link opens its vault file; when the file is gone a 
   assert.match(debug[0].text, /"path":"Projects\/Plan.md"/);
 });
 
+test('chat view: a tool row\'s note link (data-note-path) opens its vault path; when the note is gone: "Note not found", nothing created', () => {
+  const { FakeElement } = require('./helpers/fake-dom.cjs');
+  const { chat, files, opened } = linkChat(['Journal/2026.12.04.md']);
+  const link = new FakeElement('p').createEl('a', { cls: 'internal-link', text: '2026.12.04', attr: { 'data-href': 'Journal/2026.12.04', 'data-note-path': 'Journal/2026.12.04.md' } });
+  chat.notes.open({ target: link, button: 0, preventDefault() {} });
+  assert.deepEqual(opened, [['Journal/2026.12.04.md', '', false]]);
+  files.delete('Journal/2026.12.04.md');
+  notices.length = 0;
+  chat.notes.open({ target: link, button: 0, preventDefault() {} });
+  assert.equal(opened.length, 1, 'nothing created');
+  assert.deepEqual(notices, ['Note not found: 2026.12.04']);
+});
+
 test('chat view: openLinkText rejecting logs "Could not open note" at error with the link text', async () => {
   const { FakeElement } = require('./helpers/fake-dom.cjs');
   const { chat } = linkChat(['Plan.md']);

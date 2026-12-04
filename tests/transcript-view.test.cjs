@@ -544,18 +544,24 @@ function toolRow(item, paths = ['notes/today.md']) {
   return { container, block: container.find('copilot-transcript-tool'), row: rows(container)[0] };
 }
 const toolLinks = (el) => el.querySelectorAll('a.internal-link[data-tool-path]');
+/** The row's link to a note (note-link-display): the label, marked data-note-path. */
+const noteRowLinks = (el) => el.querySelectorAll('a.internal-link[data-note-path]');
 
-test('tool row: a path to a vault note is a link with the note\'s name, without .md', () => {
+test('tool row: a path to a vault note is a link with the note\'s label, without .md; same-named notes differ', () => {
   const { row } = toolRow(tool('t', { title: undefined, summary: '…/x/today.md', mainArg: '/Users/me/Vault/notes/today.md', mainArgIsPath: true }), ['x/today.md', 'notes/today.md']);
-  const [a] = toolLinks(row);
-  assert.equal(a.getAttribute('data-href'), 'notes/today.md');
-  assert.equal(a.textContent, 'today');
+  const [a] = noteRowLinks(row);
+  assert.equal(a.getAttribute('data-href'), 'notes/today');
+  assert.equal(a.getAttribute('data-note-path'), 'notes/today.md');
+  assert.equal(a.hasAttribute('data-tool-path'), false);
+  assert.equal(a.textContent, 'notes/today');
+  const unique = toolRow(tool('u', { title: undefined, summary: '…/x/today.md', mainArg: '/Users/me/Vault/notes/today.md', mainArgIsPath: true }), ['notes/today.md']);
+  assert.equal(noteRowLinks(unique.row)[0].textContent, 'today');
   assert.ok(a.parentElement.classes.has('copilot-transcript-summary'));
 });
 
 test('tool row: with a title, the extra span holds the link', () => {
   const { row } = toolRow(tool('t', { title: 'Viewing file', summary: 'Viewing file', mainArg: 'notes/today.md', mainArgIsPath: true }));
-  const [a] = toolLinks(row);
+  const [a] = noteRowLinks(row);
   assert.ok(a.parentElement.classes.has('copilot-transcript-arg'));
   assert.equal(a.textContent, 'today');
   assert.equal(row.find('copilot-transcript-summary').textContent, 'Viewing file');
@@ -563,7 +569,7 @@ test('tool row: with a title, the extra span holds the link', () => {
 
 test('tool row: a click on the link does not toggle the row; a click elsewhere still does', () => {
   const { block, row } = toolRow(tool('t', { summary: 'notes/today.md', mainArg: 'notes/today.md', mainArgIsPath: true }));
-  const [a] = toolLinks(row);
+  const [a] = noteRowLinks(row);
   row.dispatch('click', { target: a });
   assert.equal(block.classes.has('is-expanded'), false);
   row.dispatch('click', { target: row.find('copilot-transcript-name') });
@@ -595,17 +601,18 @@ test('tool row: a Projects/Plan.md argument and a [[Plan|the plan]] argument bot
   for (const mainArg of ['Projects/Plan.md', '[[Plan|the plan]]', '[[Plan]]', '[[Projects/Plan#Goals]]']) {
     const summary = mainArg.startsWith('[[') ? mainArg : '…/Projects/Plan.md';
     const { row } = toolRow(tool('t', { title: undefined, summary, mainArg, mainArgIsPath: true }), ['Projects/Plan.md']);
-    const [a] = toolLinks(row);
+    const [a] = noteRowLinks(row);
     assert.equal(a.textContent, 'Plan', mainArg);
-    assert.equal(a.getAttribute('data-href'), 'Projects/Plan.md', mainArg);
-    assert.ok(a.hasAttribute('data-tool-path'), mainArg);
+    assert.equal(a.getAttribute('data-href'), 'Projects/Plan', mainArg);
+    assert.equal(a.getAttribute('data-note-path'), 'Projects/Plan.md', mainArg);
+    assert.equal(a.hasAttribute('data-tool-path'), false, mainArg);
     assert.ok(!row.textContent.includes('['), `no brackets: ${mainArg}`);
   }
 });
 
 test('tool row: with a title, the extra span holds the note\'s name for a link argument', () => {
   const { row } = toolRow(tool('t', { title: 'Reading', summary: 'Reading', mainArg: '[[Plan|the plan]]', mainArgIsPath: true }), ['Projects/Plan.md']);
-  const [a] = toolLinks(row);
+  const [a] = noteRowLinks(row);
   assert.ok(a.parentElement.classes.has('copilot-transcript-arg'));
   assert.equal(a.textContent, 'Plan');
   assert.equal(row.find('copilot-transcript-summary').textContent, 'Reading');
@@ -620,6 +627,22 @@ test('tool row: expanded, the IN section shows each argument as written, linked'
     assert.equal(a.textContent, written);
     assert.equal(a.getAttribute('data-href'), 'Projects/Plan.md');
   }
+});
+
+test('tool row: a dotted note name links by its vault path; a non-note file keeps data-tool-path (note-link-display 6.1)', () => {
+  const dotted = toolRow(tool('d', { title: undefined, summary: '…/Journal/2026.12.04.md', mainArg: 'Journal/2026.12.04.md', mainArgIsPath: true }), ['Journal/2026.12.04.md']);
+  const [a] = noteRowLinks(dotted.row);
+  assert.equal(a.textContent, '2026.12.04');
+  assert.equal(a.getAttribute('data-href'), 'Journal/2026.12.04');
+  assert.equal(a.getAttribute('data-note-path'), 'Journal/2026.12.04.md');
+  const photo = toolRow(tool('p', { title: undefined, summary: '…/assets/photo.png', mainArg: 'assets/photo.png', mainArgIsPath: true }), ['assets/photo.png']);
+  assert.equal(noteRowLinks(photo.row).length, 0);
+  assert.equal(toolLinks(photo.row).length, 1);
+});
+
+test('tool row: the data-note-path is the path the vault gave, not the argument as typed', () => {
+  const { row } = toolRow(tool('c', { title: undefined, summary: '[[Plan]]', mainArg: '[[Plan]]', mainArgIsPath: true }), ['Projects/Plan.md']);
+  assert.equal(noteRowLinks(row)[0].getAttribute('data-note-path'), 'Projects/Plan.md');
 });
 
 test('tool row: another vault file keeps its shortened path, linked; a link to nothing stays text, whole', () => {
