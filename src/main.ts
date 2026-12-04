@@ -17,7 +17,8 @@ import { actionsSection, type ActionSettings } from './core/actions/settings';
 import { chatSection } from './core/chat/settings';
 import { chatSessionSection, type ChatSessionSettings } from './core/chat-session/settings';
 import { vaultToolsSection, type VaultToolsSettings } from './core/vault-tools/settings';
-import { undoNoticeText } from './core/vault-tools/journal';
+import { undoNoticeParts } from './core/vault-tools/journal';
+import { noteNoticeDeps, showNoteNotice } from './ui/chat/note-notice';
 import { NoteNameIndex } from './core/notes/note-identity';
 import { effectiveFolders } from './core/vault-tools/scope';
 import { VaultTools } from './core/vault-tools/service';
@@ -664,7 +665,7 @@ export default class CopilotPlugin extends Plugin {
   /** Undoes the newest applied agent write not undone yet, and says how it went (vault-undo). */
   async undoLastAgentEdit(): Promise<void> {
     const outcome = (await this.vaultTools?.journal.undoLast('command')) ?? null;
-    new Notice(undoNoticeText(outcome));
+    showNoteNotice(undoNoticeParts(outcome), noteNoticeDeps(this.app, this.noteNames, this.logger.forSource('vault-tools')));
   }
 
   /** The vault tools on the settings store; their read rules go into toolRules (vault-tools, ADR 0022). */

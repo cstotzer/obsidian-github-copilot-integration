@@ -175,3 +175,13 @@ test('the resolver: noteIdentity and noteExists follow the vault\'s note names',
   assert.equal(resolver.noteExists('Plan.md'), true);
   assert.equal(resolver.noteExists('Nope.md'), false);
 });
+
+test('"File not found: <path>" stays for a removed non-note file; "Note not found: <label>" is for a removed note (note-link-display 5.3)', () => {
+  notices.length = 0;
+  const { notes, opened, entries } = setup([]);
+  notes.open(click(link({ 'data-href': 'assets/photo.png', 'data-tool-path': '' })));
+  notes.open(click(link({ 'data-href': 'Journal/today', 'data-note-path': 'Journal/today.md' })));
+  assert.deepEqual(notices, ['File not found: assets/photo.png', 'Note not found: today']);
+  assert.deepEqual(opened, []);
+  assert.equal(entries.filter((e) => e.level === 'debug' && e.text.startsWith('Tool path not found')).length, 2, 'the debug line is the same for both');
+});

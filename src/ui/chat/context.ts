@@ -5,7 +5,7 @@
 import type { Log } from '../../core/diagnostics/logger';
 import type { NoteIdentity } from '../../core/notes/note-identity';
 import type { PermissionAnswer } from '../../core/permissions/types';
-import type { UndoEntry, UndoOutcome } from '../../core/vault-tools/journal';
+import type { NoticePart, UndoEntry, UndoOutcome } from '../../core/vault-tools/journal';
 
 export interface UiTimers {
   setTimeout(callback: () => void, ms: number): unknown;
@@ -30,8 +30,8 @@ export interface UndoHost {
   undo(id: string): Promise<UndoOutcome>;
   /** Calls `listener` with the id of each entry that changed; returns the unsubscribe. */
   subscribe(listener: (id: string) => void): () => void;
-  /** Shows a notice (Obsidian's Notice). */
-  notify(text: string): void;
+  /** Shows a notice, its notes as links (note-link-display, Decision 6). */
+  notify(parts: readonly NoticePart[]): void;
 }
 
 /** Finds notes from the vault root (note-links, design.md Decision 2); only existing files resolve. */

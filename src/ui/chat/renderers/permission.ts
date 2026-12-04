@@ -8,7 +8,7 @@
 import type { PermissionItem } from '../../../core/chat/transcript/items';
 import { cardLineLabel, endingFromCard, statusFor } from '../../../core/chat/transcript/ending';
 import type { PermissionAnswer } from '../../../core/permissions/types';
-import { undoNoticeText } from '../../../core/vault-tools/journal';
+import { undoNoticeParts } from '../../../core/vault-tools/journal';
 import { lineCounts } from '../../../core/vault-tools/plan';
 import type { RenderContext } from '../context';
 import { RENDER_ERROR_TEXT, type EntryView } from '../keyed-list';
@@ -212,7 +212,7 @@ export class PermissionView implements EntryView<PermissionItem> {
       button.disabled = true;
       // The journal's event re-renders this line; a refusal leaves the button for another try.
       void undo.undo(id).then(
-        (outcome) => undo.notify(undoNoticeText(outcome)),
+        (outcome) => undo.notify(undoNoticeParts(outcome)),
         (error) => {
           button.disabled = false;
           this.ctx.log.error('Undo failed', error);

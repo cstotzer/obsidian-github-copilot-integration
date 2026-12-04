@@ -1,4 +1,4 @@
-import { ItemView, WorkspaceLeaf, MarkdownRenderer, Notice, setIcon } from 'obsidian';
+import { ItemView, WorkspaceLeaf, MarkdownRenderer, setIcon } from 'obsidian';
 import type { ChatViewHost } from './chat-view-host';
 import { CHAT_SYSTEM_MESSAGE, ChatSessionManager, chatSystemMessage } from '../../core/chat-session/session-manager';
 import { ChatRunState, type RunChange } from '../../core/chat/run-state';
@@ -6,6 +6,7 @@ import { defaultChatData, type ChatData } from '../../core/chat/types';
 import type { Log } from '../../core/diagnostics/logger';
 import type { TodoItem } from '../../core/ports/copilot-session';
 import { browserTimers, type RenderContext, type UndoHost } from './context';
+import { noteNoticeDeps, showNoteNotice } from './note-notice';
 import { undoHostFor } from './undo-host';
 import { mountChatInput, type ChatInput } from './chat-input';
 import { NoteActions } from './note-actions';
@@ -199,7 +200,8 @@ export class CopilotChatView extends ItemView {
   private undoHost(): UndoHost | undefined {
     const journal = this.host.vaultTools()?.journal;
     if (!journal) return undefined;
-    return undoHostFor(journal, (text) => { new Notice(text); });
+    const deps = noteNoticeDeps(this.app, this.host.noteNames(), this.log);
+    return undoHostFor(journal, (parts) => showNoteNotice(parts, deps));
   }
 
   getViewType(): string {

@@ -57,21 +57,28 @@ const REFUSAL_TEXT: Record<UndoRefusal, string> = {
   'unknown-entry': 'unknown entry',
 };
 
-/** The notice for an undo's outcome; null outcome: nothing to undo (vault-undo design.md, Decision 4). */
-export function undoNoticeText(outcome: UndoOutcome | null): string {
-  if (!outcome) return 'No agent edit to undo in this Obsidian session.';
+/** A part of an undo notice: text, or a note (a vault path) the UI shows as a link (note-link-display, Decision 6). */
+export type NoticePart = string | { note: string };
+
+/** The notice for an undo's outcome, in parts; null outcome: nothing to undo (vault-undo design.md, Decision 4). */
+export function undoNoticeParts(outcome: UndoOutcome | null): NoticePart[] {
+  if (!outcome) return ['No agent edit to undo in this Obsidian session.'];
   switch (outcome.type) {
     case 'undone':
-      return outcome.how === 'trashed' ? `Moved ${outcome.entry.path} to the trash.` : `Undid the agent's edit of ${outcome.entry.path}.`;
+      return outcome.how === 'trashed'
+        ? ['Moved ', { note: outcome.entry.path }, ' to the trash.']
+        : ["Undid the agent's edit of ", { note: outcome.entry.path }, '.'];
     case 'failed':
-      return `Could not undo the edit of ${outcome.entry.path}. See the log.`;
-    case 'refused':
+      return ['Could not undo the edit of ', { note: outcome.entry.path }, '. See the log.'];
+    case 'refused': {
+      const note: NoticePart = outcome.entry ? { note: outcome.entry.path } : 'The note';
       switch (outcome.reason) {
-        case 'note-changed': return `${outcome.entry?.path ?? 'The note'} changed since the agent's edit; not undone.`;
-        case 'note-missing': return `${outcome.entry?.path ?? 'The note'} no longer exists; not undone.`;
-        case 'already-undone': return 'This edit is already undone.';
-        case 'unknown-entry': return 'This edit can no longer be undone in this Obsidian session.';
+        case 'note-changed': return [note, " changed since the agent's edit; not undone."];
+        case 'note-missing': return [note, ' no longer exists; not undone.'];
+        case 'already-undone': return ['This edit is already undone.'];
+        case 'unknown-entry': return ['This edit can no longer be undone in this Obsidian session.'];
       }
+    }
   }
 }
 

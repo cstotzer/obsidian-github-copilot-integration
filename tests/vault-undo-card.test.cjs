@@ -26,7 +26,7 @@ function fakeUndoHost(entries = {}) {
       return host.outcome ?? { type: 'undone', entry: { ...host.entries[id], state: 'undone' }, how: 'restored' };
     },
     subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
-    notify: (text) => host.notices.push(text),
+    notify: (parts) => host.notices.push(parts),
     emit: (id) => { for (const l of [...listeners]) l(id); },
     get listenerCount() { return listeners.size; },
   };
@@ -84,13 +84,13 @@ test('a click calls undo with the tool call id and shows the notice text', async
   assert.equal(undoButton(el).disabled, true, 'disabled while it runs');
   await settle();
   assert.deepEqual(host.undos, ['c1']);
-  assert.deepEqual(host.notices, ["Undid the agent's edit of VT/Plan.md."]);
+  assert.deepEqual(host.notices, [["Undid the agent's edit of ", { note: 'VT/Plan.md' }, '.']]);
 
   host.outcome = { type: 'refused', id: 'c1', entry: entry(), reason: 'note-changed' };
   host.emit('c1'); // the journal's event after the refusal: the line is drawn again, the button back
   undoButton(el).click();
   await settle();
-  assert.equal(host.notices.at(-1), "VT/Plan.md changed since the agent's edit; not undone.");
+  assert.deepEqual(host.notices.at(-1), [{ note: 'VT/Plan.md' }, " changed since the agent's edit; not undone."]);
 });
 
 test('undone → "Undone" after the line text, no button', () => {
@@ -154,11 +154,11 @@ test('undoHostFor: undo passes the trigger button; entryFor and subscribe go to 
     subscribe: (listener) => (calls.push(['subscribe', typeof listener]), () => {}),
   };
   const notices = [];
-  const host = undoHostFor(journal, (text) => notices.push(text));
+  const host = undoHostFor(journal, (parts) => notices.push(parts));
   host.entryFor('c1');
   await host.undo('c1');
   host.subscribe(() => {});
-  host.notify('hello');
+  host.notify(['hello']);
   assert.deepEqual(calls, [['entryFor', 'c1'], ['undo', 'c1', 'button'], ['subscribe', 'function']]);
-  assert.deepEqual(notices, ['hello']);
+  assert.deepEqual(notices, [['hello']]);
 });
