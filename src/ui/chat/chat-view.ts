@@ -289,6 +289,13 @@ export class CopilotChatView extends ItemView {
 
     // The agent's todo list and the status line, between the messages and the input
     this.todoList = new TodoList(container.createDiv(), this.renderContext());
+    // The todo items' note links sit outside the messages container: the same open, new tab and preview handlers (note-link-replies).
+    const todoEl = this.todoList.el;
+    this.registerDomEvent(todoEl, 'click', (event) => this.notes.open(event));
+    this.registerDomEvent(todoEl, 'auxclick', (event) => {
+      if (event.button === 1) this.notes.open(event);
+    });
+    this.registerDomEvent(todoEl, 'mouseover', (event) => this.notes.preview(event));
     this.statusLine = new StatusLine(container.createDiv(), this.renderContext());
     this.updateIdleStatus();
 

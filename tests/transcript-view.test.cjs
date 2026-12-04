@@ -740,8 +740,8 @@ test('baseline (note-link-replies): without a resolver a reply\'s text item reac
   assert.deepEqual(renders, [md]);
 });
 
-test('baseline (note-link-replies): expanded reasoning and a todo title show a path as plain text', () => {
-  const { ctx } = context({ notes: fakeNotes(['Projects/Plan.md']), verbose: true });
+test('baseline (note-link-replies): without a resolver expanded reasoning and a todo title show a path as plain text', () => {
+  const { ctx } = context({ verbose: true });
   const container = new FakeElement();
   new TranscriptView(container, ctx).render([{ kind: 'reasoning', id: 'r', text: 'read Projects/Plan.md first', firstAt: 0, lastAt: 2000, done: true }]);
   const body = container.find('copilot-transcript-reasoning-text');
@@ -837,4 +837,53 @@ test('reply paths: a throwing lookup renders the text unchanged with one warn pe
   assert.equal(warns.length, 1);
   assert.match(warns[0].text, /"id":"a"|id.*a/);
   assert.equal(warns[0].text.includes('secret'), false);
+});
+
+// ── Reasoning and todo items show paths as links (note-link-replies 4.1, 4.2) ─
+
+test('reasoning: expanded text shows a path of a note as a link with data-note-path, the rest plain; a missing note is unresolved', () => {
+  const { ctx } = context({ notes: fakeNotes(['Projects/Plan.md']), verbose: true });
+  const container = new FakeElement();
+  new TranscriptView(container, ctx).render([{ kind: 'reasoning', id: 'r', text: 'read Projects/Plan.md first, then Ideas/New.md', firstAt: 0, lastAt: 2000, done: true }]);
+  const body = container.find('copilot-transcript-reasoning-text');
+  assert.equal(body.textContent, 'read Plan first, then New');
+  assert.deepEqual(body.querySelectorAll('a.internal-link').map((a) => [a.getAttribute('data-note-path'), a.hasClass('is-unresolved')]), [['Projects/Plan.md', false], ['Ideas/New.md', true]]);
+});
+
+test('reasoning: while it streams a path at the very end waits; a click on a link does not toggle the row', () => {
+  const { ctx } = context({ notes: fakeNotes(['Projects/Plan.md']), verbose: true });
+  const container = new FakeElement();
+  const view = new TranscriptView(container, ctx);
+  const r = { kind: 'reasoning', id: 'r', text: 'read Projects/Plan.md', firstAt: 0, lastAt: 1000, done: false };
+  view.render([r]);
+  assert.equal(container.find('copilot-transcript-reasoning-text').querySelectorAll('a').length, 0);
+  view.render([{ ...r, done: true }]);
+  const [a] = container.find('copilot-transcript-reasoning-text').querySelectorAll('a.internal-link');
+  assert.ok(a);
+  a.click();
+  assert.ok(container.find('copilot-transcript-reasoning-text'), 'the body stays open');
+});
+
+test('reasoning: without a resolver the text is plain', () => {
+  const { ctx } = context({ verbose: true });
+  const container = new FakeElement();
+  new TranscriptView(container, ctx).render([{ kind: 'reasoning', id: 'r', text: 'read Projects/Plan.md', firstAt: 0, lastAt: 2000, done: true }]);
+  assert.equal(container.find('copilot-transcript-reasoning-text').textContent, 'read Projects/Plan.md');
+});
+
+test('todo list: a title with a path of a note shows the link, the rest plain; a missing note is unresolved; without a resolver plain (note-link-replies 4.2)', () => {
+  const { ctx } = context({ notes: fakeNotes(['Projects/Plan.md']) });
+  const el = new FakeElement();
+  const list = new TodoList(el, ctx);
+  list.render([
+    { id: 'a', title: 'Update `Projects/Plan.md`', status: 'pending' },
+    { id: 'b', title: 'Write `Ideas/New.md`', status: 'in_progress' },
+    { id: 'c', title: 'Plain step', status: 'done' },
+  ]);
+  const titles = el.findAll('copilot-todo-title');
+  assert.deepEqual(titles.map((t) => t.textContent), ['Update Plan', 'Write New', 'Plain step']);
+  assert.deepEqual(el.querySelectorAll('a.internal-link').map((a) => [a.getAttribute('data-note-path'), a.hasClass('is-unresolved')]), [['Projects/Plan.md', false], ['Ideas/New.md', true]]);
+  const plain = new FakeElement();
+  new TodoList(plain, context().ctx).render([{ id: 'a', title: 'Update `Projects/Plan.md`', status: 'pending' }]);
+  assert.equal(plain.find('copilot-todo-title').textContent, 'Update `Projects/Plan.md`');
 });

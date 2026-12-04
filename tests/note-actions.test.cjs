@@ -252,3 +252,21 @@ test('the resolver: notePathOf with a POSIX and a Windows vault folder', () => {
     platform.isWin = false;
   }
 });
+
+test('note actions: a click on a missing note\'s link made for reasoning text shows the notice and never reaches openLinkText (note-link-replies 4.1)', () => {
+  const { createEl, createSpan } = require('./helpers/fake-dom.cjs');
+  const { fakeNotes } = require('./helpers/fake-notes.cjs');
+  globalThis.createEl = createEl;
+  globalThis.createSpan = createSpan;
+  const { appendPlainWithNoteLinks } = loadSource('ui/chat/note-links.ts');
+  notices.length = 0;
+  const { notes, opened } = setup(['Plan.md']);
+  const el = new FakeElement('div');
+  appendPlainWithNoteLinks(el, 'Write `Ideas/New.md` and Plan.md', { notes: fakeNotes(['Plan.md']), log: { warn() {}, error() {}, info() {}, debug() {} } }, 'r1');
+  const [missing, existing] = el.querySelectorAll('a.internal-link');
+  notes.open(click(missing));
+  assert.deepEqual(notices, ['Note not found: New']);
+  assert.deepEqual(opened, []);
+  notes.open(click(existing));
+  assert.deepEqual(opened.map((o) => o[0]), ['Plan.md']);
+});

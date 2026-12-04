@@ -8,7 +8,7 @@ import type { EntryView } from '../keyed-list';
 import { formatTime } from '../format';
 import { linkNotePaths } from '../../../core/chat/note-paths';
 import { MarkdownStream } from '../markdown-stream';
-import { noteLookupOf } from '../note-links';
+import { appendPlainWithNoteLinks, noteLookupOf } from '../note-links';
 import { STATUS_ICONS } from './blocks';
 import { renderUserMessage } from '../user-markdown';
 
@@ -80,7 +80,8 @@ export class ReasoningView implements EntryView<ReasoningItem> {
       return;
     }
     if (!this.body) this.body = this.el.createDiv({ cls: 'copilot-transcript-body copilot-transcript-reasoning-text' });
-    this.body.setText(this.item.text);
+    // Plain text with the vault paths of notes as links (note-link-replies, Decision 12).
+    appendPlainWithNoteLinks(this.body, this.item.text, this.ctx, this.item.id, { open: !this.item.done });
   }
 }
 

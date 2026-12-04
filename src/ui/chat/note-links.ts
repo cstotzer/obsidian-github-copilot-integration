@@ -5,7 +5,7 @@
 // the resolver decides whether its note exists.
 
 import { findWikilinks, isExternalHref } from '../../core/chat/note-links';
-import type { NoteLookup } from '../../core/chat/note-paths';
+import { notePathSegments, type NoteLookup } from '../../core/chat/note-paths';
 import { isNotePath, type NoteIdentity } from '../../core/notes/note-identity';
 import type { NoteResolver, RenderContext } from './context';
 
@@ -85,6 +85,37 @@ export function appendPlainWithLinks(el: HTMLElement, text: string, ctx: RenderC
     buildPlainWithLinks(el, text, ctx.notes);
   } catch (error) {
     ctx.log.error('Note links could not be found in a message', { message: messageId }, error);
+    el.empty();
+    el.textContent = text;
+  }
+}
+
+/**
+ * Shows plain text (reasoning, todo items) in `el` with the vault paths of notes as note links
+ * (note-link-replies, Decision 12): text as text nodes, each note as the plugin's own link element, which opens
+ * only an existing note, so a click on a missing one shows "Note not found" and creates nothing. Without a
+ * resolver, or when converting fails (warned), the text is set as it is. `open`: the text may still grow.
+ */
+export function appendPlainWithNoteLinks(
+  el: HTMLElement,
+  text: string,
+  ctx: Pick<RenderContext, 'notes' | 'log'>,
+  id: string,
+  options: { open?: boolean } = {},
+): void {
+  el.empty();
+  if (!ctx.notes) {
+    el.textContent = text;
+    return;
+  }
+  try {
+    const segments = notePathSegments(text, noteLookupOf(ctx.notes), options);
+    for (const seg of segments) {
+      if (seg.kind === 'text') el.appendText(seg.text);
+      else el.appendChild(noteIdentityLinkEl(seg.identity, seg.path, seg.exists));
+    }
+  } catch (error) {
+    ctx.log.warn('Note paths could not be shown as links, showing the text unchanged', { id }, error);
     el.empty();
     el.textContent = text;
   }

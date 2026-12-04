@@ -203,6 +203,24 @@ test('wiring: a click on a note link in the messages opens it', async () => {
   assert.deepEqual(ui.opened, [['Plan', '', false]]);
 });
 
+test('wiring: a note link in a todo item opens the note, a middle click in a new tab, and the todo list triggers the hover preview (note-link-replies 4.2)', async () => {
+  const ui = await openView();
+  ui.view.todoList.render([{ id: 't1', title: 'Update `Plan.md`', status: 'pending' }]);
+  const todoEl = ui.content.find('copilot-todo-list');
+  const link = todoEl.querySelector('a.internal-link');
+  assert.ok(link, 'the title shows the path as a link');
+  assert.equal(link.getAttribute('data-note-path'), 'Plan.md');
+  let prevented = 0;
+  todoEl.dispatch('click', { target: link, preventDefault() { prevented++; } });
+  assert.equal(prevented, 1);
+  assert.deepEqual(ui.opened, [['Plan.md', '', false]]);
+  todoEl.dispatch('auxclick', { target: link, button: 1, preventDefault() {} });
+  assert.deepEqual(ui.opened.at(-1), ['Plan.md', '', 'tab']);
+  const before = ui.opened.length;
+  todoEl.dispatch('auxclick', { target: link, button: 2, preventDefault() {} });
+  assert.equal(ui.opened.length, before, 'only the middle button opens');
+});
+
 test('wiring: the chips\' note links open the note like the messages\' links; the restore chip\'s link opens without restoring (note-link-display)', async () => {
   const ui = await openView({ note: noteSnapshot() });
   const row = ui.content.find('copilot-context-row');
