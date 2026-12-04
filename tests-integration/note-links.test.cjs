@@ -227,8 +227,10 @@ test('replies: links outnumber note paths over five note questions', { skip: ski
         // The hook adds the reminder to the one root prompt; the CLI's user.message holds the text as sent.
         assert.equal(reminderLines(world) - before, 1, `"Link reminder added" once for ${JSON.stringify(question)}`);
         hookTurns++;
-        const userMessages = raw.filter((e) => e.type === 'user.message');
-        assert.equal(userMessages.length, 1, 'one user.message event');
+        const userMessages = raw.filter((e) => e.type === 'user.message' && !e.agentId);
+        t.diagnostic(`user.message events: ${JSON.stringify(userMessages.map((e) => ({ id: e.id, agentId: e.agentId ?? null, content: e.data?.content, transformed: e.data?.transformedContent })))}`);
+        assert.equal(userMessages.length, 1, 'one root user.message event (a sub-agent\'s own has an agentId)');
+        assert.ok(String(userMessages[0].data.transformedContent ?? '').includes(reminder), 'the model-facing copy holds the reminder');
         assert.equal(userMessages[0].data.content, question, 'user.message holds the text as sent, no reminder inside');
         const { points } = await session.sdk.rpc.history.listRewindPoints();
         assert.deepEqual(points.map((point) => point.eventId), [userMessages[0].id], 'one rewind point per turn, the user.message event');
