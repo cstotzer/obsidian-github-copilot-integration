@@ -1,0 +1,88 @@
+## ADDED Requirements
+
+### Requirement: A note the plugin shows is named by its shortest unique label and links to its full path
+Wherever the plugin itself names a vault note to the user, it SHALL show the note's label as a link to the note's full path from the vault root. The label SHALL be the file name without `.md`, with folder parts added from the right only while another note has the same name, ignoring case. It SHALL NOT depend on Obsidian's "New link format". A note that does not exist SHALL show as unresolved. Raw tool input and output and log lines are not affected.
+
+#### Scenario: A note with a unique name
+- **GIVEN** the vault has `Tools/File Formats/Pipapo.md` and no other note named "Pipapo"
+- **WHEN** the plugin names that note
+- **THEN** it shows "Pipapo" as a link to `Tools/File Formats/Pipapo`, without `.md`
+
+#### Scenario: Two notes with the same name
+- **GIVEN** the vault has `Tools/File Formats/Pipapo.md` and `Archive/Pipapo.md`
+- **WHEN** the plugin names each of them
+- **THEN** it shows "File Formats/Pipapo" and "Archive/Pipapo", each linking to its own full path
+
+#### Scenario: Names that differ only in case
+- **GIVEN** the vault has `A/Plan.md` and `B/plan.md`
+- **WHEN** the plugin names `A/Plan.md`
+- **THEN** it shows "A/Plan"
+
+#### Scenario: A note that does not exist yet
+- **GIVEN** the vault has `Projects/Plan.md` and no `Ideas/Plan.md`
+- **WHEN** the plugin names `Ideas/Plan.md`
+- **THEN** it shows "Ideas/Plan" in the unresolved look, linking to `Ideas/Plan`
+
+#### Scenario: A note at the vault root that another note's name ends with
+- **GIVEN** the vault has `Plan.md` and `Archive/Plan.md`
+- **WHEN** the plugin names both
+- **THEN** it shows "Plan" for `Plan.md` and "Archive/Plan" for `Archive/Plan.md`, and each link opens its own note
+
+#### Scenario: The link behaves as other note links in the chat
+- **GIVEN** page preview is on and the plugin shows a note's label as a link in the chat
+- **WHEN** the user hovers it with Cmd/Ctrl held, clicks it, or clicks it with Cmd/Ctrl held
+- **THEN** the note's preview shows, the note opens, or the note opens in a new tab
+
+#### Scenario: A same-named note appears while a label is on screen
+- **GIVEN** the chat shows the label "Pipapo" for `Tools/File Formats/Pipapo.md`
+- **WHEN** the user creates `Archive/Pipapo.md` and then clicks the label
+- **THEN** `Tools/File Formats/Pipapo.md` opens
+- **AND** when that part of the chat is drawn again, it shows "File Formats/Pipapo"
+
+## MODIFIED Requirements
+
+### Requirement: A tool call's path to a vault file links to it
+When a tool call's main argument names an existing vault file, by path or by a note link, the row and the expanded arguments SHALL link to that file. The row SHALL show a note by its label and another file as its shortened path; the expanded arguments SHALL show the argument as written. Any other argument SHALL show as text. Clicking such a link SHALL never create a file: when the file is gone, the chat SHALL say that the note or file was not found.
+
+#### Scenario: A tool reads a vault note
+- **GIVEN** the vault has "notes/today.md"
+- **WHEN** the agent calls a tool with "notes/today.md" as its main argument
+- **THEN** the row shows "today" as a link to "notes/today.md"
+- **AND** clicking it opens the note without expanding the row
+- **AND** the expanded arguments show "notes/today.md"
+
+#### Scenario: A tool reads a vault note by its link
+- **GIVEN** the vault has "notes/today.md", and Obsidian resolves `[[today]]` to it
+- **WHEN** the agent calls a tool with `[[today|the day]]` as its main argument
+- **THEN** the row shows "today" as a link to "notes/today.md", without brackets and without "the day"
+- **AND** the expanded arguments show `[[today|the day]]`
+
+#### Scenario: A tool reads one of two notes with the same name
+- **GIVEN** the vault has "notes/today.md" and "archive/today.md"
+- **WHEN** the agent calls a tool with "notes/today.md" as its main argument
+- **THEN** the row shows "notes/today" as a link to "notes/today.md"
+
+#### Scenario: A tool reads a vault file that is not a note
+- **GIVEN** the vault has "assets/photo.png"
+- **WHEN** the agent calls a tool with that path as its main argument
+- **THEN** the row's shortened path is a link to "assets/photo.png"
+
+#### Scenario: A path outside the vault
+- **WHEN** the agent calls a tool with a path outside the vault folder
+- **THEN** the row shows the shortened path as text
+
+#### Scenario: A link to nothing
+- **WHEN** the agent calls a tool with `[[Missing]]` as its main argument, and no note resolves from it
+- **THEN** the row shows `[[Missing]]` as text
+
+#### Scenario: The file was removed after the row was shown
+- **GIVEN** a tool row links "notes/today.md"
+- **WHEN** the file is deleted and the user then clicks the link
+- **THEN** the chat says "Note not found: today"
+- **AND** no file is created
+
+#### Scenario: A file that is not a note was removed after the row was shown
+- **GIVEN** a tool row links "assets/photo.png"
+- **WHEN** the file is deleted and the user then clicks the link
+- **THEN** the chat says "File not found: assets/photo.png"
+- **AND** no file is created
