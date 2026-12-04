@@ -8,15 +8,16 @@ This is the first of three changes (Christoph, BRIEF thread 2026-12-04, pick 1):
 
 ## What Changes
 
-- `vault_read_note` and `vault_edit_note` take a vault path **or** an Obsidian note link: `[[Note]]`, `[[Folder/Note]]`, `[[Note#Heading]]`, `[[Note|text]]` (the display text is ignored), and the bare link text without brackets when it is not a path. A link is resolved like Obsidian resolves it from the vault root, then goes through the same scope check as a path; a note Obsidian picks outside the allowed folders, or a file that is not Markdown, is refused, with no fallback to another note of the same name.
+- `vault_read_note` and `vault_edit_note` take a vault path **or** an Obsidian note link: `[[Note]]`, `[[Folder/Note]]`, `[[Note#Heading]]`, `[[Note|text]]` (the display text is ignored), and the bare link text without brackets when it is not a path. A link is resolved like Obsidian resolves it from the vault root, then goes through the same scope check as a path; a note Obsidian picks outside the allowed folders, or a file that is not Markdown, is refused, with no fallback to another note of the same name. The refusal does not name the refused note's path, but names the notes of the same name inside the allowed folders, so the agent can call again with a path.
 - A link that fits more than one note: the result says which note was read or changed, and names the other notes inside the scope.
 - A link that resolves to nothing fails with "No note found for [[X]]", like a missing path.
 - `[[Note#Heading]]` makes `vault_read_note` read only that heading's section. Line numbers stay the note's own. A missing heading fails and lists the note's headings (bounded). A block link (`#^id`) fails with a short reason.
 - Read, search and list results name each note as `Folder/Note.md · [[Note]]`, with Obsidian's shortest link text. Tool descriptions show both forms.
 - Context items in the prompt read `[[Note]] (Folder/Note.md)` in place of `"Note" (Folder/Note.md)`.
-- The approval card, the write card, the undo journal and the log hold the resolved path. A tool row whose path argument is a link links to the note Obsidian resolves.
+- The approval card, the write card, the undo journal and the log hold the resolved path; the approval card shows a link as written when its note lies outside the allowed folders.
+- A tool row whose main argument names a Markdown note in the vault, as a path or as a link, shows the note's name without `.md`, linked to the note (`Plan`, not `[[Plan]]` or `Projects/Plan.md`). This changes rows of path arguments too: `vault_read_note Projects/Plan.md` now reads `Plan`. The expanded arguments keep the argument as written.
 - Sub-agents (the Notes Explorer) get the same tools and so accept links too.
-- ADR 0031 drafted as **Proposed**: every note tool takes a vault path or a note link, and names notes by both.
+- ADR 0031, **Accepted** (Christoph, 2026-12-04): every tool argument that names one existing note takes a vault path or a note link, and results name notes by both.
 
 ## Capabilities
 
@@ -28,7 +29,7 @@ None.
 
 - `vault-tools`: MODIFIED "Chat agents read notes inside the scope without asking" (result names path and link; read by link), "Chat agents list a folder inside the scope" and "Search results are short and bounded" (notes named by path and link), "A refused or failed vault tool call tells the agent why" (a link that resolves to nothing), "Vault tool calls are logged without note content" (link lines), "The agent edits a note by replacing one exact passage" (edit by link, card names the path). ADDED "Note tools take a vault path or a note link", "A note link is checked on the note it resolves to", "A link that fits more than one note says which note was used", "A heading link reads only that section".
 - `vault-context`: MODIFIED "Note content is marked as content the user shared" and "An item over the budget is sent as a reference" (a context item names its note by link and path).
-- `chat-session`: ADDED "A tool call's note link links to its note".
+- `chat-session`: MODIFIED "A tool call's path to a vault file links to it" (a note, by path or link, shows in the row as its name without `.md`; a link resolves from the vault root).
 
 ## Settings and log output
 
@@ -53,5 +54,5 @@ None.
 
 - Code: `src/core/ports/vault.ts` and `src/adapters/obsidian/vault.ts` (link resolution, link text, heading section, headings); new `src/core/vault-tools/note-ref.ts` (parsing and resolution); `read-tools.ts`, `search.ts`, `plan.ts`, `write-tools.ts`, `results.ts`, `service.ts`; `src/core/vault-context/prompt.ts` and `context.ts`; `src/ui/chat/chat-context.ts`; `src/core/chat/transcript/summary.ts` and `src/ui/chat/renderers/blocks.ts`; `main.ts` wiring.
 - Tests: `tests/helpers/fake-vault.cjs` and the vault-tools, vault-context, obsidian-vault and transcript tests.
-- Docs: `docs/architecture.md` (port methods, `note-ref.ts`), `docs/adr/0031-…` (Proposed), `docs/adr/README.md`.
+- Docs: `docs/architecture.md` (port methods, `note-ref.ts`), `docs/adr/0031-…` (Accepted), `docs/adr/README.md`.
 - No dependencies, no SDK or CLI change, no settings migration.

@@ -107,6 +107,11 @@ A chat agent SHALL be able to change a Markdown note inside the scope by giving 
 - **THEN** the approval card names `Projects/Plan.md`, and after Allow once that note changes and the agent is told `Projects/Plan.md` was edited
 - **AND** Undo on the card restores `Projects/Plan.md`
 
+#### Scenario: Edit a note by a heading link
+- **GIVEN** `Projects/Plan.md` has a heading "## Goals" and contains "Status: draft" once, above that heading
+- **WHEN** the agent edits `[[Plan#Goals]]`, replacing "Status: draft" with "Status: final"
+- **THEN** the passage is found in the whole note, not only in the section, and after Allow once `Projects/Plan.md` contains "Status: final"
+
 #### Scenario: The passage occurs twice
 - **GIVEN** `Projects/Plan.md` contains "TODO" twice
 - **WHEN** the agent replaces "TODO" with "DONE"
@@ -142,7 +147,7 @@ The tools that read or edit one note SHALL accept a vault path or an Obsidian no
 - **THEN** the descriptions of the read and edit tools give an example path and an example link
 
 ### Requirement: A link that fits more than one note says which note was used
-When a note link's name fits more than one Markdown note, the tool SHALL use the note Obsidian resolves the link to, and its result SHALL say that the link fits more than one note, name the note that was read or changed by its path, and name the other fitting notes inside the scope, at most five.
+When a note link's name fits more than one Markdown note, the tool SHALL use the note Obsidian resolves the link to, and its result SHALL say that the link fits more than one note, name the note that was read or changed by its path, and and name the other fitting notes inside the scope, in a bounded list.
 
 #### Scenario: Two notes named "Plan"
 - **GIVEN** the vault has `Projects/Plan.md` and `Archive/Plan.md`, and Obsidian resolves `[[Plan]]` to `Projects/Plan.md`
@@ -155,7 +160,7 @@ When a note link's name fits more than one Markdown note, the tool SHALL use the
 - **THEN** the result does not name `Archive/Plan.md`
 
 ### Requirement: A heading link reads only that section
-When the agent reads `[[Note#Heading]]`, the read SHALL return only that heading's section: from the heading to the next heading of the same or a higher level, or the note's end. The result SHALL give the note's own line numbers and its total number of lines, so that a read by line numbers continues from it. A heading the note does not have SHALL fail and list the note's headings, at most 50. A block link (`#^id`) SHALL fail with a short reason.
+When the agent reads `[[Note#Heading]]`, the read SHALL return only that heading's section: from the heading to the next heading of the same or a higher level, or the note's end. The result SHALL give the note's own line numbers and its total number of lines, so that a read by line numbers continues from it. A heading the note does not have SHALL fail and list the note's headings, in a bounded list. A block link (`#^id`) SHALL fail with a short reason.
 
 #### Scenario: Read one section
 - **GIVEN** `Projects/Plan.md` has 120 lines, a heading "## Goals" on line 12 and the next heading of level 2 or higher on line 31
@@ -171,13 +176,19 @@ When the agent reads `[[Note#Heading]]`, the read SHALL return only that heading
 - **THEN** the call fails, telling the agent that block links are not supported and to read the note without the block
 
 ### Requirement: A note link is checked on the note it resolves to
-A note link SHALL be checked by the scope rules on the note it resolves to. When that note is refused, the call SHALL be refused without trying another note of the same name, and the refusal SHALL NOT name the refused note's path.
+A note link SHALL be checked by the scope rules on the note it resolves to. When that note is refused, the call SHALL be refused without trying another note of the same name, and the refusal SHALL NOT name the refused note's path. When the link's name also fits notes inside the scope, the refusal SHALL name those notes by their paths, in a bounded list, so that the agent can call again with a path.
 
 #### Scenario: A link to a note outside the allowed folders
 - **GIVEN** "Allowed folders" holds `Projects`, and Obsidian resolves `[[Diary]]` to `Journal/Diary.md`
 - **WHEN** the agent reads `[[Diary]]`
 - **THEN** the call fails, telling the agent that `[[Diary]]` names a note outside the folders the user allows, without naming `Journal/Diary.md`
-- **AND** nothing is read, also when a note named "Diary" exists inside `Projects`
+- **AND** nothing is read
+
+#### Scenario: A note of the same name inside the allowed folders
+- **GIVEN** "Allowed folders" holds `Projects`, the vault has `Journal/Diary.md` and `Projects/Diary.md`, and Obsidian resolves `[[Diary]]` to `Journal/Diary.md`
+- **WHEN** the agent reads `[[Diary]]`
+- **THEN** the call is refused, the refusal names `Projects/Diary.md` and does not name `Journal/Diary.md`
+- **AND** nothing is read, neither note
 
 #### Scenario: A link to a file that is not a note
 - **WHEN** the agent reads `[[photo.png]]` and Obsidian resolves it to `Attachments/photo.png`
