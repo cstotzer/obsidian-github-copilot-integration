@@ -25,7 +25,7 @@ In a reply, its expanded reasoning and the todo list, the chat SHALL show a `.md
 - **THEN** a notice says that the note was not found, and no note is created
 
 ### Requirement: A tool call's path to a note that does not exist shows the note's label
-When a tool call's main argument is a path inside the vault folder to a note (`.md`) that does not exist, and the vault tools' scope allows that path, the row SHALL show the note's label as a link in the unresolved look, and a click on it SHALL NOT create the note. So SHALL a create's link, as the note its card names, or as text without a card. Once the note exists, the row SHALL link to it the next time it is updated or drawn. The expanded arguments SHALL show the argument as written.
+When a tool call's main argument is a path inside the vault folder to a note (`.md`) that does not exist, and the vault tools' scope allows that path, the row SHALL show the note's label as a link in the unresolved look, and a click on it SHALL NOT create the note. A create given a link SHALL show the note its card names in the same way. Once the note exists, the row SHALL link to it the next time it is updated or drawn. The expanded arguments SHALL show the argument as written.
 
 #### Scenario: A note the agent asks to create, before the card is answered
 - **GIVEN** the vault has no note named "New" and no `Ideas/New.md`
@@ -57,5 +57,6 @@ When a tool call's main argument is a path inside the vault folder to a note (`.
 - **THEN** the row shows "Ideas" as a link that opens `Inbox/Ideas.md`
 
 #### Scenario: A link refused before a card
+- **GIVEN** the vault has no note named "Ideas"
 - **WHEN** the agent creates `[[Ideas#Goals]]` and the call is refused
 - **THEN** the row shows "Ideas" as text, not a link, without brackets
