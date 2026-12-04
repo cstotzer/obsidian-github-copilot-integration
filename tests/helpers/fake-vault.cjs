@@ -26,8 +26,10 @@ function parentOf(path) {
  * @param {string[]} [options.folders] extra (empty) folders
  * @param {Record<string, string[]>} [options.tags] path → tags with `#`
  * @param {string} [options.configDir]
+ * @param {Record<string, string>} [options.links] linkpath → path: Obsidian's pick, when the default rule is not wanted
+ * @param {Record<string, {text: string, level: number, line: number}[]>} [options.headings] path → headings (`line` 1-based), for sections
  */
-function fakeVault({ notes = {}, files = [], folders = [], tags = {}, configDir = '.obsidian' } = {}) {
+function fakeVault({ notes = {}, files = [], folders = [], tags = {}, configDir = '.obsidian', links = {}, headings = {} } = {}) {
   const entries = new Map(); // path → 'note' | 'folder' | 'file'
   const texts = new Map();
   const addFolder = (path) => {
@@ -91,6 +93,45 @@ function fakeVault({ notes = {}, files = [], folders = [], tags = {}, configDir 
         matches.sort((a, b) => a[0] - b[0]);
         return { score: -matches[0][0], matches };
       };
+    },
+    // ── Links (note-link-tools) ──
+    /** The pick: `links[linkpath]`, else the shortest path whose name fits (a note before another file), ties by path. */
+    resolveLink(linkpath) {
+      const forced = links[linkpath];
+      const fits = (path, type) => {
+        const name = type === 'note' && !/\.md$/i.test(linkpath) ? path.replace(/\.md$/i, '') : path;
+        const [a, b] = [name.toLowerCase(), linkpath.toLowerCase()];
+        return a === b || a.endsWith(`/${b}`);
+      };
+      const candidates = [...entries].filter(([p, type]) => type !== 'folder' && fits(p, type)).map(([p, type]) => ({ p, type }));
+      const matches = candidates.filter((c) => c.type === 'note').map((c) => c.p).sort();
+      if (forced !== undefined) return entries.has(forced) ? { path: forced, matches } : null;
+      if (candidates.length === 0) return null;
+      candidates.sort((x, y) => (x.type === y.type ? 0 : x.type === 'note' ? -1 : 1) || x.p.length - y.p.length || (x.p < y.p ? -1 : 1));
+      return { path: candidates[0].p, matches };
+    },
+    /** The shortest suffix of the path (by segments, without `.md`) that no other note's path ends in. */
+    linkTextOf(path) {
+      const bare = (p) => p.replace(/\.md$/i, '');
+      if (entries.get(path) !== 'note') return bare(path);
+      const parts = bare(path).split('/');
+      const others = [...entries].filter(([p, type]) => type === 'note' && p !== path).map(([p]) => bare(p).toLowerCase());
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const text = parts.slice(i).join('/');
+        const lower = text.toLowerCase();
+        if (!others.some((o) => o === lower || o.endsWith(`/${lower}`))) return text;
+      }
+      return bare(path);
+    },
+    headingSection(path, heading) {
+      const list = headings[path] ?? [];
+      const at = list.findIndex((h) => h.text.toLowerCase() === heading.toLowerCase());
+      if (at === -1) return null;
+      const next = list.slice(at + 1).find((h) => h.level <= list[at].level);
+      return { startLine: list[at].line, endLine: next ? next.line - 1 : null };
+    },
+    headingsOf(path) {
+      return (headings[path] ?? []).map(({ text, level }) => ({ text, level }));
     },
     freshReads: 0,
     /** ['replace' | 'create' | 'trash', path] per write that changed the vault. */
