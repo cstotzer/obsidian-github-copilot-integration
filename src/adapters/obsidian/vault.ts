@@ -159,6 +159,11 @@ export class ObsidianVault implements VaultPort {
     return 'trashed';
   }
 
+  newNoteFolder(): string {
+    const folder = this.app.fileManager.getNewFileParent('');
+    return folder.isRoot() ? '' : folder.path;
+  }
+
   findIgnoringCase(path: string): string | null {
     if (path === '') return null;
     const lower = path.toLowerCase();

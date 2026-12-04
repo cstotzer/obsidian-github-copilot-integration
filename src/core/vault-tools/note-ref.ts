@@ -183,6 +183,75 @@ export function noteForDisplay(port: VaultPort, scope: ScopeContext, raw: string
   return checked.ok ? { mainArg: checked.path, mainArgNote: checked.path } : { mainArg: raw };
 }
 
+// ── A new note's argument (note-link-create, design.md Decisions 3 and 4, ADR 0035) ──
+
+/** What placed a new note: the path as written, the folder of a link, or the folder for new notes. */
+export type NewNotePlacement = 'path' | 'link folder' | 'new-note location';
+
+export type NewNoteArg =
+  /** `raw`: the path to check against the scope (`.md` added for a link); `logName`: the link's note part, for a log line. */
+  | { ok: true; raw: unknown; placement: NewNotePlacement; logName?: string }
+  /** `message`: the clause for the model; `reason`: the log's short reason; `logName`: what the warn line names. */
+  | { ok: false; kind: 'invalid' | 'heading' | 'names a note'; reason: string; message: string; logName: string }
+  /** `newNoteFolder()` threw: a failure of the plugin, not a refusal. */
+  | { ok: false; kind: 'folder failed'; error: unknown };
+
+/**
+ * Where a create argument puts the note: its path before the scope check, or why it cannot be placed. A
+ * wrapped `[[…]]`, or text no location rule refuses and not ending in `.md`, is a link. The link is
+ * resolved as Obsidian would; one that already names a file is refused. A link with a `/` is created at
+ * that path from the root, one without in the folder for new notes. No log line, no scope check of the final path.
+ */
+export function placeNewNote(port: VaultPort, scope: ScopeContext, raw: unknown): NewNoteArg {
+  if (typeof raw !== 'string' || raw.trim() === '') return { ok: true, raw, placement: 'path' };
+  const parsed = parseNoteArg(raw, (text) => {
+    const checked = checkPath(text, 'note', scope);
+    return !checked.ok && LOCATION_RULES.includes(checked.rule);
+  });
+  if (parsed.kind === 'path') return { ok: true, raw, placement: 'path' };
+  if (parsed.kind === 'invalid') {
+    return { ok: false, kind: 'invalid', reason: 'invalid arguments', message: 'the arguments are invalid: a link needs a note name, e.g. `[[Plan]]`', logName: raw.trim() };
+  }
+  const name = logName(parsed.linkpath, parsed.subpath);
+  if (parsed.subpath) {
+    return {
+      ok: false, kind: 'heading', reason: 'link with heading', logName: name,
+      message: `a new note's link takes no heading or block; give [[${parsed.linkpath}]] and write the heading into the content`,
+    };
+  }
+  const written = `[[${parsed.linkpath}]]`;
+  const resolved = port.resolveLink(parsed.linkpath.replace(/^\/+/, ''));
+  if (resolved) {
+    const checked = checkPath(resolved.path, 'note', scope);
+    const shown = `${written} → ${resolved.path}`;
+    let message: string;
+    if (checked.ok) message = `${written} already names ${noteLink(checked.path)}. Use vault_edit_note to change it, or give a link with another folder for a new note`;
+    else if (checked.rule === 'allowed') {
+      const folders = scope.allowed.folders;
+      message = folders.length === 0 ? checked.message : `${written} already names a note outside the folders the user allows: ${folders.map((f) => `\`${f}\``).join(', ')}`;
+    } else if (checked.rule === 'markdown') message = checked.message;
+    else message = `${written} names a file the vault tools may not reach`;
+    return { ok: false, kind: 'names a note', reason: 'link names a note', message, logName: shown };
+  }
+  const text = parsed.linkpath;
+  let candidate: string;
+  let placement: NewNotePlacement;
+  if (text.includes('/')) {
+    candidate = text.replace(/^\/+/, '');
+    placement = 'link folder';
+  } else {
+    let folder: string;
+    try {
+      folder = port.newNoteFolder();
+    } catch (error) {
+      return { ok: false, kind: 'folder failed', error };
+    }
+    candidate = folder === '' ? text : `${folder}/${text}`;
+    placement = 'new-note location';
+  }
+  return { ok: true, raw: /\.md$/i.test(candidate) ? candidate : `${candidate}.md`, placement, logName: name };
+}
+
 /** The clause for a result when a link fits more than one note inside the scope; empty otherwise. */
 export function ambiguityClause(link: ResolvedLink | undefined): string {
   if (!link || link.fits < 2) return '';

@@ -10,7 +10,7 @@ Every group ends with `npm test` and `npm run build:release` passing. Run each c
 
 ## 1. Tests first
 
-- [ ] 1.1 Core tests before any code (design.md, Evidence; Decisions 3, 4, 5, 8, 10), with `newNoteFolder` added to `tests/helpers/fake-vault.cjs` (default `''`, settable) and to `tests-integration/helpers/folder-vault.cjs`:
+- [x] 1.1 Core tests before any code (design.md, Evidence; Decisions 3, 4, 5, 8, 10), with `newNoteFolder` added to `tests/helpers/fake-vault.cjs` (default `''`, settable) and to `tests-integration/helpers/folder-vault.cjs`:
   - `tests/vault-note-ref.test.cjs`: `placeNewNote` for `[[Ideas]]` (new-note folder `''` and `Inbox`), bare `Ideas`, `[[Some Folder/Scratch]]`, bare `Projects/Ideas`, `[[Ideas|text]]`, `[[Ideas.md]]`, `[[/Ideas]]`, `Projects` when a folder `Projects` exists (note `Projects.md`), `[[Ideas#Goals]]` and `[[Ideas#^b1]]` (refused), `[[]]` (invalid), a path `VT/New.md` (placement `path`), `/Ideas` and `../x.md` (location refusals word for word), a link that resolves to a note in scope, out of scope, and to a non-note.
   - `tests/vault-write-plan.test.cjs`: `planCreate` for each scenario of the vault-tools delta (link without folder, with folder and missing folders, outside "Allowed folders" with the hint text for `Inbox/` and for the vault root, names a note in / out of scope, heading, no path and then the example link accepted); the debug "Placed new note", warn and error lines of Decision 8 with the recording Log fake; no note text, heading or display text in any line; a throwing `newNoteFolder` fails with the Decision 8 text and no plan.
   - `tests/vault-write-tools.test.cjs`: the create description and `path` parameter texts of Decision 10 (no `pattern`, `[[Projects/Ideas]]`, no `.md` example; replace "the create description is unchanged"); `describe('vault_create_note', …)` of Decision 5 (replaces the "create takes paths only" assertion); the info line `placed by …` for a path and a link; the handler writes `plan.path` even if `newNoteFolder` changed after prepare; the edit refusals without "with a path".
@@ -23,10 +23,10 @@ Every group ends with `npm test` and `npm run build:release` passing. Run each c
 
 ## 2. Core and adapter
 
-- [ ] 2.1 `VaultPort.newNoteFolder()` in `src/core/ports/vault.ts` and `ObsidianVault.newNoteFolder()` (`fileManager.getNewFileParent('')`, `''` for the root) (Decision 2). Verify: new cases in `tests/obsidian-vault-write.test.cjs` with a fake `fileManager.getNewFileParent` returning the root and a folder; `npm run typecheck`; `npm test`.
-- [ ] 2.2 `placeNewNote` and `NewNotePlacement` in `src/core/vault-tools/note-ref.ts` (Decisions 3, 4), reusing `parseNoteArg` with the create path test; refusal texts through `refusal()` / `results.ts`. Verify: the 1.1 `vault-note-ref` cases pass.
-- [ ] 2.3 `planCreate` (`plan.ts`) in the order of Decision 4; `PlannedWrite.placement`; the "Allowed folders" hint for a `new-note location` path; the log lines of Decision 8; the edit refusals' "with a path" removed (Decision 10). Verify: the 1.1 `vault-write-plan` cases pass.
-- [ ] 2.4 `write-tools.ts`: create description and `path` schema (Decision 10), create `describe()` through `placeNewNote` (Decision 5), the applied info line with `placed by …` (Decision 8). Verify: the 1.1 `vault-write-tools` cases pass; `grep -n "\.md" src/core/vault-tools/write-tools.ts` shows no `.md` example; `npm run lint`; `npm test`; `npm run build:release`.
+- [x] 2.1 `VaultPort.newNoteFolder()` in `src/core/ports/vault.ts` and `ObsidianVault.newNoteFolder()` (`fileManager.getNewFileParent('')`, `''` for the root) (Decision 2). Verify: new cases in `tests/obsidian-vault-write.test.cjs` with a fake `fileManager.getNewFileParent` returning the root and a folder; `npm run typecheck`; `npm test`.
+- [x] 2.2 `placeNewNote` and `NewNotePlacement` in `src/core/vault-tools/note-ref.ts` (Decisions 3, 4), reusing `parseNoteArg` with the create path test; refusal texts through `refusal()` / `results.ts`. Verify: the 1.1 `vault-note-ref` cases pass.
+- [x] 2.3 `planCreate` (`plan.ts`) in the order of Decision 4; `PlannedWrite.placement`; the "Allowed folders" hint for a `new-note location` path; the log lines of Decision 8; the edit refusals' "with a path" removed (Decision 10). Verify: the 1.1 `vault-write-plan` cases pass.
+- [x] 2.4 `write-tools.ts`: create description and `path` schema (Decision 10), create `describe()` through `placeNewNote` (Decision 5), the applied info line with `placed by …` (Decision 8). Verify: the 1.1 `vault-write-tools` cases pass; `grep -n "\.md" src/core/vault-tools/write-tools.ts` shows no `.md` example; `npm run lint`; `npm test`; `npm run build:release`.
 
 ## 3. UI
 

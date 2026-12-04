@@ -16,11 +16,12 @@ const { ObsidianVault } = loadSource('adapters/obsidian/vault.ts', { obsidian })
 
 function stubApp({ notes = { 'VT/Plan.md': 'Status: draft\n' }, folders = ['VT'] } = {}) {
   const root = new TFolder('/');
+  root.isRoot = () => true;
   const files = new Map();
   const texts = new Map();
   const calls = [];
   const parentOf = (path) => (path.includes('/') ? files.get(path.slice(0, path.lastIndexOf('/'))) : root);
-  const addFolder = (path) => { const f = new TFolder(path); parentOf(path).children.push(f); files.set(path, f); return f; };
+  const addFolder = (path) => { const f = new TFolder(path); f.isRoot = () => false; parentOf(path).children.push(f); files.set(path, f); return f; };
   const addFile = (path, text) => { const f = new TFile(path); parentOf(path).children.push(f); files.set(path, f); texts.set(path, text); return f; };
   for (const folder of folders) addFolder(folder);
   for (const [path, text] of Object.entries(notes)) addFile(path, text);
@@ -29,6 +30,8 @@ function stubApp({ notes = { 'VT/Plan.md': 'Status: draft\n' }, folders = ['VT']
     processSees: null,
     processError: null,
     createError: null,
+    newParent: '',
+    newParentError: null,
   };
   const vault = {
     configDir: '.obsidian',
@@ -59,6 +62,12 @@ function stubApp({ notes = { 'VT/Plan.md': 'Status: draft\n' }, folders = ['VT']
     getMarkdownFiles: () => [],
   };
   const fileManager = {
+    // fileManager.getNewFileParent: `stub.newParent` is the folder ('' the root) a link without a folder is created in.
+    getNewFileParent: (sourcePath) => {
+      calls.push(['getNewFileParent', sourcePath]);
+      if (stub.newParentError) throw stub.newParentError;
+      return stub.newParent === '' ? root : files.get(stub.newParent);
+    },
     trashFile: async (file) => {
       calls.push(['trashFile', file.path]);
       if (stub.trashError) throw stub.trashError;
@@ -175,4 +184,21 @@ test('trashIfUnchanged: an error from trashFile is rethrown', async () => {
   stub.trashError = new Error('EPERM');
   const vault = new ObsidianVault(app);
   await assert.rejects(vault.trashIfUnchanged('VT/Plan.md', 'Status: draft\n'), /EPERM/);
+});
+
+// ── newNoteFolder (note-link-create 2.1, Decision 2) ──
+
+test('newNoteFolder: asks fileManager.getNewFileParent from no note; the root is \'\', a folder its path; read on each call', () => {
+  const { app, calls, stub } = stubApp({ folders: ['VT', 'Inbox'] });
+  const vault = new ObsidianVault(app);
+  assert.equal(vault.newNoteFolder(), '');
+  stub.newParent = 'Inbox';
+  assert.equal(vault.newNoteFolder(), 'Inbox');
+  assert.deepEqual(calls, [['getNewFileParent', ''], ['getNewFileParent', '']]);
+});
+
+test('newNoteFolder: an error from getNewFileParent is rethrown (the plan reports it)', () => {
+  const { app, stub } = stubApp();
+  stub.newParentError = new Error('no parent');
+  assert.throws(() => new ObsidianVault(app).newNoteFolder(), /no parent/);
 });

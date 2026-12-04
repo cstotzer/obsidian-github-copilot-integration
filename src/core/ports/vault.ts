@@ -52,6 +52,12 @@ export interface VaultPort {
    * folder is at the path, in any case, also when one appears meanwhile.
    */
   createIfAbsent(path: string, text: string): Promise<'created' | 'exists'>;
+  /**
+   * The folder Obsidian creates a note in when a link without a folder is
+   * followed from no note (fileManager.getNewFileParent('')): its vault path,
+   * '' for the root. Read on each call, so a changed setting applies at once.
+   */
+  newNoteFolder(): string;
   /** An existing note or folder whose path equals `path` ignoring case; null when there is none. */
   findIgnoringCase(path: string): string | null;
 

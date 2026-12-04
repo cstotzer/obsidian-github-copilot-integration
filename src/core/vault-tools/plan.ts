@@ -6,10 +6,11 @@
 // Logs sizes and paths only, never note text.
 
 import { argsObject, checkScoped, refuseWriteWhenOff, scopeOf, type VaultToolContext } from './context';
-import { resolveNoteArg, type ResolvedLink } from './note-ref';
+import { placeNewNote, resolveNoteArg, type NewNotePlacement, type ResolvedLink } from './note-ref';
+import { checkPath } from './scope';
 import type { PluginToolResult } from '../ports/copilot-runtime';
 import { isNotePath, noteLink } from '../notes/note-identity';
-import { refusal } from './results';
+import { refusal, scopeRefused } from './results';
 
 export const CREATE_NOTE = 'vault_create_note';
 export const EDIT_NOTE = 'vault_edit_note';
@@ -28,6 +29,8 @@ export interface PlannedWrite {
   after: string;
   /** Set when the note was given as a link: the link and the other notes its name fits (for the result's ambiguity clause). */
   link?: ResolvedLink;
+  /** A created note only: what placed it (its path, its link's folder, or the folder for new notes), for the info line. */
+  placement?: NewNotePlacement;
 }
 
 export type PlanResult =
@@ -113,7 +116,7 @@ export async function planEdit(ctx: VaultToolContext, rawArgs: unknown): Promise
   if (!checked.ok) {
     if (checked.kind === 'not-found') {
       return refuse(ctx, tool, checked.logName, 'note missing',
-        `no note found for ${checked.written}. Use vault_search_notes to find it, or vault_create_note with a path for a new note`);
+        `no note found for ${checked.written}. Use vault_search_notes to find it, or vault_create_note for a new note`);
     }
     if (checked.kind === 'invalid') return invalid(ctx, tool, args.path, 'a link needs a note name, e.g. `[[Plan]]`');
     return fromToolFailure(checked.result);
@@ -125,7 +128,7 @@ export async function planEdit(ctx: VaultToolContext, rawArgs: unknown): Promise
   if (stat?.type === 'folder') return refuse(ctx, tool, path, 'is a folder', `\`${path}\` is a folder`);
   if (stat?.type !== 'note') {
     return refuse(ctx, tool, path, 'note missing',
-      `no note exists at ${noteLink(path)}. Use vault_create_note with a path for a new note, or vault_search_notes to find it`);
+      `no note exists at ${noteLink(path)}. Use vault_create_note for a new note, or vault_search_notes to find it`);
   }
 
   const before = await ctx.port.readFresh(path);
@@ -153,7 +156,28 @@ export async function planEdit(ctx: VaultToolContext, rawArgs: unknown): Promise
   return planned(ctx, link ? { tool, path, before, after, link } : { tool, path, before, after }, started);
 }
 
-/** vault_create_note: a new note with `content`, where nothing exists in any case. */
+/** The refusal of a created note's final path by the scope; for a link without a folder, "Allowed folders" adds where such notes go. */
+function createScopeRefusal(ctx: VaultToolContext, scope: ReturnType<typeof scopeOf>, placed: { raw: string; placement: NewNotePlacement; logName?: string }): PlanResult | { path: string } {
+  const tool = CREATE_NOTE;
+  const checked = checkPath(placed.raw, 'note', scope);
+  if (checked.ok) return { path: checked.path };
+  ctx.log.warn(`Path refused (${checked.rule}): ${tool} ${placed.logName ?? placed.raw}`);
+  const folders = scope.allowed.folders;
+  if (checked.rule === 'allowed' && placed.placement === 'new-note location' && folders.length > 0 && placed.logName) {
+    const slash = placed.raw.lastIndexOf('/');
+    const where = slash === -1 ? 'the vault root' : `\`${placed.raw.slice(0, slash)}/\``;
+    const name = placed.raw.slice(slash + 1).replace(/\.md$/i, '');
+    const message = `${placed.logName} is outside the folders the user allows: ${folders.map((f) => `\`${f}\``).join(', ')}. `
+      + `New notes without a folder go to ${where}; give a link with a folder inside them, e.g. [[${folders[0]}/${name}]]`;
+    return fromToolFailure(scopeRefused('allowed', message));
+  }
+  return fromToolFailure(scopeRefused(checked.rule, checked.message));
+}
+
+/**
+ * vault_create_note: a new note with `content`, where nothing exists in any case. `path` is a link or a
+ * path; a link is placed as Obsidian places a link followed from no note (note-link-create, Decision 4).
+ */
 export async function planCreate(ctx: VaultToolContext, rawArgs: unknown): Promise<PlanResult> {
   const tool = CREATE_NOTE;
   const off = refuseWriteWhenOff(ctx, tool);
@@ -167,9 +191,27 @@ export async function planCreate(ctx: VaultToolContext, rawArgs: unknown): Promi
     return invalid(ctx, tool, args.path, `content has ${fmt(content.length)} characters; at most ${fmt(CONTENT_MAX_CHARS)} are allowed`);
   }
 
-  const checked = checkScoped(ctx, scopeOf(ctx), tool, args.path, 'note');
-  if (!checked.ok) return fromToolFailure(checked.result);
-  const path = checked.path;
+  const scope = scopeOf(ctx);
+  const placed = placeNewNote(ctx.port, scope, args.path);
+  if (!placed.ok) {
+    if (placed.kind === 'folder failed') {
+      ctx.log.error('Finding the folder for new notes failed', placed.error);
+      return { ok: false, feedback: 'Finding the folder for new notes failed inside the plugin. Tell the user; do not retry.', reason: 'failed inside the plugin' };
+    }
+    return refuse(ctx, tool, placed.logName, placed.reason, placed.message);
+  }
+  let path: string;
+  if (placed.placement === 'path') {
+    const checked = checkScoped(ctx, scope, tool, args.path, 'note');
+    if (!checked.ok) return fromToolFailure(checked.result);
+    path = checked.path;
+  } else {
+    const raw = placed.raw as string;
+    ctx.log.debug(`Placed new note: ${tool} ${placed.logName} → ${raw} (${placed.placement})`);
+    const checked = createScopeRefusal(ctx, scope, { raw, placement: placed.placement, logName: placed.logName });
+    if ('ok' in checked) return checked;
+    path = checked.path;
+  }
 
   if (ctx.port.stat(path)) return refuse(ctx, tool, path, 'note exists', `${noteLink(path)} exists. Use vault_edit_note to change it`);
   const other = ctx.port.findIgnoringCase(path);
@@ -188,5 +230,5 @@ export async function planCreate(ctx: VaultToolContext, rawArgs: unknown): Promi
       return refuse(ctx, tool, path, 'folder exists with other case', `\`${otherFolder}/\` exists with a different case; create the note under that folder`);
     }
   }
-  return planned(ctx, { tool, path, before: null, after: content }, started);
+  return planned(ctx, { tool, path, before: null, after: content, placement: placed.placement }, started);
 }

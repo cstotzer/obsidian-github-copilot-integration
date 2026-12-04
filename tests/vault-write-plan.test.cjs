@@ -110,7 +110,7 @@ test('edit: each cap and argument type is refused as invalid arguments', async (
 test('edit: a missing note and a folder are refused', async () => {
   const { ctx } = setup();
   const missing = await P.planEdit(ctx, { path: 'VT/Gone.md', old_text: 'a', new_text: 'b' });
-  refused(missing, /no note exists at \[\[VT\/Gone\]\]\. Use vault_create_note with a path for a new note, or vault_search_notes to find it\.$/);
+  refused(missing, /no note exists at \[\[VT\/Gone\]\]\. Use vault_create_note for a new note, or vault_search_notes to find it\.$/);
   assert.equal(missing.reason, 'note missing');
   const { ctx: ctx2 } = setup({ 'Dir.md/x.md': 'x' });
   const folder = await P.planEdit(ctx2, { path: 'Dir.md', old_text: 'a', new_text: 'b' });
@@ -166,7 +166,7 @@ test('edit: warn and debug lines name the tool, path and reason or size, never n
 test('create: a new note is planned with no before text', async () => {
   const { ctx, entries } = setup();
   const result = await P.planCreate(ctx, { path: 'VT/New.md', content: '- a\n- b\n' });
-  assert.deepEqual(result, { ok: true, plan: { tool: 'vault_create_note', path: 'VT/New.md', before: null, after: '- a\n- b\n' } });
+  assert.deepEqual(result, { ok: true, plan: { tool: 'vault_create_note', path: 'VT/New.md', before: null, after: '- a\n- b\n', placement: 'path' } });
   assert.ok(entries.some((e) => e.level === 'debug' && /^Planned vault_create_note VT\/New\.md: 0 lines removed, 2 added/.test(e.text)));
 });
 
@@ -202,7 +202,9 @@ test('create: content cap and type, a missing path, and the scope', async () => 
   refused(await P.planCreate(ctx, { path: 'Projects/A.md' }), /content/);
   refused(await P.planCreate(ctx, { content: 'x' }), /vault path/);
   refused(await P.planCreate(ctx, { path: 'VT/A.md', content: 'x' }), /outside the folders/);
-  refused(await P.planCreate(ctx, { path: 'Projects/A.txt', content: 'x' }), /Markdown notes/);
+  // Not ending in `.md` and no location rule refuses it: a link, as in Obsidian (note-link-create, Decision 3).
+  assert.equal((await P.planCreate(ctx, { path: 'Projects/A.txt', content: 'x' })).plan.path, 'Projects/A.txt.md');
+  refused(await P.planCreate(ctx, { path: '.obsidian/A.md', content: 'x' }), /config folder/);
   assert.equal((await P.planCreate(ctx, { path: 'Projects/A.md', content: '' })).ok, true, 'an empty note is allowed');
 });
 
@@ -312,7 +314,7 @@ test('edit by link: a link that fits two notes carries the link and the other no
 test('edit by link: a link to nothing is refused as a missing note, naming the link and no path', async () => {
   const { ctx, entries } = setup();
   const result = await P.planEdit(ctx, { path: '[[Missing#Heading|text]]', old_text: 'a', new_text: 'b' });
-  refused(result, /no note found for \[\[Missing#Heading\]\]\. Use vault_search_notes to find it, or vault_create_note with a path for a new note/);
+  refused(result, /no note found for \[\[Missing#Heading\]\]\. Use vault_search_notes to find it, or vault_create_note for a new note/);
   assert.equal(result.reason, 'note missing');
   assert.ok(!entries.some((e) => /Heading|text/.test(e.text)), 'no heading or display text in a log line');
 });
@@ -332,4 +334,109 @@ test('edit by link: an empty link name is refused as invalid arguments', async (
   const result = await P.planEdit(ctx, { path: '[[#Goals]]', old_text: 'a', new_text: 'b' });
   refused(result, /the arguments are invalid: a link needs a note name/);
   assert.equal(result.reason, 'invalid arguments');
+});
+
+// ── vault_create_note given a link (note-link-create 1.1; design.md Decisions 3, 4, 8) ──
+
+function createSetup({ newFolder = '', folders = [], notes, files } = {}) {
+  const base = notes ?? { 'VT/Plan.md': '# Plan', 'Journal/Diary.md': 'x' };
+  return vaultToolContext({ vault: fakeVault({ notes: base, newNoteFolder: newFolder, ...(files ? { files } : {}) }), folders });
+}
+
+test('create by link: a link without a folder is planned in the new-note folder; the debug line names the placement', async () => {
+  const root = createSetup();
+  const atRoot = await P.planCreate(root.ctx, { path: '[[Ideas]]', content: 'x' });
+  assert.deepEqual(atRoot, { ok: true, plan: { tool: 'vault_create_note', path: 'Ideas.md', before: null, after: 'x', placement: 'new-note location' } });
+  const inbox = createSetup({ newFolder: 'Inbox' });
+  const result = await P.planCreate(inbox.ctx, { path: '[[Ideas]]', content: 'x' });
+  assert.equal(result.plan.path, 'Inbox/Ideas.md');
+  assert.ok(inbox.entries.some((e) => e.level === 'debug' && e.source === 'vault-tools' && e.text === 'Placed new note: vault_create_note [[Ideas]] → Inbox/Ideas.md (new-note location)'), inbox.logText());
+});
+
+test('create by link: a link with a folder is planned at that path, missing folders included; a path says "path"', async () => {
+  const { ctx } = createSetup({ newFolder: 'Inbox' });
+  const link = await P.planCreate(ctx, { path: '[[Some Folder/Scratch]]', content: 'x' });
+  assert.equal(link.plan.path, 'Some Folder/Scratch.md');
+  assert.equal(link.plan.placement, 'link folder');
+  const path = await P.planCreate(ctx, { path: 'VT/New.md', content: 'x' });
+  assert.equal(path.plan.placement, 'path');
+});
+
+test('create by link: outside "Allowed folders" is refused with the hint for the folder and for the root', async () => {
+  const inbox = createSetup({ newFolder: 'Inbox', folders: ['Projects'] });
+  const a = await P.planCreate(inbox.ctx, { path: '[[Ideas]]', content: 'x' });
+  refused(a, /^Not a user decision: .*\[\[Ideas\]\] is outside the folders the user allows: `Projects`\. New notes without a folder go to `Inbox\/`; give a link with a folder inside them, e\.g\. \[\[Projects\/Ideas\]\]\.$/);
+  assert.ok(!a.feedback.includes('.md'), a.feedback);
+  assert.match(inbox.logText(), /Path refused \(allowed\): vault_create_note \[\[Ideas\]\]/);
+  const root = createSetup({ folders: ['Projects'] });
+  refused(await P.planCreate(root.ctx, { path: '[[Ideas]]', content: 'x' }), /New notes without a folder go to the vault root; give a link with a folder inside them, e\.g\. \[\[Projects\/Ideas\]\]\.$/);
+  const folder = createSetup({ newFolder: 'Inbox', folders: ['Projects'] });
+  const withFolder = await P.planCreate(folder.ctx, { path: '[[Other/Ideas]]', content: 'x' });
+  refused(withFolder, /outside the folders the user allows/);
+  assert.ok(!/New notes without a folder/.test(withFolder.feedback), 'no hint for a link with a folder');
+});
+
+test('create by link: inside "Allowed folders" is planned', async () => {
+  const { ctx } = createSetup({ newFolder: 'Projects', folders: ['Projects'] });
+  assert.equal((await P.planCreate(ctx, { path: '[[Ideas]]', content: 'x' })).plan.path, 'Projects/Ideas.md');
+});
+
+test('create by link: a link that names a note is refused with the warn line; in scope, out of scope', async () => {
+  const { ctx, logText } = createSetup({ notes: { 'Projects/Ideas.md': 'x', 'Journal/Diary.md': 'x' }, folders: ['Projects'] });
+  const inside = await P.planCreate(ctx, { path: '[[Ideas]]', content: 'x' });
+  refused(inside, /\[\[Ideas\]\] already names \[\[Projects\/Ideas\]\]\. Use vault_edit_note to change it, or give a link with another folder for a new note\.$/);
+  assert.equal(inside.reason, 'link names a note');
+  assert.match(logText(), /Write refused \(link names a note\): vault_create_note \[\[Ideas\]\] → Projects\/Ideas\.md/);
+  const outside = await P.planCreate(ctx, { path: '[[Diary]]', content: 'x' });
+  refused(outside, /\[\[Diary\]\] already names a note outside the folders the user allows: `Projects`\.$/);
+  assert.ok(!outside.feedback.includes('Journal'), outside.feedback);
+});
+
+test('create by link: a link that names a file that is not a note is refused by the Markdown rule', async () => {
+  const { ctx } = createSetup({ files: ['Attachments/photo.png'] });
+  refused(await P.planCreate(ctx, { path: '[[photo.png]]', content: 'x' }), /Markdown notes \(`\.md`\) only/);
+});
+
+test('create by link: a heading or block part is refused with the warn line, no note text or heading in any line', async () => {
+  const { ctx, entries, logText } = createSetup();
+  const result = await P.planCreate(ctx, { path: '[[Ideas#Secret goals]]', content: 'secret text' });
+  refused(result, /a new note's link takes no heading or block; give \[\[Ideas\]\] and write the heading into the content\.$/);
+  assert.equal(result.reason, 'link with heading');
+  assert.match(logText(), /Write refused \(link with heading\): vault_create_note \[\[Ideas#…\]\]/);
+  const display = await P.planCreate(ctx, { path: '[[Ideas|Display name]]', content: 'secret text' });
+  assert.equal(display.ok, true);
+  const all = entries.map((e) => e.text).join('\n');
+  for (const secret of ['Secret goals', 'secret text', 'Display name']) assert.ok(!all.includes(secret), secret);
+});
+
+test('create by link: no path, then the example link is accepted', async () => {
+  const { ctx } = createSetup();
+  const none = await P.planCreate(ctx, { content: 'x' });
+  refused(none, /no vault path was given; give one such as \[\[Folder\/Note\]\]/);
+  assert.equal((await P.planCreate(ctx, { path: '[[Folder/Note]]', content: 'x' })).ok, true);
+});
+
+test('create by link: a link that already exists as a path is still refused as existing; case of a folder is refused', async () => {
+  const { ctx } = createSetup({ notes: { 'VT/Plan.md': '# Plan' } });
+  refused(await P.planCreate(ctx, { path: '[[vt/Other]]', content: 'x' }), /`VT\/` exists with a different case/);
+});
+
+test('create by link: a throwing newNoteFolder fails with the Decision 8 text, an error line and no plan', async () => {
+  const { ctx, vault, entries } = createSetup();
+  vault.failNewNoteFolder = new Error('no folder');
+  const result = await P.planCreate(ctx, { path: '[[Ideas]]', content: 'x' });
+  assert.equal(result.ok, false);
+  assert.equal(result.feedback, 'Finding the folder for new notes failed inside the plugin. Tell the user; do not retry.');
+  const error = entries.find((e) => e.level === 'error');
+  assert.equal(error.source, 'vault-tools');
+  assert.match(error.text, /^Finding the folder for new notes failed/);
+  assert.equal((await P.planCreate(ctx, { path: 'VT/New.md', content: 'x' })).ok, true, 'a path never asks for the folder');
+});
+
+test('edit refusals no longer say "with a path"', async () => {
+  const { ctx } = setup();
+  const missing = await P.planEdit(ctx, { path: 'VT/Gone.md', old_text: 'a', new_text: 'b' });
+  assert.match(missing.feedback, /Use vault_create_note for a new note, or vault_search_notes to find it\.$/);
+  const link = await P.planEdit(ctx, { path: '[[Missing]]', old_text: 'a', new_text: 'b' });
+  assert.match(link.feedback, /or vault_create_note for a new note$|or vault_create_note for a new note\.$/);
 });
