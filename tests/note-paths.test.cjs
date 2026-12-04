@@ -294,3 +294,30 @@ test('a lookup that throws throws out of the converter', () => {
   const lookup = { notePath: () => { throw new Error('gone'); }, resolveLink: () => null, identity: () => ({ link: 'x', label: 'x' }) };
   assert.throws(() => linkNotePaths('see Projects/Plan.md', lookup), /gone/);
 });
+
+// ── Compact table cells (note-link-table-cells, W1 of note-link-replies) ──────
+
+const TABLE_HEAD = '| a | b |\n| - | - |\n';
+const cell = (row, paths = ['Projects/Plan.md']) => md(TABLE_HEAD + row, paths).slice(TABLE_HEAD.length);
+
+test('a table: a path in a compact cell, without spaces next to the bars, converts', () => {
+  assert.equal(cell('|Projects/Plan.md|'), '|[[Projects/Plan\\|Plan]]|');
+  assert.equal(cell('|Projects/Plan.md|x|'), '|[[Projects/Plan\\|Plan]]|x|');
+  assert.equal(cell('|x|Projects/Plan.md|'), '|x|[[Projects/Plan\\|Plan]]|');
+  assert.equal(cell('|see Projects/Plan.md|'), '|see [[Projects/Plan\\|Plan]]|');
+  assert.equal(cell('|Projects/Plan.md is it|'), '|[[Projects/Plan\\|Plan]] is it|');
+});
+
+test('a table: compact cells with a subpath, no .md, a missing note and an absolute path', () => {
+  assert.equal(cell('|Projects/Plan.md#Goals|'), '|[[Projects/Plan#Goals\\|Plan > Goals]]|');
+  assert.equal(cell('|Projects/Plan|'), '|[[Projects/Plan\\|Plan]]|');
+  assert.equal(cell('|Projects/Missing.md|'), '|[[Projects/Missing\\|Missing]]|');
+  assert.equal(
+    md(TABLE_HEAD + '|/vault/Projects/Plan.md|', ['Projects/Plan.md'], { basePath: '/vault' }).slice(TABLE_HEAD.length),
+    '|[[Projects/Plan\\|Plan]]|',
+  );
+});
+
+test('an escaped bar in a cell stays as written', () => {
+  assert.equal(cell('|a\\|Projects/Plan.md|'), '|a\\|Projects/Plan.md|');
+});
