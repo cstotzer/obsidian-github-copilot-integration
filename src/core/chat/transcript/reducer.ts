@@ -194,6 +194,14 @@ function toolItem(draft: Draft, event: TurnEvent, toolCallId: string): ToolItem 
   return item;
 }
 
+/** The note a permission card of the call names, when the card was shown before the call's start; else undefined. */
+function noteOfCardFor(draft: Draft, toolCallId: string): string | undefined {
+  for (const item of Object.values(draft.byId)) {
+    if (item.kind === 'permission' && item.toolCallId === toolCallId && item.mainArgNote !== undefined) return item.mainArgNote;
+  }
+  return undefined;
+}
+
 /** The item with `info` as its ending; `status` follows the ending (Decision 2). */
 function withEnding<T extends ToolItem | SubagentItem>(item: T, info: EndingInfo): T {
   return { ...omit(item, ['ending', 'endingReason', 'endingDetail']), ...endingFields(info) } as T;
@@ -266,8 +274,11 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
       const item = toolItem(draft, event, event.toolCallId);
       if (item.kind !== 'tool') break;
       const { summary, mainArg, mainArgIsPath, argsText } = toolSummary(event);
+      // A card that came first: its note goes to the row (note-link-create, Decision 11).
+      const cardNote = mainArgIsPath && item.kind === 'tool' && item.mainArgNote === undefined ? noteOfCardFor(draft, event.toolCallId) : undefined;
       draft.put({
         ...item,
+        ...(cardNote !== undefined ? { mainArgNote: cardNote } : {}),
         name: event.toolName,
         summary,
         ...(event.title ? { title: event.title } : {}),
@@ -402,6 +413,9 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
       // A card in a sub-agent's list names that sub-agent (tool-permissions, vault-write-tools Decision 7).
       const owner = list === ROOT ? undefined : draft.get(draft.agents[list] ?? '');
       if (owner?.kind === 'subagent') item.subagentLabel = subagentLabel(owner);
+      if (call?.kind === 'tool' && card.mainArgNote !== undefined && call.mainArgNote !== card.mainArgNote) {
+        draft.put({ ...call, mainArgNote: card.mainArgNote });
+      }
       if (call && (call.kind === 'tool' || call.kind === 'subagent')) {
         draft.insertAfter(item, list, call.id);
       } else {

@@ -13,6 +13,7 @@ import type { ItemStatus, SubagentItem, ToolItem, TranscriptItem } from '../../.
 import { detailLabel, endingClass, shortReason } from '../../../core/chat/transcript/ending';
 import { foldedCalls, type FoldedItem } from '../../../core/chat/transcript/fold';
 import { isWrappedLink } from '../../../core/chat/transcript/summary';
+import { CREATE_NOTE } from '../../../core/vault-tools/plan';
 import type { RenderContext } from '../context';
 import type { EntryView } from '../keyed-list';
 import { formatDuration, formatTime } from '../format';
@@ -134,7 +135,7 @@ class Row {
         const link = opts.link;
         if (link.kind === 'plain') {
           // A note the tool scope refuses: the text without `.md`, no link (note-link-display, Decision 5).
-          el.setText(text.replace(/\.md$/i, ''));
+          el.setText(link.text ?? text.replace(/\.md$/i, ''));
         } else if (link.kind === 'missing' && notes) {
           // A note that does not exist (yet): the unresolved identity link, which never creates it.
           el.appendChild(noteIdentityLinkEl(notes.noteIdentity(link.target), link.target, false));
@@ -166,7 +167,8 @@ function section(parent: HTMLElement, label: string): HTMLElement {
 type RowLink =
   | { kind: 'found'; target: string; in: 'summary' | 'extra'; note: boolean }
   | { kind: 'missing'; target: string; in: 'summary' | 'extra' }
-  | { kind: 'plain'; in: 'summary' | 'extra' };
+  /** `text`: the text to show instead of the row's own (a link's note part, without brackets). */
+  | { kind: 'plain'; in: 'summary' | 'extra'; text?: string };
 
 export class ToolView implements EntryView<ToolItem> {
   private readonly row: Row;
@@ -194,10 +196,17 @@ export class ToolView implements EntryView<ToolItem> {
     // A note shows as its link with its label; any other file keeps its shortened path (note-link-display, Decision 5).
     let link: RowLink | undefined;
     if (target) link = { kind: 'found', target, in: slot, note: isNotePath(target) };
-    else {
+    else if (item.mainArgIsPath && item.mainArgNote) {
+      // The note the card names, a create given a link (note-link-create, Decision 11): unresolved, a click never creates it.
+      link = { kind: 'missing', target: item.mainArgNote, in: slot };
+    } else {
       // A path to a note that does not exist: the unresolved link, or the text without `.md` when the scope refuses it.
       const missing = this.missingNote(item);
       if (missing) link = missing.inScope ? { kind: 'missing', target: missing.path, in: slot } : { kind: 'plain', in: slot };
+      // A create's link refused before any card: its note part as text, not `[[…]]` (Decision 11).
+      else if (item.name === CREATE_NOTE && item.mainArg && item.mainArgIsPath && isWrappedLink(item.mainArg)) {
+        link = { kind: 'plain', in: slot, text: notePartOfLink(item.mainArg) };
+      }
     }
     this.row.set(item.status, item.name, item.summary, { extra, reason: rowReason(item), tag: item.mcpServer, startedAt: item.startedAt, endedAt: item.endedAt, link });
     this.el.toggleClass('is-denied', item.status === 'denied');
@@ -314,6 +323,12 @@ function linkTextOfArg(value: string): string {
   const inner = value.trim().replace(/^!?\[\[/, '').replace(/\]\]$/, '');
   const bar = inner.indexOf('|');
   return (bar === -1 ? inner : inner.slice(0, bar)).replace(/\\$/, '').trim();
+}
+
+/** The note a wrapped link names, as text: the name after the last `/`, without the heading, the display text or `.md`. */
+function notePartOfLink(value: string): string {
+  const target = linkTextOfArg(value).split('#')[0].trim().replace(/^\/+/, '');
+  return (target.split('/').pop() ?? target).replace(/\.md$/i, '');
 }
 
 function shortArg(value: string): string {
