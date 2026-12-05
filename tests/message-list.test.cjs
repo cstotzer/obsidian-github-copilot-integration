@@ -162,3 +162,34 @@ test('message list: attach listens to scroll; detach and destroy end the observe
     globalThis.ResizeObserver = original;
   }
 });
+
+// A stub ResizeObserver that records observe/unobserve and lets the test fire the callback.
+function withObserver(fn) {
+  const observers = [];
+  const original = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class {
+    constructor(cb) { this.cb = cb; this.observed = []; this.unobserved = []; this.disconnected = 0; observers.push(this); }
+    observe(e) { this.observed.push(e); }
+    unobserve(e) { this.unobserved.push(e); }
+    disconnect() { this.disconnected++; }
+    fire(entries) { this.cb(entries); }
+  };
+  try { fn(observers); } finally { globalThis.ResizeObserver = original; }
+}
+
+test('message list: a shown user message is observed; growth while pinned scrolls to the end, after a scroll up it does not', () => {
+  withObserver((observers) => {
+    const { list, el } = setup();
+    list.attach(el);
+    list.show(msg('u1', 'user'));
+    const userEl = list.views.get('u1').el;
+    assert.deepEqual(observers[0].observed, [userEl]);
+    el.scrollHeight = 1000; el.clientHeight = 400; el.scrollTop = 0;
+    observers[0].fire([{ target: userEl }]);
+    assert.equal(el.scrollTop, 1000, 'pinned: follows the growth');
+    el.scrollTop = 100;
+    list.pinned = false;
+    observers[0].fire([{ target: userEl }]);
+    assert.equal(el.scrollTop, 100, 'a user who scrolled up stays');
+  });
+});

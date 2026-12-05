@@ -1315,6 +1315,26 @@ test('chat view: cancel while a tool runs: the tool is stopped, earlier blocks k
   assert.equal(t.messages[1].turn.status, 'cancelled');
 });
 
+// gap-cleanup-2 task 1.2: the status the saved reply has when the turn's own save runs.
+function recordReplyStatusAtSave(chat, t) {
+  const statuses = [];
+  chat.conversations.save = async () => { chat.saveCount++; statuses.push(t.messages.at(-1)?.turn?.status); };
+  return statuses;
+}
+
+test('gap-cleanup-2 baseline: Stop while a reply streams saves the reply as cancelled with its text', async () => {
+  const { chat, thread: t } = createChat();
+  const statuses = recordReplyStatusAtSave(chat, t);
+  const pending = chat.send('one');
+  await flush();
+  chat.turns[0].onDelta('partial');
+  chat.sendFlow.abort();
+  chat.turns[0].finish({ status: 'cancelled', text: 'partial', cancelConfirmed: true });
+  await pending;
+  assert.equal(statuses.at(-1), 'cancelled');
+  assert.equal(t.messages.at(-1).content, 'partial');
+});
+
 test('chat view: an error after a tool call keeps the block and shows the error below it', async () => {
   const { chat, thread: t } = createChat();
   const pending = chat.send('one');
@@ -1711,6 +1731,7 @@ test('starting another conversation while a reply streams without a card cancels
   chat.sessionManager.denyOpenPermissions = () => {};
   chat.sessionManager.closeSession = async () => {};
   chat.sessionManager.todos = () => [];
+  const statuses = recordReplyStatusAtSave(chat, t);
   const pending = chat.send('one');
   await flush();
   chat.turns[0].onDelta('partial text');
@@ -1723,6 +1744,7 @@ test('starting another conversation while a reply streams without a card cancels
   assert.equal(reply.turn.status, 'cancelled');
   assert.equal(reply.content, 'partial text', 'the reply keeps its text');
   assert.ok(chat.settings.threads.includes(t), 'saved with the earlier conversation');
+  assert.equal(statuses.at(-1), 'cancelled', 'the save after the turn holds the reply as cancelled');
   assert.deepEqual(chat.conversations.current().messages, []);
   assert.equal(chat.sendButton.text, 'Send');
   assert.equal(chat.sendButton.disabled, false);
@@ -2655,6 +2677,7 @@ test('switch: picking the conversation already shown changes nothing; one that i
 
 test('switch: scenario "Switch while a reply streams": the turn is cancelled and stays with the earlier conversation, not the switched-to one', async () => {
   const { chat, current, earlier } = chatWithHistory();
+  const statuses = recordReplyStatusAtSave(chat, current);
   const pending = chat.send('one');
   await flush();
   chat.turns[0].onDelta('partial');
@@ -2663,6 +2686,7 @@ test('switch: scenario "Switch while a reply streams": the turn is cancelled and
   chat.turns[0].finish({ status: 'cancelled', text: 'partial', cancelConfirmed: true });
   await pending;
   assert.equal(current.messages.at(-1).turn.status, 'cancelled');
+  assert.equal(statuses.at(-1), 'cancelled', 'saved as cancelled');
   assert.equal(current.messages.at(-1).content, 'partial');
   assert.equal(earlier.messages.length, 2, 'the switched-to conversation does not get the reply');
   assert.equal(chat.sendButton.text, 'Send');
@@ -4193,6 +4217,22 @@ test('action: a failed or cancelled action does not say the reply was empty', as
   await second;
   assert.ok(!notices.includes(EMPTY_NOTICE));
   assert.equal(logged.filter((e) => e.text.startsWith('Action reply empty')).length, 0);
+});
+
+test('gap-cleanup-2 baseline: an append action that fails with session.error shows "Copilot error: <message>", inserts nothing and logs the error line', async () => {
+  notices.length = 0;
+  logged.length = 0;
+  const { plugin, client, editor, inserted } = createActionPlugin();
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  client.sessions[0].emit('session.error', { message: 'model unavailable' });
+  client.sessions[0].emit('session.idle');
+  await run;
+  assert.deepEqual(inserted, []);
+  assert.deepEqual(notices, ['Copilot error: model unavailable']);
+  const lines = logged.filter((e) => e.source === 'editor-actions' && e.level === 'error');
+  assert.equal(lines.length, 1);
+  assert.match(lines[0].text, /Copilot SDK error:/);
 });
 
 test('action: an Escape keydown while the diff waits aborts nothing, not even another running action', async () => {
