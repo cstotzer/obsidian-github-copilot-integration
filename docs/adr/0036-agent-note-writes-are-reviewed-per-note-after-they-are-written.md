@@ -1,6 +1,6 @@
 # 0036. Agent note writes are reviewed per note, after they are written
 
-- Status: Proposed (turn-review, 2026-12-05; Christoph accepts or changes it at gate P)
+- Status: Accepted (Christoph, 2026-12-05, gate P of turn-review)
 - Amends: [0034](0034-the-agent-sees-notes-only-as-full-folder-links.md) point 5 (the prompt hook carries per-turn context)
 - Related: [0022](0022-plugin-tools-and-writes-against-an-approved-plan.md) (stands unchanged; see Consequences)
 - Date: 2026-12-05
