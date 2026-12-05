@@ -6,7 +6,9 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "rootDir": "./src",
-    "outDir": "dist"
+    "outDir": "dist",
+    // node-diff3 is ESM-only with an "exports" map; this resolution mode does not read it.
+    "paths": { "node-diff3": ["./node_modules/node-diff3/dist/ts/diff3.d.ts"] }
   },
   "include": ["src"]
 }

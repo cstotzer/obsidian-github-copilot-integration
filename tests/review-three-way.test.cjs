@@ -1,0 +1,102 @@
+// The three-way revert (turn-review, Decision 1 and F1): an agent write goes
+// back, the user's own edits stay.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+
+const { revertWrite, changeCount, firstChangeLine } = loadSource('core/vault-tools/three-way.ts');
+
+const L = (...lines) => lines.join('\n');
+const before = L('# Plan', 'Status: draft', 'Goal', 'Notes', '');
+const after = L('# Plan', 'Status: final', 'Goal', 'Notes', '');
+
+test('an agent line is reverted while a user line elsewhere stays', () => {
+  const current = L('# Plan', 'Status: final', 'Goal', 'Notes', 'Owner: Kim', '');
+  const r = revertWrite(current, { before, after });
+  assert.equal(r.text, L('# Plan', 'Status: draft', 'Goal', 'Notes', 'Owner: Kim', ''));
+  assert.deepEqual([r.reverted, r.kept], [1, 0]);
+});
+
+test('a user edit on the agent line stays and counts as kept', () => {
+  const current = L('# Plan', 'Status: final (checked)', 'Goal', 'Notes', '');
+  const r = revertWrite(current, { before, after });
+  assert.equal(r.text, current);
+  assert.deepEqual([r.reverted, r.kept], [0, 1]);
+});
+
+test('F1: a user line directly above the agent line stays, the agent line is reverted', () => {
+  const r = revertWrite(L('# Plan', 'Owner: Kim', 'Status: final', 'Goal', 'Notes', ''), { before, after });
+  assert.equal(r.text, L('# Plan', 'Owner: Kim', 'Status: draft', 'Goal', 'Notes', ''));
+  assert.deepEqual([r.reverted, r.kept], [1, 0]);
+});
+
+test('F1: a user line directly below the agent line stays, the agent line is reverted', () => {
+  const r = revertWrite(L('# Plan', 'Status: final', 'Owner: Kim', 'Goal', 'Notes', ''), { before, after });
+  assert.equal(r.text, L('# Plan', 'Status: draft', 'Owner: Kim', 'Goal', 'Notes', ''));
+  assert.deepEqual([r.reverted, r.kept], [1, 0]);
+});
+
+test('F1: a user line deleted directly next to the agent line stays deleted, the agent line is reverted', () => {
+  const r = revertWrite(L('# Plan', 'Status: final', 'Notes', ''), { before, after });
+  assert.equal(r.text, L('# Plan', 'Status: draft', 'Notes', ''));
+  assert.deepEqual([r.reverted, r.kept], [1, 0]);
+  const above = revertWrite(L('Status: final', 'Goal', 'Notes', ''), { before, after });
+  assert.equal(above.text, L('Status: draft', 'Goal', 'Notes', ''));
+  assert.deepEqual([above.reverted, above.kept], [1, 0]);
+});
+
+test('F1: an agent deletion at the same place as a user insertion counts as kept', () => {
+  const b = L('A', 'B', 'C', '');
+  const a = L('A', 'C', '');
+  const r = revertWrite(L('A', 'Mine', 'C', ''), { before: b, after: a });
+  assert.equal(r.text, L('A', 'Mine', 'C', ''));
+  assert.deepEqual([r.reverted, r.kept], [0, 1]);
+});
+
+test('an agent deletion is restored when the user edited elsewhere', () => {
+  const b = L('A', 'B', 'C', 'D', '');
+  const a = L('A', 'C', 'D', '');
+  const r = revertWrite(L('A', 'C', 'D', 'Mine', ''), { before: b, after: a });
+  assert.equal(r.text, L('A', 'B', 'C', 'D', 'Mine', ''));
+  assert.deepEqual([r.reverted, r.kept], [1, 0]);
+});
+
+test('a line the user already put back counts as reverted and changes nothing', () => {
+  const r = revertWrite(before, { before, after });
+  assert.equal(r.text, before);
+  assert.deepEqual([r.reverted, r.kept], [1, 0]);
+});
+
+test('two writes are reverted newest first, with a user edit between them kept (Decision 6)', () => {
+  const t0 = L('one', 'two', 'three', 'four', '');
+  const t1 = L('one', 'TWO', 'three', 'four', ''); // agent write 1
+  const t2 = L('one', 'TWO', 'three', 'user', 'four', ''); // the user added a line
+  const t3 = L('one', 'TWO', 'THREE', 'user', 'four', ''); // agent write 2
+  let text = revertWrite(t3, { before: t2, after: t3 }).text;
+  assert.equal(text, t2);
+  text = revertWrite(text, { before: t0, after: t1 }).text;
+  assert.equal(text, L('one', 'two', 'three', 'user', 'four', ''));
+});
+
+test('CRLF text round-trips byte for byte', () => {
+  const crlf = (s) => s.split('\n').join('\r\n');
+  const r = revertWrite(crlf(L('# Plan', 'Status: final', 'Goal', 'Notes', 'Owner: Kim', '')), { before: crlf(before), after: crlf(after) });
+  assert.equal(r.text, crlf(L('# Plan', 'Status: draft', 'Goal', 'Notes', 'Owner: Kim', '')));
+});
+
+test('a missing final newline is kept', () => {
+  const r = revertWrite('# Plan\nStatus: final\nGoal', { before: '# Plan\nStatus: draft\nGoal', after: '# Plan\nStatus: final\nGoal' });
+  assert.equal(r.text, '# Plan\nStatus: draft\nGoal');
+});
+
+test('changeCount counts hunks', () => {
+  assert.equal(changeCount(before, after), 1);
+  assert.equal(changeCount(L('a', 'b', 'c', 'd', 'e'), L('A', 'b', 'c', 'd', 'E')), 2);
+  assert.equal(changeCount(null, 'x'), 1);
+});
+
+test('the first change line is found in the current text after the user inserted lines above it', () => {
+  assert.equal(firstChangeLine(before, after, after), 1);
+  assert.equal(firstChangeLine(before, after, L('new 1', 'new 2', ...after.split('\n'))), 3);
+  assert.equal(firstChangeLine(before, before, before), null);
+});
