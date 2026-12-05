@@ -4565,6 +4565,80 @@ test('gap-cleanup-2 baseline: an append action that fails with session.error sho
   assert.match(lines[0].text, /Copilot SDK error:/);
 });
 
+// gap-cleanup-2 task 4.3: the CLI's no-response failure (an empty message, then session.error with errorType "query" and no code).
+const NO_RESPONSE = { errorType: 'query', message: 'No response was returned. Send your message again to retry.' };
+
+test('action: a no-response failure on an append action shows only the empty-reply notice, changes nothing and logs the info line with errorType', async () => {
+  notices.length = 0;
+  logged.length = 0;
+  const { plugin, client, editor, inserted } = createActionPlugin();
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  client.sessions[0].emit('assistant.message', { messageId: 'm', content: '' });
+  client.sessions[0].emit('session.error', NO_RESPONSE);
+  client.sessions[0].emit('session.idle');
+  await run;
+  assert.deepEqual(inserted, []);
+  assert.deepEqual(notices, [EMPTY_NOTICE]);
+  assert.equal(logged.filter((e) => e.source === 'editor-actions' && e.level === 'error').length, 0, 'no Copilot SDK error line');
+  const lines = logged.filter((e) => e.text.startsWith('Action reply empty'));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].source, 'editor-actions');
+  assert.equal(lines[0].level, 'info');
+  assert.match(lines[0].text, /"action":"Summarize"/);
+  assert.match(lines[0].text, /"model":"auto"/);
+  assert.match(lines[0].text, /"errorType":"query"/);
+  assert.ok(!lines[0].text.includes('No response was returned'), 'no message text in the log');
+});
+
+test('action: a no-response failure on a replace action opens no diff and leaves the note', async () => {
+  notices.length = 0;
+  const { plugin, client, editor, edits } = createEditorActionPlugin();
+  const run = plugin.executeAction(editor, replaceAction);
+  await flush();
+  client.sessions[0].emit('assistant.message', { content: '' });
+  client.sessions[0].emit('session.error', NO_RESPONSE);
+  client.sessions[0].emit('session.idle');
+  await run;
+  assert.equal(editorStubs.calls.filter((c) => c[0] === 'showInlineDiff').length, 0);
+  assert.deepEqual(edits, []);
+  assert.deepEqual(notices, [EMPTY_NOTICE]);
+});
+
+test('action: the same error with an errorCode, or without the empty message, still shows "Copilot error: …"', async () => {
+  for (const [events, label] of [
+    [(s) => { s.emit('assistant.message', { content: '' }); s.emit('session.error', { ...NO_RESPONSE, errorCode: 'E1' }); }, 'with a code'],
+    [(s) => { s.emit('session.error', NO_RESPONSE); }, 'without the empty message'],
+    [(s) => { s.emit('assistant.message', { content: '' }); s.emit('session.error', { message: NO_RESPONSE.message }); }, 'without a type'],
+    [(s) => { s.emit('assistant.message', { content: '' }); s.emit('session.error', { ...NO_RESPONSE, errorType: 'rate_limit' }); }, 'another type'],
+  ]) {
+    notices.length = 0;
+    const { plugin, client, editor, inserted } = createActionPlugin();
+    const run = plugin.executeAction(editor, appendAction);
+    await flush();
+    events(client.sessions[0]);
+    client.sessions[0].emit('session.idle');
+    await run;
+    assert.deepEqual(inserted, [], label);
+    assert.deepEqual(notices, [`Copilot error: ${NO_RESPONSE.message}`], label);
+  }
+});
+
+test('chat: the same no-response events still end the reply with the CLI\'s error note', async () => {
+  const client = fakeClient();
+  const { chat, t } = realChat(client);
+  const pending = chat.send('one');
+  await flush();
+  const session = client.sessions[0];
+  session.emit('assistant.message', { content: '' });
+  session.emit('session.error', NO_RESPONSE);
+  session.emit('session.idle');
+  await pending;
+  const reply = t.messages.at(-1);
+  assert.equal(reply.turn.status, 'failed');
+  assert.equal(noteOf(reply), `Error: ${NO_RESPONSE.message}`);
+});
+
 test('action: an Escape keydown while the diff waits aborts nothing, not even another running action', async () => {
   const { plugin, client, editor, edits } = createEditorActionPlugin();
   const review = deferred();

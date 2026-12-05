@@ -24,6 +24,14 @@ export interface TurnResult {
   cancelConfirmed?: boolean;
   /** The CLI stopped unexpectedly during the turn (runtime-crash-recovery); its session is gone. */
   runtimeLost?: true;
+  /** For a `failed` turn the CLI's `session.error` ended: its category and code, when it sent them (gap-cleanup-2, Decision 7). */
+  errorType?: string;
+  errorCode?: string;
+  /**
+   * For that `failed` turn: the main agent sent at least one message, every one with empty
+   * content, and no text streamed (the CLI's "no response" case).
+   */
+  replyEmpty?: true;
 }
 
 /**
@@ -90,6 +98,11 @@ export function runTurn(session: TurnSession, prompt: string, options: RunTurnOp
     let finalMessage = '';
     let endStatus: Exclude<TurnStatus, 'completed'> = 'cancelled';
     let endError: string | undefined;
+    let endErrorType: string | undefined;
+    let endErrorCode: string | undefined;
+    // The main agent's `message` events while the turn ran: how many, and whether one had content.
+    let mainMessages = 0;
+    let mainMessageWithContent = false;
     let inactivityTimer: unknown = null;
     let confirmTimer: unknown = null;
     let unsubscribe: () => void = () => {};
@@ -127,6 +140,14 @@ export function runTurn(session: TurnSession, prompt: string, options: RunTurnOp
       text,
       ...(endError !== undefined ? { error: endError } : {}),
       cancelConfirmed,
+      ...(endStatus === 'failed' ? failureFields() : {}),
+    });
+
+    // What the CLI's `session.error` said, and whether the reply was empty (a `failed` end comes only from an error event).
+    const failureFields = (): Pick<TurnResult, 'errorType' | 'errorCode' | 'replyEmpty'> => ({
+      ...(endErrorType !== undefined ? { errorType: endErrorType } : {}),
+      ...(endErrorCode !== undefined ? { errorCode: endErrorCode } : {}),
+      ...(mainMessages > 0 && !mainMessageWithContent && text === '' ? { replyEmpty: true as const } : {}),
     });
 
     // Stop forwarding output, optionally ask the CLI to stop, and wait for it
@@ -191,9 +212,19 @@ export function runTurn(session: TurnSession, prompt: string, options: RunTurnOp
           }
           break;
         case 'message':
-          if (phase === 'running' && mainAgent && event.content) finalMessage = event.content;
+          if (phase === 'running' && mainAgent) {
+            mainMessages++;
+            if (event.content) {
+              mainMessageWithContent = true;
+              finalMessage = event.content;
+            }
+          }
           break;
         case 'error':
+          if (phase === 'running') {
+            endErrorType = event.errorType;
+            endErrorCode = event.errorCode;
+          }
           startEnding('failed', event.message || 'Unknown error', false);
           break;
         case 'idle':

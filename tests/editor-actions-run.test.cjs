@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 
-const { completedReplyText, appendedText, actionPrompt, inlineEditAction, actionCommandId, actionModel, actionStartedDetails } = loadSource('core/actions/run.ts');
+const { completedReplyText, isNoResponse, appendedText, actionPrompt, inlineEditAction, actionCommandId, actionModel, actionStartedDetails } = loadSource('core/actions/run.ts');
 
 const action = (overrides = {}) => ({ name: 'Summarize', icon: '🍭', system: 'sys', prompt: 'Summarize it.', ...overrides });
 
@@ -74,4 +74,26 @@ test('completedReplyText: the trimmed text of a completed reply, \'\' when it is
   assert.equal(completedReplyText({ status: 'completed', text: '' }), '');
   for (const status of ['failed', 'inactive', 'cancelled']) assert.equal(completedReplyText({ status, text: 'partial' }), null, status);
   assert.equal(completedReplyText(null), null);
+});
+
+// gap-cleanup-2 task 4.3: isNoResponse matches the CLI's fields, never its text.
+test('isNoResponse: a failed turn with errorType "query", no errorCode and an empty reply', () => {
+  const base = { status: 'failed', text: '', errorType: 'query', replyEmpty: true };
+  assert.equal(isNoResponse(base), true);
+  assert.equal(isNoResponse({ ...base, error: 'any text at all' }), true, 'the message text is not read');
+});
+
+test('isNoResponse: every other combination is false', () => {
+  const base = { status: 'failed', text: '', errorType: 'query', replyEmpty: true };
+  assert.equal(isNoResponse({ ...base, status: 'completed' }), false);
+  assert.equal(isNoResponse({ ...base, status: 'inactive' }), false);
+  assert.equal(isNoResponse({ ...base, status: 'cancelled' }), false);
+  assert.equal(isNoResponse({ ...base, errorType: 'rate_limit' }), false);
+  assert.equal(isNoResponse({ ...base, errorType: undefined }), false);
+  assert.equal(isNoResponse({ ...base, errorCode: 'E1' }), false);
+  assert.equal(isNoResponse({ ...base, replyEmpty: undefined }), false);
+  assert.equal(isNoResponse({ ...base, runtimeLost: true }), false);
+  assert.equal(isNoResponse(null), false);
+  assert.equal(isNoResponse(undefined), false);
+  assert.equal(isNoResponse({ status: 'failed', text: '', error: 'No response was returned. Send your message again to retry.' }), false, 'the CLI\'s wording alone is not enough');
 });

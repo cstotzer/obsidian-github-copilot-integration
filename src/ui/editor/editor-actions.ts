@@ -11,7 +11,7 @@ import { showInlineDiff } from './inline-diff-view';
 import { InlineEditPopup } from './inline-edit-popup';
 import { CopilotActionModal } from './action-modal';
 import type { CopilotAction } from '../../core/actions/actions';
-import { actionModel, actionPrompt, completedReplyText, actionStartedDetails, appendedText, inlineEditAction, type InlineEditMode } from '../../core/actions/run';
+import { actionModel, actionPrompt, completedReplyText, isNoResponse, actionStartedDetails, appendedText, inlineEditAction, type InlineEditMode } from '../../core/actions/run';
 import type { ActionSettings } from '../../core/actions/settings';
 import type { Log } from '../../core/diagnostics/logger';
 import type { CatalogModel } from '../../core/ports/copilot-runtime';
@@ -214,6 +214,8 @@ export class EditorActions {
         // The runtime manager logged the crash at error.
         actionLog.warn('Action ended:', result.error);
         new Notice(result.error ?? 'Copilot stopped unexpectedly');
+      } else if (isNoResponse(result)) {
+        // The model returned nothing: the empty-reply notice below says so; this is no error (gap-cleanup-2, Decision 8).
       } else if (result.status === 'failed' || result.status === 'inactive') {
         actionLog.error('Copilot SDK error:', result.error);
         new Notice('Copilot error: ' + (result.error ?? 'Unknown error'));
@@ -253,9 +255,10 @@ export class EditorActions {
         // Insert only a completed reply; a failed, timed-out or cancelled turn
         // changes nothing in the note.
         const finalText = completedReplyText(result);
-        if (finalText === '') {
-          // A completed reply with nothing in it: the note stays as it is, and the user is told.
-          actionLog.info('Action reply empty, nothing inserted', { action: action.name, model });
+        const noResponse = isNoResponse(result);
+        if (finalText === '' || noResponse) {
+          // A completed reply with nothing in it, or none at all (the CLI's no-response failure): the note stays as it is, and the user is told.
+          actionLog.info('Action reply empty, nothing inserted', { action: action.name, model, ...(noResponse ? { errorType: result?.errorType } : {}) });
           new Notice("Copilot's reply was empty. Nothing changed.");
         } else if (finalText !== null) {
           const trackedRange = selectionTrackerId

@@ -120,12 +120,22 @@ function mapBody(type: string, data: Data, fromSubAgent: boolean): TurnEventBody
       return fromSubAgent ? null : { type: 'todos-changed' };
     // The turn's end belongs to the main agent; a sub-agent's never ends the turn.
     case 'session.error':
-      return fromSubAgent ? null : { type: 'error', message: str(data.message) ?? 'Unknown error' };
+      return fromSubAgent ? null : {
+        type: 'error',
+        message: str(data.message) ?? 'Unknown error',
+        ...optional('errorType', nonEmpty(str(data.errorType))),
+        ...optional('errorCode', nonEmpty(str(data.errorCode))),
+      };
     case 'session.idle':
       return fromSubAgent ? null : { type: 'idle' };
     default:
       return null;
   }
+}
+
+/** `value` when it is a non-empty string. */
+function nonEmpty(value: string | undefined): string | undefined {
+  return value ? value : undefined;
 }
 
 function optional<K extends string, V>(key: K, value: V | undefined): { [P in K]?: V } {
