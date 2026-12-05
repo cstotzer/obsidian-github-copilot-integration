@@ -2,7 +2,8 @@
 // MessageView per message, the queued block kept last, which reply offers
 // Regenerate, and the scroll that follows new content only while the user is
 // near the end (chat-transcript, design.md Decision 5; user-message-markdown,
-// Decision 7). A plain class the chat view builds; the DOM handles come from
+// Decision 7), also when a shown message grows later (an embed loads;
+// gap-cleanup-2, Decision 1). A plain class the chat view builds; the DOM handles come from
 // its deps, read per call, so a replaced handle reaches it.
 import { Notice } from 'obsidian';
 import type { ChatMessage, ChatThread } from '../../core/chat/types';
@@ -53,8 +54,13 @@ export class MessageList {
   views: Map<string, MessageView> = new Map();
   /** Whether the messages show their end: set by each scroll, so growth below does not unset it (user-message-markdown, Decision 7). */
   pinned = true;
-  /** Watches user messages, whose embeds load after they are shown, and keeps a pinned view at the bottom. */
+  /**
+   * Watches every shown message, whose embeds (images, notes) load after it is
+   * shown, and keeps a pinned view at the bottom (gap-cleanup-2, Decision 1).
+   */
   resize: ResizeObserver | null = null;
+  /** The ids of the shown user messages, the ones that lay out context labels. */
+  private readonly userIds = new Set<string>();
 
   constructor(private readonly deps: MessageListDeps) {}
 
@@ -68,15 +74,19 @@ export class MessageList {
       lastTop = el.scrollTop;
     });
     if (typeof ResizeObserver !== 'undefined') {
-      this.resize = new ResizeObserver(() => {
-        // The labels under a user message count which of them no longer fit its line (vault-context).
-        for (const view of this.views.values()) view.layoutContext();
+      this.resize = new ResizeObserver((entries) => {
+        // The labels under a user message count which of them no longer fit its line (vault-context);
+        // they depend on that message's own width, so only the resized user messages are laid out again.
+        const resized = new Set<Element>(entries?.map((entry) => entry.target) ?? []);
+        for (const [id, view] of this.views) {
+          if (this.userIds.has(id) && resized.has(view.el)) view.layoutContext();
+        }
         if (this.pinned) el.scrollTop = el.scrollHeight;
       });
     }
   }
 
-  /** Stops watching the user messages (the view is closing). */
+  /** Stops watching the messages (the view is closing). */
   detach(): void {
     this.resize?.disconnect();
     this.resize = null;
@@ -86,6 +96,7 @@ export class MessageList {
   destroy(): void {
     for (const view of this.views.values()) view.destroy();
     this.views.clear();
+    this.userIds.clear();
   }
 
   /** Draws the shown conversation's messages again, from the start. */
@@ -97,6 +108,7 @@ export class MessageList {
     this.resize?.disconnect();
     for (const view of this.views.values()) view.destroy();
     this.views.clear();
+    this.userIds.clear();
     const queueEl = this.deps.queueEl();
     if (queueEl) el.appendChild(queueEl);
 
@@ -134,13 +146,19 @@ export class MessageList {
     const el = this.deps.el();
     if (!el) return;
     const view = this.renderMessage(message);
-    this.views.get(message.id)?.destroy();
+    const earlier = this.views.get(message.id);
+    if (earlier) {
+      this.resize?.unobserve(earlier.el);
+      earlier.destroy();
+    }
     this.views.set(message.id, view);
+    if (message.role === 'user') this.userIds.add(message.id);
+    else this.userIds.delete(message.id);
     // Above the queued messages, which stay last.
     const queueEl = this.deps.queueEl();
     if (queueEl) el.insertBefore(view.el, queueEl);
     else el.appendChild(view.el);
-    if (message.role === 'user') this.resize?.observe(view.el);
+    this.resize?.observe(view.el);
   }
 
   /**
