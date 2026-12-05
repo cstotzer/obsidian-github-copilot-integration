@@ -67,6 +67,7 @@ const mocks = {
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
   // Recording stubs of the editor's CodeMirror modules (editor-actions): the tests that use them assert they were called.
   './ui/editor/spinner-plugin': { spinnerPlugin: editorStubs.spinnerKey },
+  './ui/editor/change-highlights': { changeHighlights: () => ({ extension: {}, refresh() {} }) },
   './ui/editor/request-position-tracker': {
     requestPositionTracker: {},
     trackSelectionRange: (...args) => editorStubs.track(...args),
@@ -81,6 +82,7 @@ const mocks = {
 };
 // editor-actions.ts imports the editor modules by their own paths and main.ts by ui/editor/...; loadSource matches the specifier as written, so one stub sits under each.
 mocks['./spinner-plugin'] = mocks['./ui/editor/spinner-plugin'];
+mocks['./change-highlights'] = mocks['./ui/editor/change-highlights'];
 mocks['./request-position-tracker'] = mocks['./ui/editor/request-position-tracker'];
 mocks['./inline-diff-view'] = mocks['./ui/editor/inline-diff-view'];
 mocks['../settings/confirm-modal'] = mocks['./ui/settings/confirm-modal'];

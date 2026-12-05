@@ -35,7 +35,10 @@ const editorStubs = {
   modals: [],
   popups: [],
   diffs: [],
-  reset() { this.modals.length = 0; this.popups.length = 0; this.diffs.length = 0; },
+  highlightHosts: [],
+  highlightsKey: { highlights: true },
+  refreshes: 0,
+  reset() { this.modals.length = 0; this.popups.length = 0; this.diffs.length = 0; this.highlightHosts.length = 0; this.refreshes = 0; },
 };
 class FakeFuzzySuggestModal {
   constructor(app) { this.app = app; }
@@ -63,6 +66,7 @@ const mocks = {
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
   './ui/editor/spinner-plugin': { spinnerPlugin: {} },
+  './ui/editor/change-highlights': { changeHighlights: (host) => { editorStubs.highlightHosts.push(host); return { extension: editorStubs.highlightsKey, refresh: () => { editorStubs.refreshes++; } }; } },
   './ui/editor/request-position-tracker': { requestPositionTracker: {}, trackSelectionRange: () => null, getTrackedRange: () => null, releaseTrackedRange: () => {} },
   './inline-edit-popup': { InlineEditPopup: FakeInlineEditPopup },
   './ui/editor/inline-diff-view': { inlineDiffField: {}, showInlineDiff: async (...args) => { editorStubs.diffs.push(args.slice(1)); return 'keep'; } },
@@ -73,6 +77,7 @@ const mocks = {
 };
 // editor-actions.ts imports the editor modules by their own paths and main.ts by ui/editor/...; loadSource matches the specifier as written, so one stub sits under each.
 mocks['./spinner-plugin'] = mocks['./ui/editor/spinner-plugin'];
+mocks['./change-highlights'] = mocks['./ui/editor/change-highlights'];
 mocks['./request-position-tracker'] = mocks['./ui/editor/request-position-tracker'];
 mocks['./inline-diff-view'] = mocks['./ui/editor/inline-diff-view'];
 const Plugin = loadSource('main.ts', mocks).default;
@@ -87,7 +92,7 @@ function createPlugin() {
   useRecordingLogger(plugin);
   // Field initializers do not run without the constructor.
   Object.defineProperty(plugin, 'toolRules', { value: new ToolRuleRegistry() });
-  const registered = { commands: [], commandObjects: [], tabs: 0, views: [], ribbon: 0, order: [], vaultEvents: [], localStorage: {}, activeFile: null };
+  const registered = { extensions: [], commands: [], commandObjects: [], tabs: 0, views: [], ribbon: 0, order: [], vaultEvents: [], localStorage: {}, activeFile: null };
   plugin.manifest = { id: 'copilot-agents' };
   plugin.app = {
     vault: { getName: () => 'Vault', adapter: {}, on: (name, callback) => { registered.vaultEvents.push([name, callback]); return {}; } },
@@ -97,7 +102,7 @@ function createPlugin() {
   };
   plugin.loadSettings = async function () { this.settingsStore = storeWith({}); };
   plugin.addSettingTab = () => { registered.tabs++; registered.order.push('settings tab'); };
-  plugin.registerEditorExtension = () => {};
+  plugin.registerEditorExtension = (extension) => { registered.extensions.push(extension); };
   plugin.registerView = (type) => { registered.views.push(type); registered.order.push('view'); };
   plugin.addRibbonIcon = () => { registered.ribbon++; };
   plugin.registerDomEvent = () => {};
@@ -522,6 +527,28 @@ test('the command: no leaf for the note declines as before, without a save', asy
   assert.ok(!w.order.includes('save'));
   assert.equal(w.vault.textOf('VT/Plan.md'), L('top', 'original', 'bottom'));
   await w.finish();
+});
+
+test('change-highlights: the extension is registered, the host reads the review set, and a recorded agent write refreshes the editors', async () => {
+  editorStubs.reset();
+  const { plugin, registered, gate } = createPlugin();
+  await plugin.onload();
+  assert.ok(registered.extensions.includes(editorStubs.highlightsKey));
+  assert.equal(editorStubs.highlightHosts.length, 1);
+  const [host] = editorStubs.highlightHosts;
+  assert.deepEqual(host.highlightsOf('VT/Plan.md', 'x'), { lines: [], removals: [] });
+  const { reviews, journal } = plugin.vaultTools;
+  const before = editorStubs.refreshes;
+  reviews.bind('a', 'conv-1', 't1');
+  journal.record({ id: 'a', tool: 'vault_edit_note', path: 'VT/Plan.md', before: 'a\nb', after: 'a\nB' });
+  assert.ok(editorStubs.refreshes > before, 'an agent write refreshes');
+  assert.deepEqual(host.highlightsOf('VT/Plan.md', 'a\nB'), { lines: [1], removals: [] });
+  const afterWrite = editorStubs.refreshes;
+  reviews.accept('conv-1', 'VT/Plan.md', 'button');
+  assert.ok(editorStubs.refreshes > afterWrite, 'closing a review refreshes');
+  gate.resolve();
+  await settle();
+  await plugin.runtime.shutdown();
 });
 
 test('reviews: the vault\'s rename and delete events reach the review set', async () => {

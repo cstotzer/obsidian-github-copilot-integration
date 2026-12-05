@@ -48,6 +48,8 @@ import { chatSettingsSection } from './ui/settings/chat-section';
 import { conversationsSettingsSection } from './ui/settings/conversations-section';
 import { actionsSettingsSection } from './ui/settings/actions-section';
 import { inlineDiffField } from './ui/editor/inline-diff-view';
+import { changeHighlights } from './ui/editor/change-highlights';
+import { NO_HIGHLIGHTS } from './core/vault-tools/highlights';
 import { ConsoleSink } from './core/diagnostics/console-sink';
 import { Logger, type Log } from './core/diagnostics/logger';
 import { DiagnosticsService } from './core/diagnostics/service';
@@ -270,6 +272,13 @@ export default class CopilotPlugin extends Plugin {
     this.registerEditorExtension(spinnerPlugin);
     this.registerEditorExtension(requestPositionTracker);
     this.registerEditorExtension(inlineDiffField);
+    // The agent's lines of an open review, in every editor of the note (change-highlights).
+    const highlights = changeHighlights({
+      highlightsOf: (path, text) => this.vaultTools?.reviews.highlightsOf(path, text) ?? NO_HIGHLIGHTS,
+      log: this.logger.forSource('vault-tools'),
+    });
+    this.registerEditorExtension(highlights.extension);
+    this.vaultTools?.reviews.subscribe(() => highlights.refresh());
 
     // Register chat view
     this.registerView(

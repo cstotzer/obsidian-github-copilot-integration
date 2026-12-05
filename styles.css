@@ -1528,3 +1528,46 @@
 .copilot-changed-notes-footer button {
   font-size: var(--font-ui-smaller);
 }
+
+/* ── change-highlights: the agent's lines in the editor gutter ─────────────── */
+
+/* A column in every Markdown editor, so the text never moves when the first bar appears. */
+.cm-gutters .copilot-agent-gutter {
+  width: 6px;
+  min-width: 6px;
+  padding: 0;
+  border: 0;
+  background-color: transparent;
+}
+
+.copilot-agent-gutter .cm-gutterElement {
+  position: relative;
+  padding: 0;
+}
+
+/* The bar fills its line's whole gutter cell, so consecutive lines show one bar. */
+.copilot-agent-line {
+  width: 3px;
+  height: 100%;
+  border-radius: 0;
+  background-color: var(--color-accent);
+  opacity: 0.7;
+}
+
+/* Where the agent removed lines: a small triangle at the top edge of the line below. */
+.copilot-agent-removed {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  border-top: 3px solid transparent;
+  border-bottom: 3px solid transparent;
+  border-left: 5px solid var(--color-accent);
+}
+
+/* A removal at the end of the note sits at the bottom edge of the last line. */
+.copilot-agent-removed.is-end {
+  top: auto;
+  bottom: 0;
+}
