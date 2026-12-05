@@ -39,10 +39,13 @@ export class ChatViews {
     return this.list().some((view) => view !== except && view.run.currentThreadId === id);
   }
 
-  /** The first chat leaf's view, not filtered by class ("Send to Copilot Chat" has always used it so). */
-  firstLeafView(): CopilotChatView | undefined {
-    const leaves = this.host.workspace().getLeavesOfType(VIEW_TYPE_COPILOT_CHAT);
-    return leaves.length === 0 ? undefined : (leaves[0].view as CopilotChatView);
+  /** The first chat leaf that is a loaded chat view; a deferred leaf is loaded first ("Send to Copilot Chat"). */
+  async firstLeafView(): Promise<CopilotChatView | undefined> {
+    for (const leaf of this.host.workspace().getLeavesOfType(VIEW_TYPE_COPILOT_CHAT)) {
+      await leaf.loadIfDeferred();
+      if (leaf.view instanceof CopilotChatView) return leaf.view;
+    }
+    return undefined;
   }
 
   async activate(): Promise<void> {

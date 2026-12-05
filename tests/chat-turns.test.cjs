@@ -3714,9 +3714,38 @@ test('context chips: the plugin\'s menu action hands the view the note\'s path a
   const handed = [];
   const plugin = Object.create(Plugin.prototype);
   plugin.chatViews.activate = async () => {};
-  plugin.app = { workspace: { getLeavesOfType: () => [{ view: { setContextAndFocus: (s) => handed.push(s) } }] } };
+  const view = Object.create(CopilotChatView.prototype);
+  view.setContextAndFocus = (s) => handed.push(s);
+  plugin.app = { workspace: { getLeavesOfType: () => [{ view, loadIfDeferred: async () => {} }] } };
   await sendSelectionToChat(plugin.chatViews, 'words', { file: { basename: 'Ideas', path: 'Notes/Ideas.md' } }, { fromLine: 10, toLine: 14 });
   assert.deepEqual(handed, [{ text: 'words', sourceFile: 'Ideas', path: 'Notes/Ideas.md', fromLine: 10, toLine: 14 }]);
+});
+
+test('send selection: a deferred chat leaf is loaded first, and its view then gets the selection', async () => {
+  const handed = [];
+  const plugin = Object.create(Plugin.prototype);
+  plugin.chatViews.activate = async () => {};
+  const real = Object.create(CopilotChatView.prototype);
+  real.setContextAndFocus = (s) => handed.push(s);
+  const leaf = { view: { deferred: true }, loadIfDeferred: async () => { leaf.view = real; } };
+  plugin.app = { workspace: { getLeavesOfType: () => [leaf] } };
+  await sendSelectionToChat(plugin.chatViews, 'words', { file: { basename: 'Ideas', path: 'Notes/Ideas.md' } }, { fromLine: 1, toLine: 2 });
+  assert.equal(handed.length, 1);
+});
+
+test('send selection: a chat leaf that is not a chat view is skipped without throwing', async () => {
+  const handed = [];
+  const plugin = Object.create(Plugin.prototype);
+  plugin.chatViews.activate = async () => {};
+  const real = Object.create(CopilotChatView.prototype);
+  real.setContextAndFocus = (s) => handed.push(s);
+  const stray = { view: {}, loadIfDeferred: async () => {} };
+  plugin.app = { workspace: { getLeavesOfType: () => [stray] } };
+  await sendSelectionToChat(plugin.chatViews, 'words', { file: { basename: 'Ideas', path: 'Notes/Ideas.md' } }, { fromLine: 1, toLine: 2 });
+  assert.deepEqual(handed, []);
+  plugin.app = { workspace: { getLeavesOfType: () => [stray, { view: real, loadIfDeferred: async () => {} }] } };
+  await sendSelectionToChat(plugin.chatViews, 'words', { file: { basename: 'Ideas', path: 'Notes/Ideas.md' } }, { fromLine: 1, toLine: 2 });
+  assert.equal(handed.length, 1, 'the next leaf that is a chat view gets it');
 });
 
 test('context chips: a long note shows as a reference once the conversation\'s model has a limit, and the catalog arriving later applies', () => {

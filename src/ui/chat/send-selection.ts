@@ -17,7 +17,7 @@ export async function sendSelectionToChat(
 ): Promise<void> {
   await views.activate();
 
-  const chatView = views.firstLeafView();
+  const chatView = await views.firstLeafView();
   if (!chatView) return;
   const fileName = view.file?.basename || 'unknown';
   chatView.setContextAndFocus({ text: selection, sourceFile: fileName, path: view.file?.path ?? '', ...lines });
