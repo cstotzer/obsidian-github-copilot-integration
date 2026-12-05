@@ -181,7 +181,7 @@ function chatWorkspace(plugin, { open = 0 } = {}) {
   const calls = [];
   const leaves = [];
   const newLeaf = () => {
-    const leaf = { view: new FakeChatView(), detach() { calls.push('detach'); leaves.splice(leaves.indexOf(leaf), 1); } };
+    const leaf = { view: new FakeChatView(), loadIfDeferred: async () => {}, detach() { calls.push('detach'); leaves.splice(leaves.indexOf(leaf), 1); } };
     return leaf;
   };
   for (let i = 0; i < open; i++) leaves.push(newLeaf());
