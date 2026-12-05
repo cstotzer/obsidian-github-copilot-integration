@@ -45,7 +45,7 @@ Every task group ends with `npm test` and `npm run build:release` passing. Run e
 ## 5. Checks
 
 - [x] 5.1 Full run: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release`; `openspec validate gap-cleanup-2 --strict`. Record the counts here.
-  - Recorded (APPLY-1, 2026-12-06): `npm test` 2369 pass, 0 fail (2333 before this change); `npm run lint` clean; `npm run typecheck` clean; `npm run build:release` ok, `dist/main.js` 718 kB (718,000 bytes by `ls`); `openspec validate gap-cleanup-2 --strict` valid.
+  - Recorded (APPLY-1, 2026-12-06): `npm test` 2369 pass, 0 fail (2333 before this change); `npm run lint` clean; `npm run typecheck` clean; `npm run build:release` ok, `dist/main.js` 717698 bytes; `openspec validate gap-cleanup-2 --strict` valid.
 - [x] 5.2 Opt-in integration tests that touch these paths: `node --test tests-integration/turn-lifecycle.test.cjs` (cancel still confirmed) and `tests-integration/turn-events.test.cjs`. Record the results here.
   - Recorded (APPLY-1, 2026-12-06): `tests-integration/turn-lifecycle.test.cjs`: 3 pass (abort confirmed, "confirm time 7 ms"); `tests-integration/turn-events.test.cjs`: 4 pass (CLI 1.0.117, protocol 4).
 - [ ] 5.3 Manual checks in the dev Obsidian (AGENTS.md, Manual checks; `obsidian-ui` MCP; screenshots `.ui-checks/gap-cleanup-2-<step>.png`), recorded here with what was done:
