@@ -13,9 +13,9 @@ Typing `[[` in the chat input SHALL open a bounded note picker of the Markdown n
 - **THEN** "Data Governance" is listed before "MySQL", which matches only through its folder
 
 #### Scenario: A name that starts with the query comes first
-- **GIVEN** the vault has `Concepts/Data Management/Data Governance.md`, `Guides/Data Governance Guide.md` and `Tools/Databases/Google BigQuery.md`
+- **GIVEN** the vault has `Concepts/Data Management/Data Governance.md` and `Guides/Data Governance Guide.md`
 - **WHEN** the user types "[[data gov"
-- **THEN** the picker lists "Data Governance", "Data Governance Guide" and "Google BigQuery", in that order
+- **THEN** the picker lists "Data Governance" before "Data Governance Guide"
 
 #### Scenario: Rows show the label and the folder
 - **WHEN** the user types `[[` and the picker lists `Projects/Alpha/Plan.md` and `Inbox.md`
