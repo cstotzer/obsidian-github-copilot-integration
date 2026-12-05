@@ -1641,6 +1641,51 @@ test('closeAll denies open cards, then disconnects every session of the view, al
   assert.equal((await running).status, 'cancelled');
 });
 
+test('denyAllOpenPermissions denies the cards of every session and disconnects none', async () => {
+  const client = fakeClient();
+  const manager = new ChatSessionManager(() => readyRuntime(client), chatLog, { timers: fakeTimers() });
+  await manager.getOrCreateSession({ ...thread(), id: 'a' });
+  await manager.getOrCreateSession({ ...thread(), id: 'b' });
+  manager.denyAllOpenPermissions('closed');
+  assert.deepEqual(client.sessions[0].calls, ['deny:closed']);
+  assert.deepEqual(client.sessions[1].calls, ['deny:closed']);
+  assert.equal(manager.hasSession('a'), true);
+  assert.equal(manager.hasSession('b'), true);
+});
+
+test('whenTurnEnded: resolves at once with no turn, and after the reply is saved when one runs', async () => {
+  const { chat, thread: t } = createChat();
+  await chat.sendFlow.whenTurnEnded();
+  let releaseSave;
+  chat.conversations.save = () => new Promise((resolve) => { releaseSave = resolve; });
+  const pending = chat.send('one');
+  await flush();
+  let ended = false;
+  const waiting = chat.sendFlow.whenTurnEnded().then(() => { ended = true; });
+  chat.turns[0].finish({ status: 'completed', text: 'done' });
+  await flush();
+  assert.equal(ended, false, 'the turn has ended but the save has not finished');
+  releaseSave();
+  await waiting;
+  await pending;
+  assert.equal(ended, true);
+  assert.equal(t.messages.at(-1).turn.status, 'completed');
+});
+
+test('a renderReply that throws after the turn has ended still leaves the reply saved with its final status', async () => {
+  const { chat, thread: t } = createChat();
+  const statuses = recordReplyStatusAtSave(chat, t);
+  const pending = chat.send('one');
+  await flush();
+  chat.turns[0].onDelta('partial');
+  chat.messageList.renderReply = () => { throw new Error('view destroyed'); };
+  chat.sendFlow.abort();
+  chat.turns[0].finish({ status: 'cancelled', text: 'partial', cancelConfirmed: true });
+  await assert.rejects(pending, /view destroyed/);
+  assert.deepEqual(statuses, ['cancelled']);
+  await chat.sendFlow.whenTurnEnded();
+});
+
 test('closeAll denies the cards of every session before it waits for any disconnect', async () => {
   const client = fakeClient();
   const manager = new ChatSessionManager(() => readyRuntime(client), chatLog, { timers: fakeTimers() });

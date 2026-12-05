@@ -175,8 +175,29 @@ export class SendFlow {
     this.deps.queueView()?.render(this.queue.items, { held: this.queue.held, turnRunning: this.queue.turnRunning });
   }
 
-  /** One turn: the user message and reply, the prompt with context read now, the send and the save. */
+  /** Resolves once `runTurnFor` has finished the running turn's reply and saved it; at once while no turn runs. */
+  whenTurnEnded(): Promise<void> {
+    return this.turnEnded ?? Promise.resolve();
+  }
+
+  /** The running turn's end, for `whenTurnEnded()`. */
+  private turnEnded: Promise<void> | null = null;
+
+  /** One turn, tracked for `whenTurnEnded()`. */
   private async runTurnFor(currentThread: ChatThread, content: string, selectionContext: SelectionContext | null): Promise<TurnEnding> {
+    let resolveEnded!: () => void;
+    const ended = new Promise<void>((resolve) => { resolveEnded = resolve; });
+    this.turnEnded = ended;
+    try {
+      return await this.runTurnBody(currentThread, content, selectionContext);
+    } finally {
+      if (this.turnEnded === ended) this.turnEnded = null;
+      resolveEnded();
+    }
+  }
+
+  /** One turn: the user message and reply, the prompt with context read now, the send and the save. */
+  private async runTurnBody(currentThread: ChatThread, content: string, selectionContext: SelectionContext | null): Promise<TurnEnding> {
     const signal = this.run.startTurn(currentThread.id);
     this.queue.turnStarted();
     this.renderQueue();
@@ -270,15 +291,21 @@ export class SendFlow {
       new Notice(`Error: ${result.error ?? 'Unknown error'}`);
     }
 
-    // The message is final now (finishReply).
-    finishReply(assistantMessage, transcript, result, started, Date.now());
-    this.deps.renderReply(assistantMessage.id, transcript.tree());
-    this.deps.updateMessageContent(assistantMessage.id, assistantMessage.content, false);
-    this.deps.refreshRegenerate();
-    // The idle state of the conversation on screen, which may no longer be this turn's (turn-end-fixes, Decision 1).
-    this.deps.statusLine()?.stop(...this.deps.idleStatus());
+    // The message is final now (finishReply); the abort reason says whether a closing view cancelled it (gap-cleanup-2, Decision 4).
+    finishReply(assistantMessage, transcript, result, started, Date.now(), signal.reason);
     currentThread.updated = Date.now();
-    await this.deps.save(currentThread.id);
+    // The save starts before the UI updates, so one that throws (or a view that is already destroyed) cannot drop it;
+    // what it writes is fixed now, because the save takes the conversation's text when it is called (Decision 11, F3).
+    const saving = this.deps.save(currentThread.id);
+    try {
+      this.deps.renderReply(assistantMessage.id, transcript.tree());
+      this.deps.updateMessageContent(assistantMessage.id, assistantMessage.content, false);
+      this.deps.refreshRegenerate();
+      // The idle state of the conversation on screen, which may no longer be this turn's (turn-end-fixes, Decision 1).
+      this.deps.statusLine()?.stop(...this.deps.idleStatus());
+    } finally {
+      await saving;
+    }
     return turnEnding(result, notConnected);
   }
 
