@@ -15,7 +15,7 @@ Every task group ends with `npm test` and `npm run build:release` passing. No ve
 
 ## 1. Tests first for the touched baseline
 
-- [ ] 1.1 Check the evidence table in design.md against today's code, and add the tests it lacks before anything moves:
+- [x] 1.1 Check the evidence table in design.md against today's code, and add the tests it lacks before anything moves:
   - `tests/prompt-hook.test.cjs` for `createLinkReminderHook`: a root prompt gets `{ additionalContext: text }`; a sub-agent prompt (`agentId`) gets nothing; a throwing log or input ends in no context and no throw;
   - a case in `tests/permission-card.test.cjs` that an applied write's line holds the outcome text.
 
