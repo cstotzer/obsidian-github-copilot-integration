@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Typing [[ in the chat input offers notes to link
-Typing `[[` in the chat input SHALL open a note picker listing only Markdown notes the vault tools may read, matched fuzzily on name and folder against the text after `[[`, bounded: name matches first, then folder-only matches, best first in each. A row SHALL show the note's shortest unique label and, dimmed on a line below, its folder; never `.md`. A single `[`, or a caret after `|` in the link, SHALL NOT open it. A note whose path holds `[`, `]`, `|`, `#` or `^` SHALL NOT be offered.
+Typing `[[` in the chat input SHALL open a bounded note picker of the Markdown notes the vault tools may read, matching the text after `[[` fuzzily on name and folder: names starting with it in dictionary order, other name matches best first, then folder-only. A row SHALL show the note's shortest unique label and, dimmed on a line below, its folder; never `.md`. A single `[` or a caret after `|` SHALL NOT open it. A note whose path holds `[`, `]`, `|`, `#` or `^` SHALL NOT be offered.
 
 #### Scenario: The picker opens on [[
 - **WHEN** the user types "Read [[pla"
@@ -11,6 +11,11 @@ Typing `[[` in the chat input SHALL open a note picker listing only Markdown not
 - **GIVEN** the vault has `Concepts/Data Governance.md` and `Tools/Databases/MySQL.md`
 - **WHEN** the user types "[[dat"
 - **THEN** "Data Governance" is listed before "MySQL", which matches only through its folder
+
+#### Scenario: A name that starts with the query comes first
+- **GIVEN** the vault has `Concepts/Data Management/Data Governance.md`, `Guides/Data Governance Guide.md` and `Tools/Databases/Google BigQuery.md`
+- **WHEN** the user types "[[data gov"
+- **THEN** the picker lists "Data Governance", "Data Governance Guide" and "Google BigQuery", in that order
 
 #### Scenario: Rows show the label and the folder
 - **WHEN** the user types `[[` and the picker lists `Projects/Alpha/Plan.md` and `Inbox.md`
