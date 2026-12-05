@@ -104,13 +104,6 @@ An approval for the session SHALL hold only for the session of the conversation 
 - **WHEN** Obsidian restarts and the agent fetches from example.com in the same conversation
 - **THEN** a card asks again
 
-### Requirement: Writes never get a session option
-A call that changes files or notes SHALL always show a card with Allow once and Deny, and SHALL NOT offer Allow for this session.
-
-#### Scenario: A write tool
-- **WHEN** a plugin tool registered as a write tool asks to change a note
-- **THEN** the card offers Allow once and Deny only
-
 ### Requirement: Built-in shell and file tools are not offered
 Chat sessions, and the sub-agents they start, SHALL NOT be offered the CLI's built-in tools for running shell commands or reading, searching and writing files. A request for such a tool that arrives anyway SHALL be denied without a card.
 
@@ -191,7 +184,7 @@ A tool call SHALL run only when the user allowed it, the user allowed its scope 
 - **THEN** the call is denied, an error line shows in the card's place, and the chat keeps accepting messages
 
 ### Requirement: Permission decisions are logged without arguments
-Each decision SHALL be logged from `tool-permissions` at info. The line SHALL give the request's kind, the tool, the MCP server, the outcome, who decided (the user, a session approval, a rule or the hook) and how long the request waited. It SHALL NOT contain arguments or diffs. Arguments MAY be logged at debug, redacted and cut to 500 characters, except those of a plugin tool, which SHALL be logged as `[plugin tool: not logged]`.
+Each decision SHALL be logged from `tool-permissions` at info. The line SHALL give the request's kind, the tool, the MCP server, the outcome, who decided (the user, a session approval, a rule or the hook) and how long the request waited. It SHALL NOT contain arguments or note text. Arguments MAY be logged at debug, redacted and cut to 500 characters, except those of a plugin tool, which SHALL be logged as `[plugin tool: not logged]`.
 
 #### Scenario: A denied fetch at info
 - **GIVEN** "Log level" is info
@@ -209,9 +202,14 @@ Each decision SHALL be logged from `tool-permissions` at info. The line SHALL gi
 - **WHEN** the agent edits a note with the vault edit tool
 - **THEN** the `tool-permissions` debug line for the request names the kind and the tool and holds `[plugin tool: not logged]`, and no text of the passage or the new text
 
+#### Scenario: A plugin write allowed by rule
+- **WHEN** the agent creates a note with the vault create tool
+- **THEN** the `tool-permissions` decision line names kind `custom-tool` and `vault_create_note`, reads allowed by rule, and holds neither the path nor the note's text
+
 #### Scenario: A plugin write refused before its card
-- **WHEN** a plugin write is refused before its card
-- **THEN** the `tool-permissions` decision line reads denied by rule with the reason `refused`, and holds neither the path nor the reason
+- **GIVEN** "Allowed folders" holds `Projects`
+- **WHEN** the agent edits `Journal/Today.md`, which the write tool refuses (a write has no card, so nothing is refused before one)
+- **THEN** the `tool-permissions` decision line reads allowed by rule, and holds neither the path nor the reason
 
 ### Requirement: Plugin read tools run without a card
 A call of a plugin tool registered as a read tool SHALL run without an approval card and without a one-line approval below its block. It SHALL show as a tool block like any other call. If a permission request for such a call arrives anyway, the plugin SHALL allow it by rule without a card.
@@ -224,61 +222,34 @@ A call of a plugin tool registered as a read tool SHALL run without an approval 
 - **WHEN** the CLI sends a permission request for a plugin read tool
 - **THEN** the call is allowed by rule without a card, and a `tool-permissions` line logs it as allowed by rule
 
-### Requirement: A plugin write that cannot be done is denied without a card
-When the plugin cannot prepare a plugin write tool's change before asking, the request SHALL be denied without a card. The agent's feedback SHALL start with "Not a user decision: the plugin refused this call because", followed by the reason, and the block SHALL show as refused by the plugin with "refused: <reason>" on its row. If preparing throws an error, the request SHALL be denied, the block SHALL show as failed, and an error SHALL be logged.
-
-#### Scenario: Outside the allowed folders
-- **GIVEN** "Allowed folders" holds `Projects`
-- **WHEN** the agent edits `Journal/Today.md`
-- **THEN** no card opens, the block shows a red cross and "refused: allowed", expanding it shows that the note is outside the allowed folders, and nothing is written
-- **AND** the agent's feedback starts with "Not a user decision: the plugin refused this call because"
-
-#### Scenario: Preparing fails
-- **WHEN** preparing a write throws an error
-- **THEN** the call is denied without a card, its block shows as failed, and an error is logged
-
 ### Requirement: A card from a sub-agent names the sub-agent
 An approval card for a call that a sub-agent made SHALL name that sub-agent, open and in its one line, besides showing inside the sub-agent's block. A saved reply SHALL keep the name in the one line.
 
 #### Scenario: A sub-agent's write
-- **GIVEN** the user allowed a sub-agent "Tidy notes" to start
+- **GIVEN** the user allowed a sub-agent "Tidy notes" to start, and "Agents can change notes" is on
 - **WHEN** that sub-agent edits a note
-- **THEN** the write's card shows inside the sub-agent's block and names "Tidy notes"
+- **THEN** no card opens: the write's block shows inside the sub-agent's block, which names "Tidy notes"
+
+#### Scenario: A sub-agent's MCP call
+- **GIVEN** the user allowed a sub-agent "Tidy notes" to start
+- **WHEN** that sub-agent calls an MCP tool that asks
+- **THEN** the call's card shows inside the sub-agent's block and names "Tidy notes"
 - **AND** after Allow once, its one line still names "Tidy notes"
 
-### Requirement: An approval card names a vault tool's note by its label
-When the main argument of a vault tool's call names a note inside the scope, the approval card SHALL show that argument as the note's label (the shortest unique name without `.md`), linked to the note, and the card's "allowed once" line SHALL end with the same link. The card's arguments SHALL still show the call's arguments as sent.
+### Requirement: Plugin write tools run without a card
+A call of a plugin tool registered as a write tool, in a chat session or one of its sub-agents, SHALL be allowed by rule without an approval card and without a one-line approval below its block; the user reviews its result afterwards (vault-tools). It SHALL show as a tool block like any other call. In an editor action or inline edit, such a request SHALL be denied. Nothing SHALL offer "Allow for this session" for a write.
 
-#### Scenario: A vault tool names a note
-- **GIVEN** the vault has `Projects/Plan.md` and no other note named "Plan"
-- **WHEN** the agent asks to edit `[[Plan]]`, or `Projects/Plan.md`
-- **THEN** the card's first line is "Plan" as a link to `Projects/Plan`, without `.md`
-- **AND** the card's arguments show the call's arguments as sent
+#### Scenario: A vault edit
+- **GIVEN** "Agents can change notes" is on
+- **WHEN** the agent edits a note with the vault edit tool
+- **THEN** no card opens, no "Allowed …" line shows, and the reply shows the call's block
+- **AND** a `tool-permissions` line logs the request as allowed by rule
 
-#### Scenario: After Allow once on a note
-- **GIVEN** a card for reading `Projects/Plan.md`, the only note named "Plan"
-- **WHEN** the user allows it once
-- **THEN** the line ends with "Plan" as a link to `Projects/Plan`, without `.md`
+#### Scenario: A sub-agent's write
+- **GIVEN** the user allowed a sub-agent to start, and "Agents can change notes" is on
+- **WHEN** the sub-agent creates a note with the vault create tool
+- **THEN** no card opens, and the call's block shows inside the sub-agent's block
 
-#### Scenario: After a restart
-- **GIVEN** a reply with an answered card for reading a note was saved
-- **WHEN** the chat shows that reply after a restart
-- **THEN** the line names the tool without the note, as before this change
-
-### Requirement: An approval card shows a vault tool's other main argument without `.md`
-When the main argument of a vault tool's call names no note inside the scope (a note outside the scope, a link to nothing, or a missing path), the approval card and its "allowed once" line SHALL show the argument as written but without a trailing `.md` (in any case), as plain text and not a link. The card's arguments SHALL still show the call's arguments as sent. Every other tool's main argument SHALL show as written.
-
-#### Scenario: A vault tool names a note outside the scope
-- **GIVEN** "Allowed folders" is `Journal` and the vault has `Projects/Plan.md`
-- **WHEN** a card shows for a vault tool whose main argument is `[[Plan]]`
-- **THEN** the card's first line is `[[Plan]]` as written, not a link, and does not name `Projects/Plan.md`
-
-#### Scenario: A vault tool names a path outside the scope
-- **GIVEN** "Allowed folders" is `Journal`
-- **WHEN** a card shows for a vault tool whose main argument is `Projects/Plan.md`
-- **THEN** the card's first line is "Projects/Plan" as plain text, not a link
-- **AND** the card's arguments show `Projects/Plan.md` as sent
-
-#### Scenario: Another tool's main argument
-- **WHEN** the agent asks to fetch `https://example.com`
-- **THEN** the card's first line is `https://example.com` as written
+#### Scenario: An action session
+- **WHEN** a permission request for a plugin write tool arrives from an editor action's session
+- **THEN** it is denied without a card

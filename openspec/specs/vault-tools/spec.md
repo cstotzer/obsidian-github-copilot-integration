@@ -142,12 +142,17 @@ A vault tool call that cannot be done SHALL fail with a message for the agent th
 - **THEN** the call fails with a message that the tool failed inside the plugin, an error is logged, and the chat keeps accepting messages
 
 ### Requirement: The user turns note changes on and off
-The "Vault tools" section SHALL offer "Agents can change notes" (on or off; default off). Every new chat session SHALL get the vault tools that read, list and search notes. Only while the setting is on SHALL a new chat session also get the vault tools that create and edit notes. While it is off, a write call in an open session SHALL be refused, telling the agent that changing notes is turned off. The change SHALL apply without a restart.
+The "Vault tools" section SHALL offer "Agents can change notes" (on or off; default off); its description SHALL say that changes apply at once and are reviewed in the Changed notes block. Every new chat session SHALL get the vault read tools, and only while the setting is on also the tools that create and edit notes. While it is off, a write call in an open session SHALL be refused, telling the agent that changing notes is turned off. The change SHALL apply without a restart.
 
 #### Scenario: Off by default
 - **GIVEN** the plugin was just installed
 - **WHEN** the user opens the "Vault tools" section
 - **THEN** "Agents can change notes" is off
+
+#### Scenario: The setting's description
+- **WHEN** the user opens the "Vault tools" section
+- **THEN** the description of "Agents can change notes" says that changes apply at once and that they are reviewed in the Changed notes block above the chat input
+- **AND** it does not say that each change waits for the user's approval
 
 #### Scenario: Turned off
 - **GIVEN** "Agents can change notes" is off
@@ -180,12 +185,17 @@ The "Vault tools" section SHALL offer "Allowed folders": vault folders, one per 
 - **THEN** the section lists `../outside` as ignored, a warning under the field says that no folder is available to vault tools, and the read fails because no note is in the scope
 
 ### Requirement: Sub-agents use the vault tools like the agent that started them
-A sub-agent that a chat agent starts SHALL get the same vault tools, with the same scope and the same setting. Its reads SHALL run without a card and show as tool blocks inside the sub-agent's block.
+A sub-agent that a chat agent starts SHALL get the same vault tools, with the same scope and the same setting. Its reads, and its writes while "Agents can change notes" is on, SHALL run without a card and show as tool blocks inside the sub-agent's block. Its applied writes SHALL join the open reviews of the conversation that started it.
 
 #### Scenario: A sub-agent reads a note
 - **GIVEN** the user allowed a sub-agent start
 - **WHEN** the sub-agent reads `Projects/Plan.md`
 - **THEN** it gets the note's text without a card, and the read's block shows inside the sub-agent's block
+
+#### Scenario: A sub-agent edits a note
+- **GIVEN** the user allowed a sub-agent start, and "Agents can change notes" is on
+- **WHEN** the sub-agent edits `Projects/Plan.md`
+- **THEN** no card opens, the edit's block shows inside the sub-agent's block, and the Changed notes block lists `Plan`
 
 ### Requirement: Vault tool calls are logged without note content
 Each read, list and search SHALL be logged from `vault-tools` at debug with the tool, the path or the query's length, the number of results and the duration. A note link SHALL be logged at debug with the note it resolved to, never with its heading or display text. A refused path or link SHALL be logged at warn with the tool, the path or link and the rule. A failure inside a tool SHALL be logged at error. No log line SHALL contain note text or the text of a search query.
@@ -204,113 +214,64 @@ Each read, list and search SHALL be logged from `vault-tools` at debug with the 
 - **WHEN** the agent reads `[[Plan#Salary review]]`, which resolves to `Projects/Plan.md`
 - **THEN** the log has a `vault-tools` debug line naming the tool, the link's note part and `Projects/Plan.md`, and the words "Salary review" appear in no log line
 
-### Requirement: The agent creates a note after the user approves it
-A chat agent SHALL be able to create a Markdown note inside the scope with a given text, given the new note's link or its vault path. The call SHALL show an approval card with Allow once and Deny, and the note SHALL be created only after Allow once. Missing folders on the note's path SHALL be created with it. A path where a note already exists, or where a note or folder exists with a different case, SHALL be refused. The result SHALL name the created note by its link from the vault root.
-
-#### Scenario: Create a note
-- **WHEN** the agent creates `Projects/Ideas.md` and the user clicks Allow once
-- **THEN** the note exists with the agent's text, and the agent is told that `[[Projects/Ideas]]` was created, without `Projects/Ideas.md`
-
-#### Scenario: The note exists
-- **GIVEN** `Projects/Ideas.md` exists
-- **WHEN** the agent creates `Projects/Ideas.md`
-- **THEN** no card opens, nothing is written, and the agent is told that `[[Projects/Ideas]]` exists and to use the edit tool
-
-#### Scenario: No note given
-- **WHEN** the agent calls the create tool without a path
-- **THEN** the call is refused with an example link such as `[[Folder/Note]]`
-- **AND** creating that example link is accepted by the tool
-
 ### Requirement: The agent edits a note by replacing one exact passage
-A chat agent SHALL be able to change a Markdown note inside the scope by giving a passage of its current text, which SHALL occur exactly once, and the text to put in its place. The call SHALL show an approval card with Allow once and Deny, and the note SHALL change only after Allow once. The card SHALL name the note by its label; the result SHALL name the note by its link from the vault root. A passage that does not occur, or occurs more than once, SHALL be refused without a card.
+While "Agents can change notes" is on, a chat agent SHALL be able to change a Markdown note inside the scope, without a card, by giving a passage and its replacement. The passage SHALL be looked for in the note's text as it is when the write runs, in one read-and-write step that loses no key the user types meanwhile, and SHALL occur there exactly once; otherwise nothing SHALL be written and the agent SHALL be told to read the note again. The result SHALL name the note by its link.
 
 #### Scenario: Edit a note
 - **GIVEN** `Projects/Plan.md` contains "Status: draft" once
-- **WHEN** the agent replaces "Status: draft" with "Status: final" and the user clicks Allow once
-- **THEN** the note contains "Status: final" where "Status: draft" was, and nothing else in it changed
+- **WHEN** the agent replaces "Status: draft" with "Status: final"
+- **THEN** no card opens, and the note contains "Status: final" where "Status: draft" was, and nothing else in it changed
 
 #### Scenario: Edit a note by its link
 - **GIVEN** `Projects/Plan.md` contains "Status: draft" once, and Obsidian resolves `[[Plan]]` to it
 - **WHEN** the agent edits `[[Plan]]`, replacing "Status: draft" with "Status: final"
-- **THEN** the approval card names "Plan", linked to `Projects/Plan`, and after Allow once that note changes and the agent is told `[[Projects/Plan]]` was edited
-- **AND** Undo on the card restores `Projects/Plan.md`
+- **THEN** that note changes, and the agent is told `[[Projects/Plan]]` was edited
+- **AND** Decline on `Plan` in the Changed notes block restores "Status: draft"
 
 #### Scenario: Edit a note by a heading link
 - **GIVEN** `Projects/Plan.md` has a heading "## Goals" and contains "Status: draft" once, above that heading
 - **WHEN** the agent edits `[[Plan#Goals]]`, replacing "Status: draft" with "Status: final"
-- **THEN** the passage is found in the whole note, not only in the section, and after Allow once `Projects/Plan.md` contains "Status: final"
+- **THEN** the passage is found in the whole note, not only in the section, and `Projects/Plan.md` contains "Status: final"
+
+#### Scenario: The user edited another line first
+- **GIVEN** the agent read `Projects/Plan.md`, which contains "Status: draft" once, and the user then added a line "Owner: Kim" elsewhere in it
+- **WHEN** the agent replaces "Status: draft" with "Status: final"
+- **THEN** the note contains "Status: final" and still contains "Owner: Kim"
+
+#### Scenario: The user changed the passage first
+- **GIVEN** the agent read `Projects/Plan.md`, which contained "Status: draft", and the user then changed that line to "Status: review"
+- **WHEN** the agent replaces "Status: draft" with "Status: final"
+- **THEN** nothing is written, the note keeps "Status: review", the block's row reads "refused: old text not found", and the agent is told to read the note again
 
 #### Scenario: The passage occurs twice
 - **GIVEN** `Projects/Plan.md` contains "TODO" twice
 - **WHEN** the agent replaces "TODO" with "DONE"
-- **THEN** no card opens, nothing is written, and the agent is told the passage occurs 2 times in `[[Projects/Plan]]` and to include more of the surrounding text
+- **THEN** nothing is written, and the agent is told the passage occurs 2 times in `[[Projects/Plan]]` and to include more of the surrounding text
 
 #### Scenario: Windows line endings
 - **GIVEN** a note whose lines end in carriage return and line feed
 - **WHEN** the agent replaces a passage of two lines that it wrote with plain line feeds
 - **THEN** the passage is found, and the note keeps its line endings
 
-### Requirement: A write card shows the change as a diff
-The approval card of a vault write SHALL show the change as a read-only diff of the note: removed and added lines marked, unchanged stretches collapsed, as plain text. For a new note the whole text SHALL show as added. A change too large to show SHALL be described by its size instead, and SHALL still be answerable. The diff SHALL NOT be saved with the reply: once answered, the card shrinks to its one line.
-
-#### Scenario: An edit
-- **WHEN** the agent edits one line of a 200-line note
-- **THEN** the card shows that line as removed and its new text as added, with the unchanged lines around it collapsed
-
-#### Scenario: A new note
-- **WHEN** the agent creates a note with 5 lines
-- **THEN** the card shows the 5 lines as added
-
-#### Scenario: A sub-agent's write
-- **GIVEN** a sub-agent the user allowed to start edits a note
-- **WHEN** its write card opens
-- **THEN** the card, with its diff, shows inside the sub-agent's block, names the sub-agent, and offers Allow once and Deny only
-
-#### Scenario: After a restart
-- **GIVEN** a reply with an answered write card was saved
-- **WHEN** the chat shows that reply after a restart
-- **THEN** the card shows as its one line, without the diff
-
-### Requirement: A write runs only if the note is still as shown
-After Allow once, the plugin SHALL write only if the note still holds the text the diff was made from, or, for a new note, if no note exists at the path. Otherwise nothing SHALL be written, and the agent SHALL be told that the note changed and to read it again. The plugin SHALL also check the scope and the "Agents can change notes" setting again before it writes.
-
-#### Scenario: The user edits the note while the card is open
-- **GIVEN** a card for an edit of `Projects/Plan.md` is open
-- **WHEN** the user types in `Projects/Plan.md` and then clicks Allow once
-- **THEN** the note keeps the user's typing and nothing else, the call's block shows "refused: note changed" on its row, and the agent is told to read the note again
-- **AND** the agent's message starts with "Not a user decision: the plugin refused this call because"
-
-#### Scenario: Turned off while the card is open
-- **GIVEN** a card for a vault write is open
-- **WHEN** the user turns "Agents can change notes" off and then clicks Allow once
-- **THEN** nothing is written, the block shows "refused: note changes off", and the agent is told that changing notes is turned off in the plugin settings
-
-### Requirement: A denied write changes nothing
-When the user denies a vault write's card, the note SHALL stay as it was, and the agent SHALL get the user's comment or be told that the user denied the change.
-
-#### Scenario: Deny an edit
-- **WHEN** the user denies the card of an edit with the comment "keep the draft status"
-- **THEN** the note is unchanged, and the agent receives "keep the draft status"
-
 ### Requirement: Vault writes are logged without note content
-An applied write SHALL be logged from `vault-tools` at info with the tool, the path and the note's size before and after; a created note's line SHALL also name the rule that placed it (path, link folder, location for new notes). A write refused before its card or at the write SHALL be logged at warn with the tool, the path or link and the reason, a failed write at error, and the chat SHALL keep working. No log line SHALL contain note text, the passage or the new text.
+An applied write SHALL be logged from `vault-tools` at info with the tool, the path, the note's size before and after and, for a created note, the rule that placed it. A refused write SHALL be logged at warn with the tool, the path or link and the reason, also when an edit's passage is missing from the note's current text or occurs several times. A failed write SHALL be logged at error. No log line SHALL contain note text, the passage or the new text.
 
 #### Scenario: An applied edit
-- **WHEN** the user allows an edit of `Projects/Plan.md` and it is written
+- **WHEN** the agent edits `Projects/Plan.md` and it is written
 - **THEN** the log has a `vault-tools` info line naming `vault_edit_note`, `Projects/Plan.md` and both sizes, and no text of the note
 
 #### Scenario: A note that changed
-- **WHEN** a write is refused because the note changed
-- **THEN** the log has a `vault-tools` warn line naming the tool, the path and "note changed"
+- **WHEN** an edit is refused because the note changed and its passage is no longer in the note's current text
+- **THEN** the log has a `vault-tools` warn line naming the tool, the path and that the old text was not found, and no text of the passage
 
 #### Scenario: A write call at debug
 - **GIVEN** "Log level" is debug
-- **WHEN** the agent creates a note and the user allows it
+- **WHEN** the agent creates a note
 - **THEN** no log line, from any source, holds the note's text
 
 #### Scenario: A note created from a link without a folder
 - **GIVEN** "Default location for new notes" is the folder `Inbox`
-- **WHEN** the user allows the agent's create of `[[Ideas]]` and it is written
+- **WHEN** the agent creates `[[Ideas]]` and it is written
 - **THEN** the log has a `vault-tools` info line naming `vault_create_note`, `Inbox/Ideas.md`, its size and that the location for new notes placed it
 
 ### Requirement: The write tools describe note text as Obsidian Flavored Markdown
@@ -420,41 +381,22 @@ A note link SHALL be checked by the scope rules on the note it resolves to. When
 - **WHEN** the agent reads `[[photo.png]]` and Obsidian resolves it to `Attachments/photo.png`
 - **THEN** the call fails, telling the agent that vault tools read Markdown notes only
 
-### Requirement: Write cards name the note by its label
-A write card SHALL name its note above the diff by the note's label (the shortest unique name without `.md`), linked to the note, with the size of the change; a new note's link SHALL show as unresolved, and the card SHALL name the folder the new note will be created in, or say that it goes to the vault root.
-
-#### Scenario: The note named above the diff
-- **GIVEN** the vault has `Projects/Plan.md`, the only note named "Plan", and no `Projects/Ideas.md`
-- **WHEN** the agent edits two lines of `Projects/Plan.md`, and another call creates `Projects/Ideas.md` with 5 lines
-- **THEN** the edit's card names "Plan" as a link to `Projects/Plan`, with the number of lines removed and added
-- **AND** the create's card names "Ideas" in the unresolved look, says it is a new note in `Projects` and gives its number of lines
-- **AND** neither shows `.md`
-
-#### Scenario: A new note from a link without a folder
-- **GIVEN** "Default location for new notes" is the folder `Inbox`
-- **WHEN** the agent creates `[[Ideas]]` with 3 lines and its card opens
-- **THEN** the card names "Ideas" in the unresolved look, says it is a new note in `Inbox` and gives 3 lines, before the user answers
-
-#### Scenario: A new note at the vault root
-- **WHEN** the agent creates a note that goes to the vault root
-- **THEN** its card says that the new note goes to the vault root
-
 ### Requirement: A create link places the note as Obsidian does
 The create tool SHALL place a note given as a link where Obsidian creates the note for an unresolved link followed from no note: a link with a folder part at that path from the vault root; a link without a folder in the folder "Default location for new notes" gives, where a click on that link in the chat creates it. Display text SHALL be ignored. The scope rules SHALL be checked on the resulting path.
 
 #### Scenario: A link without a folder
 - **GIVEN** "Default location for new notes" is the folder `Inbox`, and the vault has no note named "Ideas"
-- **WHEN** the agent creates `[[Ideas]]` and the user clicks Allow once
+- **WHEN** the agent creates `[[Ideas]]`
 - **THEN** the note `Inbox/Ideas.md` exists with the agent's text, and the agent is told that `[[Inbox/Ideas]]` was created
 
 #### Scenario: A link without a folder lands where a click in the chat creates it
 - **GIVEN** the vault has no note named "Ideas", whatever "Default location for new notes" is
-- **WHEN** the agent creates `[[Ideas]]` and the user clicks Allow once
+- **WHEN** the agent creates `[[Ideas]]`
 - **THEN** the note is created in the folder where a click on an unresolved `[[Ideas]]` in a reply would create it
 
 #### Scenario: A link with a folder
 - **GIVEN** the vault has no folder `Some Folder` and no note named "Scratch"
-- **WHEN** the agent creates `[[Some Folder/Scratch]]` and the user clicks Allow once
+- **WHEN** the agent creates `[[Some Folder/Scratch]]`
 - **THEN** the folder `Some Folder` and the note `Some Folder/Scratch.md` exist, whatever "Default location for new notes" is
 
 #### Scenario: A link without a folder outside the allowed folders
@@ -648,3 +590,62 @@ Every review notice that names a note SHALL name it by its label as a link: whil
 #### Scenario: Decline a created note
 - **WHEN** the user declines the review of the created `Projects/Ideas.md`
 - **THEN** a notice says "Ideas" was moved to the trash, with "Ideas" as a link in the unresolved look, and clicking it creates no note
+
+### Requirement: The agent creates a note while note changes are on
+While "Agents can change notes" is on, a chat agent SHALL be able to create a Markdown note inside the scope with a given text, given the new note's link or its vault path, without an approval card. Missing folders on the note's path SHALL be created with it. A path where a note already exists, also one that appears just before the write, or where a note or folder exists with a different case, SHALL be refused. The result SHALL name the created note by its link from the vault root.
+
+#### Scenario: Create a note
+- **GIVEN** "Agents can change notes" is on
+- **WHEN** the agent creates `Projects/Ideas.md`
+- **THEN** no card opens, the note exists with the agent's text, and the agent is told that `[[Projects/Ideas]]` was created, without `Projects/Ideas.md`
+- **AND** the Changed notes block lists the note
+
+#### Scenario: The note exists
+- **GIVEN** `Projects/Ideas.md` exists
+- **WHEN** the agent creates `Projects/Ideas.md`
+- **THEN** nothing is written, the block's row reads "refused: note exists", and the agent is told that `[[Projects/Ideas]]` exists and to use the edit tool
+
+#### Scenario: No note given
+- **WHEN** the agent calls the create tool without a path
+- **THEN** the call is refused with an example link such as `[[Folder/Note]]`
+- **AND** creating that example link is accepted by the tool
+
+### Requirement: Several edits to one note in one step all apply
+When the agent sends several edits to the same note in one step, each SHALL apply to the note's text as the edits before it left it, so that every edit whose passage occurs exactly once at that moment is written and none undoes another. Each applied edit SHALL join the note's open review in the conversation.
+
+#### Scenario: Three edits in one step
+- **GIVEN** "Agents can change notes" is on, and `Test/Edits.md` has the sections "A", "B" and "C", each with one line of text
+- **WHEN** the agent rewrites the line under each section with three `vault_edit_note` calls in one step
+- **THEN** no card opens, all three calls succeed, and the note holds all three new lines
+- **AND** the Changed notes block lists `Test/Edits.md` once, and Decline restores the three original lines
+
+#### Scenario: Two edits of the same passage
+- **GIVEN** `Projects/Plan.md` contains "Status: draft" once
+- **WHEN** the agent sends two edits in one step, each replacing "Status: draft"
+- **THEN** the edit that runs first is written, and the other is refused because the passage no longer occurs, telling the agent to read the note again
+
+### Requirement: A write shows in the chat as its tool block
+An agent's write SHALL show in the reply as its tool block, as a read does: the row names the note by its label (the shortest unique name without `.md`), linked to the note once it exists, and the block holds the tool's result. No approval card and no "Allowed …" line SHALL show for it.
+
+#### Scenario: An edit's row
+- **GIVEN** the vault has `Projects/Plan.md`, the only note named "Plan"
+- **WHEN** the agent edits `Projects/Plan.md`
+- **THEN** the call's row names "Plan" as a link to `Projects/Plan`, without `.md`, and expanding it shows the result naming `[[Projects/Plan]]`
+
+#### Scenario: A created note's row
+- **GIVEN** "Default location for new notes" is the folder `Inbox`, and the vault has no note named "Ideas"
+- **WHEN** the agent creates `[[Ideas]]` and the call ends
+- **THEN** the call's row names "Ideas" as a link to `Inbox/Ideas`
+
+### Requirement: The write texts say that changes apply at once
+The descriptions of `vault_create_note` and `vault_edit_note`, and the chat's system message while "Agents can change notes" is on, SHALL NOT say that the user approves each change. The system message SHALL say that the user reviews the changes afterwards and may decline them. The edit tool's description SHALL still say that its passage must be copied from the note's current text and occur exactly once, and to call it once per change.
+
+#### Scenario: The tool descriptions
+- **WHEN** a chat session with the write tools is created
+- **THEN** neither write tool's description says that the user approves or must approve the change
+- **AND** the edit tool's description says to call it once per change
+
+#### Scenario: The system message
+- **GIVEN** "Agents can change notes" is on
+- **WHEN** a new conversation starts
+- **THEN** its system message does not say that the user approves each change, and says that the user reviews the changes and may decline them
