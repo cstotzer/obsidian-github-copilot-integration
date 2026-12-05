@@ -367,7 +367,7 @@ test('create by link: outside "Allowed folders" is refused with the hint for the
   const a = await P.planCreate(inbox.ctx, { path: '[[Ideas]]', content: 'x' });
   refused(a, /^Not a user decision: .*\[\[Ideas\]\] is outside the folders the user allows: `Projects`\. New notes without a folder go to `Inbox\/`; give a link with a folder inside them, e\.g\. \[\[Projects\/Ideas\]\]\.$/);
   assert.ok(!a.feedback.includes('.md'), a.feedback);
-  assert.match(inbox.logText(), /Path refused \(allowed\): vault_create_note \[\[Ideas\]\]/);
+  assert.match(inbox.logText(), /Path refused \(allowed\): vault_create_note \[\[Ideas\]\] → Inbox\/Ideas\.md/);
   const root = createSetup({ folders: ['Projects'] });
   refused(await P.planCreate(root.ctx, { path: '[[Ideas]]', content: 'x' }), /New notes without a folder go to the vault root; give a link with a folder inside them, e\.g\. \[\[Projects\/Ideas\]\]\.$/);
   const folder = createSetup({ newFolder: 'Inbox', folders: ['Projects'] });

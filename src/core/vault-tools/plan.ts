@@ -161,7 +161,8 @@ function createScopeRefusal(ctx: VaultToolContext, scope: ReturnType<typeof scop
   const tool = CREATE_NOTE;
   const checked = checkPath(placed.raw, 'note', scope);
   if (checked.ok) return { path: checked.path };
-  ctx.log.warn(`Path refused (${checked.rule}): ${tool} ${placed.logName ?? placed.raw}`);
+  // The link and the path it became, as for a refused edit link (design.md Decision 8: the line names the path).
+  ctx.log.warn(`Path refused (${checked.rule}): ${tool} ${placed.logName ? `${placed.logName} → ${placed.raw}` : placed.raw}`);
   const folders = scope.allowed.folders;
   if (checked.rule === 'allowed' && placed.placement === 'new-note location' && folders.length > 0 && placed.logName) {
     const slash = placed.raw.lastIndexOf('/');
