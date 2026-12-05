@@ -278,16 +278,12 @@ test('accept all and the leave notices', () => {
 
 test('decline does not depend on "Allowed folders" or "Agents can change notes" (Decision 3)', async () => {
   const { VaultTools } = loadSource('core/vault-tools/service.ts');
-  const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
   const vault = fakeVault({ notes: { 'VT/Plan.md': DRAFT } });
   const { logger } = recordingLogger();
   const settings = { vaultWriteToolsEnabled: true, vaultToolsFolders: [] };
   const tools = new VaultTools({ port: vault, log: logger.forSource('vault-tools'), settings: () => settings, now: () => 0, yieldNow: async () => {} });
-  const rules = new ToolRuleRegistry();
-  tools.registerRules(rules);
   tools.reviews.bind('c1', 'conv', 't1');
   const args = { path: 'VT/Plan.md', old_text: 'Status: draft', new_text: 'Status: final' };
-  await rules.lookup('vault_edit_note').prepare(args, { toolCallId: 'c1' });
   await tools.tools().find((t) => t.name === 'vault_edit_note').handler(args, { toolCallId: 'c1' });
   assert.equal(tools.reviews.list('conv').length, 1);
   settings.vaultToolsFolders = ['Journal'];

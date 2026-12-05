@@ -1,16 +1,17 @@
-// Planning a vault write before its approval card (vault-tools; design.md of
-// vault-write-tools, Decision 5, ADR 0022): the text before and after, from
-// the arguments and the note read fresh. A plan that can't be made is a
-// refusal: its feedback starts "Not a user decision: …", because it reaches
-// the model as a rejection behind the CLI's "The user rejected this tool call".
+// The checks of a vault write before it is written (vault-tools; design.md of
+// write-without-card, Decision 3, ADR 0037): the arguments, the note's place
+// and scope, and `replaceOnce`, the pure part of an edit. There is no plan and
+// no approval card: the handler writes against the note's current text. A call
+// that can't be done is a refusal: its feedback starts "Not a user decision:
+// …", so the model never takes it for the user's answer.
 // Logs sizes and paths only, never note text.
 
-import { argsObject, checkScoped, refuseWriteWhenOff, scopeOf, type VaultToolContext } from './context';
+import { argsObject, checkScoped, scopeOf, type VaultToolContext } from './context';
 import { placeNewNote, resolveNoteArg, type NewNotePlacement, type ResolvedLink } from './note-ref';
 import { checkPath } from './scope';
 import type { PluginToolResult } from '../ports/copilot-runtime';
 import { isNotePath, noteLink } from '../notes/note-identity';
-import { refusal, scopeRefused } from './results';
+import { refusal, refused, scopeRefused, type ToolFailure } from './results';
 
 export const CREATE_NOTE = 'vault_create_note';
 export const EDIT_NOTE = 'vault_edit_note';
@@ -21,42 +22,35 @@ export const NEW_TEXT_MAX_CHARS = 200_000;
 export const CONTENT_MAX_CHARS = 200_000;
 export const NOTE_MAX_CHARS = 1_000_000;
 
-/** What the card shows and the handler writes: `before` is null for a new note. */
-export interface PlannedWrite {
-  tool: WriteToolName;
+/** What an edit's handler writes: the note and the passage, checked but not yet read. */
+export interface EditCheck {
+  tool: typeof EDIT_NOTE;
   path: string;
-  before: string | null;
-  after: string;
+  oldText: string;
+  newText: string;
   /** Set when the note was given as a link: the link and the other notes its name fits (for the result's ambiguity clause). */
   link?: ResolvedLink;
-  /** A created note only: what placed it (its path, its link's folder, or the folder for new notes), for the info line. */
-  placement?: NewNotePlacement;
 }
 
-export type PlanResult =
-  | { ok: true; plan: PlannedWrite }
-  /** `feedback`: for the model, built with `refusal()`; `reason`: the log's short reason. */
+/** What a create's handler writes: the final path, the text and what placed the note. */
+export interface CreateCheck {
+  tool: typeof CREATE_NOTE;
+  path: string;
+  content: string;
+  /** What placed the new note (its path, its link's folder, or the folder for new notes), for the info line. */
+  placement: NewNotePlacement;
+}
+
+export type CheckResult<T> =
+  | { ok: true; check: T }
+  /** `feedback`: for the model, built with `refusal()`; `reason`: the short reason ("old text not found"). */
   | { ok: false; feedback: string; reason: string };
 
 const fmt = (n: number) => n.toLocaleString('en-US');
 
-/** Lines of a text, counted on `\n`; a final line break ends the last line. */
-function lines(text: string): string[] {
-  if (text === '') return [];
-  const all = text.split('\n');
-  if (all[all.length - 1] === '') all.pop();
-  return all;
-}
-
-/** The changed stretch in lines: what lies between the common first and last lines. A new note is all added. */
-export function lineCounts(before: string | null, after: string): { removed: number; added: number } {
-  const a = before === null ? [] : lines(before);
-  const b = lines(after);
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start++;
-  let end = 0;
-  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
-  return { removed: a.length - start - end, added: b.length - start - end };
+/** A failed check as the tool's result: "refused: <reason>", the block shows it as refused. */
+export function failureOf(result: { ok: false; feedback: string; reason: string }): ToolFailure {
+  return { ok: false, forModel: result.feedback, reason: result.reason.startsWith('refused: ') ? result.reason : `refused: ${result.reason}`, refused: true };
 }
 
 /** Occurrences of `needle` in `text`, overlaps included; stops counting at 2 beyond the first. */
@@ -70,32 +64,81 @@ function occurrences(text: string, needle: string): { count: number; first: numb
   return { count, first };
 }
 
-/** A refusal the shared helpers built (`refuseWriteWhenOff`, `checkScoped`; already logged) as a plan's refusal. */
-function fromToolFailure(result: PluginToolResult): PlanResult {
+/** The outcome of an edit applied to a text. */
+export type Replaced =
+  | { type: 'replaced'; after: string }
+  | { type: 'not-found' }
+  | { type: 'many'; count: number }
+  | { type: 'too-large' };
+
+/** Replaces the one occurrence of `oldText` in `text`; with the Windows line-ending fallback (the model writes `\n`, the note holds `\r\n`). Pure. */
+export function replaceOnce(text: string, oldText: string, newText: string): Replaced {
+  let old = oldText;
+  let next = newText;
+  let found = occurrences(text, old);
+  if (found.count === 0 && text.includes('\r\n') && old.includes('\n') && !old.includes('\r')) {
+    old = old.replace(/\n/g, '\r\n');
+    next = next.replace(/\r?\n/g, '\r\n');
+    found = occurrences(text, old);
+  }
+  if (found.count === 0) return { type: 'not-found' };
+  if (found.count > 1) return { type: 'many', count: found.count };
+  const after = text.slice(0, found.first) + next + text.slice(found.first + old.length);
+  return after.length > NOTE_MAX_CHARS ? { type: 'too-large' } : { type: 'replaced', after };
+}
+
+/** A refusal the shared helpers built (`refuseWriteWhenOff`, `checkScoped`; already logged) as a check's failure. */
+function fromToolFailure(result: PluginToolResult): { ok: false; feedback: string; reason: string } {
   return result.ok ? { ok: false, feedback: refusal('the call could not be checked'), reason: 'invalid arguments' } : { ok: false, feedback: result.forModel, reason: result.reason };
 }
 
-function refuse(ctx: VaultToolContext, tool: WriteToolName, path: string, reason: string, text: string): PlanResult {
+/** A refusal with its warn line; `reason` is the log's and the row's short reason. */
+export function refuseWrite(ctx: VaultToolContext, tool: WriteToolName, path: string, reason: string, text: string): ToolFailure {
   ctx.log.warn(`Write refused (${reason}): ${tool} ${path}`);
-  return { ok: false, feedback: refusal(text), reason };
+  return refused(reason, text);
 }
 
-function invalid(ctx: VaultToolContext, tool: WriteToolName, rawPath: unknown, problem: string): PlanResult {
+function refuse(ctx: VaultToolContext, tool: WriteToolName, path: string, reason: string, text: string): { ok: false; feedback: string; reason: string } {
+  const result = refuseWrite(ctx, tool, path, reason, text);
+  return { ok: false, feedback: result.forModel, reason };
+}
+
+function invalid(ctx: VaultToolContext, tool: WriteToolName, rawPath: unknown, problem: string) {
   return refuse(ctx, tool, typeof rawPath === 'string' ? rawPath : '', 'invalid arguments', `the arguments are invalid: ${problem}`);
 }
 
-function planned(ctx: VaultToolContext, plan: PlannedWrite, started: number): PlanResult {
-  const { removed, added } = lineCounts(plan.before, plan.after);
-  ctx.log.debug(`Planned ${plan.tool} ${plan.path}: ${removed} lines removed, ${added} added, ${ctx.now() - started} ms`);
-  return { ok: true, plan };
+/** The refusals of an edit whose passage is not found once in the note as it is now (the text design.md gives). */
+export function editRefusal(ctx: VaultToolContext, path: string, replaced: Exclude<Replaced, { type: 'replaced' }>): ToolFailure {
+  const tool = EDIT_NOTE;
+  switch (replaced.type) {
+    case 'not-found':
+      return refuseWrite(ctx, tool, path, 'old text not found',
+        `old_text was not found in ${noteLink(path)} as it is now, so nothing was written. Read the note again and copy the passage exactly, including spaces and line breaks`);
+    case 'many':
+      return refuseWrite(ctx, tool, path, `old text found ${replaced.count} times`,
+        `old_text occurs ${replaced.count} times in ${noteLink(path)} as it is now, so nothing was written. Read the note again and include more of the surrounding text so it occurs once`);
+    case 'too-large':
+      return refuseWrite(ctx, tool, path, 'too large', `the note would be larger than ${fmt(NOTE_MAX_CHARS)} characters`);
+  }
 }
 
-/** vault_edit_note: replace the one occurrence of `old_text` with `new_text`. Rejects only if reading the note throws. */
-export async function planEdit(ctx: VaultToolContext, rawArgs: unknown): Promise<PlanResult> {
+/** The refusal of a note that is not there any more (it vanished after the check). */
+export function noteMissing(ctx: VaultToolContext, path: string): ToolFailure {
+  return refuseWrite(ctx, EDIT_NOTE, path, 'note missing', `no note exists at ${noteLink(path)}. Use vault_create_note for a new note, or vault_search_notes to find it`);
+}
+
+/** The refusal of a create whose note exists (also one that appeared after the check). */
+export function noteExists(ctx: VaultToolContext, path: string): ToolFailure {
+  return refuseWrite(ctx, CREATE_NOTE, path, 'note exists', `${noteLink(path)} exists, so nothing was written. Use vault_edit_note to change it`);
+}
+
+/**
+ * vault_edit_note: the arguments, the note's place and scope. The passage is
+ * not looked for here: the handler does that on the note's current text, inside
+ * the one read-and-write step (`VaultPort.transform`).
+ */
+export function checkEdit(ctx: VaultToolContext, rawArgs: unknown): CheckResult<EditCheck> {
   const tool = EDIT_NOTE;
-  const off = refuseWriteWhenOff(ctx, tool);
-  if (off) return fromToolFailure(off);
-  const started = ctx.now();
   const args = argsObject(rawArgs);
   const { old_text: oldArg, new_text: newArg } = args;
 
@@ -122,7 +165,6 @@ export async function planEdit(ctx: VaultToolContext, rawArgs: unknown): Promise
     return fromToolFailure(checked.result);
   }
   const path = checked.path;
-  const link = checked.link;
 
   const stat = ctx.port.stat(path);
   if (stat?.type === 'folder') return refuse(ctx, tool, path, 'is a folder', `\`${path}\` is a folder`);
@@ -130,34 +172,13 @@ export async function planEdit(ctx: VaultToolContext, rawArgs: unknown): Promise
     return refuse(ctx, tool, path, 'note missing',
       `no note exists at ${noteLink(path)}. Use vault_create_note for a new note, or vault_search_notes to find it`);
   }
-
-  const before = await ctx.port.readFresh(path);
-  let oldText = oldArg;
-  let newText = newArg;
-  let found = occurrences(before, oldText);
-  // Windows line endings: the model writes `\n`, the note holds `\r\n`.
-  if (found.count === 0 && before.includes('\r\n') && oldText.includes('\n') && !oldText.includes('\r')) {
-    oldText = oldText.replace(/\n/g, '\r\n');
-    newText = newText.replace(/\r?\n/g, '\r\n');
-    found = occurrences(before, oldText);
-  }
-  if (found.count === 0) {
-    return refuse(ctx, tool, path, 'old text not found',
-      `old_text was not found in ${noteLink(path)}. Read the note again and copy the passage exactly, including spaces and line breaks`);
-  }
-  if (found.count > 1) {
-    return refuse(ctx, tool, path, `old text found ${found.count} times`,
-      `old_text occurs ${found.count} times in ${noteLink(path)}. Include more of the surrounding text so it occurs once`);
-  }
-  const after = before.slice(0, found.first) + newText + before.slice(found.first + oldText.length);
-  if (after.length > NOTE_MAX_CHARS) {
-    return refuse(ctx, tool, path, 'too large', `the note would be larger than ${fmt(NOTE_MAX_CHARS)} characters`);
-  }
-  return planned(ctx, link ? { tool, path, before, after, link } : { tool, path, before, after }, started);
+  const check: EditCheck = { tool, path, oldText: oldArg, newText: newArg };
+  if (checked.link) check.link = checked.link;
+  return { ok: true, check };
 }
 
 /** The refusal of a created note's final path by the scope; for a link without a folder, "Allowed folders" adds where such notes go. */
-function createScopeRefusal(ctx: VaultToolContext, scope: ReturnType<typeof scopeOf>, placed: { raw: string; placement: NewNotePlacement; logName?: string }): PlanResult | { path: string } {
+function createScopeRefusal(ctx: VaultToolContext, scope: ReturnType<typeof scopeOf>, placed: { raw: string; placement: NewNotePlacement; logName?: string }): { ok: false; feedback: string; reason: string } | { path: string } {
   const tool = CREATE_NOTE;
   const checked = checkPath(placed.raw, 'note', scope);
   if (checked.ok) return { path: checked.path };
@@ -179,11 +200,8 @@ function createScopeRefusal(ctx: VaultToolContext, scope: ReturnType<typeof scop
  * vault_create_note: a new note with `content`, where nothing exists in any case. `path` is a link or a
  * path; a link is placed as Obsidian places a link followed from no note (note-link-create, Decision 4).
  */
-export async function planCreate(ctx: VaultToolContext, rawArgs: unknown): Promise<PlanResult> {
+export function checkCreate(ctx: VaultToolContext, rawArgs: unknown): CheckResult<CreateCheck> {
   const tool = CREATE_NOTE;
-  const off = refuseWriteWhenOff(ctx, tool);
-  if (off) return fromToolFailure(off);
-  const started = ctx.now();
   const args = argsObject(rawArgs);
   const { content } = args;
 
@@ -214,7 +232,10 @@ export async function planCreate(ctx: VaultToolContext, rawArgs: unknown): Promi
     path = checked.path;
   }
 
-  if (ctx.port.stat(path)) return refuse(ctx, tool, path, 'note exists', `${noteLink(path)} exists. Use vault_edit_note to change it`);
+  if (ctx.port.stat(path)) {
+    const result = noteExists(ctx, path);
+    return { ok: false, feedback: result.forModel, reason: 'note exists' };
+  }
   const other = ctx.port.findIgnoringCase(path);
   if (other !== null) {
     return refuse(ctx, tool, path, 'note exists with other case', `${noteLink(other)} exists with a different case. Use vault_edit_note to change it`);
@@ -231,5 +252,5 @@ export async function planCreate(ctx: VaultToolContext, rawArgs: unknown): Promi
       return refuse(ctx, tool, path, 'folder exists with other case', `\`${otherFolder}/\` exists with a different case; create the note under that folder`);
     }
   }
-  return planned(ctx, { tool, path, before: null, after: content, placement: placed.placement }, started);
+  return { ok: true, check: { tool, path, content, placement: placed.placement } };
 }

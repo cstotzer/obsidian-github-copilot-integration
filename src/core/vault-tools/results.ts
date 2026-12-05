@@ -94,18 +94,7 @@ export function readFailed(path: string): ToolFailure {
   return { ok: false, forModel: `Reading ${noteLink(path)} failed inside the plugin. Tell the user; do not retry.`, reason: 'failed inside the plugin' };
 }
 
-// ── Writes (vault-write-tools design.md, Decision 6) ──
-
-/** The handler found no plan for its call: denied, cancelled, expired, or never prepared. */
-export const NO_APPROVED_CHANGE: ToolFailure = refused(
-  'no approved change',
-  'there is no approved change for this call (it was denied, cancelled or expired); nothing was written',
-);
-
-/** The note is no longer as the card showed it (or, for a new note, now exists). */
-export function noteChanged(path: string): ToolFailure {
-  return refused('note changed', `${noteLink(path)} changed after the change was proposed, so nothing was written. Read the note again and propose the change again`);
-}
+// ── Writes (write-without-card design.md, Decision 3) ──
 
 /** A vault write that threw inside the plugin. */
 export function writeFailed(path: string): ToolFailure {

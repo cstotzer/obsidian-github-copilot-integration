@@ -1,6 +1,7 @@
 // Rules for the plugin's own tools (tool-permissions, design.md Decision 3).
-// A read tool is allowed by its rule; a write tool always asks, without a
-// session option. One owner per tool: a name registers once.
+// A plugin tool, read or write, is allowed by its rule (the write tools check
+// the toggle and the scope in their handlers, ADR 0037). One owner per tool:
+// a name registers once.
 
 import type { ToolRule } from './types';
 

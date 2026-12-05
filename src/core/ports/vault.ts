@@ -39,16 +39,10 @@ export interface VaultPort {
   /** The note's headings in order (text and level 1–6), from the metadata cache. */
   headingsOf(path: string): { text: string; level: number }[];
 
-  // ── Writes (vault-write-tools). These are the only methods that change the vault. ──
+  // ── Writes (vault-write-tools, write-without-card). These are the only methods that change the vault. ──
 
   /** The note's text read from disk (vault.read, not the cache). Rejects when it is not a note. */
   readFresh(path: string): Promise<string>;
-  /**
-   * Replaces the note's text with `next` only if it still equals `expected`,
-   * in one read-and-write step (vault.process): `changed` when it differs,
-   * `missing` when no note is at the path. Rejects on any other error.
-   */
-  replaceIfUnchanged(path: string, expected: string, next: string): Promise<'written' | 'changed' | 'missing'>;
   /**
    * Creates the note with its missing parent folders; `exists` when a note or
    * folder is at the path, in any case, also when one appears meanwhile.

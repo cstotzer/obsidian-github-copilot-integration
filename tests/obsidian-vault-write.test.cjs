@@ -87,37 +87,6 @@ test('readFresh reads with vault.read, not the cache; a missing note or a folder
   await assert.rejects(vault.readFresh('VT'), /Not a note/);
 });
 
-test('replaceIfUnchanged: written when the text is as expected, through vault.process', async () => {
-  const { app, texts, calls } = stubApp();
-  const vault = new ObsidianVault(app);
-  assert.equal(await vault.replaceIfUnchanged('VT/Plan.md', 'Status: draft\n', 'Status: final\n'), 'written');
-  assert.equal(texts.get('VT/Plan.md'), 'Status: final\n');
-  assert.deepEqual(calls, [['process', 'VT/Plan.md']]);
-});
-
-test('replaceIfUnchanged: changed when process hands another text; nothing is written', async () => {
-  const { app, texts, stub } = stubApp();
-  stub.processSees = 'Status: draft\nuser typing\n';
-  const vault = new ObsidianVault(app);
-  assert.equal(await vault.replaceIfUnchanged('VT/Plan.md', 'Status: draft\n', 'Status: final\n'), 'changed');
-  assert.equal(texts.get('VT/Plan.md'), 'Status: draft\n');
-});
-
-test('replaceIfUnchanged: missing when there is no note, or a folder, at the path', async () => {
-  const { app, calls } = stubApp();
-  const vault = new ObsidianVault(app);
-  assert.equal(await vault.replaceIfUnchanged('VT/Gone.md', 'a', 'b'), 'missing');
-  assert.equal(await vault.replaceIfUnchanged('VT', 'a', 'b'), 'missing');
-  assert.deepEqual(calls, []);
-});
-
-test('replaceIfUnchanged: another error from process is rethrown', async () => {
-  const { app, stub } = stubApp();
-  stub.processError = new Error('disk full');
-  const vault = new ObsidianVault(app);
-  await assert.rejects(vault.replaceIfUnchanged('VT/Plan.md', 'Status: draft\n', 'x'), /disk full/);
-});
-
 test('transform: written, through vault.process, with fn on the text process hands over', async () => {
   const { app, texts, calls, stub } = stubApp();
   stub.processSees = 'Status: final\nuser typing\n';

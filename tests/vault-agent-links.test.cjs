@@ -9,13 +9,11 @@ const { loadSource } = require('./helpers/load-source.cjs');
 
 const results = loadSource('core/vault-tools/results.ts');
 
-test('note not found, is a note, read failed, write failed and note changed name the note by its link', () => {
+test('note not found, is a note, read failed and write failed name the note by its link', () => {
   assert.equal(results.noteNotFound('Projects/Missing.md').forModel, 'Note not found: [[Projects/Missing]]. Use vault_list_folder or vault_search_notes to find it.');
   assert.equal(results.isANote('Projects/Plan.md').forModel, '[[Projects/Plan]] is a note; use vault_read_note.');
   assert.equal(results.readFailed('Projects/Plan.md').forModel, 'Reading [[Projects/Plan]] failed inside the plugin. Tell the user; do not retry.');
   assert.equal(results.writeFailed('Projects/Plan.md').forModel, 'Writing [[Projects/Plan]] failed inside the plugin; nothing may have been written. Tell the user; do not retry.');
-  assert.equal(results.noteChanged('Projects/Plan.md').forModel,
-    'Not a user decision: the plugin refused this call because [[Projects/Plan]] changed after the change was proposed, so nothing was written. Read the note again and propose the change again.');
 });
 
 test('a folder keeps its path: folder not found and is a folder', () => {

@@ -11,7 +11,8 @@ import type { SettingsTabSection } from './context';
 
 export const VAULT_WRITE_TOGGLE_DESCRIPTION =
   'Agents in the chat always read, list and search your notes, only within "Allowed folders". '
-  + 'Turn this on to let them also create and edit notes: each change shows a diff and waits for your approval. '
+  + 'Turn this on to let them also create and edit notes: changes apply at once, without asking. '
+  + 'Review them under "Changed notes" above the chat input, where you can decline them. '
   + 'New conversations get the write tools; in open conversations, changes are refused while this is off.';
 export const ALLOWED_FOLDERS_DESCRIPTION = 'One folder per line. Empty: the whole vault. The config folder and .trash are never available.';
 export const NO_FOLDER_WARNING =

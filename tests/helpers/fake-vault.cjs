@@ -158,14 +158,6 @@ function fakeVault({ notes = {}, files = [], folders = [], tags = {}, configDir 
       if (entries.get(path) !== 'note') throw new Error(`no note ${path}`);
       return texts.get(path);
     },
-    async replaceIfUnchanged(path, expected, next) {
-      if (vault.failWrite) throw vault.failWrite;
-      if (entries.get(path) !== 'note') return 'missing';
-      if (texts.get(path) !== expected) return 'changed';
-      texts.set(path, next);
-      vault.writes.push(['replace', path]);
-      return 'written';
-    },
     /** Test hook: runs before the transform reads the text (a key typed meanwhile). */
     beforeTransform: null,
     async transform(path, fn) {

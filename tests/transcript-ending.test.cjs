@@ -60,20 +60,10 @@ test('shortReason: the first non-empty line, cut to 80 characters', () => {
   assert.equal(E.SHORT_REASON_MAX, 80);
 });
 
-test('endingFromRule: policy denials and a refusal with the prefix added once', () => {
+test('endingFromRule: policy denials', () => {
   assert.deepEqual(E.endingFromRule('excluded', 'fb'), { ending: 'denied-policy', reason: 'not allowed: excluded tool', detail: 'fb' });
   assert.equal(E.endingFromRule('unknown', 'fb').reason, 'not allowed: unknown request');
   assert.equal(E.endingFromRule('action-session', 'fb').reason, 'not allowed: editor action');
-  assert.deepEqual(E.endingFromRule('refused', 'Not a user decision: …', 'old text found 2 times'), { ending: 'refused', reason: 'refused: old text found 2 times', detail: 'Not a user decision: …' });
-  assert.equal(E.endingFromRule('refused', 'x', 'refused: config').reason, 'refused: config');
-});
-
-test('endingFromDenyOpen: the three cancel reasons and a render failure', () => {
-  assert.equal(E.endingFromDenyOpen('cancelled').reason, 'cancelled: turn stopped');
-  assert.equal(E.endingFromDenyOpen('turn-ended').reason, 'cancelled: turn stopped');
-  assert.equal(E.endingFromDenyOpen('closed').reason, 'cancelled: chat closed');
-  assert.equal(E.endingFromDenyOpen('left').reason, 'cancelled: conversation switched');
-  assert.equal(E.endingFromDenyOpen('render-failed').ending, 'failed');
 });
 
 test('endingFromToolResult: refused, failed, failed inside the plugin, success', () => {

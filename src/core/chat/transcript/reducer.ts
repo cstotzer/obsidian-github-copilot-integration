@@ -399,7 +399,6 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
         ...(card.mainArgNote !== undefined ? { mainArgNote: card.mainArgNote } : {}),
         ...(card.argsText !== undefined ? { argsText: card.argsText } : {}),
         ...(card.reason !== undefined ? { reason: card.reason } : {}),
-        ...(card.diff !== undefined && !isCovered ? { diff: card.diff } : {}),
         ...(isCovered ? { sessionScopeLabel: event.scopeLabel } : event.sessionScope ? { sessionScopeLabel: event.sessionScope.label } : {}),
         openedAt: event.at,
         // A covered call is allowed when it shows (task 5.5).
@@ -430,8 +429,7 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
         break;
       }
       draft.put({
-        // The diff is shown only while the card is open; a long note does not stay in memory.
-        ...omit(item, ['diff']),
+        ...item,
         state: event.outcome,
         ...(event.comment !== undefined ? { comment: event.comment } : {}),
         ...(event.scopeLabel !== undefined ? { sessionScopeLabel: event.scopeLabel } : {}),

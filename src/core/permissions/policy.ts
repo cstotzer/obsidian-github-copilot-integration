@@ -24,8 +24,7 @@ const EXCLUDED_RAW_KINDS: ReadonlySet<string> = new Set([
 export function decide(ask: PermissionAsk, context: PolicyContext): PolicyOutcome {
   if (context.kind === 'action') return denied('action-session', TOOL_DENIED_FEEDBACK);
 
-  const isWrite = ask.kind === 'custom-tool' && context.rules.lookup(ask.toolName)?.access === 'write';
-  if (!isWrite && context.approvals.covers(ask)) return { type: 'allow', by: 'session-approval' };
+  if (context.approvals.covers(ask)) return { type: 'allow', by: 'session-approval' };
 
   switch (ask.kind) {
     case 'url':
@@ -36,7 +35,8 @@ export function decide(ask: PermissionAsk, context: PolicyContext): PolicyOutcom
     case 'custom-tool': {
       const rule = context.rules.lookup(ask.toolName);
       if (!rule) return denied('unknown');
-      return rule.access === 'read' ? { type: 'allow', by: 'rule' } : { type: 'ask' };
+      // Read and write tools alike: the write tools' own handlers check the toggle and the scope (ADR 0037).
+      return { type: 'allow', by: 'rule' };
     }
     case 'shell':
     case 'read':

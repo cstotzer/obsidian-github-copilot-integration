@@ -1,6 +1,8 @@
 // vault_create_note and vault_edit_note (src/core/vault-tools/write-tools.ts):
-// vault-write-tools design.md, Decisions 3 and 6, task 3.1. The rules'
-// prepare puts a plan; the handler writes only against that plan.
+// write-without-card design.md, Decision 3 (ADR 0037). A write runs without an
+// approval card: the handler checks the setting, the scope and the arguments,
+// then writes inside the note's write queue, an edit against the note's current
+// text. The rules only describe a call for a card (design.md, Decision 8).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
@@ -9,6 +11,7 @@ const { recordingLogger } = require('./helpers/recording-log.cjs');
 
 const { VaultTools } = loadSource('core/vault-tools/service.ts');
 const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
+const { NoteWriteQueue } = loadSource('core/vault-tools/note-queue.ts');
 
 const PREFIX = 'Not a user decision: the plugin refused this call because ';
 const PLAN = '# Plan\nStatus: draft\n';
@@ -25,211 +28,330 @@ function setup({ notes = { 'VT/Plan.md': PLAN }, enabled = true, folders = [], n
 }
 
 const editArgs = { path: 'VT/Plan.md', old_text: 'Status: draft', new_text: 'Status: final' };
+const edit = (t, args = editArgs, id = 'c1') => t.tool('vault_edit_note').handler(args, { toolCallId: id });
+const create = (t, args, id = 'c1') => t.tool('vault_create_note').handler(args, { toolCallId: id });
 
-test('the write tools are offered with the read tools, and their rules are write rules with prepare and release', () => {
+test('the write tools are offered with the read tools; their rules are write rules that only describe a call', () => {
   const { tools, rules } = setup();
   const names = tools.tools().map((t) => t.name);
   assert.deepEqual(names.slice(-2), ['vault_create_note', 'vault_edit_note']);
   for (const name of ['vault_create_note', 'vault_edit_note']) {
     const rule = rules.lookup(name);
     assert.equal(rule.access, 'write');
-    assert.equal(typeof rule.prepare, 'function');
-    assert.equal(typeof rule.release, 'function');
+    assert.equal('prepare' in rule, false);
+    assert.equal('release' in rule, false);
     assert.deepEqual(rule.describe({ path: 'VT/Plan.md', content: 'secret' }), { mainArg: 'VT/Plan.md', mainArgNote: 'VT/Plan.md' });
     assert.equal(tools.tools().find((t) => t.name === name).access, 'write');
   }
 });
 
-test('edit: prepare gives the preview and keeps the plan; the handler writes it, with the info line and applied', async () => {
-  const { rules, tool, vault, tools, entries } = setup();
-  const prepared = await rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'c1' });
-  assert.deepEqual(prepared, { type: 'planned', preview: { path: 'VT/Plan.md', before: PLAN, after: '# Plan\nStatus: final\n' } });
-  assert.equal(tools.pendingWrites, 1);
-  assert.equal(vault.textOf('VT/Plan.md'), PLAN, 'nothing written before the handler');
-  const result = await tool('vault_edit_note').handler(editArgs, { toolCallId: 'c1' });
+test('edit: the handler writes at once, with the info line and applied', async () => {
+  const t = setup();
+  const result = await edit(t);
   assert.deepEqual(result, {
     ok: true,
     text: 'Edited [[VT/Plan]]: replaced 1 passage (21 → 21 characters).',
     applied: { path: 'VT/Plan.md', before: PLAN, after: '# Plan\nStatus: final\n' },
   });
-  assert.equal(vault.textOf('VT/Plan.md'), '# Plan\nStatus: final\n');
-  assert.equal(tools.pendingWrites, 0);
-  const info = entries.find((e) => e.level === 'info');
+  assert.equal(t.vault.textOf('VT/Plan.md'), '# Plan\nStatus: final\n');
+  const info = t.entries.find((e) => e.level === 'info');
   assert.deepEqual([info.source, info.text], ['vault-tools', 'Write applied: vault_edit_note VT/Plan.md (21 → 21 characters)']);
+  assert.deepEqual(t.entries.filter((e) => e.level === 'warn'), []);
 });
 
-test('create: the handler creates the note with its folders', async () => {
-  const { rules, tool, vault, entries } = setup();
-  const args = { path: 'VT/New/List.md', content: '- a\n- b\n' };
-  const prepared = await rules.lookup('vault_create_note').prepare(args, { toolCallId: 'c2' });
-  assert.deepEqual(prepared.preview, { path: 'VT/New/List.md', before: null, after: '- a\n- b\n' });
-  const result = await tool('vault_create_note').handler(args, { toolCallId: 'c2' });
-  assert.equal(result.ok, true);
-  assert.equal(result.text, 'Created [[VT/New/List]] (8 characters).');
-  assert.deepEqual(result.applied, { path: 'VT/New/List.md', before: null, after: '- a\n- b\n' });
-  assert.equal(vault.textOf('VT/New/List.md'), '- a\n- b\n');
-  assert.ok(entries.some((e) => e.level === 'info' && e.text === 'Write applied: vault_create_note VT/New/List.md (new, 8 characters, placed by path)'));
+test('edit: a write is journaled with the text before and after, and opens the note\'s review once bound to a conversation', async () => {
+  const t = setup();
+  t.tools.reviews.bind('c1', 'conv', 't1');
+  await edit(t);
+  const entry = t.tools.journal.entryFor('c1');
+  assert.deepEqual([entry.tool, entry.path, entry.before, entry.after], ['vault_edit_note', 'VT/Plan.md', PLAN, '# Plan\nStatus: final\n']);
+  assert.deepEqual(t.tools.reviews.list('conv').map((r) => r.path), ['VT/Plan.md']);
+  assert.equal(t.tools.reviews.openCount, 1);
 });
 
-test('prepare: a refusal is returned as refused, with the plan\'s feedback, and keeps no plan', async () => {
-  const { rules, tools } = setup();
-  const prepared = await rules.lookup('vault_edit_note').prepare({ ...editArgs, old_text: 'nope' }, { toolCallId: 'c1' });
-  assert.equal(prepared.type, 'refused');
-  assert.ok(prepared.feedback.startsWith(PREFIX));
-  assert.equal(prepared.reason, 'old text not found');
-  assert.equal(tools.pendingWrites, 0);
-});
-
-test('no plan: the handler writes nothing and says there is no approved change', async () => {
-  const { tool, vault, logText } = setup();
-  const result = await tool('vault_edit_note').handler(editArgs, { toolCallId: 'unknown' });
-  assert.equal(result.ok, false);
-  assert.ok(result.forModel.startsWith(PREFIX));
-  assert.match(result.forModel, /no approved change for this call/);
-  assert.equal(result.reason, 'refused: no approved change');
-  assert.equal(vault.textOf('VT/Plan.md'), PLAN);
-  assert.match(logText(), /warn No approved change for unknown/);
-});
-
-test('a plan for the other tool is not used', async () => {
-  const { rules, tool, vault } = setup();
-  await rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'c1' });
-  const result = await tool('vault_create_note').handler({ path: 'VT/Plan.md', content: 'x' }, { toolCallId: 'c1' });
-  assert.equal(result.reason, 'refused: no approved change');
-  assert.equal(vault.textOf('VT/Plan.md'), PLAN);
-});
-
-test('the note changed between plan and write: nothing written, "note changed", warn line', async () => {
-  const { rules, tool, vault, logText } = setup();
-  await rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'c1' });
-  vault.setText('VT/Plan.md', `${PLAN}typed by the user\n`);
-  const result = await tool('vault_edit_note').handler(editArgs, { toolCallId: 'c1' });
-  assert.equal(result.ok, false);
-  assert.ok(result.forModel.startsWith(PREFIX));
-  assert.match(result.forModel, /\[\[VT\/Plan\]\] changed after the change was proposed, so nothing was written\. Read the note again/);
-  assert.equal(result.reason, 'refused: note changed');
-  assert.equal(vault.textOf('VT/Plan.md'), `${PLAN}typed by the user\n`);
-  assert.match(logText(), /warn Write refused \(note changed\): vault_edit_note VT\/Plan\.md/);
-});
-
-test('create: a note that appeared meanwhile is "note changed" too', async () => {
-  const { rules, tool, vault } = setup();
-  const args = { path: 'VT/New.md', content: 'mine' };
-  await rules.lookup('vault_create_note').prepare(args, { toolCallId: 'c1' });
-  vault.setText('VT/New.md', 'theirs');
-  const result = await tool('vault_create_note').handler(args, { toolCallId: 'c1' });
-  assert.equal(result.reason, 'refused: note changed');
-  assert.equal(vault.textOf('VT/New.md'), 'theirs');
-});
-
-test('note changes turned off after the plan: refused at Allow once, nothing written, one warn line; the plan is gone', async () => {
-  const { rules, tool, vault, settings, tools, entries } = setup();
-  await rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'c1' });
-  const edit = tool('vault_edit_note'); // an open session keeps its tools
-  settings.vaultWriteToolsEnabled = false;
-  const result = await edit.handler(editArgs, { toolCallId: 'c1' });
+test('edit: outside "Allowed folders" is refused ("refused: allowed"), nothing is written, nothing is journaled', async () => {
+  const t = setup({ folders: ['Projects'] });
+  const result = await edit(t);
   assert.equal(result.ok, false);
   assert.equal(result.refused, true);
-  assert.equal(result.reason, 'refused: note changes off');
-  assert.equal(result.forModel, 'Not a user decision: the plugin refused this call because changing notes is turned off in the plugin settings.');
-  assert.equal(vault.textOf('VT/Plan.md'), PLAN);
-  assert.equal(tools.pendingWrites, 0, 'taken before the checks, so a refused call leaves no plan');
-  assert.deepEqual(entries.filter((e) => e.level === 'warn').map((e) => [e.source, e.text]), [['vault-tools', 'Write called while note changes are off: vault_edit_note']]);
-});
-
-test('create with note changes off: refused before the card, nothing written', async () => {
-  const { rules, vault, settings, tools } = setup();
-  settings.vaultWriteToolsEnabled = false;
-  const prepared = await rules.lookup('vault_create_note').prepare({ path: 'VT/New.md', content: 'x' }, { toolCallId: 'c2' });
-  assert.deepEqual(prepared, { type: 'refused', feedback: 'Not a user decision: the plugin refused this call because changing notes is turned off in the plugin settings.', reason: 'refused: note changes off' });
-  assert.equal(vault.textOf('VT/New.md'), undefined);
-  assert.equal(tools.pendingWrites, 0);
-});
-
-test('scope changed after the plan: nothing written, refused by the scope', async () => {
-  const { rules, tool, vault, settings } = setup();
-  await rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'c1' });
-  settings.vaultToolsFolders = ['Projects'];
-  const result = await tool('vault_edit_note').handler(editArgs, { toolCallId: 'c1' });
-  assert.ok(result.forModel.startsWith(PREFIX));
   assert.equal(result.reason, 'refused: allowed');
-  assert.equal(vault.textOf('VT/Plan.md'), PLAN);
+  assert.ok(result.forModel.startsWith(PREFIX));
+  assert.deepEqual(t.vault.writes, []);
+  assert.equal(t.tools.journal.size, 0);
+  assert.match(t.logText(), /warn Path refused \(allowed\): vault_edit_note VT\/Plan\.md/);
 });
 
-test('a throwing write: failure for the model, the error line, nothing claimed', async () => {
-  const { rules, tool, vault, entries } = setup();
-  await rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'c1' });
-  vault.failWrite = new Error('disk full');
-  const result = await tool('vault_edit_note').handler(editArgs, { toolCallId: 'c1' });
+test('a write with note changes off is refused ("refused: note changes off"), one warn line each, nothing written', async () => {
+  const t = setup();
+  const handlers = [['vault_edit_note', editArgs], ['vault_create_note', { path: 'VT/New.md', content: 'x' }]].map(([name, args]) => [name, args, t.tool(name)]);
+  t.settings.vaultWriteToolsEnabled = false; // an open session keeps its tools
+  for (const [name, args, handler] of handlers) {
+    const result = await handler.handler(args, { toolCallId: `off-${name}` });
+    assert.equal(result.ok, false, name);
+    assert.equal(result.refused, true, name);
+    assert.equal(result.reason, 'refused: note changes off', name);
+    assert.equal(result.forModel, 'Not a user decision: the plugin refused this call because changing notes is turned off in the plugin settings.');
+  }
+  assert.deepEqual(t.vault.writes, []);
+  assert.deepEqual(t.entries.filter((e) => e.level === 'warn').map((e) => e.text), [
+    'Write called while note changes are off: vault_edit_note', 'Write called while note changes are off: vault_create_note',
+  ]);
+});
+
+test('edit: the applied info line names tool, path and sizes, no note text', async () => {
+  const t = setup({ notes: { 'VT/Plan.md': 'secret alpha\n' } });
+  await edit(t, { path: 'VT/Plan.md', old_text: 'secret alpha', new_text: 'hidden beta' });
+  const info = t.entries.filter((e) => e.level === 'info');
+  assert.deepEqual(info.map((e) => [e.source, e.text]), [['vault-tools', 'Write applied: vault_edit_note VT/Plan.md (13 → 12 characters)']]);
+});
+
+// ── Several edits to one note (the bug of 2026-12-04) ──
+
+const SECTIONS = 'A: one\nB: one\nC: one\n';
+
+test('three edits of one note, one after another: all apply; the journal holds three entries, each before is the previous after', async () => {
+  const t = setup({ notes: { 'VT/Plan.md': SECTIONS } });
+  for (const [id, section] of [['e1', 'A'], ['e2', 'B'], ['e3', 'C']]) {
+    const result = await edit(t, { path: 'VT/Plan.md', old_text: `${section}: one`, new_text: `${section}: two` }, id);
+    assert.equal(result.ok, true, id);
+  }
+  assert.equal(t.vault.textOf('VT/Plan.md'), 'A: two\nB: two\nC: two\n');
+  assert.equal(t.tools.journal.size, 3);
+  const [a, b, c] = ['e1', 'e2', 'e3'].map((id) => t.tools.journal.entryFor(id));
+  assert.equal(a.before, SECTIONS);
+  assert.equal(b.before, a.after);
+  assert.equal(c.before, b.after);
+  assert.equal(c.after, 'A: two\nB: two\nC: two\n');
+});
+
+test('three edits of one note started without awaiting: with a vault that awaits between read and write, all three apply', async () => {
+  const t = setup({ notes: { 'VT/Plan.md': SECTIONS } });
+  // A transform that reads, yields, then writes (a vault that interleaves simultaneous writes): without the queue the three would all read the original text.
+  t.vault.transform = async (path, fn) => {
+    const text = t.vault.textOf(path);
+    await new Promise((resolve) => setImmediate(resolve));
+    const next = fn(text);
+    if (next === null || next === text) return 'unchanged';
+    t.vault.setText(path, next);
+    return 'written';
+  };
+  const results = await Promise.all([['e1', 'A'], ['e2', 'B'], ['e3', 'C']].map(([id, section]) =>
+    edit(t, { path: 'VT/Plan.md', old_text: `${section}: one`, new_text: `${section}: two` }, id)));
+  assert.deepEqual(results.map((r) => r.ok), [true, true, true]);
+  assert.equal(t.vault.textOf('VT/Plan.md'), 'A: two\nB: two\nC: two\n');
+  assert.equal(t.tools.journal.entryFor('e2').before, t.tools.journal.entryFor('e1').after);
+  assert.equal(t.tools.journal.entryFor('e3').before, t.tools.journal.entryFor('e2').after);
+});
+
+test('an edit after the user changed another line keeps the user\'s line', async () => {
+  const t = setup({ notes: { 'VT/Plan.md': SECTIONS } });
+  t.vault.setText('VT/Plan.md', 'A: one\nB: typed by the user\nC: one\n');
+  const result = await edit(t, { path: 'VT/Plan.md', old_text: 'A: one', new_text: 'A: two' });
+  assert.equal(result.ok, true);
+  assert.equal(t.vault.textOf('VT/Plan.md'), 'A: two\nB: typed by the user\nC: one\n');
+});
+
+test('an edit after the user changed the passage is refused "old text not found", with the warn line; nothing is written', async () => {
+  const t = setup();
+  t.vault.setText('VT/Plan.md', '# Plan\nStatus: typed by the user\n');
+  const result = await edit(t);
+  assert.equal(result.ok, false);
+  assert.equal(result.refused, true);
+  assert.equal(result.reason, 'refused: old text not found');
+  assert.equal(result.forModel, `${PREFIX}old_text was not found in [[VT/Plan]] as it is now, so nothing was written. Read the note again and copy the passage exactly, including spaces and line breaks.`);
+  assert.deepEqual(t.vault.writes, []);
+  assert.equal(t.tools.journal.size, 0);
+  assert.match(t.logText(), /warn Write refused \(old text not found\): vault_edit_note VT\/Plan\.md/);
+});
+
+test('an edit whose passage occurs twice is refused "found 2 times", with the warn line', async () => {
+  const t = setup({ notes: { 'VT/Plan.md': 'TODO a\nTODO b\n' } });
+  const result = await edit(t, { path: 'VT/Plan.md', old_text: 'TODO', new_text: 'DONE' });
+  assert.equal(result.reason, 'refused: old text found 2 times');
+  assert.equal(result.forModel, `${PREFIX}old_text occurs 2 times in [[VT/Plan]] as it is now, so nothing was written. Read the note again and include more of the surrounding text so it occurs once.`);
+  assert.match(t.logText(), /warn Write refused \(old text found 2 times\): vault_edit_note VT\/Plan\.md/);
+});
+
+test('an edit that would make the note larger than 1,000,000 characters is refused "too large"', async () => {
+  const t = setup({ notes: { 'VT/Big.md': 'x'.repeat(999_990) + 'MARK' } });
+  const result = await edit(t, { path: 'VT/Big.md', old_text: 'MARK', new_text: 'n'.repeat(20) });
+  assert.equal(result.reason, 'refused: too large');
+  assert.equal(t.vault.textOf('VT/Big.md').endsWith('MARK'), true);
+});
+
+test('transform running fn twice: the record of the second run is the one that wrote', async () => {
+  const t = setup();
+  const real = t.vault.transform;
+  t.vault.transform = (path, fn) => {
+    fn('# Plan\nStatus: draft\nextra line added meanwhile\n'); // a first run on an older text
+    return real(path, fn);
+  };
+  const result = await edit(t);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.applied, { path: 'VT/Plan.md', before: PLAN, after: '# Plan\nStatus: final\n' });
+  assert.equal(t.tools.journal.entryFor('c1').before, PLAN);
+});
+
+test('transform answering "missing" after the check: refused "note missing", nothing journaled', async () => {
+  const t = setup();
+  t.vault.transform = async () => 'missing';
+  const result = await edit(t);
+  assert.equal(result.reason, 'refused: note missing');
+  assert.equal(t.tools.journal.size, 0);
+  assert.match(t.logText(), /warn Write refused \(note missing\): vault_edit_note VT\/Plan\.md/);
+});
+
+test('edit: Windows line endings are kept', async () => {
+  const t = setup({ notes: { 'VT/Plan.md': 'one\r\ntwo\r\nthree\r\n' } });
+  const result = await edit(t, { path: 'VT/Plan.md', old_text: 'one\ntwo', new_text: 'uno\ndos' });
+  assert.equal(result.ok, true);
+  assert.equal(t.vault.textOf('VT/Plan.md'), 'uno\r\ndos\r\nthree\r\n');
+});
+
+test('edits on two different notes do not wait on each other', async () => {
+  const t = setup({ notes: { 'VT/A.md': 'a', 'VT/B.md': 'b' } });
+  let releaseA;
+  const gate = new Promise((resolve) => { releaseA = resolve; });
+  const real = t.vault.transform;
+  t.vault.transform = async (path, fn) => {
+    if (path === 'VT/A.md') await gate;
+    return real(path, fn);
+  };
+  const a = edit(t, { path: 'VT/A.md', old_text: 'a', new_text: 'A' }, 'a1');
+  const b = await edit(t, { path: 'VT/B.md', old_text: 'b', new_text: 'B' }, 'b1');
+  assert.equal(b.ok, true);
+  assert.equal(t.vault.textOf('VT/B.md'), 'B');
+  assert.equal(t.vault.textOf('VT/A.md'), 'a', 'the first note still waits');
+  releaseA();
+  assert.equal((await a).ok, true);
+  assert.equal(t.vault.textOf('VT/A.md'), 'A');
+});
+
+test('a failing edit does not block the next one in the queue', async () => {
+  const t = setup({ notes: { 'VT/Plan.md': SECTIONS } });
+  const real = t.vault.transform;
+  let first = true;
+  t.vault.transform = async (path, fn) => {
+    if (first) { first = false; throw new Error('disk full'); }
+    return real(path, fn);
+  };
+  const [one, two] = await Promise.all([
+    edit(t, { path: 'VT/Plan.md', old_text: 'A: one', new_text: 'A: two' }, 'f1'),
+    edit(t, { path: 'VT/Plan.md', old_text: 'B: one', new_text: 'B: two' }, 'f2'),
+  ]);
+  assert.equal(one.reason, 'write failed');
+  assert.equal(two.ok, true);
+  assert.equal(t.vault.textOf('VT/Plan.md'), 'A: one\nB: two\nC: one\n');
+});
+
+test('a throwing write: failure for the model, the error line, nothing claimed or journaled', async () => {
+  const t = setup();
+  t.vault.failWrite = new Error('disk full');
+  const result = await edit(t);
   assert.equal(result.ok, false);
   assert.match(result.forModel, /^Writing \[\[VT\/Plan\]\] failed inside the plugin; nothing may have been written\. Tell the user; do not retry\.$/);
   assert.equal(result.reason, 'write failed');
-  const error = entries.find((e) => e.level === 'error');
+  assert.equal('applied' in result, false);
+  const error = t.entries.find((e) => e.level === 'error');
   assert.match(error.text, /^Writing VT\/Plan\.md failed/);
   assert.match(error.text, /disk full/);
+  assert.equal(t.tools.journal.size, 0);
+});
+
+test('a refused write carries no applied; neither does a refusal by the scope or a check', async () => {
+  const notFound = setup();
+  notFound.vault.setText('VT/Plan.md', 'typed\n');
+  assert.equal('applied' in await edit(notFound), false, 'old text not found');
+  const same = setup();
+  assert.equal('applied' in await edit(same, { ...editArgs, new_text: editArgs.old_text }), false, 'nothing to change');
+  const scoped = setup({ folders: ['Projects'] });
+  assert.equal('applied' in await edit(scoped), false, 'scope');
 });
 
 test('no log line holds note text, old_text, new_text or content', async () => {
-  const { rules, tool, logText, vault } = setup({ notes: { 'VT/Plan.md': 'secret alpha\n' } });
-  const edit = { path: 'VT/Plan.md', old_text: 'secret alpha', new_text: 'hidden beta' };
-  await rules.lookup('vault_edit_note').prepare(edit, { toolCallId: 'c1' });
-  await tool('vault_edit_note').handler(edit, { toolCallId: 'c1' });
-  await rules.lookup('vault_create_note').prepare({ path: 'VT/N.md', content: 'gamma words' }, { toolCallId: 'c2' });
-  await tool('vault_create_note').handler({ path: 'VT/N.md', content: 'gamma words' }, { toolCallId: 'c2' });
-  await rules.lookup('vault_edit_note').prepare({ ...edit, old_text: 'delta' }, { toolCallId: 'c3' });
-  vault.failWrite = new Error('x');
-  const text = logText();
-  for (const secret of ['secret', 'alpha', 'hidden', 'beta', 'gamma', 'delta']) assert.ok(!text.includes(secret), secret);
+  const t = setup({ notes: { 'VT/Plan.md': 'secret alpha\n' } });
+  const args = { path: 'VT/Plan.md', old_text: 'secret alpha', new_text: 'hidden beta' };
+  await edit(t, args, 'c1');
+  await create(t, { path: 'VT/N.md', content: 'gamma words' }, 'c2');
+  await edit(t, { ...args, old_text: 'delta' }, 'c3');
+  await create(t, { path: 'VT/N.md', content: 'gamma words' }, 'c4');
+  t.vault.failWrite = new Error('x');
+  await edit(t, { ...args, old_text: 'hidden beta', new_text: 'epsilon' }, 'c5');
+  const text = t.logText().replace(/Error: x/g, '');
+  for (const secret of ['secret', 'alpha', 'hidden', 'beta', 'gamma', 'delta', 'epsilon']) assert.ok(!text.includes(secret), secret);
 });
 
-// ── vault-undo baseline (task 1.1): only an applied write carries `applied` ──
-
-test('baseline: a refused or failed write carries no applied', async () => {
-  const changed = setup();
-  await changed.rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'c1' });
-  changed.vault.setText('VT/Plan.md', 'typed\n');
-  assert.equal('applied' in await changed.tool('vault_edit_note').handler(editArgs, { toolCallId: 'c1' }), false, 'note changed');
-
-  const failed = setup();
-  await failed.rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'c1' });
-  failed.vault.failWrite = new Error('disk full');
-  assert.equal('applied' in await failed.tool('vault_edit_note').handler(editArgs, { toolCallId: 'c1' }), false, 'write failed');
-
-  const none = setup();
-  assert.equal('applied' in await none.tool('vault_edit_note').handler(editArgs, { toolCallId: 'x' }), false, 'no plan');
-});
-
-// ── vault-undo (task 2.3): applied writes go into the journal ──
+// ── journal ──
 
 test('journal: an applied edit and create each add one entry with path, before (or null) and after', async () => {
-  const { rules, tool, tools } = setup();
-  await rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'c1' });
-  await tool('vault_edit_note').handler(editArgs, { toolCallId: 'c1' });
-  const args = { path: 'VT/New.md', content: 'hello\n' };
-  await rules.lookup('vault_create_note').prepare(args, { toolCallId: 'c2' });
-  await tool('vault_create_note').handler(args, { toolCallId: 'c2' });
-  assert.equal(tools.journal.size, 2);
-  const edit = tools.journal.entryFor('c1');
-  assert.deepEqual([edit.tool, edit.path, edit.before, edit.after], ['vault_edit_note', 'VT/Plan.md', PLAN, '# Plan\nStatus: final\n']);
-  const created = tools.journal.entryFor('c2');
-  assert.deepEqual([created.tool, created.path, created.before, created.after], ['vault_create_note', 'VT/New.md', null, 'hello\n']);
+  const t = setup();
+  await edit(t);
+  await create(t, { path: 'VT/New.md', content: 'hello\n' }, 'c2');
+  assert.equal(t.tools.journal.size, 2);
+  const e = t.tools.journal.entryFor('c1');
+  assert.deepEqual([e.tool, e.path, e.before, e.after], ['vault_edit_note', 'VT/Plan.md', PLAN, '# Plan\nStatus: final\n']);
+  const c = t.tools.journal.entryFor('c2');
+  assert.deepEqual([c.tool, c.path, c.before, c.after], ['vault_create_note', 'VT/New.md', null, 'hello\n']);
 });
 
-test('journal: a "note changed", a failed write, a refusal and a call without a plan add none', async () => {
-  const { rules, tool, tools, vault, settings } = setup();
-  await rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'c1' });
-  vault.setText('VT/Plan.md', 'typed\n');
-  await tool('vault_edit_note').handler(editArgs, { toolCallId: 'c1' });
-  vault.setText('VT/Plan.md', PLAN);
-  await rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'c2' });
-  vault.failWrite = new Error('disk full');
-  await tool('vault_edit_note').handler(editArgs, { toolCallId: 'c2' });
-  vault.failWrite = null;
-  await rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'c3' });
-  settings.vaultToolsFolders = ['Projects'];
-  await tool('vault_edit_note').handler(editArgs, { toolCallId: 'c3' });
-  await tool('vault_edit_note').handler(editArgs, { toolCallId: 'none' });
-  assert.equal(tools.journal.size, 0);
+test('journal: a refusal, a failed write and a check that failed add none', async () => {
+  const t = setup();
+  t.vault.setText('VT/Plan.md', 'typed\n');
+  await edit(t, editArgs, 'c1');
+  t.vault.setText('VT/Plan.md', PLAN);
+  t.vault.failWrite = new Error('disk full');
+  await edit(t, editArgs, 'c2');
+  t.vault.failWrite = null;
+  t.settings.vaultToolsFolders = ['Projects'];
+  await edit(t, editArgs, 'c3');
+  assert.equal(t.tools.journal.size, 0);
+});
+
+// ── create ──
+
+test('create: the handler creates the note with its folders', async () => {
+  const t = setup();
+  const result = await create(t, { path: 'VT/New/List.md', content: '- a\n- b\n' });
+  assert.equal(result.ok, true);
+  assert.equal(result.text, 'Created [[VT/New/List]] (8 characters).');
+  assert.deepEqual(result.applied, { path: 'VT/New/List.md', before: null, after: '- a\n- b\n' });
+  assert.equal(t.vault.textOf('VT/New/List.md'), '- a\n- b\n');
+  assert.ok(t.entries.some((e) => e.level === 'info' && e.text === 'Write applied: vault_create_note VT/New/List.md (new, 8 characters, placed by path)'));
+});
+
+test('create: an existing note is refused "note exists" with the warn line; one that appears between the check and the write too', async () => {
+  const t = setup();
+  const exists = await create(t, { path: 'VT/Plan.md', content: 'x' });
+  assert.equal(exists.reason, 'refused: note exists');
+  assert.equal(exists.forModel, `${PREFIX}[[VT/Plan]] exists, so nothing was written. Use vault_edit_note to change it.`);
+  assert.match(t.logText(), /warn Write refused \(note exists\): vault_create_note VT\/Plan\.md/);
+  assert.equal(t.vault.textOf('VT/Plan.md'), PLAN);
+
+  const late = setup();
+  late.vault.createIfAbsent = async () => 'exists'; // a note appeared after the check
+  const result = await create(late, { path: 'VT/New.md', content: 'mine' });
+  assert.equal(result.reason, 'refused: note exists');
+  assert.equal(late.tools.journal.size, 0);
+  assert.match(late.logText(), /warn Write refused \(note exists\): vault_create_note VT\/New\.md/);
+});
+
+test('create with note changes off: refused, nothing written', async () => {
+  const t = setup();
+  const handler = t.tool('vault_create_note');
+  t.settings.vaultWriteToolsEnabled = false;
+  const result = await handler.handler({ path: 'VT/New.md', content: 'x' }, { toolCallId: 'c2' });
+  assert.equal(result.reason, 'refused: note changes off');
+  assert.equal(t.vault.textOf('VT/New.md'), undefined);
+});
+
+test('create: two creates of one note started together: one wins, the other is refused "note exists"', async () => {
+  const t = setup();
+  const [a, b] = await Promise.all([
+    create(t, { path: 'VT/Twin.md', content: 'a' }, 'k1'),
+    create(t, { path: 'vt/twin.md', content: 'b' }, 'k2'),
+  ]);
+  assert.deepEqual([a.ok, b.ok].sort(), [false, true]);
+  assert.equal(t.tools.journal.size, 1);
 });
 
 test('the write tools describe note text as Obsidian Flavored Markdown, not in a code fence (obsidian-markdown-guidance)', () => {
@@ -245,38 +367,30 @@ test('the write tools describe note text as Obsidian Flavored Markdown, not in a
 
 // ── Edit by a link (note-link-tools 4.3) ──
 
-test('edit by link: the card, the write and the journal hold the resolved path; a Decline restores it', async () => {
-  const { rules, tool, vault, tools } = setup();
+test('edit by link: the write and the journal hold the resolved path; a Decline restores it', async () => {
+  const t = setup();
   const args = { path: '[[Plan]]', old_text: 'Status: draft', new_text: 'Status: final' };
-  const prepared = await rules.lookup('vault_edit_note').prepare(args, { toolCallId: 'l1' });
-  assert.deepEqual(prepared, { type: 'planned', preview: { path: 'VT/Plan.md', before: PLAN, after: '# Plan\nStatus: final\n' } });
-  const result = await tool('vault_edit_note').handler(args, { toolCallId: 'l1' });
+  const result = await edit(t, args, 'l1');
   assert.equal(result.ok, true);
   assert.equal(result.text, 'Edited [[VT/Plan]]: replaced 1 passage (21 → 21 characters).');
   assert.deepEqual(result.applied, { path: 'VT/Plan.md', before: PLAN, after: '# Plan\nStatus: final\n' });
-  assert.equal(tools.journal.entryFor('l1').path, 'VT/Plan.md');
-  assert.equal(vault.textOf('VT/Plan.md'), '# Plan\nStatus: final\n');
-  tools.reviews.bind('l1', 'conv', 't1');
-  const outcome = await tools.reviews.decline('conv', 'VT/Plan.md', 'button');
+  assert.equal(t.tools.journal.entryFor('l1').path, 'VT/Plan.md');
+  assert.equal(t.vault.textOf('VT/Plan.md'), '# Plan\nStatus: final\n');
+  t.tools.reviews.bind('l1', 'conv', 't1');
+  const outcome = await t.tools.reviews.decline('conv', 'VT/Plan.md', 'button');
   assert.equal(outcome.type, 'declined');
-  assert.equal(vault.textOf('VT/Plan.md'), PLAN);
+  assert.equal(t.vault.textOf('VT/Plan.md'), PLAN);
 });
 
 test('edit by link: a link that fits two notes adds the ambiguity clause to the result', async () => {
-  const { rules, tool } = setup({ notes: { 'VT/Plan.md': PLAN, 'Old/Plan.md': 'old' } });
-  const args = { path: '[[Plan]]', old_text: 'Status: draft', new_text: 'Status: final' };
-  const prepared = await rules.lookup('vault_edit_note').prepare(args, { toolCallId: 'l2' });
-  assert.equal(prepared.type, 'planned');
-  assert.equal(prepared.preview.path, 'VT/Plan.md', 'the fake picks the shortest path');
-  const result = await tool('vault_edit_note').handler(args, { toolCallId: 'l2' });
+  const t = setup({ notes: { 'VT/Plan.md': PLAN, 'Old/Plan.md': 'old' } });
+  const result = await edit(t, { path: '[[Plan]]', old_text: 'Status: draft', new_text: 'Status: final' }, 'l2');
   assert.equal(result.text, 'Edited [[VT/Plan]]: replaced 1 passage (21 → 21 characters). [[Plan]] fits 2 notes; this is the one Obsidian opens; others: [[Old/Plan]]');
 });
 
 test('edit by link: the other note is left out of the clause when it is outside the allowed folders', async () => {
-  const { rules, tool } = setup({ notes: { 'VT/Plan.md': PLAN, 'Old/Plan.md': 'old' }, folders: ['VT'] });
-  const args = { path: '[[Plan]]', old_text: 'Status: draft', new_text: 'Status: final' };
-  await rules.lookup('vault_edit_note').prepare(args, { toolCallId: 'l4' });
-  const result = await tool('vault_edit_note').handler(args, { toolCallId: 'l4' });
+  const t = setup({ notes: { 'VT/Plan.md': PLAN, 'Old/Plan.md': 'old' }, folders: ['VT'] });
+  const result = await edit(t, { path: '[[Plan]]', old_text: 'Status: draft', new_text: 'Status: final' }, 'l4');
   assert.equal(result.text, 'Edited [[VT/Plan]]: replaced 1 passage (21 → 21 characters).');
 });
 
@@ -313,7 +427,7 @@ test('the create description and path parameter give a full-folder link, say whe
   assert.equal(create.description, 'Create a new note in the user\'s Obsidian vault, written in Obsidian Flavored Markdown. '
     + 'Give the new note as its link, e.g. `[[Projects/Ideas]]`: a link with folders creates the note there, with missing folders; '
     + 'a link without a folder, e.g. `[[Ideas]]`, puts it where the user\'s Obsidian creates new notes. A vault path works too. '
-    + 'The user sees the full text and must approve it. Fails if the link already names a note; use vault_edit_note to change one.');
+    + 'The note is created at once; the user reviews the agent\'s changes afterwards. Fails if the link already names a note; use vault_edit_note to change one.');
   const path = create.parameters.properties.path;
   assert.equal('pattern' in path, false, 'no pattern');
   assert.equal(path.description, 'The new note: its link, e.g. `[[Projects/Ideas]]`, or its vault path.');
@@ -333,96 +447,56 @@ test('create: describe places a link, gives the card its path, and never a path 
 });
 
 test('create by link: the handler creates the note in the new-note folder; the result and the info line name where', async () => {
-  const { rules, tool, vault, entries } = setup({ newFolder: 'Inbox' });
-  const args = { path: '[[Ideas]]', content: 'a\nb' };
-  const prepared = await rules.lookup('vault_create_note').prepare(args, { toolCallId: 'k1' });
-  assert.deepEqual(prepared, { type: 'planned', preview: { path: 'Inbox/Ideas.md', before: null, after: 'a\nb' } });
-  const result = await tool('vault_create_note').handler(args, { toolCallId: 'k1' });
+  const t = setup({ newFolder: 'Inbox' });
+  const result = await create(t, { path: '[[Ideas]]', content: 'a\nb' }, 'k1');
   assert.equal(result.text, 'Created [[Inbox/Ideas]] (3 characters).');
-  assert.equal(vault.textOf('Inbox/Ideas.md'), 'a\nb');
-  const info = entries.find((e) => e.level === 'info');
+  assert.equal(t.vault.textOf('Inbox/Ideas.md'), 'a\nb');
+  const info = t.entries.find((e) => e.level === 'info');
   assert.equal(info.text, 'Write applied: vault_create_note Inbox/Ideas.md (new, 3 characters, placed by new-note location)');
 });
 
 test('create: the info line says "placed by link folder" and "placed by path"', async () => {
-  const { rules, tool, entries } = setup();
+  const t = setup();
   for (const [id, path, by] of [['k2', '[[Some/Folder/Note]]', 'link folder'], ['k3', 'VT/Other.md', 'path']]) {
-    const args = { path, content: 'x' };
-    await rules.lookup('vault_create_note').prepare(args, { toolCallId: id });
-    await tool('vault_create_note').handler(args, { toolCallId: id });
-    assert.match(entries.filter((e) => e.level === 'info').pop().text, new RegExp(`\\(new, 1 characters, placed by ${by}\\)$`));
+    await create(t, { path, content: 'x' }, id);
+    assert.match(t.entries.filter((e) => e.level === 'info').pop().text, new RegExp(`\\(new, 1 characters, placed by ${by}\\)$`));
   }
 });
 
-test('create by link: the handler writes the planned path even if the new-note folder changed after the card', async () => {
-  const { rules, tool, vault } = setup({ newFolder: 'Inbox' });
-  const args = { path: '[[Ideas]]', content: 'x' };
-  await rules.lookup('vault_create_note').prepare(args, { toolCallId: 'k4' });
-  vault.newFolder = 'Elsewhere';
-  const result = await tool('vault_create_note').handler(args, { toolCallId: 'k4' });
-  assert.equal(result.text, 'Created [[Inbox/Ideas]] (1 characters).');
-  assert.equal(vault.textOf('Inbox/Ideas.md'), 'x');
-  assert.equal(vault.textOf('Elsewhere/Ideas.md'), undefined);
+test('create by link: the placement debug line names the link and where it went', async () => {
+  const t = setup({ newFolder: 'Inbox' });
+  await create(t, { path: '[[Ideas]]', content: 'x' }, 'k4');
+  assert.ok(t.entries.some((e) => e.level === 'debug' && e.text === 'Placed new note: vault_create_note [[Ideas]] → Inbox/Ideas.md (new-note location)'));
 });
 
 test('create by link: no log line holds the content, a heading or the display text', async () => {
-  const { rules, tool, logText } = setup({ newFolder: 'Inbox' });
-  const args = { path: '[[Ideas|Display name]]', content: 'secret content' };
-  await rules.lookup('vault_create_note').prepare(args, { toolCallId: 'k5' });
-  await tool('vault_create_note').handler(args, { toolCallId: 'k5' });
-  await rules.lookup('vault_create_note').prepare({ path: '[[Ideas#Secret heading]]', content: 'secret content' }, { toolCallId: 'k6' });
-  for (const secret of ['secret content', 'Display name', 'Secret heading']) assert.ok(!logText().includes(secret), secret);
+  const t = setup({ newFolder: 'Inbox' });
+  await create(t, { path: '[[Ideas|Display name]]', content: 'secret content' }, 'k5');
+  await create(t, { path: '[[Ideas#Secret heading]]', content: 'secret content' }, 'k6');
+  for (const secret of ['secret content', 'Display name', 'Secret heading']) assert.ok(!t.logText().includes(secret), secret);
 });
 
-// ── write-without-card baseline (task 1.1): written against today's code, before the plan path goes ──
-// Tests marked "task 3.1 rewrites" drive the handler through the rule's prepare (the Allow-once step);
-// task 3.1 drops that step and keeps the assertions.
+// ── Texts (write-without-card, Decision 7) ──
 
-test('baseline (task 3.1 rewrites): an edit is written and journaled with the text before and after', async () => {
-  const { rules, tool, vault, tools } = setup();
-  await rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'b1' });
-  const result = await tool('vault_edit_note').handler(editArgs, { toolCallId: 'b1' });
-  assert.equal(result.ok, true);
-  assert.equal(vault.textOf('VT/Plan.md'), '# Plan\nStatus: final\n');
-  const entry = tools.journal.entryFor('b1');
-  assert.deepEqual([entry.tool, entry.path, entry.before, entry.after], ['vault_edit_note', 'VT/Plan.md', PLAN, '# Plan\nStatus: final\n']);
-});
-
-test('baseline (task 3.1 rewrites): an edit outside "Allowed folders" is refused ("refused: allowed") and writes nothing', async () => {
-  const { rules, vault, tools } = setup({ folders: ['Projects'] });
-  const prepared = await rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'b2' });
-  assert.equal(prepared.type, 'refused');
-  assert.equal(prepared.reason, 'refused: allowed');
-  assert.equal(vault.textOf('VT/Plan.md'), PLAN);
-  assert.deepEqual(vault.writes, []);
-  assert.equal(tools.journal.size, 0);
-});
-
-test('baseline (task 3.1 rewrites): a write while note changes are off is refused ("refused: note changes off")', async () => {
-  const { rules, vault, settings } = setup();
-  settings.vaultWriteToolsEnabled = false;
-  for (const [name, args] of [['vault_edit_note', editArgs], ['vault_create_note', { path: 'VT/New.md', content: 'x' }]]) {
-    const prepared = await rules.lookup(name).prepare(args, { toolCallId: `off-${name}` });
-    assert.equal(prepared.reason, 'refused: note changes off', name);
+test('neither write tool\'s description says the user approves; the edit tool still says "call it once per change"', () => {
+  const { tool } = setup();
+  for (const name of ['vault_create_note', 'vault_edit_note']) {
+    assert.ok(!/approve/i.test(tool(name).description), name);
+    assert.match(tool(name).description, /applies? at once|created at once/, name);
+    assert.match(tool(name).description, /reviews the agent's changes afterwards/, name);
   }
-  assert.deepEqual(vault.writes, []);
+  assert.match(tool('vault_edit_note').description, /call it once per change; each applies to the note as the calls before it left it\./);
 });
 
-test('baseline (task 3.1 rewrites): an applied write opens the note\'s review once its call is bound to a conversation', async () => {
-  const { rules, tool, tools } = setup();
-  await rules.lookup('vault_edit_note').prepare(editArgs, { toolCallId: 'b3' });
-  tools.reviews.bind('b3', 'conv', 't1');
-  await tool('vault_edit_note').handler(editArgs, { toolCallId: 'b3' });
-  const rows = tools.reviews.list('conv');
-  assert.deepEqual(rows.map((r) => r.path), ['VT/Plan.md']);
-  assert.equal(tools.reviews.openCount, 1);
-});
-
-test('baseline: the applied info line names tool, path and sizes, no note text', async () => {
-  const { rules, tool, entries } = setup({ notes: { 'VT/Plan.md': 'secret alpha\n' } });
-  const edit = { path: 'VT/Plan.md', old_text: 'secret alpha', new_text: 'hidden beta' };
-  await rules.lookup('vault_edit_note').prepare(edit, { toolCallId: 'b4' });
-  await tool('vault_edit_note').handler(edit, { toolCallId: 'b4' });
-  const info = entries.filter((e) => e.level === 'info');
-  assert.deepEqual(info.map((e) => [e.source, e.text]), [['vault-tools', 'Write applied: vault_edit_note VT/Plan.md (13 → 12 characters)']]);
+test('NoteWriteQueue: runs steps of one key in order, keys are case-insensitive, and drops a drained key', async () => {
+  const queue = new NoteWriteQueue();
+  const order = [];
+  const step = (name, ms) => () => new Promise((resolve) => setTimeout(() => { order.push(name); resolve(name); }, ms));
+  const results = await Promise.all([queue.run('A.md', step('a1', 15)), queue.run('a.md', step('a2', 1)), queue.run('B.md', step('b1', 1))]);
+  assert.deepEqual(results, ['a1', 'a2', 'b1']);
+  assert.deepEqual(order, ['b1', 'a1', 'a2']);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(queue.size, 0);
+  await assert.rejects(queue.run('A.md', async () => { throw new Error('boom'); }), /boom/);
+  assert.equal(await queue.run('A.md', async () => 'next'), 'next');
 });

@@ -233,20 +233,17 @@ test('saved: a malformed card is dropped on load', () => {
   assert.equal(S.isSavedItem(card({ toolName: 3 })), false);
 });
 
-// ── The write preview and the sub-agent label (vault-write-tools, task 4.1) ──
+// ── The write card and the sub-agent label (vault-write-tools, task 4.1; no diff since write-without-card) ──
 
 const { toCardData } = loadSource('core/permissions/card.ts');
 
-const writeAsk = (preview) => ({
+const writeAsk = () => ({
   requestId: 'w1', kind: 'custom-tool', rawKind: 'custom-tool', toolName: 'vault_edit_note', toolCallId: 'cw', mainArg: 'VT/Plan.md',
-  args: { path: 'VT/Plan.md' }, ...(preview ? { preview } : {}),
+  args: { path: 'VT/Plan.md' },
 });
-const DIFF = { path: 'VT/Plan.md', before: 'Status: draft\n', after: 'Status: final\n' };
-const writeCard = (extra = {}) => ({ requestKind: 'custom-tool', toolName: 'vault_edit_note', mainArg: 'VT/Plan.md', diff: DIFF, ...extra });
+const writeCard = (extra = {}) => ({ requestKind: 'custom-tool', toolName: 'vault_edit_note', mainArg: 'VT/Plan.md', ...extra });
 
-test('card: a write\'s preview becomes the card\'s diff; other cards have none', () => {
-  assert.deepEqual(toCardData({ requestId: 'w1', ask: writeAsk(DIFF), openedAt: 0 }).diff, DIFF);
-  assert.deepEqual(toCardData({ requestId: 'w1', ask: writeAsk({ ...DIFF, before: null }), openedAt: 0 }).diff, { ...DIFF, before: null });
+test('card: a write\'s card data has no diff', () => {
   assert.equal('diff' in toCardData({ requestId: 'w1', ask: writeAsk(), openedAt: 0 }), false);
 });
 
@@ -261,25 +258,25 @@ test('card: the note of the main argument flows from the ask to the card and the
   assert.equal('mainArg' in saved[0], false);
 });
 
-test('reducer: an open write card has the diff; once resolved it is dropped', () => {
+test('reducer: an answered write card keeps its one line (a conversation saved before write-without-card)', () => {
   const opened = run([
     { type: 'tool-start', toolCallId: 'cw', toolName: 'vault_edit_note', at: 1 },
     { type: 'permission-request', requestId: 'w1', toolCallId: 'cw', card: writeCard(), at: 2 },
   ]);
-  assert.deepEqual(opened.state.byId.w1.diff, DIFF);
+  assert.equal('diff' in opened.state.byId.w1, false);
   const resolved = R.reduce(opened.state, { type: 'permission-resolved', requestId: 'w1', toolCallId: 'cw', outcome: 'allowed-once', at: 3 }).state;
   assert.equal(resolved.byId.w1.state, 'allowed-once');
-  assert.equal('diff' in resolved.byId.w1, false);
+  const saved = S.toSavedItems(R.transcriptTree(resolved));
+  const loaded = S.readSavedItems(saved).find((i) => i.kind === 'permission');
+  assert.equal(loaded.state, 'allowed-once');
+  assert.equal(loaded.toolName, 'vault_edit_note');
 });
 
-test('saved: the diff is never saved; an open write card loads as denied-closed without it', () => {
+test('saved: an open write card loads as denied-closed', () => {
   const opened = run([{ type: 'permission-request', requestId: 'w1', toolCallId: 'cw', card: writeCard(), at: 2 }]).state;
   const saved = S.toSavedItems(R.transcriptTree(opened));
-  assert.equal('diff' in saved[0], false);
-  assert.ok(!JSON.stringify(saved).includes('Status: draft'));
   const [loaded] = S.readSavedItems(saved);
   assert.equal(loaded.state, 'denied-closed');
-  assert.equal(loaded.diff, undefined);
 });
 
 const SUBAGENT_WRITE = [
@@ -326,7 +323,7 @@ test('saved: the sub-agent label is kept through save and load, after the card i
 
 // ── A create given a link: the card's note reaches the tool item (note-link-create 3.3, Decision 11) ──
 
-const createCard = (extra = {}) => ({ requestKind: 'custom-tool', toolName: 'vault_create_note', mainArg: '[[Ideas]]', mainArgNote: 'Inbox/Ideas.md', diff: { path: 'Inbox/Ideas.md', before: null, after: 'x\n' }, ...extra });
+const createCard = (extra = {}) => ({ requestKind: 'custom-tool', toolName: 'vault_create_note', mainArg: '[[Ideas]]', mainArgNote: 'Inbox/Ideas.md', ...extra });
 const createStart = { type: 'tool-start', toolCallId: 'cc', toolName: 'vault_create_note', arguments: { path: '[[Ideas]]', content: 'x' }, at: 1 };
 const createRequest = (extra = {}) => ({ type: 'permission-request', requestId: 'cr', toolCallId: 'cc', card: createCard(extra), at: 2 });
 

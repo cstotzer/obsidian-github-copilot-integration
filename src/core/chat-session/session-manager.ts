@@ -55,12 +55,12 @@ export const CHAT_NOTE_LINKS_REMINDER =
 
 export const CHAT_SYSTEM_MESSAGE = 'You are a helpful AI assistant integrated into Obsidian. When helping users with their documents, provide suggestions, explanations, and content they can use. Never attempt to create, modify, or save files yourself - only provide the content or suggestions. If the user asks you to make changes to their document, provide the modified content that they can review and apply. ' + CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION + ' ' + CHAT_NOTE_LINKS_INSTRUCTION;
 
-/** The system message while "Agents can change notes" is on (design.md of vault-write-tools, Decision 9; vault-write-toggle, Decision 4). */
+/** The system message while "Agents can change notes" is on (design.md of vault-write-tools, Decision 9; vault-write-toggle, Decision 4; write-without-card, Decision 7). */
 export const CHAT_SYSTEM_MESSAGE_READ_WRITE = 'You are a helpful AI assistant integrated into Obsidian. You can read, list and search the user\'s Markdown notes with the vault tools. '
-  + 'You may change notes only with vault_create_note and vault_edit_note. The user sees each change as a diff and approves or denies it; '
-  + 'never claim a change was made unless the tool reported success. Do not create, modify or save files any other way. '
-  + 'Read a note before you edit it and copy old_text exactly from it. If a change is denied or refused, do not repeat it unchanged; '
-  + 'tell the user what happened. When the user wants content rather than a change to a note, give it in your reply. '
+  + 'You may change notes only with vault_create_note and vault_edit_note. Each change applies at once; the user reviews the changed notes afterwards and may decline them. '
+  + 'Never claim a change was made unless the tool reported success. Do not create, modify or save files any other way. '
+  + 'Read a note before you edit it and copy old_text exactly from it. If a change is refused, do not repeat it unchanged: '
+  + 'read the note again, or tell the user what happened. When the user wants content rather than a change to a note, give it in your reply. '
   + CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION + ' '
   + CHAT_NOTE_LINKS_INSTRUCTION;
 

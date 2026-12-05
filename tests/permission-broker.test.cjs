@@ -149,9 +149,7 @@ test('after "allow for this session" the next matching request is allowed at onc
 });
 
 test('"allow for this session" on a request without a scope is allow once and adds nothing', async () => {
-  const rules = new ToolRuleRegistry();
-  rules.register({ name: 'write_note', access: 'write' });
-  const { broker, events } = makeBroker({ rules });
+  const { broker, events } = makeBroker({ decide: () => ({ type: 'ask' }) });
   const write = (id) => ({ requestId: id, kind: 'custom-tool', rawKind: 'custom-tool', toolName: 'write_note' });
   const p = broker.handle(write('w1'));
   assert.equal(events[0][1].sessionScope, undefined);
@@ -173,11 +171,13 @@ test('a new broker (a new session) has no approvals', async () => {
   assert.equal(next.openCount, 1);
 });
 
-test('allow and deny by the policy resolve at once without an event', async () => {
+test('allow and deny by the policy resolve at once without an event; a write tool is allowed by its rule like a read tool (ADR 0037)', async () => {
   const rules = new ToolRuleRegistry();
   rules.register({ name: 'read_note', access: 'read' });
+  rules.register({ name: 'write_note', access: 'write' });
   const { broker, events } = makeBroker({ rules });
   assert.deepEqual(await broker.handle({ requestId: 'a', kind: 'custom-tool', rawKind: 'custom-tool', toolName: 'read_note' }), { type: 'allow', by: 'rule' });
+  assert.deepEqual(await broker.handle({ requestId: 'a2', kind: 'custom-tool', rawKind: 'custom-tool', toolName: 'write_note', args: { path: 'x', new_text: 'secret' } }), { type: 'allow', by: 'rule' });
   assert.deepEqual(await broker.handle({ requestId: 'b', kind: 'shell', rawKind: 'shell', toolName: 'bash' }), {
     type: 'deny', by: 'rule', feedback: feedback.TOOL_NOT_AVAILABLE_FEEDBACK,
   });

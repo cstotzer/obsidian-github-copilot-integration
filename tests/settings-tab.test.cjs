@@ -693,7 +693,7 @@ test('Vault tools: "Agents can change notes" (off by default) and the folders fi
   const toggle = ui.setting('Agents can change notes').controls.find((c) => c.kind === 'toggle');
   assert.equal(toggle.value, false);
   assert.equal(ui.setting('Agents can change notes').desc,
-    'Agents in the chat always read, list and search your notes, only within "Allowed folders". Turn this on to let them also create and edit notes: each change shows a diff and waits for your approval. New conversations get the write tools; in open conversations, changes are refused while this is off.');
+    'Agents in the chat always read, list and search your notes, only within "Allowed folders". Turn this on to let them also create and edit notes: changes apply at once, without asking. Review them under "Changed notes" above the chat input, where you can decline them. New conversations get the write tools; in open conversations, changes are refused while this is off.');
   assert.match(ui.setting('Allowed folders').desc, /Empty: the whole vault\. The config folder and \.trash are never available\./);
   await toggle.handler(true);
   assert.equal(file.data.vaultWriteToolsEnabled, true);

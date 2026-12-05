@@ -1,7 +1,8 @@
 // VaultTools (vault-tools; design.md of vault-read-tools, Decisions 3 and 8,
-// and of vault-write-tools, Decisions 3 and 6, and of vault-undo, Decision 1):
-// the read and write tools on one port, log and live settings, the one store
-// of pending write plans and the journal of applied writes and the review set built from it. Every new chat
+// and of write-without-card, Decision 3, and of vault-undo, Decision 1):
+// the read and write tools on one port, log and live settings, the one write
+// queue (a note's writes run one after another) and the journal of applied
+// writes and the review set built from it. Every new chat
 // session gets the read tools and the Notes Explorer sub-agent (notes-explorer-agent);
 // the write tools only while "Agents can change notes" is on (vault-write-toggle,
 // Decision 1). The write handlers check the setting on every call, so open
@@ -16,7 +17,7 @@ import { scopeOf, type VaultToolContext } from './context';
 import { UndoJournal } from './journal';
 import { DeclinedNotes } from './declined-notes';
 import { ReviewSet } from './review';
-import { PendingWrites } from './pending';
+import { NoteWriteQueue } from './note-queue';
 import { NOTES_EXPLORER } from './notes-explorer';
 import { noteForDisplay } from './note-ref';
 import { LIST_FOLDER, READ_NOTE, listFolderTool, readNoteTool } from './read-tools';
@@ -58,8 +59,8 @@ export function describeSearch(args: unknown): { mainArg?: string } {
 export class VaultTools {
   private readonly all: readonly PluginTool[];
   private readonly ctx: VaultToolContext;
-  /** Plans waiting for their approved write; one per plugin (tool call ids are unique across sessions). */
-  private readonly pending = new PendingWrites();
+  /** A note's writes run one after another; one queue per plugin, so writes of different conversations are ordered too. */
+  private readonly queue = new NoteWriteQueue();
   /** Applied writes of this plugin instance; empty after a reload. The review set is built from it. */
   readonly journal: UndoJournal;
   /** The open reviews of the agent's changes, per note and conversation (turn-review). */
@@ -86,13 +87,8 @@ export class VaultTools {
     this.journal = new UndoJournal({ log: options.log, now: ctx.now, onRecorded: (entry) => this.reviews.add(entry) });
     this.all = Object.freeze([
       readNoteTool(ctx), listFolderTool(ctx), searchNotesTool(ctx),
-      createNoteTool(ctx, this.pending, this.journal), editNoteTool(ctx, this.pending, this.journal),
+      createNoteTool(ctx, this.queue, this.journal), editNoteTool(ctx, this.queue, this.journal),
     ]);
-  }
-
-  /** How many write plans wait for their handler (tests and diagnostics). */
-  get pendingWrites(): number {
-    return this.pending.size;
   }
 
   /** "Agents can change notes", read live. */
@@ -115,7 +111,7 @@ export class VaultTools {
     return [NOTES_EXPLORER];
   }
 
-  /** Registers one rule per tool (read rules, and write rules with prepare and release), whatever the setting; a second call throws (one owner per name). */
+  /** Registers one rule per tool (read and write rules: the write rules only name the call's note for a card), whatever the setting; a second call throws (one owner per name). */
   registerRules(registry: ToolRuleSink): void {
     registry.register({ name: LIST_FOLDER, access: 'read', describe: (args) => { const path = pathOf(args); return path === undefined ? {} : { mainArg: path }; } });
     // A link shows as the note it resolves to, unless that note is outside the scope (note-link-tools, Decision 9).
@@ -128,6 +124,6 @@ export class VaultTools {
       },
     });
     registry.register({ name: SEARCH_NOTES, access: 'read', describe: describeSearch });
-    for (const rule of writeRules(this.ctx, this.pending)) registry.register(rule);
+    for (const rule of writeRules(this.ctx)) registry.register(rule);
   }
 }
