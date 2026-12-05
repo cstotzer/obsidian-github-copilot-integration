@@ -27,7 +27,7 @@ function linkTarget(path: string, subpath?: string): string {
 }
 
 /** Characters that end or split a wikilink target; a path holding one cannot be written as a link (note-link-guidance, Decision 2). */
-const NOT_IN_A_LINK = /[[\]|#^]/;
+export const NOT_IN_A_LINK = /[[\]|#^]/;
 
 /**
  * A note as the agent reads it (note-link-guidance, Decision 2): its full-folder
@@ -51,6 +51,8 @@ export class NoteNameIndex {
   private paths: Set<string> = new Set();
   /** Lower-cased path without `.md` → the real-case paths of the notes with it (two notes may differ only by case). */
   private realPathsByLower: Map<string, string[]> = new Map();
+  /** Every note's real-case path, as of the last rebuild. */
+  private allNotes: readonly string[] = [];
 
   constructor(
     private readonly source: () => readonly string[],
@@ -74,6 +76,12 @@ export class NoteNameIndex {
     return [...(this.realPathsByLower.get(withoutExtension(path).toLowerCase()) ?? [])];
   }
 
+  /** Every note's real-case path (with `.md`), as of the last rebuild; the list the picker offers (note-link-input, Decision 7). */
+  notes(): readonly string[] {
+    this.build();
+    return this.allNotes;
+  }
+
   identity(path: string, subpath?: string): NoteIdentity {
     const segments = withoutExtension(path).split('/');
     let label = this.shortest(segments);
@@ -87,7 +95,7 @@ export class NoteNameIndex {
     const byName = new Map<string, string[][]>();
     const paths = new Set<string>();
     const realPathsByLower = new Map<string, string[]>();
-    const notes = this.source();
+    const notes = [...this.source()];
     for (const note of notes) {
       const lower = withoutExtension(note).toLowerCase();
       paths.add(lower);
@@ -103,6 +111,7 @@ export class NoteNameIndex {
     this.byName = byName;
     this.paths = paths;
     this.realPathsByLower = realPathsByLower;
+    this.allNotes = notes;
     this.log.debug('Note name index rebuilt', { notes: notes.length });
     return byName;
   }
