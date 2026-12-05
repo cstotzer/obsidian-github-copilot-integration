@@ -1538,6 +1538,13 @@
   padding: 0;
   border: 0;
   background-color: transparent;
+  transform: translateX(-8px);
+}
+
+/* Line numbers off: this column is the only gutter, and Obsidian gives .cm-gutters a 24px end margin
+   that would move the text 30px right. Cancel it so the text sits where it does with the plugin off. */
+.cm-gutters:has(> .copilot-agent-gutter:only-child) {
+  margin-inline-end: -6px;
 }
 
 .copilot-agent-gutter .cm-gutterElement {
