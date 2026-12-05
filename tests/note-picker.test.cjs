@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 
-const { linkQueryAt } = loadSource('core/notes/note-picker.ts');
+const { linkQueryAt, hashAcceptAt } = loadSource('core/notes/note-picker.ts');
 
 /** `|` marks the caret in `marked`; returns the query for the line without it. */
 const at = (marked) => {
@@ -237,4 +237,62 @@ test('insertText: the canonical labeled link of a note and of a heading', () => 
   assert.equal(picker.insertText(note), '[[Projects/Alpha/Plan|Plan]]');
   const [heading] = picker.headings('Projects/Alpha/Plan', '');
   assert.equal(picker.insertText(heading), '[[Projects/Alpha/Plan#Risks|Plan > Risks]]');
+});
+
+// ── note-link-hash-accept 1.1: baseline for the `#` accept (design.md evidence table, Decision 6) ──
+
+test('baseline: the exact full path ranks first, also with a longer sibling (Decision 6)', () => {
+  const { picker } = setup({ notes: md('Projects/Alpha/Plan B.md', 'Projects/Alpha/Plan.md') });
+  assert.equal(picker.notes('Projects/Alpha/Plan')[0].path, 'Projects/Alpha/Plan.md');
+});
+
+test('baseline: [[Projects/Alpha/Plan#ri]] gives the heading rows through the source query', () => {
+  const { picker } = setup({ notes: md('Projects/Alpha/Plan.md'), headings: { 'Projects/Alpha/Plan.md': H(['Goals'], ['Risks', 2]) } });
+  const query = linkQueryAt('[[Projects/Alpha/Plan#ri]]', 24);
+  assert.deepEqual({ note: query.note, heading: query.heading }, { note: 'Projects/Alpha/Plan', heading: 'ri' });
+  assert.deepEqual(picker.headings(query.note, query.heading).map((h) => h.heading), ['Risks']);
+});
+
+// ── note-link-hash-accept 2.1 / 2.2 ──
+
+const hashAt = (marked) => {
+  const caret = marked.indexOf('^^');
+  return hashAcceptAt(marked.replace('^^', ''), caret);
+};
+
+test('hashAcceptAt: the end of the typed name accepts; ]] or |Label after the caret stays', () => {
+  assert.deepEqual(hashAt('[[pla^^'), { from: 0, to: 5, note: 'pla' });
+  assert.deepEqual(hashAt('[[pla^^]]'), { from: 0, to: 5, note: 'pla' });
+  assert.deepEqual(hashAt('[[Projects/Alpha/Plan^^|Plan]]'), { from: 0, to: 21, note: 'Projects/Alpha/Plan' });
+  assert.deepEqual(hashAt('see [[a]] [[pl^^'), { from: 10, to: 14, note: 'pl' });
+});
+
+test('hashAcceptAt: null for an empty or blank name, heading mode, the label and mid-query', () => {
+  assert.equal(hashAt('[[^^'), null);
+  assert.equal(hashAt('[[ ^^'), null);
+  assert.equal(hashAt('[[Note#^^'), null);
+  assert.equal(hashAt('[[Note|La^^bel]]'), null);
+  assert.equal(hashAt('[[pl^^an]]'), null);
+  assert.equal(hashAt('plain^^'), null);
+});
+
+test('hashText and hashChoice: the shown row for the same text, else the first ranked note, else null', () => {
+  const { picker } = setup({ notes: md('Work/Plan.md', 'Home/Plan.md', 'Inbox.md') });
+  const [first, second] = picker.notes('plan');
+  assert.equal(picker.hashText(first), `[[${first.link}#`);
+  assert.equal(picker.hashChoice('plan', { query: 'plan', option: second }), second, 'a moved highlight wins');
+  assert.deepEqual(picker.hashChoice('plan', { query: 'pla', option: second }), first, 'a stale row falls back to the first ranked');
+  assert.deepEqual(picker.hashChoice('plan', null), first);
+  assert.equal(picker.hashChoice('zzq', null), null);
+});
+
+test('headings of an accepted note list its own headings with a same-named note elsewhere', () => {
+  const { picker } = setup({
+    notes: md('Work/Plan.md', 'Home/Plan.md'),
+    headings: { 'Work/Plan.md': H(['Work goals']), 'Home/Plan.md': H(['Home goals']) },
+  });
+  for (const option of picker.notes('plan')) {
+    const expected = option.path.startsWith('Work') ? 'Work goals' : 'Home goals';
+    assert.deepEqual(picker.headings(option.link, '').map((h) => h.heading), [expected]);
+  }
 });

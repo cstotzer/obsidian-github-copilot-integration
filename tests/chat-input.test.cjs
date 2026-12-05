@@ -148,6 +148,9 @@ test('keymap: the picker\'s keys first, ours next, then history and standard; co
   assert.deepEqual(tabs.map(([i]) => i), [0], 'Tab is bound only by the picker');
   const withoutPicker = chatInputState('', options()).facet(view.keymap);
   assert.ok(withoutPicker[0].some((b) => b.key === 'Enter'), 'without a picker ours is first');
+  // note-link-hash-accept: the `#` input handler is part of the picker's extensions, and only of them.
+  assert.equal(s.facet(view.EditorView.inputHandler).length, 1, 'the picker adds the # input handler');
+  assert.equal(withoutPicker.length > 0 && chatInputState('', options()).facet(view.EditorView.inputHandler).length, 0, 'none without a picker');
 });
 
 // ── note-link-input 1.2: keys through the state's whole keymap, in precedence order ──

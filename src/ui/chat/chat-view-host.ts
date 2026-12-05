@@ -34,7 +34,7 @@ export interface ChatViewHost {
   /** The index of note names: a note's canonical link and shortest unique label (note-link-display). */
   noteNames(): Pick<NoteNameIndex, 'identity' | 'has' | 'pathsIgnoringCase'>;
   /** The note picker of the chat input's `[[` completion (note-link-input); one shared instance. */
-  notePicker(): Pick<NotePicker, 'notes' | 'headings' | 'insertText'>;
+  notePicker(): Pick<NotePicker, 'notes' | 'headings' | 'insertText' | 'hashText' | 'hashChoice'>;
   deleteConversation(id: string): Promise<boolean>;
   messagesRemoved(id: string, options: { reset: boolean }): void;
   refreshChatTitles(): void;
