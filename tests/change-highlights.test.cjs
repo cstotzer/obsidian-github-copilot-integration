@@ -205,3 +205,61 @@ test('a host that throws logs the error line once per path, clears the marks and
   view.plugin.destroy();
   api.refresh();
 });
+
+// ── VERIFY-1 fixes (tasks 7.1, 7.2) ──
+
+test('7.1 a vault write that reaches the editor after the review event (userEvent "set") is worked out again', async () => {
+  // Obsidian emits the review event first and then puts the write into the open editor with userEvent "set".
+  const AFTER = L('one', 'TWO', 'three');
+  const { api, calls } = world((_path, text) => (text === AFTER ? { lines: [1], removals: [] } : { lines: [0, 1, 2], removals: [] }));
+  const view = editor(api, 'VT/Plan.md', PLAN);
+  await tick();
+  api.refresh(); // still the old text in the editor
+  const before = calls.length;
+  view.apply({ changes: { from: 0, to: view.state.doc.length, insert: AFTER }, userEvent: 'set' });
+  await tick();
+  assert.equal(calls.length, before + 1);
+  assert.equal(calls.at(-1)[1], AFTER);
+  assert.deepEqual(markedLines(view), [1]);
+  // Only the first doc change after a refresh: typing afterwards only maps the marks.
+  view.apply({ changes: { from: 0, insert: 'x' }, userEvent: 'input.type' });
+  await tick();
+  assert.equal(calls.length, before + 1);
+  view.plugin.destroy();
+});
+
+test('7.2 a block over several lines shows the mark of a line after its first, a block widget also of its first (a table in Live Preview)', () => {
+  const { blockMarker } = mod;
+  const doc = L('text', '| A | B |', '| - | - |', '| 1 | 3 |', 'after');
+  let s = withLines(state(doc), { lines: [3], removals: [] });
+  const table = { from: s.doc.line(2).from, to: s.doc.line(4).to };
+  assert.equal(blockMarker(s, table.from, table.to)?.constructor.name, 'BarMarker');
+  assert.equal(blockMarker(s, s.doc.line(1).from, s.doc.line(1).to), null, 'a plain line has only its own start mark');
+  assert.equal(blockMarker(s, s.doc.line(5).from, s.doc.line(5).to), null);
+  s = withLines(s, { lines: [], removals: [3] });
+  const removed = blockMarker(s, table.from, table.to);
+  assert.equal(removed?.constructor.name, 'RemovedMarker');
+  // A block widget (the gutter asks only widgetMarker for it) shows a mark on its first line too; a widget of no length none.
+  s = withLines(state(doc), { lines: [1], removals: [] });
+  assert.equal(blockMarker(s, table.from, table.to), null, 'the start mark of a line block is the gutter\'s own');
+  assert.equal(blockMarker(s, table.from, table.to, true)?.constructor.name, 'BarMarker');
+  assert.equal(blockMarker(s, table.from, table.from, true), null);
+  s = withLines(s, { lines: [3], removals: [2] });
+  assert.equal(blockMarker(s, table.from, table.to)?.constructor.name, 'BarMarker', 'a bar wins over a removal marker');
+});
+
+test('7.2 a block widget the gutter already drew as a line gets no second marker; one it did not gets the mark', () => {
+  const { lineMarker, widgetMarker } = mod;
+  const doc = L('text', '> [!note]', '> changed', '| A |', '| - |', '| 1 |');
+  const s = withLines(state(doc), { lines: [2, 5], removals: [] });
+  const callout = { from: s.doc.line(2).from, to: s.doc.line(3).to };
+  const table = { from: s.doc.line(4).from, to: s.doc.line(6).to };
+  const view = { state: s };
+  // Obsidian's CodeMirror: a block widget of its own is drawn as a line, then asked as a widget.
+  assert.equal(lineMarker(view, callout, [])?.constructor.name, 'BarMarker');
+  assert.equal(widgetMarker(view, callout), null);
+  // A widget that shares its line block with the next line is only asked as a widget.
+  lineMarker(view, { from: table.to, to: table.to }, []);
+  assert.equal(widgetMarker(view, table)?.constructor.name, 'BarMarker');
+  assert.equal(lineMarker(view, { from: s.doc.line(1).from, to: s.doc.line(1).to }, []), null);
+});

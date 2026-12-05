@@ -90,10 +90,51 @@ export function markersFor(doc: Text, highlights: Highlights): RangeSet<GutterMa
   return RangeSet.of(ranges, true);
 }
 
+/**
+ * The marker for a block over several lines: Live Preview draws a table, a callout or an embed as one block, and the
+ * gutter shows only the marks at a line block's start (`includeStart` false), or none at all for a block widget
+ * (`includeStart` true). A bar wins over a removal marker; null when the range holds no mark.
+ */
+export function blockMarker(state: EditorState, from: number, to: number, includeStart = false): GutterMarker | null {
+  if (to <= from) return null;
+  let found: GutterMarker | null = null;
+  state.field(agentLinesField).between(includeStart ? from : from + 1, to, (_from, _to, marker) => {
+    if (marker === BAR) {
+      found = BAR;
+      return false;
+    }
+    found ??= marker;
+    return undefined;
+  });
+  return found;
+}
+
+/** Per editor, the last block the gutter drew as a line: Obsidian's CodeMirror draws a block widget of its own as a line and then asks `widgetMarker` for it too. */
+const lastLine = new WeakMap<EditorView, { from: number; to: number }>();
+
+/** The gutter's marker for a line block: the marks after its first line (the marks at its start are the gutter's own). */
+export function lineMarker(view: EditorView, line: { from: number; to: number }, others: readonly GutterMarker[]): GutterMarker | null {
+  lastLine.set(view, { from: line.from, to: line.to });
+  return others.length > 0 ? null : blockMarker(view.state, line.from, line.to);
+}
+
+/**
+ * The gutter's marker for a block widget. A table in Live Preview shares a line block with the line after it, so the
+ * gutter asks only `widgetMarker` for it; a widget the gutter already drew as a line gets no second marker.
+ */
+export function widgetMarker(view: EditorView, block: { from: number; to: number }): GutterMarker | null {
+  const line = lastLine.get(view);
+  if (line && line.from === block.from && line.to === block.to) return null;
+  return blockMarker(view.state, block.from, block.to, true);
+}
+
 /** The gutter column that draws the marks; present in every Markdown editor so the text never moves when a bar appears. */
 export const agentGutter = gutter({
   class: 'copilot-agent-gutter',
   markers: (view) => view.state.field(agentLinesField),
+  lineMarker: (view, line, others) => lineMarker(view, line, others),
+  widgetMarker: (view, _widget, block) => widgetMarker(view, block),
+  lineMarkerChange: (update) => update.startState.field(agentLinesField) !== update.state.field(agentLinesField),
 });
 
 /** What the extension needs from the plugin: the lines of a note's text, and a log. */
@@ -124,6 +165,8 @@ export function changeHighlights(host: HighlightHost): { extension: Extension; r
     private failedPath: string | null = null;
     private queued = false;
     private destroyed = false;
+    /** Set by `refresh()`: Obsidian may put the vault write into the editor after the review event (design.md Risks), so the next doc change recomputes. */
+    private awaitingWrite = false;
 
     constructor(private readonly view: EditorView) {
       this.path = pathOf(view.state);
@@ -137,6 +180,10 @@ export function changeHighlights(host: HighlightHost): { extension: Extension; r
         this.path = path;
         this.schedule();
       } else if (update.transactions.some(externalChange)) {
+        this.schedule();
+      } else if (this.awaitingWrite && update.docChanged) {
+        // Obsidian puts a vault write into an open editor with `userEvent: 'set'`, after the review event.
+        this.awaitingWrite = false;
         this.schedule();
       }
     }
@@ -154,6 +201,12 @@ export function changeHighlights(host: HighlightHost): { extension: Extension; r
         this.queued = false;
         this.recompute();
       });
+    }
+
+    /** A review changed: work the marks out now, and again on the next doc change (the write may reach the editor later). */
+    refreshed(): void {
+      this.recompute();
+      this.awaitingWrite = this.path !== null;
     }
 
     recompute(): void {
@@ -177,7 +230,7 @@ export function changeHighlights(host: HighlightHost): { extension: Extension; r
 
   return {
     extension: [agentLinesField, agentGutter, ViewPlugin.fromClass(Plugin)],
-    refresh: () => { for (const editor of [...editors]) editor.recompute(); },
+    refresh: () => { for (const editor of [...editors]) editor.refreshed(); },
     plugin: Plugin,
   };
 }
@@ -186,4 +239,5 @@ export interface HighlightsPlugin {
   update(update: ViewUpdate): void;
   destroy(): void;
   recompute(): void;
+  refreshed(): void;
 }
