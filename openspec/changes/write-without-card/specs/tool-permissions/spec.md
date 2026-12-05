@@ -18,7 +18,9 @@ A call of a plugin tool registered as a write tool, in a chat session or one of 
 - **WHEN** a permission request for a plugin write tool arrives from an editor action's session
 - **THEN** it is denied without a card
 
-### Requirement: Permission decisions are logged without arguments or note text
+## MODIFIED Requirements
+
+### Requirement: Permission decisions are logged without arguments
 Each decision SHALL be logged from `tool-permissions` at info. The line SHALL give the request's kind, the tool, the MCP server, the outcome, who decided (the user, a session approval, a rule or the hook) and how long the request waited. It SHALL NOT contain arguments or note text. Arguments MAY be logged at debug, redacted and cut to 500 characters, except those of a plugin tool, which SHALL be logged as `[plugin tool: not logged]`.
 
 #### Scenario: A denied fetch at info
@@ -41,8 +43,18 @@ Each decision SHALL be logged from `tool-permissions` at info. The line SHALL gi
 - **WHEN** the agent creates a note with the vault create tool
 - **THEN** the `tool-permissions` decision line names kind `custom-tool` and `vault_create_note`, reads allowed by rule, and holds neither the path nor the note's text
 
-### Requirement: An approval card from a sub-agent names the sub-agent
+#### Scenario: A plugin write refused before its card
+- **GIVEN** "Allowed folders" holds `Projects`
+- **WHEN** the agent edits `Journal/Today.md`, which the write tool refuses (a write has no card, so nothing is refused before one)
+- **THEN** the `tool-permissions` decision line reads allowed by rule, and holds neither the path nor the reason
+
+### Requirement: A card from a sub-agent names the sub-agent
 An approval card for a call that a sub-agent made SHALL name that sub-agent, open and in its one line, besides showing inside the sub-agent's block. A saved reply SHALL keep the name in the one line.
+
+#### Scenario: A sub-agent's write
+- **GIVEN** the user allowed a sub-agent "Tidy notes" to start, and "Agents can change notes" is on
+- **WHEN** that sub-agent edits a note
+- **THEN** no card opens: the write's block shows inside the sub-agent's block, which names "Tidy notes"
 
 #### Scenario: A sub-agent's MCP call
 - **GIVEN** the user allowed a sub-agent "Tidy notes" to start
@@ -60,10 +72,10 @@ An approval card for a call that a sub-agent made SHALL name that sub-agent, ope
 **Reason**: A write is no longer prepared before a permission decision. A write that cannot be done (outside the allowed folders, a passage that does not occur once, a note that exists) now ends as a refused or failed tool result from the write tool itself, as vault-tools' "A refused or failed vault tool call tells the agent why" says.
 **Migration**: None for the user: the block still shows "refused: <reason>", and the agent's message still starts with "Not a user decision: the plugin refused this call because".
 
-### Requirement: Permission decisions are logged without arguments
-**Reason**: Its last scenario, a plugin write refused before its card, no longer happens. Replaced by "Permission decisions are logged without arguments or note text", which keeps every other sentence and scenario and adds a write allowed by rule.
+### Requirement: An approval card names a vault tool's note by its label
+**Reason**: After this change no vault tool shows an approval card: read tools skip the permission request, and write tools are allowed by rule ("Plugin write tools run without a card"). The requirement describes a card no live call produces (Christoph, 2026-12-05, gate P, B1). The code stays for a future plugin tool that asks; it is recorded as a found known gap.
 **Migration**: None.
 
-### Requirement: A card from a sub-agent names the sub-agent
-**Reason**: Its only example was a sub-agent's write card, which no longer exists. Replaced by "An approval card from a sub-agent names the sub-agent", the same rule with an MCP call as its example.
+### Requirement: An approval card shows a vault tool's other main argument without `.md`
+**Reason**: After this change no vault tool shows an approval card: read tools skip the permission request, and write tools are allowed by rule ("Plugin write tools run without a card"). The requirement describes a card no live call produces (Christoph, 2026-12-05, gate P, B1). The code stays for a future plugin tool that asks; it is recorded as a found known gap.
 **Migration**: None.

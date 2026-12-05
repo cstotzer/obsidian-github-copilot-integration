@@ -43,4 +43,4 @@ Decisions that span more than one capability or constrain future changes. Per-ch
 | [0034](0034-the-agent-sees-notes-only-as-full-folder-links.md) | The agent sees notes only as full-folder links | Accepted |
 | [0035](0035-the-create-tool-takes-a-note-link-and-places-it-as-obsidian-does.md) | The create tool takes a note link and places it as Obsidian does | Accepted |
 | [0036](0036-agent-note-writes-are-reviewed-per-note-after-they-are-written.md) | Agent note writes are reviewed per note, after they are written | Proposed |
-| [0037](0037-agent-note-writes-apply-without-a-card-while-note-changes-are-on.md) | Agent note writes apply without a card while note changes are on | Proposed |
+| [0037](0037-agent-note-writes-apply-without-a-card-while-note-changes-are-on.md) | Agent note writes apply without a card while note changes are on | Accepted |

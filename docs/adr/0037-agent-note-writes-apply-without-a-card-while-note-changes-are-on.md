@@ -1,6 +1,6 @@
 # 0037. Agent note writes apply without a card while note changes are on
 
-- Status: Proposed
+- Status: Accepted (Christoph, 2026-12-05, gate P of write-without-card)
 - Date: 2026-12-05
 - Capabilities: tool-permissions, vault-tools; constrains every later plugin write tool
 
@@ -19,7 +19,7 @@ Christoph accepted the model on 2026-12-05 (draft "agent writes apply at once an
 
 1. **Plugin write tools are allowed by rule in chat sessions** and their sub-agents, as read tools are. They show no card and offer no session option. Editor actions and inline edits still get no tools, and a request from one is denied. The permission request still reaches the broker and is logged as "allowed by rule". Write tools do not get the SDK's `skipPermission`.
 2. **"Agents can change notes" is the one switch** for writes. The policy does not read settings: the toggle decides whether new sessions get the write tools, and the write handlers refuse every call while it is off. "Allowed folders" is checked in the handler on every call.
-3. **A write applies to the note as it is when the handler runs**, in one read-and-write step (`vault.process`, through `VaultPort.transform`). An edit's passage must occur exactly once in that text, or nothing is written and the agent is told to read the note again. A create fails when a note is at the path. The journal records the text before and after the step that wrote.
+3. **A write applies to the note as it is when the handler runs**, in one read-and-write step (`vault.process`, through `VaultPort.transform`). An edit's passage must occur exactly once in that text, or nothing is written and the agent is told to read the note again. A create fails when a note is at the path. The journal records the text before and after the step that wrote. The plugin runs its own writes to one note one after another, through a per-note queue in core, so it does not rely on how Obsidian orders simultaneous `vault.process` calls.
 4. **No plan before the write.** Write rules have no `prepare` or `release`, and the broker has no prepare path. A later write tool (delete, rename, move, frontmatter) checks and applies its change in its handler in the same way, and its result joins the review set.
 
 ## Supersedes in part
@@ -39,4 +39,4 @@ Christoph accepted the model on 2026-12-05 (draft "agent writes apply at once an
 - A note or web page the agent reads can make it write before the user has seen anything, and Obsidian Sync picks up text the user has not reviewed. The safety net is the toggle (default off), "Allowed folders", the Changed notes block with Decline, and the editor highlights of `change-highlights`. The setting's description says that changes apply at once and where to review them.
 - Several edits to one note in one step all apply, one after the other.
 - The approval card keeps serving URL fetches, MCP tools and sub-agent starts. Answered write cards in saved conversations still show as their one line; the diff was never saved.
-- When Christoph accepts this ADR, ADR 0021 and 0022 get a "Superseded in part by 0037" line in their status.
+- ADR 0021 and 0022 get a "Superseded in part by 0037" line in their status (write-without-card, task 5.1).

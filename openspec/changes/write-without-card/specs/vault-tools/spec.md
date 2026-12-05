@@ -59,15 +59,17 @@ The descriptions of `vault_create_note` and `vault_edit_note`, and the chat's sy
 - **WHEN** a new conversation starts
 - **THEN** its system message does not say that the user approves each change, and says that the user reviews the changes and may decline them
 
-### Requirement: Agent writes are logged without note content
+## MODIFIED Requirements
+
+### Requirement: Vault writes are logged without note content
 An applied write SHALL be logged from `vault-tools` at info with the tool, the path, the note's size before and after and, for a created note, the rule that placed it. A refused write SHALL be logged at warn with the tool, the path or link and the reason, also when an edit's passage is missing from the note's current text or occurs several times. A failed write SHALL be logged at error. No log line SHALL contain note text, the passage or the new text.
 
 #### Scenario: An applied edit
 - **WHEN** the agent edits `Projects/Plan.md` and it is written
 - **THEN** the log has a `vault-tools` info line naming `vault_edit_note`, `Projects/Plan.md` and both sizes, and no text of the note
 
-#### Scenario: A passage no longer in the note
-- **WHEN** an edit is refused because its passage is not in the note's current text
+#### Scenario: A note that changed
+- **WHEN** an edit is refused because the note changed and its passage is no longer in the note's current text
 - **THEN** the log has a `vault-tools` warn line naming the tool, the path and that the old text was not found, and no text of the passage
 
 #### Scenario: A write call at debug
@@ -79,8 +81,6 @@ An applied write SHALL be logged from `vault-tools` at info with the tool, the p
 - **GIVEN** "Default location for new notes" is the folder `Inbox`
 - **WHEN** the agent creates `[[Ideas]]` and it is written
 - **THEN** the log has a `vault-tools` info line naming `vault_create_note`, `Inbox/Ideas.md`, its size and that the location for new notes placed it
-
-## MODIFIED Requirements
 
 ### Requirement: The user turns note changes on and off
 The "Vault tools" section SHALL offer "Agents can change notes" (on or off; default off); its description SHALL say that changes apply at once and are reviewed in the Changed notes block. Every new chat session SHALL get the vault read tools, and only while the setting is on also the tools that create and edit notes. While it is off, a write call in an open session SHALL be refused, telling the agent that changing notes is turned off. The change SHALL apply without a restart.
@@ -208,8 +208,4 @@ The create tool SHALL place a note given as a link where Obsidian creates the no
 
 ### Requirement: Write cards name the note by its label
 **Reason**: There is no write card any more. The write's tool block names the note by its label ("A write shows in the chat as its tool block"), and so does the Changed notes block.
-**Migration**: None.
-
-### Requirement: Vault writes are logged without note content
-**Reason**: Its scenario for a note that changed between card and write no longer happens. Replaced by "Agent writes are logged without note content", which keeps the applied, debug and placement scenarios and adds the warn line for a passage that is no longer in the note.
 **Migration**: None.
