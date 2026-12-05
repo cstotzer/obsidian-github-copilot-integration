@@ -13,7 +13,7 @@ Every task group ends with `npm test` and `npm run build:release` passing. Run e
 
 ## 1. Tests first for the touched baseline
 
-- [ ] 1.1 Against today's code, before anything moves, add the tests the evidence table in design.md lacks: in `tests/plugin-load.test.cjs`, the command on a created note declines (trashes) against the saved text, and the command on an edited note reverts it (mark in a comment that task 4.1 changes the first case to "refused" when the editor holds other text); in `tests/review-set.test.cjs`, `firstChange` for a review with two parts and a user line added between them; `tests/build-externals.test.cjs` passes unchanged. Verify: `npm test`, `npm run build:release`.
+- [ ] 1.1 Against today's code, before anything moves, add the tests the evidence table in design.md lacks: in `tests/plugin-load.test.cjs`, today's correct behaviour only: the command on a created note with nothing typed trashes it, and the command on an edited note reverts it; in `tests/review-set.test.cjs`, `firstChange` for a review with two parts and a user line added between them; `tests/build-externals.test.cjs` passes unchanged. Verify: `npm test`, `npm run build:release`.
 
 ## 2. Remove the dead merge view
 
@@ -26,8 +26,8 @@ Every task group ends with `npm test` and `npm run build:release` passing. Run e
 
 ## 4. Decline saves first
 
-- [ ] 4.1 `main.ts`: `saveOpenEditors(path)` and its call in `declineActiveNote()` per design.md Decision 6, with the error line and the notice `Could not save <Note> before declining. Nothing was declined.` (in `src/core/vault-tools/review-notices.ts` with the other review notices). Tests in `tests/plugin-load.test.cjs` with fake markdown leaves: `save` runs before the vault's `transform`/`trashIfUnchanged`; a created note whose editor text `save` writes to the fake vault is refused "note edited" and stays; an edited note with a typed line keeps it after the decline; a rejecting `save` logs the error line, shows the notice, declines nothing, review open; no leaf for the note declines as before. Verify: `npm test`, `npm run build:release`.
-- [ ] 4.2 (Q4, only if gate P accepts it) `ReviewHostDeps.save(path)`; `reviewHostFor` calls it before `decline` and before each note of `declineAll`; `chat-view.ts` wires it to the plugin's `saveOpenEditors`; a failing save shows the same notice and skips that note. Tests in `tests/changed-notes.test.cjs`. Add `saveOpenEditors` to the chat view host stubs where tests need it. Verify: `npm test`, `npm run build:release`.
+- [ ] 4.1 `main.ts`: `saveOpenEditors(path)` and its call in `declineActiveNote()` per design.md Decision 6, with the error line and the notice `Could not save <Note> before declining. Nothing was declined.` (in `src/core/vault-tools/review-notices.ts` with the other review notices). Tests in `tests/plugin-load.test.cjs` with fake markdown leaves: `save` runs before the vault's `transform`/`trashIfUnchanged`; a created note with a word typed and not yet saved, whose editor text `save` writes to the fake vault, is refused "note edited", stays and keeps the word (the fixed behaviour, new in this task); an edited note with a typed line keeps it after the decline; a rejecting `save` logs the error line, shows the notice, declines nothing, review open; no leaf for the note declines as before. Verify: `npm test`, `npm run build:release`.
+- [ ] 4.2 (Q4) `ReviewHostDeps.save(path)`; `reviewHostFor` calls it before `decline` and before each note of `declineAll`; `chat-view.ts` wires it to the plugin's `saveOpenEditors`; a failing save shows the same notice and skips that note. Tests in `tests/changed-notes.test.cjs`. Add `saveOpenEditors` to the chat view host stubs where tests need it. Verify: `npm test`, `npm run build:release`.
 
 ## 5. The editor extension
 
@@ -39,8 +39,8 @@ Every task group ends with `npm test` and `npm run build:release` passing. Run e
 ## 6. Checks in the dev Obsidian (run in VERIFY)
 
 - [ ] 6.1 UI checks per AGENTS.md ("Manual checks in Obsidian", dev instance and the `obsidian-ui` MCP), "Agents can change notes" on, screenshots `.ui-checks/change-highlights-<step>.png`; record what was checked and how here:
-  - `edit`: ask the agent to change two lines and remove two lines of an open note. Expected: bars on the changed lines, a triangle at the removal boundary, no tint. Screenshots in light and dark theme (`edit-light`, `edit-dark`).
-  - `modes`: Source mode shows the same bars; Reading view shows none; line numbers on and off: the bar column stays next to the text and the text does not move when bars appear.
+  - `edit`: ask the agent to change two lines and remove two lines of an open note. Expected: bars on the changed lines, consecutive changed lines show one continuous bar without gaps, a triangle at the removal boundary, no tint. Screenshots in light and dark theme (`edit-light`, `edit-dark`).
+  - `modes`: Source mode shows the same bars; Reading view shows none; line numbers on and off: the bar column stays next to the text and the text does not move when bars appear. Compare a note without a review with the plugin off and on, with "Readable line length" on and off and line numbers on and off: the text must not move (design.md Decision 5). If it moves, stop and report: the fallback is a new UPDATE.
   - `blocks`: the agent changes a table row, a callout line and the line of an embed: a bar beside each rendered block, layout not shifted.
   - `typing`: type inside an agent line (bar stays), add a line below it (no bar).
   - `later`: the agent edits a closed note; open it: bars. The same note in two panes: both show them.

@@ -12,7 +12,7 @@ This is change 3 of 3 from the draft "agent writes apply at once and are reviewe
 - **Which lines.** The bars cover the open reviews of the note from every conversation. A note the agent created gets none. Lines the user types next to the agent's lines never get a bar; a line of the agent's that the user edits keeps its bar until the review closes. The bars follow the user's typing.
 - **Where.** Every open editor of the note shows them, also an editor opened after the write, and they follow a renamed note. They go when the review is accepted or declined, or the note is deleted.
 - **Hover.** A bar shows a tooltip that the agent changed the line and that the review is in the chat. The bar has no click action.
-- **Decline saves first.** The command "Decline agent changes in this note" saves the note's open editors before it declines, for an edited and a created note alike, so text typed a moment before is in the file when the decline reads it. If saving fails, nothing is declined and a notice says so. design.md proposes the same save for the block's Decline and Decline all (Proposed, Q4).
+- **Decline saves first.** The command "Decline agent changes in this note" saves the note's open editors before it declines, for an edited and a created note alike, so text typed a moment before is in the file when the decline reads it. The block's Decline and Decline all save the same way (Q4, accepted by Christoph at gate P on 2026-12-05). If saving fails, nothing is declined and a notice says so.
 - **Dead code goes.** `src/ui/chat/renderers/diff-view.ts` (no caller since `write-without-card`) and its test are removed, and `@codemirror/merge` is dropped from `package.json`. A later per-chunk review can bring it back.
 - No new library: the line ranges reuse `node-diff3`, already bundled for Decline; the editor side uses Obsidian's own `@codemirror/view` and `@codemirror/state`.
 
@@ -54,7 +54,7 @@ From the PM register (`known-gaps.md`); the register is updated after the merge.
 
 - `src/core/vault-tools/highlights.ts` (new, pure), `src/core/vault-tools/review.ts` (a read of a note's highlight lines across conversations).
 - `src/ui/editor/change-highlights.ts` (new: the CodeMirror state field, gutter and editor registry), `styles.css`.
-- `src/main.ts`: registering the extension, refreshing editors on review changes, saving before a decline; `src/ui/chat/review-host.ts` and `src/ui/chat/chat-view.ts` if Q4's button save is accepted.
+- `src/main.ts`: registering the extension, refreshing editors on review changes, saving before a decline; `src/ui/chat/review-host.ts` and `src/ui/chat/chat-view.ts` (the block's save before a decline).
 - Removed: `src/ui/chat/renderers/diff-view.ts`, `tests/permission-diff.test.cjs`, `@codemirror/merge` in `package.json` and `package-lock.json`. Updated: `build.js` (comment), `tests/build-externals.test.cjs`, the `./diff-view` stubs in tests that load the chat view, AGENTS.md (Externals pitfall), `docs/architecture.md`.
 - Tests in `tests/` (core highlights, review set, editor extension on the real `@codemirror/state` and `view`, plugin command); the stub of the new editor module in every test that loads `main.ts`.
-- No new library, no SDK or CLI change, no ADR (design.md, Q5).
+- No new library, no SDK or CLI change, no ADR (design.md, Q5, accepted by Christoph at gate P).

@@ -42,7 +42,16 @@ Christoph, 2026-12-05, BRIEF thread 17:47Z, "all as recommended":
 6. A hover tooltip on the bar; no click action.
 7. The command "Decline agent changes in this note" saves the open editor first, for edited and created notes alike.
 
-Decisions 1 to 8 below are Proposed unless they only restate these.
+Christoph, 2026-12-05, gate P (18:29Z, "go" to the review's recommendations; question at 18:28Z):
+
+8. Q1: an own CodeMirror gutter column, not a line class (Decision 3).
+9. Q2: the removal marker is a gutter marker on the line below the removal; at the end of the note, at the bottom edge of the last line (`is-end`) (Decision 3).
+10. Q3: marks are mapped through the user's typing and worked out again on a review change (`refresh()`), on a new file in the editor and on a doc change without a `userEvent` (Decision 3).
+11. Q4: `MarkdownView.save()` on every view of the note before a decline, for the command and for the block's Decline and Decline all (Decision 6, task 4.2).
+12. Q5: no ADR (Decision 8).
+13. F3: the gutter column is in every Markdown editor, also of a note without a review, on the condition that the text does not move compared with the plugin off (Decision 5).
+
+Decisions 3, 6 and 8 are Accepted (accepted by Christoph on 2026-12-05, gate P); Decision 5 is Accepted for the column's place and the no-shift condition. The rest of Decisions 1 to 8 is Proposed unless it only restates these.
 
 ### Decision 1 (Proposed). The marked lines are worked out in core, part by part
 
@@ -75,7 +84,9 @@ Alternative: `@codemirror/merge` `diff`/`presentableDiff` in the editor (charact
 
 New `ReviewSet.highlightsOf(path, current): Highlights` collects every open review of `path` (all conversations, pick 4), skips a review whose `created` is true (also its later parts), runs `highlightLines` over each review's parts and merges the results. It logs one `vault-tools` debug line per call: `Review highlights computed: <path> (<n> lines, <m> removals, <ms> ms)`. It never throws: a failure logs the error line of Decision 4 and returns no highlights. No path → `{ lines: [], removals: [] }`, no log line.
 
-### Decision 3 (Proposed; Q1, Q2, Q3). The editor extension
+### Decision 3 (Accepted; Q1, Q2, Q3). The editor extension
+
+Q1, Q2 and Q3 accepted by Christoph on 2026-12-05 (gate P).
 
 New `src/ui/editor/change-highlights.ts` exports `changeHighlights(host: HighlightHost): { extension: Extension; refresh(): void }`. `main.ts` registers `extension` with `registerEditorExtension` and calls `refresh()` from `reviews.subscribe`. `HighlightHost` is `{ highlightsOf(path, text): Highlights; log: Log }`, so the module does not import `ReviewSet` or `main.ts`.
 
@@ -100,16 +111,20 @@ Parts of the extension:
 
 Each recompute runs in `try`/`catch`. A failure logs `vault-tools` error `Editor highlights failed: <path>` with the error as a detail, clears that editor's marks and does not rethrow, so typing keeps working. One line per path and failure kind per editor, so a failing note does not flood the log on every non-user transaction.
 
-### Decision 5 (Proposed). Look
+### Decision 5 (Proposed; the column's place and the no-shift condition Accepted, F3). Look
 
 In `styles.css`, with theme variables only:
 
 | Class | Look |
 | --- | --- |
 | `.copilot-agent-gutter` | The gutter column: `width: 6px`, no padding, no border, transparent background |
-| `.copilot-agent-line` | The bar: `width: 3px`, full line height, `background-color: var(--color-accent)`, `opacity: 0.7`, `border-radius: 1px`, left-aligned in the column |
+| `.copilot-agent-line` | The bar: `width: 3px`, the full height of its line's gutter cell, `background-color: var(--color-accent)`, `opacity: 0.7`, no rounding, left-aligned in the column |
 | `.copilot-agent-removed` | The removal marker: a right-pointing triangle, 5px high, `var(--color-accent)` (CSS borders), at the top edge of the cell |
 | `.copilot-agent-removed.is-end` | Same, at the bottom edge |
+
+**Consecutive lines (F4, Christoph's question at 18:28Z).** The bar fills the full height of its line's gutter cell, with no rounding and no gap, so consecutive agent lines show one continuous bar; a wrapped line shows one tall bar.
+
+**Where the column sits (F3, accepted by Christoph on 2026-12-05, gate P).** The column is part of every Markdown editor's gutters, also of a note without a review, so nothing jumps when the first bar appears. It sits right of the line numbers, next to the text. Condition: compared with the plugin off, the text does not move, with "Readable line length" on and off and with line numbers on and off (task 6.1 `modes`). If it moves, the fallback is Q1's alternative (Risks), which is a new UPDATE.
 
 A line with both a bar and a removal marker above it shows both. Nothing is drawn over tables, callouts or embeds beyond the gutter. A mock of this look (bars beside changed lines, a small accent triangle at the line boundary where lines were removed) was shown to Christoph in the BRIEF thread.
 
@@ -120,19 +135,23 @@ A line with both a bar and a removal marker above it shows both. Nothing is draw
 
 No click handler; the gutter element's default behaviour is unchanged.
 
-### Decision 6 (Proposed; Q4). Saving before a decline
+### Decision 6 (Accepted; Q4). Saving before a decline
+
+Accepted by Christoph on 2026-12-05 (gate P), with the block's buttons and task 4.2.
 
 New `saveOpenEditors(path): Promise<void>` in `main.ts`: for each leaf of `workspace.getLeavesOfType('markdown')` whose `view.file?.path === path`, `await view.save()` (`MarkdownView.save`, public API). It rejects with the first error.
 
 - **The command** (pick 7): `declineActiveNote()` calls it after it found the review and before `reviews.decline(…)`. On a rejection it logs `vault-tools` error `Save before decline failed: <path>` with the error, shows the notice `Could not save <Note> before declining. Nothing was declined.` (the note as a link, like the other review notices) and returns.
-- **The block's Decline and Decline all (Q4, Proposed):** the same call through a new `ReviewHostDeps.save(path)` that `chat-view.ts` wires to `saveOpenEditors`. Decline all saves each note just before its decline. Pick: yes. Today the button relies on the editor losing focus, which is not a documented save, and the cost is one call. If Christoph says no, the ADDED requirement "A decline first saves text typed in the note" narrows to the command and task 4.2 goes.
+- **The block's Decline and Decline all:** the same call through a new `ReviewHostDeps.save(path)` that `chat-view.ts` wires to `saveOpenEditors`. Decline all saves each note just before its decline. Today the button relies on the editor losing focus, which is not a documented save, and the cost is one call. The ADDED requirement "A decline first saves text typed in the note" covers every decline.
 - **Tests:** `tests/plugin-load.test.cjs` gives the fake workspace leaves with a recording `save`: the save runs before the vault's `transform` or `trashIfUnchanged`; a created note whose editor text (applied to the fake vault by `save`) differs from the agent's is refused "note edited" and not trashed; a rejecting `save` logs the error, shows the notice, declines nothing and leaves the review open. `tests/changed-notes.test.cjs` (where `reviewHostFor` is tested) for the button path.
 
 ### Decision 7 (Accepted, pick 2). `diff-view.ts` and `@codemirror/merge` go
 
 Remove `src/ui/chat/renderers/diff-view.ts`, `tests/permission-diff.test.cjs`, the `'./diff-view'` stubs in `tests/model-catalog.test.cjs`, `tests/plugin-data.test.cjs` and `tests/chat-turns.test.cjs`, and `@codemirror/merge` from `package.json` (`npm uninstall @codemirror/merge`, which updates `package-lock.json`; `style-mod` stays in the lock as a dependency of `@codemirror/view`). Update the `EXTERNALS` comment in `build.js:94-99`, the header and comments of `tests/build-externals.test.cjs`, the Externals pitfall in AGENTS.md and the `diff-view.ts` and build lines in `docs/architecture.md`. ADR 0030 and 0036 mention `@codemirror/merge` as history and stay as they are.
 
-### Decision 8 (Proposed; Q5). No ADR
+### Decision 8 (Accepted; Q5). No ADR
+
+Accepted by Christoph on 2026-12-05 (gate P).
 
 The extension is one module in `src/ui/editor/` fed by one core function. It constrains no other capability: a later per-chunk review can replace the gutter or add `@codemirror/merge` again without changing the review set. The decisions stay in this design.md.
 
@@ -160,12 +179,23 @@ The review set's accept and decline lines (`review.ts:173`, `:288`, `:297`) are 
 
 | Requirement | Today | Planned | Test |
 | --- | --- | --- | --- |
-| The command "Decline agent changes in this note" (edited note) | `src/main.ts:698-715` | `src/main.ts` `declineActiveNote` + `saveOpenEditors` | `tests/plugin-load.test.cjs` "the command: …" (exists); task 1.1 adds save order |
-| Decline of a note the agent created (command, unsaved typing) | `src/core/vault-tools/review.ts:327-336`, `src/adapters/obsidian/vault.ts:155-162` | unchanged; the command saves first | task 1.1: created note via the command, today trashed against the saved text; task 4.1 turns it into "refused" |
+| The command "Decline agent changes in this note" (edited note) | `src/main.ts:698-715` | `src/main.ts` `declineActiveNote` + `saveOpenEditors` | `tests/plugin-load.test.cjs` "the command: …" (exists); task 1.1 pins the revert of an edited note; task 4.1 adds the save order |
+| Decline of a note the agent created (command) | `src/core/vault-tools/review.ts:327-336`, `src/adapters/obsidian/vault.ts:155-162` | unchanged; the command saves first | task 1.1: created note with nothing typed is trashed (today's correct behaviour); task 4.1 adds the typed-but-unsaved case (refused "note edited", the word stays) |
 | A note in the block opens at its first change (`firstChange`) | `src/core/vault-tools/review.ts:156-165`, `src/ui/chat/review-host.ts:59-68` | unchanged | `tests/review-set.test.cjs` (task 1.1 checks a case with two parts and a user line) |
 | Build externals | `build.js:94-110`, `tests/build-externals.test.cjs:14-32` | same list; comments without `@codemirror/merge` | `tests/build-externals.test.cjs` |
 | A review follows a renamed note | `src/main.ts:259`, `review.ts:210-227` | unchanged; editors refresh on `changed` | `tests/change-highlights.test.cjs` refresh after a rename |
-| New: marks of an open review | — | `src/core/vault-tools/highlights.ts`, `review.ts` `highlightsOf`, `src/ui/editor/change-highlights.ts` | `tests/review-highlights.test.cjs`, `tests/review-set.test.cjs`, `tests/change-highlights.test.cjs` |
+| New: The editor marks the lines of an open review | — | `src/core/vault-tools/highlights.ts`, `src/ui/editor/change-highlights.ts`, `styles.css` | `tests/review-highlights.test.cjs` (changed line, added block), `tests/change-highlights.test.cjs` (markers at line starts) |
+| New: The editor marks where the agent removed lines | — | `highlights.ts` removal points; `change-highlights.ts` removal marker, `is-end` | `tests/review-highlights.test.cjs` (removal in the middle and at the end, replacement), `tests/change-highlights.test.cjs` (end removal with `is-end`) |
+| New: A note the agent created gets no marks | — | `highlights.ts` (`before: null`), `review.ts` `highlightsOf` skips created reviews | `tests/review-highlights.test.cjs`, `tests/review-set.test.cjs` (a created note) |
+| New: The marks follow the user's typing | — | `highlights.ts` step 3; `agentLinesField` maps through changes; recompute on non-user changes | `tests/review-highlights.test.cjs` (user lines, edited agent line, two parts), `tests/change-highlights.test.cjs` (typing, Enter, paste, non-user transaction) |
+| New: Every editor of the note shows the marks | — | `change-highlights.ts` `ViewPlugin` registry, `refresh()`, `editorInfoField` | `tests/change-highlights.test.cjs` (two editors, other note, no file, path change) |
+| New: The marks cover every conversation's review of the note | — | `review.ts` `highlightsOf` over `reviewsOf(path)` | `tests/review-set.test.cjs` (two conversations) |
+| New: The marks go when the review closes | — | `main.ts` `reviews.subscribe` → `refresh()` | `tests/plugin-load.test.cjs` (an agent write calls `refresh`), `tests/review-set.test.cjs`, `tests/change-highlights.test.cjs` (a new `setAgentLines` replaces the set) |
+| New: A mark explains itself on hover | — | `change-highlights.ts` markers' `aria-label`, no click handler | `tests/change-highlights.test.cjs` (markers carry the tooltip attributes) |
+| New: A decline first saves text typed in the note | — | `main.ts` `saveOpenEditors`; `ReviewHostDeps.save` in `review-host.ts`, wired in `chat-view.ts` | `tests/plugin-load.test.cjs` (command), `tests/changed-notes.test.cjs` (Decline, Decline all) |
+| New: Highlights are logged without note content | — | `review.ts` debug line; `change-highlights.ts` and `main.ts` error lines | `tests/review-set.test.cjs`, `tests/change-highlights.test.cjs`, `tests/plugin-load.test.cjs` (Log points) |
+
+Covered only by the VERIFY UI checks (task 6.1): Reading view shows no marks; Source mode shows the bars; a table changed by the agent shows a bar beside the rendered table without layout shift; the hover tooltip as Obsidian shows it; two panes of one note; the bars after a rename as shown in the editor; consecutive agent lines show one continuous bar; the gutter column does not move the text compared with the plugin off (Decision 5).
 
 ## Architecture
 
@@ -189,4 +219,4 @@ No stored setting changes, no migration (ADR 0013). Highlights exist only in mem
 
 ## Open Questions
 
-Q1 to Q5 are answered above as Proposed picks for gate P: Q1 own gutter (Decision 3), Q2 gutter marker on the line below (Decision 3), Q3 map on typing, recompute on review events, a new file and non-user doc changes (Decision 3), Q4 `MarkdownView.save()` on the note's views, also for the block's buttons (Decision 6), Q5 no ADR (Decision 8).
+None. Q1 to Q5 were accepted by Christoph on 2026-12-05 (gate P): Q1 own gutter (Decision 3), Q2 gutter marker on the line below (Decision 3), Q3 map on typing, recompute on review events, a new file and non-user doc changes (Decision 3), Q4 `MarkdownView.save()` on the note's views, also for the block's buttons (Decision 6), Q5 no ADR (Decision 8).

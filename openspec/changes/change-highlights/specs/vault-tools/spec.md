@@ -10,6 +10,11 @@ While a note has an open review, every editor that shows the note in Live Previe
 - **WHEN** the agent changes "Status: draft" to "Status: final" and adds a line "Owner: Kim" below it
 - **THEN** both lines have a bar in the gutter, no other line has one, and the text has no background tint
 
+#### Scenario: Consecutive lines show one bar
+- **GIVEN** `Projects/Plan.md` is open in Live Preview
+- **WHEN** the agent adds three consecutive lines to it
+- **THEN** the gutter shows one continuous bar beside the three lines
+
 #### Scenario: Source mode
 - **GIVEN** the agent changed a line of `Projects/Plan.md`
 - **WHEN** the user switches the editor to Source mode
