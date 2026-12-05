@@ -238,3 +238,17 @@ test('insertText: the canonical labeled link of a note and of a heading', () => 
   const [heading] = picker.headings('Projects/Alpha/Plan', '');
   assert.equal(picker.insertText(heading), '[[Projects/Alpha/Plan#Risks|Plan > Risks]]');
 });
+
+// ── note-link-hash-accept 1.1: baseline for the `#` accept (design.md evidence table, Decision 6) ──
+
+test('baseline: the exact full path ranks first, also with a longer sibling (Decision 6)', () => {
+  const { picker } = setup({ notes: md('Projects/Alpha/Plan B.md', 'Projects/Alpha/Plan.md') });
+  assert.equal(picker.notes('Projects/Alpha/Plan')[0].path, 'Projects/Alpha/Plan.md');
+});
+
+test('baseline: [[Projects/Alpha/Plan#ri]] gives the heading rows through the source query', () => {
+  const { picker } = setup({ notes: md('Projects/Alpha/Plan.md'), headings: { 'Projects/Alpha/Plan.md': H(['Goals'], ['Risks', 2]) } });
+  const query = linkQueryAt('[[Projects/Alpha/Plan#ri]]', 24);
+  assert.deepEqual({ note: query.note, heading: query.heading }, { note: 'Projects/Alpha/Plan', heading: 'ri' });
+  assert.deepEqual(picker.headings(query.note, query.heading).map((h) => h.heading), ['Risks']);
+});

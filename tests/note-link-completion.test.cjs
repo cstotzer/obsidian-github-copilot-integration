@@ -231,3 +231,14 @@ test('syncAutoPair: reconfigures only when the value changed', () => {
   u.type('(');
   assert.equal(u.state.doc.toString(), '()');
 });
+
+// ── note-link-hash-accept 1.1: baseline for the `#` accept ──
+
+test('baseline: applying "Goals" over [[Projects/Alpha/Plan#|Plan]] gives the heading link', () => {
+  const goals = { heading: 'Goals', level: 1, link: 'Projects/Alpha/Plan#Goals', label: 'Plan > Goals' };
+  const { source } = setup({ headings: [goals] });
+  const t = at('[[Projects/Alpha/Plan#^^|Plan]]');
+  const result = run(source, t);
+  result.options[0].apply(t, result.options[0], result.from, result.to);
+  assert.equal(t.state.doc.toString(), '[[Projects/Alpha/Plan#Goals|Plan > Goals]]');
+});
