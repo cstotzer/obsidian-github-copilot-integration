@@ -1,11 +1,11 @@
-// A notice with a note in it (note-link-display, Decision 6): the parts of an
-// undo notice, every note part a link in the plugin's one note look. A notice
+// A notice with a note in it (note-link-display, Decision 6): the parts of a
+// review notice, every note part a link in the plugin's one note look. A notice
 // lives outside the chat view, so each link has its own click listener, with
 // the rule of the chat's note links: open an existing note, never create one.
 import { Keymap, Notice, type App, type PaneType } from 'obsidian';
 import type { Log } from '../../core/diagnostics/logger';
 import type { NoteIdentity, NoteNameIndex } from '../../core/notes/note-identity';
-import type { NoticePart } from '../../core/vault-tools/journal';
+import type { NoticePart } from '../../core/vault-tools/review-notices';
 import { noteIdentityLinkEl } from './note-links';
 
 export interface NoteNoticeDeps {

@@ -2,7 +2,7 @@
 // without a plugin. `fakeChatHost(values)` takes the backing values under the names
 // the plugin's members had before the host existed (runtime, logger, activeNote,
 // canReadNote, notePaths (the vault's note paths, for the name index), availableModels, vaultTools, conversations, chatData, settingsStore,
-// messagesRemoved, refreshChatTitles, deleteConversation,
+// messagesRemoved, refreshChatTitles, deleteConversation, conversationShownElsewhere,
 // reportConversationSaveFailure). Every function reads `host.values` per call, so a
 // test changes what the view sees with `chat.host.values.X = v`, as it changed
 // `chat.plugin.X = v` before.
@@ -29,6 +29,7 @@ function fakeChatHost(values = {}) {
     messagesRemoved: () => {},
     refreshChatTitles: () => {},
     deleteConversation: async () => true,
+    conversationShownElsewhere: () => false,
     reportConversationSaveFailure: () => {},
     ...values,
   };
@@ -63,6 +64,7 @@ function fakeChatHost(values = {}) {
     noteNames: () => noteNames(),
     notePicker: () => notePicker(),
     deleteConversation: (id) => backing.deleteConversation(id),
+    conversationShownElsewhere: (id, view) => backing.conversationShownElsewhere(id, view),
     messagesRemoved: (id, options) => backing.messagesRemoved(id, options),
     refreshChatTitles: () => backing.refreshChatTitles(),
     reportConversationSaveFailure: () => backing.reportConversationSaveFailure(),

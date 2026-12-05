@@ -38,6 +38,10 @@ export interface ConversationsDeps {
   renderTodos(id: string): void;
   /** Shows `text` as the toolbar's title. */
   setTitle(text: string): void;
+  /** Accepts the conversation's open reviews and says how many (turn-review, Decision 9). */
+  acceptReviews(id: string, trigger: 'switch' | 'new-conversation' | 'delete'): void;
+  /** Whether another chat view still shows conversation `id`. */
+  shownElsewhere(id: string): boolean;
 }
 
 export class Conversations {
@@ -94,6 +98,8 @@ export class Conversations {
    * one. Resolves once this view's session of it is closed.
    */
   async deleting(id: string): Promise<void> {
+    // A deleted conversation is gone: its reviews are accepted, also while another view shows it (turn-review, Decision 9).
+    this.deps.acceptReviews(id, 'delete');
     if (this.run.currentThreadId === id) {
       this.leave('switch');
       const next = this.host.conversations().summaries().find((summary) => summary.id !== id);
@@ -140,6 +146,8 @@ export class Conversations {
     // Leaving a conversation denies its open approval cards, cancels its turn
     // and closes its session, which ends its session approvals (tool-permissions).
     const previous = this.current();
+    // Its open reviews are accepted unless another view still shows it (turn-review, Decision 9).
+    if (previous && !this.deps.shownElsewhere(previous.id)) this.deps.acceptReviews(previous.id, trigger);
     if (previous) {
       this.deps.sessions().denyOpenPermissions(previous.id, 'left');
       this.deps.abort();

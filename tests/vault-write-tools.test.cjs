@@ -210,7 +210,7 @@ test('journal: an applied edit and create each add one entry with path, before (
   await tool('vault_create_note').handler(args, { toolCallId: 'c2' });
   assert.equal(tools.journal.size, 2);
   const edit = tools.journal.entryFor('c1');
-  assert.deepEqual([edit.tool, edit.path, edit.before, edit.after, edit.state], ['vault_edit_note', 'VT/Plan.md', PLAN, '# Plan\nStatus: final\n', 'applied']);
+  assert.deepEqual([edit.tool, edit.path, edit.before, edit.after], ['vault_edit_note', 'VT/Plan.md', PLAN, '# Plan\nStatus: final\n']);
   const created = tools.journal.entryFor('c2');
   assert.deepEqual([created.tool, created.path, created.before, created.after], ['vault_create_note', 'VT/New.md', null, 'hello\n']);
 });
@@ -245,7 +245,7 @@ test('the write tools describe note text as Obsidian Flavored Markdown, not in a
 
 // ── Edit by a link (note-link-tools 4.3) ──
 
-test('edit by link: the card, the write and the journal hold the resolved path; Undo restores it', async () => {
+test('edit by link: the card, the write and the journal hold the resolved path; a Decline restores it', async () => {
   const { rules, tool, vault, tools } = setup();
   const args = { path: '[[Plan]]', old_text: 'Status: draft', new_text: 'Status: final' };
   const prepared = await rules.lookup('vault_edit_note').prepare(args, { toolCallId: 'l1' });
@@ -256,8 +256,9 @@ test('edit by link: the card, the write and the journal hold the resolved path; 
   assert.deepEqual(result.applied, { path: 'VT/Plan.md', before: PLAN, after: '# Plan\nStatus: final\n' });
   assert.equal(tools.journal.entryFor('l1').path, 'VT/Plan.md');
   assert.equal(vault.textOf('VT/Plan.md'), '# Plan\nStatus: final\n');
-  const outcome = await tools.journal.undo('l1', 'button');
-  assert.equal(outcome.type, 'undone');
+  tools.reviews.bind('l1', 'conv', 't1');
+  const outcome = await tools.reviews.decline('conv', 'VT/Plan.md', 'button');
+  assert.equal(outcome.type, 'declined');
   assert.equal(vault.textOf('VT/Plan.md'), PLAN);
 });
 

@@ -21,7 +21,7 @@ export interface ChatViewHost {
   runtime(): RuntimeManager<CopilotSession> | null;
   activeNote(): ActiveNotePort;
   models(): readonly CatalogModel[];
-  vaultTools(): Pick<VaultTools, 'tools' | 'agents' | 'writesEnabled' | 'undoNotes' | 'journal'> | null;
+  vaultTools(): Pick<VaultTools, 'tools' | 'agents' | 'writesEnabled' | 'reviews' | 'declinedNotes'> | null;
   /** The logger of one source (`logger.forSource(source)`). */
   log(source: string): Log;
   /** The chat session settings, read per call (`settingsStore.get('chatSession')`). */
@@ -36,6 +36,8 @@ export interface ChatViewHost {
   /** The note picker of the chat input's `[[` completion (note-link-input); one shared instance. */
   notePicker(): Pick<NotePicker, 'notes' | 'headings' | 'insertText' | 'hashText' | 'hashChoice'>;
   deleteConversation(id: string): Promise<boolean>;
+  /** Whether a chat view other than `view` shows conversation `id` (turn-review, Decision 9). */
+  conversationShownElsewhere(id: string, view: unknown): boolean;
   messagesRemoved(id: string, options: { reset: boolean }): void;
   refreshChatTitles(): void;
   reportConversationSaveFailure(): void;

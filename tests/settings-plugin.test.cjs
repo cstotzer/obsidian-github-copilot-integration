@@ -70,6 +70,7 @@ async function loadPlugin(initial, { loadError, disk } = {}) {
 
 /** A chat view of `plugin` with plain objects for its DOM and a controllable session manager. */
 async function openChat(plugin) {
+  plugin.chatViewsInstance ??= { shownElsewhere: () => false }; // no workspace in this test's app
   const chat = new CopilotChatView({}, plugin.chatViewHost());
   chat.rendered = [];
   chat.messagesContainer = { toggleClass() {}, empty() { chat.rendered = []; }, appendChild(el) { chat.rendered.push(el); } };
@@ -360,6 +361,7 @@ test('closing a chat view saves its conversation and the running turn\'s, each o
 
 test('a new Copilot session of a conversation is recorded with it (onSessionCreated) and survives a restart', async () => {
   const { plugin, file } = await loadPlugin({ chatSettings: chatData({ threads: [conversation('a')], currentThreadId: 'a' }) });
+  plugin.chatViewsInstance ??= { shownElsewhere: () => false }; // no workspace in this test's app
   const chat = new CopilotChatView({}, plugin.chatViewHost());
   chat.sessionManager.options.onSessionCreated('a', 'sess-1');
   chat.sessionManager.options.onSessionCreated('a', 'sess-2');
@@ -371,6 +373,7 @@ test('a new Copilot session of a conversation is recorded with it (onSessionCrea
 test('a session that cannot be recorded is reported like a failed save', async () => {
   const { plugin, file } = await loadPlugin({ chatSettings: chatData({ threads: [conversation('a')], currentThreadId: 'a' }) });
   file.conversations.fail('writeConversation', { error: new Error('EROFS') });
+  plugin.chatViewsInstance ??= { shownElsewhere: () => false }; // no workspace in this test's app
   const chat = new CopilotChatView({}, plugin.chatViewHost());
   chat.sessionManager.options.onSessionCreated('a', 'sess-1');
   await plugin.conversations.whenIdle();

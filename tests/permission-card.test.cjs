@@ -299,6 +299,17 @@ test('baseline: the line of an allowed-once vault write has its text and no butt
   assert.equal(el.all().filter((e) => e.tagName === 'BUTTON').length, 0);
 });
 
+// ── turn-review: the card has no Undo any more ──
+
+test('turn-review: an applied write\'s line has no Undo button and no "Undone"; the changes are accepted or declined in Changed notes', () => {
+  const write = { requestKind: 'custom-tool', toolName: 'vault_edit_note', mainArg: 'VT/Plan.md', sessionScopeLabel: undefined, state: 'allowed-once' };
+  const { el } = mount(item(write));
+  assert.equal(el.find('copilot-permission-undo'), null);
+  assert.equal(el.find('copilot-permission-undone'), null);
+  assert.ok(!el.textContent.includes('Undone'));
+  assert.equal(el.find('copilot-permission-outcome').textContent, 'Allowed once: vault_edit_note VT/Plan');
+});
+
 // ── A vault tool's card names its note (note-link-display, Decision 4) ───────
 
 const { fakeNotes } = require('./helpers/fake-notes.cjs');

@@ -23,7 +23,7 @@ Every task group ends with `npm test` and `npm run build:release` passing. No ve
 
 ## 2. Core: the review set
 
-- [ ] 2.1 Add `node-diff3` 4.0.0 as a dependency and `src/core/vault-tools/three-way.ts` (Decision 1): `revertWrite`, `changeCount`, `firstChangeLine`, split on `\n` only.
+- [x] 2.1 Add `node-diff3` 4.0.0 as a dependency and `src/core/vault-tools/three-way.ts` (Decision 1): `revertWrite`, `changeCount`, `firstChangeLine`, split on `\n` only.
   - Tests in `tests/review-three-way.test.cjs`:
     - an agent line reverted while a user line elsewhere stays;
     - a user edit on the agent's line kept and counted;
@@ -35,6 +35,8 @@ Every task group ends with `npm test` and `npm run build:release` passing. No ve
     - the first change line found in the current text after the user inserted lines above it.
   - Confirm `require('node-diff3')` loads under the test harness (`require(esm)`); if not, stop and report (Decision 1).
   - Measure `dist/main.js` with `npm run build:release` and record the size here; it must add under 20 KB to 723,078 bytes.
+  - Measured 2026-12-05 after the whole change (core, session, block, command): `dist/main.js` is 736,388 bytes, 13,310 more than 723,078; under the 20 KB limit.
+  - `require('node-diff3')` loads under the test harness on Node 26.13 (`require(esm)`); CI's Node 20 is checked by its run. Implementation note: `three-way.ts` uses `diffIndices` (hunks of the agent's write and of the user's edit, both against the agent's text) instead of `diff3Merge`, so the F1 split of a conflict region needs no second pass; the behaviour of Decision 1 is the same and `tsconfig.json` maps the module to its type file because `moduleResolution` does not read the `exports` map.
 - [x] 2.2 Add `src/core/vault-tools/review.ts` `ReviewSet` (Decision 2): `bind(toolCallId, conversationId, turn)` with the 1,000 cap; `add(entry)` through the journal's new `onRecorded`, waiting for an unbound call (at most 20); one review per `(conversation, path)` spanning turns; a new review after a close; `accept`, `acceptAll`; `renamed` (a file and a folder prefix); `deleted`; `subscribe`; `openCount`; the debug and info lines of the Log points.
   - Tests in `tests/review-set.test.cjs` with `tests/helpers/recording-log.cjs`:
     - two turns give one review with two parts keyed by turn;
@@ -62,7 +64,7 @@ Every task group ends with `npm test` and `npm run build:release` passing. No ve
     - the three line forms with `[[link]]` and no `.md`;
     - a refused decline queues nothing;
     - a deleted conversation drops with a debug line.
-- [ ] 2.5 Add the port `src/core/ports/review-count.ts`, the adapter `src/adapters/obsidian/review-count.ts` (local storage key `copilot-agents-open-reviews`), `ReviewSet` writing `openCount` when it changes, and the restart notice in `main.ts` `startVaultTools()` (Decision 10).
+- [x] 2.5 Add the port `src/core/ports/review-count.ts`, the adapter `src/adapters/obsidian/review-count.ts` (local storage key `copilot-agents-open-reviews`), `ReviewSet` writing `openCount` when it changes, and the restart notice in `main.ts` `startVaultTools()` (Decision 10).
   - Tests: the count is written on open and close and not on an unchanged count; a start with a stored count of 3 shows the restart notice with 3, logs "Reviews accepted by restart: 3" and writes 0; a start with 0 shows nothing (`tests/plugin-load.test.cjs` with a fake local storage).
 
 ## 3. Session and SDK: the per-turn prompt context
@@ -89,7 +91,7 @@ Every task group ends with `npm test` and `npm run build:release` passing. No ve
 
 ## 4. UI: the Changed notes block, leaving, the card and the command
 
-- [ ] 4.1 Add `src/ui/chat/review-host.ts` (replacing `undo-host.ts`) and `src/ui/chat/changed-notes.ts` (`ChangedNotesView`) between the status line and the input in `chat-view.ts` (Decision 8):
+- [x] 4.1 Add `src/ui/chat/review-host.ts` (replacing `undo-host.ts`) and `src/ui/chat/changed-notes.ts` (`ChangedNotesView`) between the status line and the input in `chat-view.ts` (Decision 8):
   - rows by label link with Accept and Decline as icon buttons (`setIcon` from the view's context: `check`, `x`; aria-label as tooltip, Decision 8, G1);
   - Accept all, and Decline all through `confirmDialog`;
   - hidden when empty;
@@ -109,14 +111,14 @@ Every task group ends with `npm test` and `npm run build:release` passing. No ve
   - the open call with its line;
   - each row button has its aria-label ("Accept the agent's changes in <label>", "Decline the agent's changes in <label>") and its icon (`check`, `x`);
   - Decline and Decline all use the warning style.
-- [ ] 4.2 Accept on leave (Decision 9):
+- [x] 4.2 Accept on leave (Decision 9):
   - `Conversations.leave('switch' | 'new-conversation')` accepts only when `ChatViewHost.conversationShownElsewhere(id)` is false (new, in `ChatViews`);
   - `deleting(id)` always accepts, with trigger `delete`, also through retention's `leaveConversations` and while another view shows the conversation;
   - `onClose` does not accept;
   - the leave notice once, only for N > 0.
 
   Verify with tests in `tests/chat-view-wiring.test.cjs` or the conversations tests: switch with one view, switch with a second view showing it, new conversation, delete, delete while a second view shows it (accepted, notice), close.
-- [ ] 4.3 Remove the card's Undo:
+- [x] 4.3 Remove the card's Undo:
   - in `renderers/permission.ts`: `renderUndo`, the subscription and `UNDO_LABEL`;
   - `UndoHost` in `context.ts`.
 

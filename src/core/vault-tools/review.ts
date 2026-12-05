@@ -226,11 +226,11 @@ export class ReviewSet {
     for (const id of new Set(moved.map((r) => r.conversationId))) this.events.emit('changed', id);
   }
 
-  /** The vault deleted a note: its open reviews close without a notice. */
+  /** The vault deleted a note or a folder: the open reviews at or under it close without a notice. */
   deleted(path: string): void {
-    for (const review of [...this.reviews.values()].filter((r) => r.path === path)) {
+    for (const review of [...this.reviews.values()].filter((r) => r.path === path || r.path.startsWith(`${path}/`))) {
       this.close(review);
-      this.options.log.info(`Review closed: note deleted: ${path}`);
+      this.options.log.info(`Review closed: note deleted: ${review.path}`);
     }
   }
 

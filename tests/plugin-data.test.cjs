@@ -65,6 +65,7 @@ function setOption(plugin, key, value) {
 
 /** A chat view of `plugin`, as far as saving goes. */
 async function chatView(plugin) {
+  plugin.chatViewsInstance ??= { shownElsewhere: () => false }; // no workspace in this test's app
   const chat = new CopilotChatView({}, plugin.chatViewHost());
   await chat.loadSettings();
   return chat;
