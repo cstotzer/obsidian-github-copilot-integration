@@ -70,3 +70,28 @@ test('finishReply: a turn with tokens records them', () => {
   finishReply(reply, transcript, { status: 'completed', text: '' }, 0, 10);
   assert.deepEqual(reply.turn, { status: 'completed', durationMs: 10, inputTokens: 12, outputTokens: 3 });
 });
+
+test('replyOutcome: a cancelled result whose abort reason is a ChatClosed carries the cause "chat-closed"; nothing else does', () => {
+  const { ChatClosed } = loadSource('core/chat/run-state.ts');
+  assert.deepEqual(replyOutcome({ status: 'cancelled', text: '' }, new ChatClosed()), { status: 'cancelled', cause: 'chat-closed' });
+  assert.deepEqual(replyOutcome({ status: 'cancelled', text: '' }), { status: 'cancelled' });
+  assert.deepEqual(replyOutcome({ status: 'cancelled', text: '' }, new Error('x')), { status: 'cancelled' });
+  assert.deepEqual(replyOutcome({ status: 'completed', text: '' }, new ChatClosed()), { status: 'completed' });
+});
+
+test('finishReply: a cancelled reply with the cause shows its running tool as "cancelled: chat closed" and the note "Cancelled"; without it "cancelled: turn stopped"', () => {
+  const { ChatClosed } = loadSource('core/chat/run-state.ts');
+  for (const [reason, expected] of [[new ChatClosed(), 'cancelled: chat closed'], [undefined, 'cancelled: turn stopped']]) {
+    const transcript = new ReplyTranscript(recordingLogger().logger.forSource('chat-session'));
+    transcript.apply({ type: 'message-delta', messageId: 'm1', delta: 'so far', at: 0 });
+    transcript.apply({ type: 'tool-start', toolCallId: 'busy', toolName: 'bash', at: 1 });
+    const reply = { id: '2', role: 'assistant', content: '', timestamp: 1, streaming: true };
+    finishReply(reply, transcript, { status: 'cancelled', text: '', cancelConfirmed: true }, 0, 10, reason);
+    const tool = reply.items.find((i) => i.kind === 'tool');
+    assert.equal(tool.status, 'stopped');
+    assert.equal(tool.endingReason, expected);
+    assert.equal(reply.items.at(-1).text, 'Cancelled');
+    assert.equal(reply.turn.status, 'cancelled');
+    assert.equal(reply.content, 'so far');
+  }
+});

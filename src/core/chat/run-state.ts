@@ -4,6 +4,23 @@
 // Copilot. It is the only place that sets them. `onChange` tells the view
 // which change happened, so the DOM is touched at the same moments as before.
 
+/**
+ * The abort reason of a turn whose chat view is closing (gap-cleanup-2,
+ * Decision 4): the reply is cancelled and its running blocks read
+ * "cancelled: chat closed".
+ */
+export class ChatClosed extends Error {
+  constructor() {
+    super('The chat was closed');
+    this.name = 'ChatClosed';
+  }
+}
+
+/** True for a ChatClosed, also from another copy of this module (checked by name). */
+export function isChatClosed(value: unknown): value is ChatClosed {
+  return value instanceof Error && value.name === 'ChatClosed';
+}
+
 export type RunChange = 'turn-started' | 'turn-ended' | 'stop-requested' | 'regenerate-busy' | 'current-thread';
 
 export class ChatRunState {
