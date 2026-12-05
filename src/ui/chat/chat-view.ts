@@ -1,4 +1,4 @@
-import { ButtonComponent, ItemView, Keymap, WorkspaceLeaf, MarkdownRenderer, setIcon } from 'obsidian';
+import { ButtonComponent, ItemView, Keymap, Notice, WorkspaceLeaf, MarkdownRenderer, setIcon } from 'obsidian';
 import type { ChatViewHost } from './chat-view-host';
 import { CHAT_SYSTEM_MESSAGE, ChatSessionManager, chatSystemMessage } from '../../core/chat-session/session-manager';
 import { ChatRunState, type RunChange } from '../../core/chat/run-state';
@@ -441,9 +441,15 @@ export class CopilotChatView extends ItemView {
       // Update thread to reflect actual model being used. Its open session was
       // created with the old model, so close it like a manual model change does.
       if (currentThread && currentThread.model !== this.modelSelect.value) {
+        const from = currentThread.model;
         currentThread.model = this.modelSelect.value;
         void this.sessionManager.closeSession(currentThread.id);
         void this.conversations.save(currentThread.id);
+        // A conversation with messages says so, once: the new model is stored, so the next call finds it offered. An empty one falls back silently.
+        if (currentThread.messages.length > 0) {
+          this.log.info('Model no longer offered, the conversation falls back', { from, to: currentThread.model });
+          new Notice(`${from} is no longer offered. This conversation now uses ${this.modelName(currentThread.model)}.`);
+        }
       }
     }
   }

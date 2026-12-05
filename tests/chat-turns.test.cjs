@@ -730,6 +730,51 @@ test('model fallback: a catalog that offers the conversation\'s model leaves mod
   assert.deepEqual(chat.closed, []);
 });
 
+const withMessage = (t) => { t.messages.push({ id: 'u1', role: 'user', content: 'private words', timestamp: 1 }); return t; };
+
+test('model fallback notice: a conversation with messages says which model went and which it uses now, and logs the ids only', () => {
+  notices.length = 0;
+  logged.length = 0;
+  const { chat, thread: t } = fallbackChat('gone-model', [{ id: 'auto', name: 'Auto' }, { id: 'big', name: 'Big' }]);
+  withMessage(t);
+  chat.populateModelSelect();
+  assert.deepEqual(notices, ['gone-model is no longer offered. This conversation now uses Auto.']);
+  const lines = logged.filter((e) => e.text.startsWith('Model no longer offered'));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].source, 'chat-session');
+  assert.equal(lines[0].level, 'info');
+  assert.match(lines[0].text, /"from":"gone-model"/);
+  assert.match(lines[0].text, /"to":"auto"/);
+  assert.ok(!lines[0].text.includes('private words') && !lines[0].text.includes('t1'), 'no message text or conversation id');
+});
+
+test('model fallback notice: once per fallback, not on a second catalog load or when the conversation is shown again', () => {
+  notices.length = 0;
+  const { chat, thread: t } = fallbackChat('gone-model', [{ id: 'auto', name: 'Auto' }]);
+  withMessage(t);
+  chat.populateModelSelect();
+  chat.populateModelSelect();
+  chat.updateModelSelectValue();
+  assert.equal(notices.length, 1);
+  chat.host.values.availableModels = [{ id: 'other', name: 'Other' }];
+  chat.populateModelSelect();
+  assert.equal(notices.length, 2, 'the new model going away is a new fallback');
+  assert.equal(notices[1], 'auto is no longer offered. This conversation now uses Other.');
+});
+
+test('model fallback notice: a conversation without messages falls back silently; a model still offered shows none', () => {
+  notices.length = 0;
+  logged.length = 0;
+  const empty = fallbackChat('gone-model', [{ id: 'auto', name: 'Auto' }]);
+  empty.chat.populateModelSelect();
+  assert.equal(empty.thread.model, 'auto');
+  const offered = fallbackChat('auto', [{ id: 'auto', name: 'Auto' }]);
+  withMessage(offered.thread);
+  offered.chat.populateModelSelect();
+  assert.deepEqual(notices, []);
+  assert.equal(logged.filter((e) => e.text.startsWith('Model no longer offered')).length, 0);
+});
+
 // ── executeAction ─────────────────────────────────────────────────────────────
 
 function createActionPlugin() {
