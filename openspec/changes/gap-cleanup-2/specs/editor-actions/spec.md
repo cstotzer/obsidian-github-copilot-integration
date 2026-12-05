@@ -15,7 +15,7 @@ When an action or inline edit fails, reaches the inactivity limit, or is cancell
 
 #### Scenario: Any other error keeps its reason
 - **WHEN** an action fails with an error other than no response, for example because the model is unavailable
-- **THEN** the note is unchanged and a notice shows "Copilot error:" followed by the reason
+- **THEN** the note is unchanged and a notice shows the error's reason
 
 ### Requirement: An empty reply from an editor action changes nothing and says so
 When an action or inline edit completes with a reply that is empty after trimming whitespace, or fails because Copilot returned no response, the plugin SHALL NOT change the note and SHALL NOT offer a diff, and SHALL show a notice that the reply was empty and nothing changed. Any other failure, a timed-out or a cancelled run SHALL keep its own behaviour and SHALL NOT show this notice.

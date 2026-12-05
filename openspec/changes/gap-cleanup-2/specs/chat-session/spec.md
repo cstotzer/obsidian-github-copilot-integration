@@ -59,6 +59,12 @@ When a chat view closes, including when the plugin unloads, the plugin SHALL den
 - **WHEN** the user closes that chat view and the CLI does not confirm the cancel
 - **THEN** the view's sessions are closed after 2 seconds, and the reply is saved as cancelled, not as completed
 
+#### Scenario: The plugin unloads while a reply streams
+- **GIVEN** a reply is streaming in a chat view
+- **WHEN** the plugin unloads
+- **THEN** the turn is cancelled and the view's sessions are closed
+- **AND** the reply is never saved as completed
+
 #### Scenario: Another chat view keeps running
 - **GIVEN** two chat views are open and a reply is streaming in each
 - **WHEN** the user closes one of them
