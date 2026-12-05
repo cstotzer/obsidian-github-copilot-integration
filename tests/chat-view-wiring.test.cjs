@@ -8,7 +8,7 @@ const { loadSource } = require('./helpers/load-source.cjs');
 const { diagnosticsStubs } = require('./helpers/diagnostics-stubs.cjs');
 const { activeNoteMocks, activeNoteStub, noteSnapshot } = require('./helpers/active-note-stub.cjs');
 const { recordingLogger } = require('./helpers/recording-log.cjs');
-const { chatInputMock } = require('./helpers/fake-chat-input.cjs');
+const { chatInputMock, noteLinkCompletionMock } = require('./helpers/fake-chat-input.cjs');
 const { fakeChatHost } = require('./helpers/fake-chat-host.cjs');
 const { fakeSession } = require('./helpers/fake-session.cjs');
 const { FakeElement, setIcon, createDiv } = require('./helpers/fake-dom.cjs');
@@ -31,6 +31,7 @@ const inputMock = chatInputMock();
 const mocks = {
   ...diag.mocks,
   ...activeNoteMocks,
+  './note-link-completion': noteLinkCompletionMock,
   './chat-input': inputMock,
   obsidian: {
     Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, SuggestModal: class {}, ItemView: class {}, Notice,
@@ -235,4 +236,15 @@ test('wiring: the chips\' note links open the note like the messages\' links; th
   assert.equal(row.findAll('is-restore').length, 1, 'a click on the link does not restore');
   row.find('copilot-context-add').click();
   assert.equal(row.findAll('is-restore').length, 0);
+});
+
+test('the input is mounted with the note picker and the auto-pair reader (note-link-input)', async () => {
+  const chat = await openView();
+  const { completion, autoPair } = chat.input.options;
+  assert.equal(typeof completion.picker.notes, 'function');
+  assert.equal(typeof completion.picker.headings, 'function');
+  assert.equal(typeof completion.picker.insertText, 'function');
+  assert.ok(completion.log, 'the chat-session log');
+  assert.equal(autoPair(), true);
+  await chat.finish();
 });

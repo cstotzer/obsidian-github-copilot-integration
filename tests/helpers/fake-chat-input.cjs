@@ -39,4 +39,7 @@ function chatInputMock() {
   };
 }
 
-module.exports = { fakeChatInput, chatInputMock };
+/** The mock of './note-link-completion' for tests that load chat-view.ts (it touches CodeMirror): pairing always reads as on. */
+const noteLinkCompletionMock = { readAutoPairBrackets: () => () => true };
+
+module.exports = { fakeChatInput, chatInputMock, noteLinkCompletionMock };

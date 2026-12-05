@@ -133,7 +133,7 @@ export function noteLinkCompletion(deps: NoteLinkCompletionDeps): Extension[] {
 
 /** What `readAutoPairBrackets` needs of Obsidian's app: `vault.getConfig` is not in the public typings. */
 export interface AutoPairApp {
-  vault: { getConfig?: (key: string) => unknown };
+  vault: object;
 }
 
 /**
@@ -147,7 +147,7 @@ export function readAutoPairBrackets(app: AutoPairApp, log: Log): () => boolean 
     let value: unknown;
     let error: unknown;
     try {
-      value = app.vault.getConfig?.('autoPairBrackets');
+      value = (app.vault as { getConfig?: (key: string) => unknown }).getConfig?.('autoPairBrackets');
     } catch (thrown) {
       error = thrown;
     }

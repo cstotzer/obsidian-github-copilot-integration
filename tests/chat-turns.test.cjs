@@ -8,7 +8,7 @@ const { activeNoteMocks, activeNoteStub, noteSnapshot } = require('./helpers/act
 const { fakeTimers } = require('./helpers/fake-timers.cjs');
 const { storeWith } = require('./helpers/settings-store.cjs');
 const { recordingLogger } = require('./helpers/recording-log.cjs');
-const { fakeChatInput, chatInputMock } = require('./helpers/fake-chat-input.cjs');
+const { fakeChatInput, chatInputMock, noteLinkCompletionMock } = require('./helpers/fake-chat-input.cjs');
 const { fakeChatHost } = require('./helpers/fake-chat-host.cjs');
 
 /** One recording logger for the whole file; tests that check log lines clear `logged` first. */
@@ -53,6 +53,7 @@ const mocks = {
   ...activeNoteMocks,
   // The write diff's CodeMirror view (vault-write-tools); renderer tests load the real one.
   './diff-view': { mountDiffView: () => ({ destroy() {} }) },
+  './note-link-completion': noteLinkCompletionMock,
   './chat-input': chatInputMock(),
   obsidian: {
     Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, SuggestModal: class {}, ItemView: class {}, Notice,

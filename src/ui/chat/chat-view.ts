@@ -9,6 +9,7 @@ import { browserTimers, type RenderContext, type UndoHost } from './context';
 import { noteNoticeDeps, showNoteNotice } from './note-notice';
 import { undoHostFor } from './undo-host';
 import { mountChatInput, type ChatInput } from './chat-input';
+import { readAutoPairBrackets } from './note-link-completion';
 import { NoteActions } from './note-actions';
 import { ChatContext } from './chat-context';
 import { StatusLine, type ContextUse } from './status-line';
@@ -331,6 +332,9 @@ export class CopilotChatView extends ItemView {
       },
       onEdit: () => this.prompt.onEdit(),
       log: this.log,
+      // `[[` opens the note picker; brackets pair as Obsidian's "Auto pair brackets" says (note-link-input)
+      completion: { picker: this.host.notePicker(), log: this.log },
+      autoPair: readAutoPairBrackets(this.app, this.log),
     });
 
     // Send button

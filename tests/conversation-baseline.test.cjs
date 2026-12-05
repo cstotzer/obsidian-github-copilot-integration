@@ -19,8 +19,9 @@ const { pluginDisk } = require('./helpers/plugin-disk.cjs');
 class Notice { constructor() {} }
 
 const diag = diagnosticsStubs();
-const { fakeChatInput, chatInputMock } = require('./helpers/fake-chat-input.cjs');
+const { fakeChatInput, chatInputMock, noteLinkCompletionMock } = require('./helpers/fake-chat-input.cjs');
 const mocks = {
+  './note-link-completion': noteLinkCompletionMock,
   './chat-input': chatInputMock(),
   ...diag.mocks,
   ...activeNoteMocks,

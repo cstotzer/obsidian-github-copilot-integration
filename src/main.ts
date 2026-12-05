@@ -20,6 +20,7 @@ import { vaultToolsSection, type VaultToolsSettings } from './core/vault-tools/s
 import { undoNoticeParts } from './core/vault-tools/journal';
 import { noteNoticeDeps, showNoteNotice } from './ui/chat/note-notice';
 import { NoteNameIndex } from './core/notes/note-identity';
+import { NotePicker } from './core/notes/note-picker';
 import { effectiveFolders } from './core/vault-tools/scope';
 import { VaultTools } from './core/vault-tools/service';
 import { ObsidianVault } from './adapters/obsidian/vault';
@@ -137,6 +138,7 @@ export default class CopilotPlugin extends Plugin {
   vaultTools: VaultTools | null = null;
   private obsidianVault?: ObsidianVault;
   private noteNameIndex?: NoteNameIndex;
+  private notePickerInstance?: NotePicker;
   private obsidianActiveNote?: ObsidianActiveNote;
   availableModels: CatalogModel[] = [];
   private editorActionsInstance?: EditorActions;
@@ -164,6 +166,23 @@ export default class CopilotPlugin extends Plugin {
   /** The index every surface takes a note's canonical link and label from (note-link-display, ADR 0032). Built on first use. */
   get noteNames(): NoteNameIndex {
     return (this.noteNameIndex ??= new NoteNameIndex(() => this.vaultPort.notes(), this.logger.forSource('chat-session')));
+  }
+
+  /**
+   * The notes and headings the chat input's `[[` picker offers (note-link-input).
+   * One shared instance, built on first use; `note-mentions` takes it for `@`.
+   */
+  get notePicker(): NotePicker {
+    return (this.notePickerInstance ??= new NotePicker({
+      notes: () => this.noteNames.notes(),
+      inScope: (path) => this.vaultTools?.canReadNote(path) ?? null,
+      identity: (path, subpath) => this.noteNames.identity(path, subpath),
+      pathsIgnoringCase: (path) => this.noteNames.pathsIgnoringCase(path),
+      resolveLink: (linkpath) => this.vaultPort.resolveLink(linkpath),
+      headingsOf: (path) => this.vaultPort.headingsOf(path),
+      prepareFuzzy: (query) => this.vaultPort.prepareFuzzy(query),
+      log: this.logger.forSource('chat-session'),
+    }));
   }
 
   /** The vault behind the vault tools (vault-tools); reads Obsidian's vault only when used. */
@@ -212,6 +231,7 @@ export default class CopilotPlugin extends Plugin {
       canReadNote: (path) => this.canReadNote(path),
       noteInScope: (path) => this.vaultTools?.canReadNote(path) ?? null,
       noteNames: () => this.noteNames,
+      notePicker: () => this.notePicker,
       deleteConversation: (id) => this.deleteConversation(id),
       messagesRemoved: (id, options) => this.messagesRemoved(id, options),
       refreshChatTitles: () => this.refreshChatTitles(),
@@ -229,8 +249,13 @@ export default class CopilotPlugin extends Plugin {
     this.startVaultTools();
     // A note created, deleted or renamed changes which names are unique: the next label lookup rebuilds the index (note-link-display, Decision 3).
     for (const event of ['create', 'delete', 'rename'] as const) {
-      this.registerEvent(this.app.vault.on(event as 'create', () => this.noteNames.invalidate()));
+      this.registerEvent(this.app.vault.on(event as 'create', () => {
+        this.noteNames.invalidate();
+        this.notePickerInstance?.invalidate();
+      }));
     }
+    // "Allowed folders" decides which notes the picker offers (note-link-input, Decision 3).
+    this.settingsStore.subscribe('vaultTools', () => this.notePickerInstance?.invalidate());
     this.runtime = this.createRuntime();
     this.addSettingTab(this.createSettingTab());
 

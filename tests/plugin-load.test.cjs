@@ -725,3 +725,35 @@ test('note names: the vault\'s create, delete and rename events mark the name in
   await settle();
   await plugin.runtime.shutdown();
 });
+
+test('note picker: a vault create, delete or rename and a vault-tools settings change each rebuild its list (note-link-input, Decision 3)', async () => {
+  const { plugin, registered, gate } = createPlugin();
+  await plugin.onload();
+  let notes = ['A/Plan.md'];
+  let allowed = true;
+  plugin.obsidianVault = { notes: () => notes };
+  plugin.vaultTools = { canReadNote: () => allowed };
+  const offered = () => plugin.notePicker.notes('').map((o) => o.path);
+  assert.strictEqual(plugin.notePicker, plugin.notePicker, 'one shared instance');
+  assert.deepEqual(offered(), ['A/Plan.md']);
+  notes = ['A/Plan.md', 'B/Idea.md'];
+  assert.deepEqual(offered(), ['A/Plan.md'], 'stale until an event');
+  for (const [name, callback] of registered.vaultEvents) {
+    callback();
+    assert.deepEqual(offered(), ['A/Plan.md', 'B/Idea.md'], name);
+    notes = ['A/Plan.md'];
+    callback();
+    assert.deepEqual(offered(), ['A/Plan.md'], name);
+    notes = ['A/Plan.md', 'B/Idea.md'];
+  }
+  plugin.noteNames.invalidate();
+  plugin.notePicker.invalidate();
+  assert.deepEqual(offered(), ['A/Plan.md', 'B/Idea.md']);
+  allowed = false;
+  assert.deepEqual(offered(), ['A/Plan.md', 'B/Idea.md'], 'scope read once until the settings change');
+  await plugin.settingsStore.update('vaultTools', (v) => { v.vaultWriteToolsEnabled = !v.vaultWriteToolsEnabled; });
+  assert.deepEqual(offered(), [], 'the vault-tools settings changed: scope read again');
+  gate.resolve();
+  await settle();
+  await plugin.runtime.shutdown();
+});

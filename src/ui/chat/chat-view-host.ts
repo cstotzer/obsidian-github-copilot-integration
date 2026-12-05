@@ -6,6 +6,7 @@ import type { ActiveNotePort } from '../../core/ports/active-note';
 import type { CatalogModel } from '../../core/ports/copilot-runtime';
 import type { CopilotSession } from '../../core/ports/copilot-session';
 import type { NoteNameIndex } from '../../core/notes/note-identity';
+import type { NotePicker } from '../../core/notes/note-picker';
 import type { RuntimeManager } from '../../core/runtime/manager';
 import type { VaultTools } from '../../core/vault-tools/service';
 
@@ -32,6 +33,8 @@ export interface ChatViewHost {
   noteInScope(path: string): boolean | null;
   /** The index of note names: a note's canonical link and shortest unique label (note-link-display). */
   noteNames(): Pick<NoteNameIndex, 'identity' | 'has' | 'pathsIgnoringCase'>;
+  /** The note picker of the chat input's `[[` completion (note-link-input); one shared instance. */
+  notePicker(): Pick<NotePicker, 'notes' | 'headings' | 'insertText'>;
   deleteConversation(id: string): Promise<boolean>;
   messagesRemoved(id: string, options: { reset: boolean }): void;
   refreshChatTitles(): void;
