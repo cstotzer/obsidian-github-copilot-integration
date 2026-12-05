@@ -133,7 +133,7 @@ Every task group ends with `npm test` and `npm run build:release` passing. No ve
 
 ## 5. Docs and manual checks
 
-- [ ] 5.1 Update `docs/architecture.md`:
+- [x] 5.1 Update `docs/architecture.md`:
   - `src/core/vault-tools/` (review, three-way, notices, declined notes, journal as record);
   - `session-manager.ts` (turn notes, prompt context);
   - `VaultPort` (`transform`) and the new `ReviewCountStore`;
