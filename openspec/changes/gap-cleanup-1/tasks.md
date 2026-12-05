@@ -43,6 +43,8 @@ Every task group ends with `npm test` and `npm run build:release` passing. Run e
   - the fallback notice: only if a conversation's stored model can be made unavailable without changing settings through `eval` (for example a conversation file in the dev vault's plugin folder edited to a made-up model id before a reload); say how, else mark "(human)" (`-fallback`);
   - the empty-reply notice: only if a scratch action whose prompt asks for no output gives an empty reply reliably; else mark "(human)" (`-empty-reply`).
 
+- [x] 5.3 (VERIFY-1 finding) The empty-reply info line names the model the action ran with: `executeAction` keeps the model it passed to `createSession` and the log reads it, instead of reading the default model from the settings again after the run (a settings change while the action runs logged a model it did not use). Test in `tests/chat-turns.test.cjs`: the default model changes while an append action runs; the info line still names the model it started with. Verify: `npm test`, `npm run lint`, `npm run typecheck`. Done (VERIFY-1): the test failed first ("other-model"), passes after the fix; `npm test` 2333 pass, lint and typecheck clean.
+
 ## Workflow follow-up
 
 - VERIFY runs `openspec-verify-change` and the checks above; ARCHIVE syncs the delta specs and opens a draft PR into `release/1.5`.

@@ -179,6 +179,8 @@ export class EditorActions {
     const actionLog = this.host.log;
     let session: CopilotSession | null = null;
     let result: TurnResult | null = null;
+    // The model the session was created with; the empty-reply line names it.
+    let model = '';
     // A settings restart waits until this action, including its diff review, has ended.
     const endActivity = runtime.beginActivity();
 
@@ -190,9 +192,10 @@ export class EditorActions {
       // and the action policy (no tools, every request denied) are set by the runtime.
       const defaultModel = this.host.actionSettings().defaultModel;
       actionLog.info('Action started', actionStartedDetails(action, defaultModel));
+      model = actionModel(action, defaultModel);
       session = await runtime.createSession({
         kind: 'action',
-        model: actionModel(action, defaultModel),
+        model,
         systemMessage: action.system,
       }, abortController.signal);
 
@@ -252,7 +255,7 @@ export class EditorActions {
         const finalText = completedReplyText(result);
         if (finalText === '') {
           // A completed reply with nothing in it: the note stays as it is, and the user is told.
-          actionLog.info('Action reply empty, nothing inserted', { action: action.name, model: actionModel(action, this.host.actionSettings().defaultModel) });
+          actionLog.info('Action reply empty, nothing inserted', { action: action.name, model });
           new Notice("Copilot's reply was empty. Nothing changed.");
         } else if (finalText !== null) {
           const trackedRange = selectionTrackerId

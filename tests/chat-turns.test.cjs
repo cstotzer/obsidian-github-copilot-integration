@@ -4149,6 +4149,20 @@ test('action: an append action whose completed reply is only whitespace inserts 
   assert.ok(!lines[0].text.includes('selected text'), 'no note or reply text in the log');
 });
 
+test('action: the empty-reply info line names the model the action ran with, even when the default changes while it runs', async () => {
+  notices.length = 0;
+  logged.length = 0;
+  const { plugin, client, editor } = createActionPlugin();
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  plugin.settingsStore = storeWith({ defaultModel: 'other-model', actions: [] });
+  client.sessions[0].emit('session.idle');
+  await run;
+  const lines = logged.filter((e) => e.text.startsWith('Action reply empty'));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0].text, /"model":"auto"/);
+});
+
 test('action: a replace action whose completed reply is only whitespace offers no diff, leaves the note and says the reply was empty', async () => {
   notices.length = 0;
   const { plugin, client, editor, edits } = createEditorActionPlugin();
