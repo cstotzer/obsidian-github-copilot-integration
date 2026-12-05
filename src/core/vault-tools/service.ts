@@ -111,7 +111,7 @@ export class VaultTools {
     return [NOTES_EXPLORER];
   }
 
-  /** Registers one rule per tool (read and write rules: the write rules only name the call's note for a card), whatever the setting; a second call throws (one owner per name). */
+  /** Registers one rule per tool (read and write rules; only the read rules describe a call), whatever the setting; a second call throws (one owner per name). */
   registerRules(registry: ToolRuleSink): void {
     registry.register({ name: LIST_FOLDER, access: 'read', describe: (args) => { const path = pathOf(args); return path === undefined ? {} : { mainArg: path }; } });
     // A link shows as the note it resolves to, unless that note is outside the scope (note-link-tools, Decision 9).
@@ -124,6 +124,6 @@ export class VaultTools {
       },
     });
     registry.register({ name: SEARCH_NOTES, access: 'read', describe: describeSearch });
-    for (const rule of writeRules(this.ctx)) registry.register(rule);
+    for (const rule of writeRules()) registry.register(rule);
   }
 }
