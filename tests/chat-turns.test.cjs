@@ -52,7 +52,6 @@ const mocks = {
   ...diag.mocks,
   ...activeNoteMocks,
   // The write diff's CodeMirror view (vault-write-tools); renderer tests load the real one.
-  './diff-view': { mountDiffView: () => ({ destroy() {} }) },
   './note-link-completion': noteLinkCompletionMock,
   './chat-input': chatInputMock(),
   obsidian: {

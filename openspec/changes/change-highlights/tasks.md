@@ -17,7 +17,7 @@ Every task group ends with `npm test` and `npm run build:release` passing. Run e
 
 ## 2. Remove the dead merge view
 
-- [ ] 2.1 Remove `src/ui/chat/renderers/diff-view.ts` and `tests/permission-diff.test.cjs`; drop the `'./diff-view'` stubs in `tests/model-catalog.test.cjs`, `tests/plugin-data.test.cjs` and `tests/chat-turns.test.cjs`; `npm uninstall @codemirror/merge` (updates `package.json` and `package-lock.json`); update the `EXTERNALS` comment in `build.js`, the header and comments of `tests/build-externals.test.cjs`, the Externals pitfall in AGENTS.md and the `diff-view.ts` and build lines in `docs/architecture.md` (design.md Decision 7). Check with `grep -rn "diff-view\|codemirror/merge" src tests build.js AGENTS.md docs/architecture.md package.json` (no hit). Record the `dist/main.js` size here. Verify: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release`.
+- [x] 2.1 Remove `src/ui/chat/renderers/diff-view.ts` and `tests/permission-diff.test.cjs`; drop the `'./diff-view'` stubs in `tests/model-catalog.test.cjs`, `tests/plugin-data.test.cjs` and `tests/chat-turns.test.cjs`; `npm uninstall @codemirror/merge` (updates `package.json` and `package-lock.json`); update the `EXTERNALS` comment in `build.js`, the header and comments of `tests/build-externals.test.cjs`, the Externals pitfall in AGENTS.md and the `diff-view.ts` and build lines in `docs/architecture.md` (design.md Decision 7). Check with `grep -rn "diff-view\|codemirror/merge" src tests build.js AGENTS.md docs/architecture.md package.json` (no hit). Record the `dist/main.js` size here (710,444 bytes after removal, unchanged). Verify: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release`.
 
 ## 3. Core: the agent's lines
 
