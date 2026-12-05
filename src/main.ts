@@ -423,7 +423,7 @@ export default class CopilotPlugin extends Plugin {
       // The parsed variables, so a comment line or blank line does not restart the CLI.
       launchInputs: () => JSON.stringify(parseEnvironmentLines(this.environmentVariablesText(), process.platform).vars),
       // Chat sessions are bound to the old CLI; close them while it still runs.
-      beforeStop: () => this.chatViews.resetSessions(),
+      beforeStop: (cause) => this.chatViews.resetSessions(cause),
       // The CLI stopped unexpectedly: end what runs on it (runtime-crash-recovery).
       onRuntimeLost: (reason) => this.onRuntimeLost(reason),
     });

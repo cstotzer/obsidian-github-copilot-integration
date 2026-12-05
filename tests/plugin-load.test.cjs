@@ -282,9 +282,12 @@ test('refreshChatTitles refreshes the title of every chat view', async () => {
 test('the runtime\'s beforeStop resets the sessions of every chat view', async () => {
   const world = await loaded({ open: 2 });
   const reset = [];
-  world.leaves.forEach((leaf, i) => { leaf.view.resetSessions = async () => { reset.push(i); }; });
-  await world.plugin.runtime.options.beforeStop();
-  assert.deepEqual(reset, [0, 1]);
+  world.leaves.forEach((leaf, i) => { leaf.view.resetSessions = async (cause) => { reset.push([i, cause]); }; });
+  await world.plugin.runtime.options.beforeStop('restart');
+  assert.deepEqual(reset, [[0, 'restart'], [1, 'restart']]);
+  reset.length = 0;
+  await world.plugin.runtime.options.beforeStop('unload');
+  assert.deepEqual(reset, [[0, 'unload'], [1, 'unload']], 'the cause reaches every view');
   await world.finish();
 });
 

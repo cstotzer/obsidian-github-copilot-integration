@@ -1868,6 +1868,125 @@ test('two chat views: closing one aborts only its own turn and closes only its o
   assert.equal(sessionB.disconnected, false);
 });
 
+// gap-cleanup-2 task 3.6: unload and restart run the close sequence with the real session manager and turn runner on a fake client.
+function realChat(client, managerTimers = fakeTimers()) {
+  const { chat, thread: t } = createChat();
+  chat.sessionManager = new ChatSessionManager(() => readyRuntime(client), chatLog, { timers: managerTimers });
+  chat.app = { workspace: {} };
+  const statuses = recordReplyStatusAtSave(chat, t);
+  return { chat, t, statuses, managerTimers };
+}
+
+test('unload while a reply streams: cards denied, the turn aborted with a ChatClosed, the sessions closed after the turn ended and before the CLI stops; cancelled, no notice, log by "unload"', async () => {
+  logged.length = 0;
+  notices.length = 0;
+  const client = fakeClient();
+  const { chat, t, statuses } = realChat(client);
+  const pending = chat.send('one');
+  await flush();
+  const session = client.sessions[0];
+  session.emit('assistant.message_delta', { deltaContent: 'so far' });
+  session.emitEvent({ type: 'tool-start', toolCallId: 'busy', toolName: 'bash', at: 0 });
+  session.emitEvent({ type: 'permission-request', requestId: 'r1', card: { requestKind: 'url', toolName: 'web_fetch' } });
+  const order = [];
+  const stopping = (async () => { await chat.resetSessions('unload'); order.push('cli stopped'); })();
+  await flush();
+  assert.ok(session.calls.includes('deny:closed'));
+  assert.equal(session.calls.indexOf('deny:closed') < session.calls.indexOf('abort'), true, 'cards denied before the abort');
+  assert.equal(session.disconnected, false, 'the session stays open until the CLI confirmed');
+  assert.deepEqual(order, []);
+  session.emit('session.idle');
+  await pending;
+  await stopping;
+  assert.equal(session.disconnected, true);
+  assert.deepEqual(order, ['cli stopped']);
+  const reply = t.messages.at(-1);
+  assert.equal(reply.turn.status, 'cancelled');
+  assert.ok(!statuses.includes('completed'));
+  assert.equal(statuses.at(-1), 'cancelled');
+  assert.equal(reply.items.find((i) => i.kind === 'tool').endingReason, 'cancelled: chat closed');
+  assert.ok(!notices.includes('Request aborted'));
+  const lines = logged.filter((e) => e.text.startsWith('Chat closed during a turn'));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0].text, /"by":"unload"/);
+  assert.match(lines[0].text, /"ended":true/);
+});
+
+test('unload and onClose at once on the same view close the sessions once and write one log line (by of the first call)', async () => {
+  logged.length = 0;
+  const client = fakeClient();
+  const { chat, t } = realChat(client);
+  const disconnects = [];
+  const create = client.createSession;
+  client.createSession = async (o) => { const sess = await create(o); const d = sess.disconnect; sess.disconnect = async () => { disconnects.push(1); return d.call(sess); }; return sess; };
+  const pending = chat.send('one');
+  await flush();
+  const session = client.sessions[0];
+  const first = chat.resetSessions('unload');
+  const second = chat.onClose();
+  await flush();
+  session.emit('session.idle');
+  await pending;
+  await Promise.all([first, second]);
+  assert.deepEqual(disconnects, [1]);
+  const lines = logged.filter((e) => e.text.startsWith('Chat closed during a turn'));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0].text, /"by":"unload"/);
+  assert.equal(t.messages.at(-1).turn.status, 'cancelled');
+});
+
+test('unload when the CLI does not confirm: the sessions close at 2 s and the reply is still never saved as completed', async () => {
+  const client = fakeClient();
+  const { chat, t, statuses, managerTimers } = realChat(client);
+  const pending = chat.send('one');
+  await flush();
+  const session = client.sessions[0];
+  session.emit('assistant.message_delta', { deltaContent: 'so far' });
+  const resetting = chat.resetSessions('unload');
+  await flush();
+  chat.timers.advance(1999);
+  await flush();
+  assert.equal(session.disconnected, false);
+  chat.timers.advance(1);
+  await resetting;
+  assert.equal(session.disconnected, true, 'closed at the limit');
+  assert.ok(!statuses.includes('completed'));
+  managerTimers.advance(turnRunner.ABORT_CONFIRM_MS);
+  await pending;
+  assert.equal(t.messages.at(-1).turn.status, 'cancelled');
+  assert.equal(statuses.at(-1), 'cancelled');
+  assert.ok(!statuses.includes('completed'));
+});
+
+test('Reconnect during a reply with a running tool and an open card: denied, aborted as Stop does, sessions closed after the turn ended and before the CLI stops; "Request aborted" shows, the tool reads "cancelled: turn stopped", the reply is cancelled and no close line is logged', async () => {
+  logged.length = 0;
+  notices.length = 0;
+  const client = fakeClient();
+  const { chat, t, statuses } = realChat(client);
+  const pending = chat.send('one');
+  await flush();
+  const session = client.sessions[0];
+  session.emit('assistant.message_delta', { deltaContent: 'so far' });
+  session.emitEvent({ type: 'tool-start', toolCallId: 'busy', toolName: 'bash', at: 0 });
+  session.emitEvent({ type: 'permission-request', requestId: 'r1', card: { requestKind: 'url', toolName: 'web_fetch' } });
+  const order = [];
+  const stopping = (async () => { await chat.resetSessions('restart'); order.push('cli stopped'); })();
+  await flush();
+  assert.ok(session.calls.indexOf('deny:closed') < session.calls.indexOf('abort'));
+  assert.equal(session.disconnected, false);
+  assert.ok(notices.includes('Request aborted'));
+  session.emit('session.idle');
+  await pending;
+  await stopping;
+  assert.equal(session.disconnected, true);
+  assert.deepEqual(order, ['cli stopped']);
+  const reply = t.messages.at(-1);
+  assert.equal(reply.turn.status, 'cancelled');
+  assert.equal(statuses.at(-1), 'cancelled');
+  assert.equal(reply.items.find((i) => i.kind === 'tool').endingReason, 'cancelled: turn stopped');
+  assert.equal(logged.filter((e) => e.text.startsWith('Chat closed during a turn')).length, 0);
+});
+
 test('starting another conversation denies open cards, cancels the turn, closes the old session and starts empty', async () => {
   const { chat, thread: t } = createChat();
   const order = [];

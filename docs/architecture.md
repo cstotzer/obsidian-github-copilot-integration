@@ -73,7 +73,7 @@ Session policy ([ADR 0009](adr/0009-deny-tools-and-own-working-directory.md), to
   - `versions.ts`: `compareVersions()`, `installKind()` (from the CLI path) and `updateHint()`.
   - `auth.ts`: `AuthStatus`, `AuthKind` and `describeAuthKind()`.
   - `serial-queue.ts`: `SerialQueue`, the lock for start, stop and Reconnect.
-  - `manager.ts`: `RuntimeManager` (state machine, Reconnect join, waiting while starting for `createSession` and `resumeSession` (conversation-resume), activity count, deferred restart, bounded shutdown).
+  - `manager.ts`: `RuntimeManager` (state machine, Reconnect join, `beforeStop(cause)` with `'unload'` from `shutdown()` and `'restart'` from a stop or Reconnect (gap-cleanup-2, Decision 11), waiting while starting for `createSession` and `resumeSession` (conversation-resume), activity count, deferred restart, bounded shutdown).
   - `restart-policy.ts`: `RESTART_FIELDS`, `launchKey()` (with the parsed environment variables as launch inputs), the 1 s debounce.
   - `crash-policy.ts`: the restart policy after a crash (`nextRestart()`, `recentCrashes()`: 3 within 10 minutes, after 2 s, 10 s, 30 s).
   - `leftovers.ts`: `leftoverAction()`, whether a recorded process is the plugin's CLI (image and start time; ADR 0018).

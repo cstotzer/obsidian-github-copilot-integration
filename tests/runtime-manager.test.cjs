@@ -1099,3 +1099,14 @@ test('deleteSession: not running throws RuntimeNotRunning; signed out → Runtim
   await assert.rejects(other.manager.deleteSession('s-1'), /boom/);
   assert.equal(other.manager.state.status, 'ready');
 });
+
+test('beforeStop gets the cause: shutdown() passes "unload", reconnect() and stop() pass "restart"', async () => {
+  const causes = [];
+  const { manager } = setup({ beforeStop: async (cause) => { causes.push(cause); } });
+  await manager.start();
+  await manager.reconnect('user');
+  await manager.stop();
+  await manager.start();
+  await manager.shutdown();
+  assert.deepEqual(causes, ['restart', 'restart', 'unload']);
+});

@@ -526,7 +526,7 @@ export class CopilotChatView extends ItemView {
    * and the sessions close once the turn has ended, so the CLI still confirms
    * the cancel (gap-cleanup-2, Decision 11).
    */
-  resetSessions(cause: 'unload' | 'restart' = 'restart'): Promise<void> {
+  resetSessions(cause: 'unload' | 'restart'): Promise<void> {
     return this.endSessions(cause);
   }
 

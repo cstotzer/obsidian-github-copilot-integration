@@ -138,9 +138,9 @@ export class ChatViews {
     for (const view of this.list()) view.endRunningTurn(reason);
   }
 
-  /** Cancels running chat turns and closes every chat session. */
-  async resetSessions(): Promise<void> {
-    await Promise.all(this.list().map((view) => view.resetSessions()));
+  /** Cancels running chat turns and closes every chat session before the CLI stops (`cause`: the plugin unloads, or the CLI restarts). */
+  async resetSessions(cause: 'unload' | 'restart'): Promise<void> {
+    await Promise.all(this.list().map((view) => view.resetSessions(cause)));
   }
 
   /** Every chat view shows the current model catalog. */
