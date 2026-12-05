@@ -12,7 +12,7 @@ const ROOT = path.join(__dirname, '..');
 
 test('externals: Obsidian, Electron, the CodeMirror and Lezer packages Obsidian provides, and koffi', () => {
   assert.deepEqual([...EXTERNALS].sort(), [
-    '@codemirror/commands', '@codemirror/language', '@codemirror/state', '@codemirror/view', '@lezer/common', '@lezer/highlight', 'electron', 'koffi', 'obsidian',
+    '@codemirror/autocomplete', '@codemirror/commands', '@codemirror/language', '@codemirror/state', '@codemirror/view', '@lezer/common', '@lezer/highlight', 'electron', 'koffi', 'obsidian',
   ]);
   assert.ok(!EXTERNALS.includes('@codemirror/merge'), 'merge is bundled');
   assert.ok(!EXTERNALS.includes('style-mod'), 'style-mod is bundled');

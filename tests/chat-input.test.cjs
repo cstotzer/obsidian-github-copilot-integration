@@ -140,6 +140,66 @@ test('keymap: ours runs before standardKeymap and historyKeymap; code-editor key
   assert.ok(bound.has('Mod-z'), 'undo is bound');
 });
 
+// ── note-link-input 1.2: keys through the state's whole keymap, in precedence order ──
+
+/** Presses `key` the way CodeMirror does: the first binding in the facet's layers that is bound to it and returns true wins. */
+function press(t, key, shift = false) {
+  t.moveVertically ??= (range) => range; // a key that falls through to standardKeymap's cursor commands
+  t.moveToLineBoundary ??= (range) => range;
+  const name = shift ? `Shift-${key}` : key;
+  for (const layer of t.state.facet(view.keymap)) {
+    for (const b of layer) {
+      const bound = [b.key, b.mac, b.win, b.linux].filter(Boolean);
+      if (!bound.includes(name) || !b.run) continue;
+      if (b.run(t)) return true;
+    }
+  }
+  return false;
+}
+const withKeys = (k, extra = {}) => ({ keys: k, ...extra });
+
+test('whole keymap: Enter (all four) calls enter and is handled', () => {
+  const k = keys();
+  const t = target('x');
+  t.state = chatInputState('x', options(withKeys(k)));
+  t.dispatch = (spec) => { t.state = spec.state ?? t.state.update(spec).state; };
+  for (const name of ['Enter', 'Mod-Enter', 'Ctrl-Enter', 'Alt-Enter']) {
+    k.calls.length = 0;
+    assert.equal(press(t, name), true, name);
+    assert.deepEqual(k.calls, ['enter'], name);
+  }
+});
+
+test('whole keymap: Shift-Enter inserts a newline, Escape calls escape and continues, Up and Down reach their handlers', () => {
+  const k = keys();
+  const t = { composing: false, state: chatInputState('ab', options(withKeys(k))) };
+  t.dispatch = (spec) => { t.state = spec.state ?? t.state.update(spec).state; };
+  assert.equal(press(t, 'Enter', true), true);
+  assert.equal(t.state.doc.toString(), 'ab\n');
+  assert.equal(press(t, 'Escape'), false);
+  assert.equal(press(t, 'ArrowUp'), true);
+  assert.equal(press(t, 'ArrowDown'), false);
+  assert.deepEqual(k.calls, ['escape', 'up', 'down']);
+});
+
+test('whole keymap: nothing is called while composing', () => {
+  const k = keys();
+  const t = { composing: true, state: chatInputState('ab', options(withKeys(k))), dispatch() {} };
+  for (const name of ['Enter', 'ArrowUp', 'ArrowDown']) press(t, name);
+  assert.deepEqual(k.calls, []);
+});
+
+test('whole keymap: undo and redo of typing and after setText', () => {
+  let s = type(chatInputState('', options()), 'hello');
+  const t = { composing: false, state: s, dispatch: (spec) => { t.state = spec.state ?? t.state.update(spec).state; } };
+  assert.equal(press(t, 'Mod-z'), true);
+  assert.equal(t.state.doc.toString(), '');
+  assert.equal(press(t, 'Mod-y') || press(t, 'Mod-Shift-z') || press(t, 'Shift-Mod-z'), true);
+  assert.equal(t.state.doc.toString(), 'hello');
+  const fresh = { composing: false, state: chatInputState('set text', options()), dispatch() {} };
+  assert.equal(press(fresh, 'Mod-z'), false, 'setText leaves nothing to undo');
+});
+
 // ── 3.3 mountChatInput with a fake EditorView ──
 
 class FakeEditorView {

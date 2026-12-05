@@ -105,6 +105,8 @@ const EXTERNALS = [
   '@codemirror/view',
   // history, keymaps and commands of the chat input (codemirror-input Decision 2)
   '@codemirror/commands',
+  // the chat input's note picker and auto-pairing (note-link-input)
+  '@codemirror/autocomplete',
   '@codemirror/language',
   '@lezer/common',
   '@lezer/highlight',
