@@ -9,6 +9,7 @@ import type { Log } from '../../core/diagnostics/logger';
 import { vaultPathCandidates, type NoteLinkKind } from '../../core/chat/note-links';
 import { isNotePath } from '../../core/notes/note-identity';
 import type { NoteResolver } from './context';
+import { CREATE_MARK } from './note-links';
 
 export interface NoteActionsDeps {
   /** The app, read per call. */
@@ -101,7 +102,8 @@ export class NoteActions {
    * missing note is created by `openLinkText`. Ctrl/Cmd or a middle click
    * opens a new tab. A tool path or a note link of the plugin's own
    * (`data-note-path`) opens only an existing file, checked at click time;
-   * when it is gone a notice says so and nothing is created.
+   * when it is gone a notice says so and nothing is created, except for a
+   * link in agent text marked `data-note-create`, which creates the note.
    */
   open(event: MouseEvent): void {
     const link = this.linkOf(event);
@@ -111,11 +113,17 @@ export class NoteActions {
     if (link.kind === 'note-path') {
       const path = link.el.getAttribute('data-note-path') ?? '';
       if (!this.deps.app().vault.getFileByPath(path)) {
-        new Notice(`Note not found: ${this.resolver().noteIdentity(path).label}`);
-        this.log.debug('Tool path not found', { path });
-        return;
+        if (link.el.hasAttribute(CREATE_MARK)) {
+          // A note named in agent text: created where a reply's link would create it (note-link-create, Decision 7).
+          linktext = path.replace(/\.md$/i, '');
+        } else {
+          new Notice(`Note not found: ${this.resolver().noteIdentity(path).label}`);
+          this.log.debug('Tool path not found', { path });
+          return;
+        }
+      } else {
+        linktext = path;
       }
-      linktext = path;
     } else if (link.kind === 'tool-path') {
       const path = this.resolver().vaultPathOf(link.linktext);
       if (!path) {

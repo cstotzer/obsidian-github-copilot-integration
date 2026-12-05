@@ -699,16 +699,68 @@ test('tool row: a note the scope refuses shows its text without .md, no link', (
   assert.equal(deep.row.find('copilot-transcript-summary').textContent, '…/2025/Archive/Old');
 });
 
-test('tool row: [[Missing]], a path outside the vault and a missing .png stay as today', () => {
-  const link = createRow('[[Missing]]');
-  assert.equal(link.container.querySelectorAll('a').length, 0);
-  assert.equal(link.row.find('copilot-transcript-summary').textContent, '[[Missing]]');
+test('tool row: a path outside the vault and a missing .png stay as today; a read of [[Missing]] too', () => {
+  const read = createRow('[[Missing]]', { name: 'vault_read_note' });
+  assert.equal(read.container.querySelectorAll('a').length, 0);
+  assert.equal(read.row.find('copilot-transcript-summary').textContent, '[[Missing]]');
   const outside = createRow('/Users/me/Other/New.md', { summary: '…/Other/New.md' });
   assert.equal(outside.container.querySelectorAll('a').length, 0);
   assert.equal(outside.row.find('copilot-transcript-summary').textContent, '…/Other/New.md');
   const png = createRow('assets/missing.png', { summary: '…/assets/missing.png' });
   assert.equal(png.container.querySelectorAll('a').length, 0);
   assert.equal(png.row.find('copilot-transcript-summary').textContent, '…/assets/missing.png');
+});
+
+// ── A create given a link (note-link-create 3.3, Decision 11) ────────────────
+
+test('tool row: a create of [[Ideas]] shows the card\'s note unresolved, no brackets, before Allow and after Deny; a click creates nothing', () => {
+  for (const status of ['running', 'denied']) {
+    for (const arg of ['[[Ideas]]', 'Ideas', '[[Ideas|my ideas]]']) {
+      const { row } = createRow(arg, { status, mainArgNote: 'Inbox/Ideas.md' });
+      const [a] = noteRowLinks(row);
+      assert.equal(a.textContent, 'Ideas', `${status} ${arg}`);
+      assert.equal(a.getAttribute('data-note-path'), 'Inbox/Ideas.md');
+      assert.equal(a.getAttribute('data-href'), 'Inbox/Ideas');
+      assert.ok(a.hasClass('is-unresolved'));
+      assert.equal(a.hasAttribute('data-note-create'), false, 'a click says "Note not found" and never creates');
+      assert.ok(!/\[\[|\.md/.test(row.textContent), row.textContent);
+    }
+  }
+});
+
+test('tool row: with a title, the note of a link create sits in the extra span', () => {
+  const { row } = createRow('[[Ideas]]', { title: 'Creating file', summary: 'Creating file', mainArgNote: 'Inbox/Ideas.md' });
+  const [a] = noteRowLinks(row);
+  assert.ok(a.parentElement.classes.has('copilot-transcript-arg'));
+  assert.equal(a.textContent, 'Ideas');
+});
+
+test('tool row: once the link\'s note is created, the row links to it', () => {
+  const { row, ctx, view, item, container } = createRow('[[Ideas]]', { status: 'running', mainArgNote: 'Inbox/Ideas.md' });
+  assert.ok(noteRowLinks(row)[0].hasClass('is-unresolved'));
+  ctx.notes.files.add('Inbox/Ideas.md');
+  view.render([{ ...item, status: 'succeeded' }]);
+  const [a] = noteRowLinks(rows(container)[0]);
+  assert.equal(a.getAttribute('data-note-path'), 'Inbox/Ideas.md');
+  assert.equal(a.hasClass('is-unresolved'), false);
+});
+
+test('tool row: a link refused before a card shows its note part as text, without brackets, heading or display text; an existing note still links', () => {
+  for (const arg of ['[[Ideas#Goals]]', '[[Ideas|text]]', '[[Some Folder/Ideas]]', '[[Ideas.md]]']) {
+    const { container, row } = createRow(arg);
+    assert.equal(container.querySelectorAll('a').length, 0, arg);
+    assert.equal(row.find('copilot-transcript-summary').textContent, 'Ideas', arg);
+  }
+  const existing = createRow('[[Plan#Goals]]');
+  assert.equal(noteRowLinks(existing.row)[0].getAttribute('data-note-path'), 'Projects/Plan.md');
+});
+
+test('tool row: IN shows the argument of a link create as written', () => {
+  const { block, row } = createRow('[[Ideas]]', { mainArgNote: 'Inbox/Ideas.md' });
+  row.dispatch('click', { target: row });
+  const pre = block.find('copilot-transcript-body').querySelector('pre');
+  assert.equal(pre.textContent, '[[Ideas]]');
+  assert.equal(pre.querySelectorAll('a').length, 0);
 });
 
 test('tool row: IN shows the missing note\'s argument as written, as text', () => {

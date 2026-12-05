@@ -323,3 +323,42 @@ test('saved: the sub-agent label is kept through save and load, after the card i
   assert.equal(bad.state, 'allowed-once', 'a malformed label does not drop the card');
   assert.equal(bad.subagentLabel, undefined);
 });
+
+// ── A create given a link: the card's note reaches the tool item (note-link-create 3.3, Decision 11) ──
+
+const createCard = (extra = {}) => ({ requestKind: 'custom-tool', toolName: 'vault_create_note', mainArg: '[[Ideas]]', mainArgNote: 'Inbox/Ideas.md', diff: { path: 'Inbox/Ideas.md', before: null, after: 'x\n' }, ...extra });
+const createStart = { type: 'tool-start', toolCallId: 'cc', toolName: 'vault_create_note', arguments: { path: '[[Ideas]]', content: 'x' }, at: 1 };
+const createRequest = (extra = {}) => ({ type: 'permission-request', requestId: 'cr', toolCallId: 'cc', card: createCard(extra), at: 2 });
+
+function reduceAll(events) {
+  let state = R.emptyTranscript();
+  for (const event of events) state = R.reduce(state, event).state;
+  return state;
+}
+
+test('reducer: the card\'s note reaches the tool item of the same call, whichever comes first', () => {
+  const after = reduceAll([createStart, createRequest()]);
+  assert.equal(after.byId.cc.mainArgNote, 'Inbox/Ideas.md', 'card after the tool start');
+  assert.equal(after.byId.cc.mainArg, '[[Ideas]]');
+  const before = reduceAll([createRequest(), createStart]);
+  assert.equal(before.byId.cc.mainArgNote, 'Inbox/Ideas.md', 'card before the tool start');
+  assert.equal(before.byId.cc.mainArgIsPath, true);
+});
+
+test('reducer: a card without a note, or for another call, gives the tool item none; a covered card counts too', () => {
+  assert.equal('mainArgNote' in reduceAll([createStart, createRequest({ mainArgNote: undefined })]).byId.cc, false);
+  const other = reduceAll([createStart, { ...createRequest(), toolCallId: 'other' }]);
+  assert.equal('mainArgNote' in other.byId.cc, false);
+  const covered = reduceAll([createStart, { type: 'permission-covered', requestId: 'cr', toolCallId: 'cc', card: createCard(), scopeLabel: 'notes', at: 2 }]);
+  assert.equal(covered.byId.cc.mainArgNote, 'Inbox/Ideas.md');
+});
+
+test('saved: the tool item keeps the note of its card through save and read, and the card itself still keeps no note', () => {
+  const state = reduceAll([createStart, createRequest(), { type: 'permission-resolved', requestId: 'cr', toolCallId: 'cc', outcome: 'denied-user', at: 3 }]);
+  const saved = S.toSavedItems(R.transcriptTree(state));
+  const tool = saved.find((i) => i.kind === 'tool');
+  assert.equal(tool.mainArgNote, 'Inbox/Ideas.md');
+  const [read] = S.readSavedItems(JSON.parse(JSON.stringify([tool])));
+  assert.equal(read.mainArgNote, 'Inbox/Ideas.md');
+  assert.equal('mainArgNote' in saved.find((i) => i.kind === 'permission'), false);
+});

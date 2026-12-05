@@ -11,6 +11,9 @@ import type { NoteResolver, RenderContext } from './context';
 
 export const UNRESOLVED_CLASS = 'is-unresolved';
 
+/** On the link of a note named in agent text (reasoning, todo items): a click on it when the note is missing creates it. Cards, notices, rows and chips never carry it. */
+export const CREATE_MARK = 'data-note-create';
+
 /**
  * A link to a note as `MarkdownRenderer` draws one (design.md, finding 1):
  * `a.internal-link` with the link text in `data-href` and `href`, opened by
@@ -93,7 +96,7 @@ export function appendPlainWithLinks(el: HTMLElement, text: string, ctx: RenderC
 /**
  * Shows plain text (reasoning, todo items) in `el` with the vault paths of notes as note links
  * (note-link-replies, Decision 12): text as text nodes, each note as the plugin's own link element, which opens
- * only an existing note, so a click on a missing one shows "Note not found" and creates nothing. Without a
+ * only an existing note, except a missing one, which a click creates as in a reply (`data-note-create`). Without a
  * resolver, or when converting fails (warned), the text is set as it is. `open`: the text may still grow.
  */
 export function appendPlainWithNoteLinks(
@@ -112,7 +115,12 @@ export function appendPlainWithNoteLinks(
     const segments = notePathSegments(text, noteLookupOf(ctx.notes), options);
     for (const seg of segments) {
       if (seg.kind === 'text') el.appendText(seg.text);
-      else el.appendChild(noteIdentityLinkEl(seg.identity, seg.path, seg.exists));
+      else {
+        const a = noteIdentityLinkEl(seg.identity, seg.path, seg.exists);
+        // Agent text behaves as reading view: a click on a missing note creates it (note-link-create, Decision 7).
+        if (!seg.exists) a.setAttribute(CREATE_MARK, '');
+        el.appendChild(a);
+      }
     }
   } catch (error) {
     ctx.log.warn('Note paths could not be shown as links, showing the text unchanged', { id }, error);

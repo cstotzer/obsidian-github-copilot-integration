@@ -321,8 +321,11 @@ export class PermissionView implements EntryView<PermissionItem> {
   /** The header line and the diff; too large → its size; a failure → a line and an error, the card stays answerable. */
   private renderDiff(detail: HTMLElement, diff: NonNullable<PermissionItem['diff']>): void {
     const { removed, added } = lineCounts(diff.before, diff.after);
+    // A new note names the folder it goes to (as text: folders stay paths), or the vault root (note-link-create, Decision 5).
+    const slash = diff.path.lastIndexOf('/');
+    const where = slash === -1 ? 'at the vault root' : `in ${diff.path.slice(0, slash)}`;
     const rest = diff.before === null
-      ? ` · new note · ${lines(lineCount(diff.after))}`
+      ? ` · new note ${where} · ${lines(lineCount(diff.after))}`
       : ` · ${lines(removed)} removed, ${fmt(added)} added`;
     const header = detail.createDiv({ cls: 'copilot-permission-diff-header' });
     noteLink(header, this.ctx, diff.path);

@@ -10,7 +10,7 @@ import type { PrepareResult, ToolRule } from '../permissions/types';
 import type { PluginTool, PluginToolCall, PluginToolResult } from '../ports/copilot-runtime';
 import { checkScoped, refuseWriteWhenOff, scopeOf, type VaultToolContext } from './context';
 import type { UndoJournal } from './journal';
-import { ambiguityClause, noteForDisplay } from './note-ref';
+import { ambiguityClause, noteForDisplay, placeNewNote } from './note-ref';
 import { checkPath } from './scope';
 import type { PendingWrites, WritePlan } from './pending';
 import { CONTENT_MAX_CHARS, CREATE_NOTE, EDIT_NOTE, NEW_TEXT_MAX_CHARS, OLD_TEXT_MAX_CHARS, planCreate, planEdit, type PlanResult, type WriteToolName } from './plan';
@@ -20,8 +20,10 @@ import { NO_APPROVED_CHANGE, noteChanged, writeFailed } from './results';
 export type WriteToolResult = PluginToolResult & { applied?: { path: string; before: string | null; after: string } };
 
 const CREATE_DESCRIPTION =
-  'Create a new note in the user\'s Obsidian vault, written in Obsidian Flavored Markdown, with its folders if they are missing. '
-  + 'The user sees the full text and must approve it. Fails if a note exists at the path; use vault_edit_note to change one.';
+  'Create a new note in the user\'s Obsidian vault, written in Obsidian Flavored Markdown. '
+  + 'Give the new note as its link, e.g. `[[Projects/Ideas]]`: a link with folders creates the note there, with missing folders; '
+  + 'a link without a folder, e.g. `[[Ideas]]`, puts it where the user\'s Obsidian creates new notes. A vault path works too. '
+  + 'The user sees the full text and must approve it. Fails if the link already names a note; use vault_edit_note to change one.';
 
 const EDIT_DESCRIPTION =
   'Change a note in the user\'s Obsidian vault by replacing one passage, in Obsidian Flavored Markdown. Give the note as its link, '
@@ -48,12 +50,20 @@ export function writeRules(ctx: VaultToolContext, pending: PendingWrites): ToolR
   const rule = (name: WriteToolName, plan: (ctx: VaultToolContext, args: unknown) => Promise<PlanResult>): ToolRule => ({
     name,
     access: 'write',
-    // The edit rule shows the resolved path of a link (never one outside the scope); create takes a path only.
+    // Both rules show the resolved path of a link (never one outside the scope); create places a link as the plan does, without a log line.
     describe: (args) => {
       const path = pathOf(args);
       if (path === undefined) return {};
       if (name === EDIT_NOTE) return noteForDisplay(ctx.port, scopeOf(ctx), path);
-      const checked = checkPath(path, 'note', scopeOf(ctx));
+      const scope = scopeOf(ctx);
+      let placed;
+      try {
+        placed = placeNewNote(ctx.port, scope, path);
+      } catch {
+        return { mainArg: path };
+      }
+      if (!placed.ok) return { mainArg: path };
+      const checked = checkPath(placed.raw, 'note', scope);
       return checked.ok ? { mainArg: path, mainArgNote: checked.path } : { mainArg: path };
     },
     prepare: async (args, { toolCallId }) => toPrepareResult(await plan(ctx, args), toolCallId, ctx, pending),
@@ -70,7 +80,7 @@ export function createNoteTool(ctx: VaultToolContext, pending: PendingWrites, jo
     parameters: {
       type: 'object',
       properties: {
-        path: { type: 'string', pattern: '\\.[mM][dD]$', description: 'Vault path of the new note, ending in `.md`, e.g. `Projects/Ideas.md`.' },
+        path: { type: 'string', description: 'The new note: its link, e.g. `[[Projects/Ideas]]`, or its vault path.' },
         content: { type: 'string', maxLength: CONTENT_MAX_CHARS, description: 'The note\'s full text, in Obsidian Flavored Markdown (frontmatter, wikilinks, embeds, callouts), not wrapped in a code fence.' },
       },
       required: ['path', 'content'],
@@ -132,7 +142,8 @@ async function applyPlan(ctx: VaultToolContext, pending: PendingWrites, journal:
   const applied = { path: plan.path, before: plan.before, after: plan.after };
   journal.record({ id: call.toolCallId, tool, ...applied });
   if (plan.before === null) {
-    ctx.log.info(`Write applied: ${tool} ${plan.path} (new, ${fmt(plan.after.length)} characters)`);
+    const placedBy = plan.placement ? `, placed by ${plan.placement}` : '';
+    ctx.log.info(`Write applied: ${tool} ${plan.path} (new, ${fmt(plan.after.length)} characters${placedBy})`);
     return { ok: true, text: `Created ${noteLink(plan.path)} (${fmt(plan.after.length)} characters).`, applied };
   }
   ctx.log.info(`Write applied: ${tool} ${plan.path} (${fmt(plan.before.length)} → ${fmt(plan.after.length)} characters)`);

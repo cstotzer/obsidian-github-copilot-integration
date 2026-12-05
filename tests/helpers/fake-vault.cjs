@@ -28,8 +28,9 @@ function parentOf(path) {
  * @param {string} [options.configDir]
  * @param {Record<string, string>} [options.links] linkpath → path: Obsidian's pick, when the default rule is not wanted
  * @param {Record<string, {text: string, level: number, line: number}[]>} [options.headings] path → headings (`line` 1-based), for sections
+ * @param {string} [options.newNoteFolder] the folder `newNoteFolder()` answers (`''` the root); change it later with `vault.newFolder`
  */
-function fakeVault({ notes = {}, files = [], folders = [], tags = {}, configDir = '.obsidian', links = {}, headings = {} } = {}) {
+function fakeVault({ notes = {}, files = [], folders = [], tags = {}, configDir = '.obsidian', links = {}, headings = {}, newNoteFolder = '' } = {}) {
   const entries = new Map(); // path → 'note' | 'folder' | 'file'
   const texts = new Map();
   const addFolder = (path) => {
@@ -119,6 +120,14 @@ function fakeVault({ notes = {}, files = [], folders = [], tags = {}, configDir 
     },
     headingsOf(path) {
       return (headings[path] ?? []).map(({ text, level }) => ({ text, level }));
+    },
+    /** Where a link without a folder is created (fileManager.getNewFileParent('')); `''` is the root. */
+    newFolder: newNoteFolder,
+    /** Set to an Error to make newNoteFolder throw. */
+    failNewNoteFolder: null,
+    newNoteFolder() {
+      if (vault.failNewNoteFolder) throw vault.failNewNoteFolder;
+      return vault.newFolder;
     },
     freshReads: 0,
     /** ['replace' | 'create' | 'trash', path] per write that changed the vault. */

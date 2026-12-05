@@ -212,3 +212,99 @@ test('notePathForDisplay writes no log line', () => {
   notePathForDisplay(vault, scope, '[[Plan]]');
   assert.deepEqual(entries, []);
 });
+
+// ── placeNewNote (note-link-create 1.1; design.md Decisions 3 and 4) ─────────
+
+const { placeNewNote } = loadSource('core/vault-tools/note-ref.ts');
+
+function place(raw, { notes = { 'Projects/Plan.md': '# Plan', 'Journal/Diary.md': 'x' }, files = [], folders = [], newFolder = '', allowed = [] } = {}) {
+  const vault = fakeVault({ notes, files, folders, newNoteFolder: newFolder });
+  const t = vaultToolContext({ vault, folders: allowed });
+  return placeNewNote(vault, scopeOf(t.ctx), raw);
+}
+
+test('placeNewNote: a link without a folder goes to the new-note folder (root and Inbox)', () => {
+  assert.deepEqual(place('[[Ideas]]'), { ok: true, raw: 'Ideas.md', placement: 'new-note location', logName: '[[Ideas]]' });
+  assert.deepEqual(place('[[Ideas]]', { newFolder: 'Inbox' }), { ok: true, raw: 'Inbox/Ideas.md', placement: 'new-note location', logName: '[[Ideas]]' });
+  assert.equal(place('Ideas', { newFolder: 'Inbox' }).raw, 'Inbox/Ideas.md', 'bare link text is a link');
+});
+
+test('placeNewNote: a link with a folder is created at that path from the root, whatever the new-note folder', () => {
+  assert.deepEqual(place('[[Some Folder/Scratch]]', { newFolder: 'Inbox' }), { ok: true, raw: 'Some Folder/Scratch.md', placement: 'link folder', logName: '[[Some Folder/Scratch]]' });
+  assert.deepEqual(place('Projects/Ideas'), { ok: true, raw: 'Projects/Ideas.md', placement: 'link folder', logName: '[[Projects/Ideas]]' });
+});
+
+test('placeNewNote: display text is dropped, a trailing .md is kept once, a leading / names the root', () => {
+  assert.equal(place('[[Ideas|my ideas]]', { newFolder: 'Inbox' }).raw, 'Inbox/Ideas.md');
+  assert.equal(place('[[Ideas.md]]').raw, 'Ideas.md');
+  assert.equal(place('[[Ideas.MD]]').raw, 'Ideas.MD');
+  const root = place('[[/Ideas]]', { newFolder: 'Inbox' });
+  assert.equal(root.raw, 'Ideas.md');
+  assert.equal(root.placement, 'link folder');
+});
+
+test('placeNewNote: a path is kept as written (placement path); a folder of that name does not make it a path', () => {
+  assert.deepEqual(place('VT/New.md'), { ok: true, raw: 'VT/New.md', placement: 'path' });
+  const folder = place('Projects', { folders: ['Projects'], newFolder: 'Inbox' });
+  assert.equal(folder.raw, 'Inbox/Projects.md', 'a link names the note Projects.md');
+  assert.equal(folder.placement, 'new-note location');
+});
+
+test('placeNewNote: a location a rule refuses stays a path, so the refusals stay word for word', () => {
+  assert.deepEqual(place('/Ideas'), { ok: true, raw: '/Ideas', placement: 'path' });
+  assert.deepEqual(place('../x.md'), { ok: true, raw: '../x.md', placement: 'path' });
+  assert.deepEqual(place(undefined), { ok: true, raw: undefined, placement: 'path' });
+  assert.deepEqual(place('   '), { ok: true, raw: '   ', placement: 'path' });
+});
+
+test('placeNewNote: a heading or block part is refused, before anything is placed', () => {
+  for (const raw of ['[[Ideas#Goals]]', '[[Ideas#^b1]]']) {
+    const r = place(raw);
+    assert.equal(r.ok, false);
+    assert.equal(r.kind, 'heading');
+    assert.equal(r.reason, 'link with heading');
+    assert.match(r.message, /^a new note's link takes no heading or block; give \[\[Ideas\]\] and write the heading into the content$/);
+    assert.equal(r.logName, '[[Ideas#…]]');
+  }
+});
+
+test('placeNewNote: a link without a note name is invalid', () => {
+  for (const raw of ['[[]]', '[[#Goals]]']) {
+    const r = place(raw);
+    assert.equal(r.ok, false);
+    assert.equal(r.kind, 'invalid');
+  }
+});
+
+test('placeNewNote: a link that names a note in the scope is refused with its full-folder link', () => {
+  const r = place('[[Plan]]');
+  assert.equal(r.ok, false);
+  assert.equal(r.kind, 'names a note');
+  assert.equal(r.reason, 'link names a note');
+  assert.equal(r.message, '[[Plan]] already names [[Projects/Plan]]. Use vault_edit_note to change it, or give a link with another folder for a new note');
+  assert.equal(r.logName, '[[Plan]] → Projects/Plan.md');
+});
+
+test('placeNewNote: a link that names a note outside the scope never names it', () => {
+  const r = place('[[Diary]]', { allowed: ['Projects'] });
+  assert.equal(r.kind, 'names a note');
+  assert.equal(r.message, '[[Diary]] already names a note outside the folders the user allows: `Projects`');
+  assert.ok(!r.message.includes('Journal'));
+  assert.equal(r.logName, '[[Diary]] → Journal/Diary.md', 'logs keep paths');
+});
+
+test('placeNewNote: a link that names a file that is not a note is refused by the Markdown rule', () => {
+  const r = place('[[photo.png]]', { files: ['Attachments/photo.png'] });
+  assert.equal(r.kind, 'names a note');
+  assert.match(r.message, /Markdown notes \(`\.md`\) only/);
+});
+
+test('placeNewNote: a throwing newNoteFolder is a failure, not a refusal', () => {
+  const vault = fakeVault({ notes: {} });
+  vault.failNewNoteFolder = new Error('boom');
+  const t = vaultToolContext({ vault });
+  const r = placeNewNote(vault, scopeOf(t.ctx), '[[Ideas]]');
+  assert.equal(r.ok, false);
+  assert.equal(r.kind, 'folder failed');
+  assert.equal(r.error.message, 'boom');
+});

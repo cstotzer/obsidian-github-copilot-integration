@@ -70,6 +70,11 @@ function folderVault(root) {
         throw error;
       }
     },
+    /** Where a link without a folder is created; settable like Obsidian's "Default location for new notes". */
+    newFolder: '',
+    newNoteFolder() {
+      return this.newFolder;
+    },
     findIgnoringCase(p) {
       const lower = p.toLowerCase();
       const all = [];

@@ -13,8 +13,8 @@ const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
 const PREFIX = 'Not a user decision: the plugin refused this call because ';
 const PLAN = '# Plan\nStatus: draft\n';
 
-function setup({ notes = { 'VT/Plan.md': PLAN }, enabled = true, folders = [] } = {}) {
-  const vault = fakeVault({ notes });
+function setup({ notes = { 'VT/Plan.md': PLAN }, enabled = true, folders = [], newFolder = '' } = {}) {
+  const vault = fakeVault({ notes, newNoteFolder: newFolder });
   const { logger, entries } = recordingLogger();
   const settings = { vaultWriteToolsEnabled: enabled, vaultToolsFolders: folders };
   const tools = new VaultTools({ port: vault, log: logger.forSource('vault-tools'), settings: () => settings, now: () => 0, yieldNow: async () => {} });
@@ -68,7 +68,7 @@ test('create: the handler creates the note with its folders', async () => {
   assert.equal(result.text, 'Created [[VT/New/List]] (8 characters).');
   assert.deepEqual(result.applied, { path: 'VT/New/List.md', before: null, after: '- a\n- b\n' });
   assert.equal(vault.textOf('VT/New/List.md'), '- a\n- b\n');
-  assert.ok(entries.some((e) => e.level === 'info' && e.text === 'Write applied: vault_create_note VT/New/List.md (new, 8 characters)'));
+  assert.ok(entries.some((e) => e.level === 'info' && e.text === 'Write applied: vault_create_note VT/New/List.md (new, 8 characters, placed by path)'));
 });
 
 test('prepare: a refusal is returned as refused, with the plan\'s feedback, and keeps no plan', async () => {
@@ -288,21 +288,87 @@ test('edit: describe gives the resolved path of a link, the raw argument when no
   assert.deepEqual(describe('[[Missing]]'), { mainArg: '[[Missing]]' });
   assert.deepEqual(describe('[[Diary]]'), { mainArg: '[[Diary]]' });
   assert.deepEqual(rules.describe('vault_edit_note', {}), {});
-  assert.deepEqual(rules.describe('vault_create_note', { path: '[[Plan]]', content: 'x' }), { mainArg: '[[Plan]]' }, 'create takes paths only');
+  assert.deepEqual(rules.describe('vault_create_note', { path: '[[Plan]]', content: 'x' }), { mainArg: '[[Plan]]' }, 'create: a link that names a note gives no note');
   assert.deepEqual(rules.describe('vault_create_note', { path: 'VT/New.md', content: 'x' }), { mainArg: 'VT/New.md', mainArgNote: 'VT/New.md' }, 'create: its path, a new note');
   assert.deepEqual(rules.describe('vault_create_note', { path: 'Journal/New.md', content: 'x' }), { mainArg: 'Journal/New.md' }, 'create outside the scope: no note');
   assert.deepEqual(rules.describe('vault_edit_note', { path: 'Journal/Diary.md' }), { mainArg: 'Journal/Diary.md' }, 'a path outside the scope: no note');
 });
 
-test('the edit tool description and path parameter give the note as a full-folder link, with no .md example; the create description is unchanged', () => {
+test('the edit tool description and path parameter give the note as a full-folder link, with no .md example', () => {
   const { tool } = setup();
   const edit = tool('vault_edit_note');
   assert.match(edit.description, /`\[\[Projects\/Plan\]\]`/);
   assert.match(edit.parameters.properties.path.description, /`\[\[Projects\/Plan\]\]`/);
   assert.ok(!/\.md/.test(edit.description), edit.description);
   assert.ok(!/\.md/.test(edit.parameters.properties.path.description));
+});
+
+
+// ── create given a link (note-link-create 1.1; design.md Decisions 5, 8, 10) ──
+
+test('the create description and path parameter give a full-folder link, say where a link without a folder goes, and show no .md example', () => {
+  const { tool } = setup();
   const create = tool('vault_create_note');
-  assert.match(create.parameters.properties.path.description, /ending in `\.md`, e\.g\. `Projects\/Ideas\.md`/);
-  assert.equal(create.description, 'Create a new note in the user\'s Obsidian vault, written in Obsidian Flavored Markdown, with its folders if they are missing. '
-    + 'The user sees the full text and must approve it. Fails if a note exists at the path; use vault_edit_note to change one.');
+  assert.equal(create.description, 'Create a new note in the user\'s Obsidian vault, written in Obsidian Flavored Markdown. '
+    + 'Give the new note as its link, e.g. `[[Projects/Ideas]]`: a link with folders creates the note there, with missing folders; '
+    + 'a link without a folder, e.g. `[[Ideas]]`, puts it where the user\'s Obsidian creates new notes. A vault path works too. '
+    + 'The user sees the full text and must approve it. Fails if the link already names a note; use vault_edit_note to change one.');
+  const path = create.parameters.properties.path;
+  assert.equal('pattern' in path, false, 'no pattern');
+  assert.equal(path.description, 'The new note: its link, e.g. `[[Projects/Ideas]]`, or its vault path.');
+  assert.ok(!/\.md/.test(create.description), create.description);
+  assert.ok(!/\.md/.test(path.description));
+});
+
+test('create: describe places a link, gives the card its path, and never a path outside the scope', () => {
+  const { rules } = setup({ notes: { 'VT/Plan.md': PLAN, 'Projects/Ideas.md': 'x' }, newFolder: 'Inbox', folders: ['Inbox', 'VT', 'Projects'] });
+  const describe = (path) => rules.describe('vault_create_note', { path, content: 'x' });
+  assert.deepEqual(describe('[[Scratch]]'), { mainArg: '[[Scratch]]', mainArgNote: 'Inbox/Scratch.md' });
+  assert.deepEqual(describe('[[Some/Scratch]]'), { mainArg: '[[Some/Scratch]]' }, 'outside the allowed folders: no note');
+  assert.deepEqual(describe('[[VT/Scratch]]'), { mainArg: '[[VT/Scratch]]', mainArgNote: 'VT/Scratch.md' });
+  assert.deepEqual(describe('[[Ideas]]'), { mainArg: '[[Ideas]]' }, 'a link that names a note');
+  assert.deepEqual(describe('[[Scratch#Goals]]'), { mainArg: '[[Scratch#Goals]]' }, 'a heading');
+  assert.deepEqual(rules.describe('vault_create_note', {}), {});
+});
+
+test('create by link: the handler creates the note in the new-note folder; the result and the info line name where', async () => {
+  const { rules, tool, vault, entries } = setup({ newFolder: 'Inbox' });
+  const args = { path: '[[Ideas]]', content: 'a\nb' };
+  const prepared = await rules.lookup('vault_create_note').prepare(args, { toolCallId: 'k1' });
+  assert.deepEqual(prepared, { type: 'planned', preview: { path: 'Inbox/Ideas.md', before: null, after: 'a\nb' } });
+  const result = await tool('vault_create_note').handler(args, { toolCallId: 'k1' });
+  assert.equal(result.text, 'Created [[Inbox/Ideas]] (3 characters).');
+  assert.equal(vault.textOf('Inbox/Ideas.md'), 'a\nb');
+  const info = entries.find((e) => e.level === 'info');
+  assert.equal(info.text, 'Write applied: vault_create_note Inbox/Ideas.md (new, 3 characters, placed by new-note location)');
+});
+
+test('create: the info line says "placed by link folder" and "placed by path"', async () => {
+  const { rules, tool, entries } = setup();
+  for (const [id, path, by] of [['k2', '[[Some/Folder/Note]]', 'link folder'], ['k3', 'VT/Other.md', 'path']]) {
+    const args = { path, content: 'x' };
+    await rules.lookup('vault_create_note').prepare(args, { toolCallId: id });
+    await tool('vault_create_note').handler(args, { toolCallId: id });
+    assert.match(entries.filter((e) => e.level === 'info').pop().text, new RegExp(`\\(new, 1 characters, placed by ${by}\\)$`));
+  }
+});
+
+test('create by link: the handler writes the planned path even if the new-note folder changed after the card', async () => {
+  const { rules, tool, vault } = setup({ newFolder: 'Inbox' });
+  const args = { path: '[[Ideas]]', content: 'x' };
+  await rules.lookup('vault_create_note').prepare(args, { toolCallId: 'k4' });
+  vault.newFolder = 'Elsewhere';
+  const result = await tool('vault_create_note').handler(args, { toolCallId: 'k4' });
+  assert.equal(result.text, 'Created [[Inbox/Ideas]] (1 characters).');
+  assert.equal(vault.textOf('Inbox/Ideas.md'), 'x');
+  assert.equal(vault.textOf('Elsewhere/Ideas.md'), undefined);
+});
+
+test('create by link: no log line holds the content, a heading or the display text', async () => {
+  const { rules, tool, logText } = setup({ newFolder: 'Inbox' });
+  const args = { path: '[[Ideas|Display name]]', content: 'secret content' };
+  await rules.lookup('vault_create_note').prepare(args, { toolCallId: 'k5' });
+  await tool('vault_create_note').handler(args, { toolCallId: 'k5' });
+  await rules.lookup('vault_create_note').prepare({ path: '[[Ideas#Secret heading]]', content: 'secret content' }, { toolCallId: 'k6' });
+  for (const secret of ['secret content', 'Display name', 'Secret heading']) assert.ok(!logText().includes(secret), secret);
 });

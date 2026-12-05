@@ -41,3 +41,4 @@ Decisions that span more than one capability or constrain future changes. Per-ch
 | [0032](0032-a-note-has-one-canonical-link-and-is-shown-by-its-shortest-unique-label.md) | A note has one canonical link and is shown by its shortest unique label | Accepted |
 | [0033](0033-replies-show-vault-paths-as-note-links.md) | Replies show vault paths as note links | Accepted |
 | [0034](0034-the-agent-sees-notes-only-as-full-folder-links.md) | The agent sees notes only as full-folder links | Accepted |
+| [0035](0035-the-create-tool-takes-a-note-link-and-places-it-as-obsidian-does.md) | The create tool takes a note link and places it as Obsidian does | Accepted |
