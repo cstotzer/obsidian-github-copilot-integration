@@ -5,6 +5,10 @@
 // the fuzzy matcher come in as functions; nothing here touches Obsidian,
 // CodeMirror or Node.
 
+import type { Log } from '../diagnostics/logger';
+import type { PreparedSearch } from '../ports/vault';
+import { isNotePath, NOT_IN_A_LINK, type NoteIdentity } from './note-identity';
+
 /** The open link around the caret and the range a pick replaces (Decision 2). */
 export interface LinkQuery {
   /** Offset of the `[[` in the line. */
@@ -38,3 +42,144 @@ export function linkQueryAt(line: string, caret: number): LinkQuery | null {
   const to = close !== -1 && (next === -1 || close < next) ? caret + close + 2 : caret;
   return { from: open, to, note, heading };
 }
+
+// ── The notes and headings the picker offers ──
+
+/** At most this many note rows (Decision 3). */
+export const NOTE_LIMIT = 20;
+/** At most this many heading rows (Decision 4). */
+export const HEADING_LIMIT = 50;
+
+/** A note row: its path with `.md`, the link target and shortest unique label (ADR 0032), and its full folder (`''` at the root). */
+export interface NoteOption {
+  path: string;
+  link: string;
+  label: string;
+  folder: string;
+}
+
+/** A heading row of one note: the heading text and level, the link target with `#heading`, and the label `Label > Heading`. */
+export interface HeadingOption {
+  heading: string;
+  level: number;
+  link: string;
+  label: string;
+}
+
+export interface NotePickerDeps {
+  /** Every Markdown note's path (the shared name index's list). */
+  notes(): readonly string[];
+  /** The vault tools' scope for reading the note: false or null (no service) keeps it out. */
+  inScope(path: string): boolean | null;
+  identity(path: string, subpath?: string): NoteIdentity;
+  pathsIgnoringCase(path: string): string[];
+  resolveLink(linkpath: string): { path: string; matches: string[] } | null;
+  headingsOf(path: string): { text: string; level: number }[];
+  prepareFuzzy(query: string): PreparedSearch;
+  log: Log;
+}
+
+interface Entry extends NoteOption {
+  /** The path without `.md`: what the query is matched against. */
+  text: string;
+}
+
+const byScoreThen = <T>(a: { score: number; item: T }, b: { score: number; item: T }, tie: (x: T, y: T) => number): number =>
+  b.score - a.score || tie(a.item, b.item);
+
+/** Notes and headings for the chat input's `[[` picker; one shared instance (`plugin.notePicker`). */
+export class NotePicker {
+  private cache: Entry[] | null = null;
+
+  constructor(private readonly deps: NotePickerDeps) {}
+
+  /** The next query rebuilds the list: the vault or "Allowed folders" changed. */
+  invalidate(): void {
+    this.cache = null;
+  }
+
+  /** The in-scope notes matching `query`, best first; the notes by path when the query is empty. At most `NOTE_LIMIT`. */
+  notes(query: string): NoteOption[] {
+    const entries = this.entries();
+    let chosen: Entry[];
+    if (query.trim() === '') {
+      chosen = [...entries].sort(comparePath);
+    } else {
+      const match = this.deps.prepareFuzzy(query);
+      const scored: { score: number; item: Entry }[] = [];
+      for (const entry of entries) {
+        const hit = match(entry.text);
+        if (hit) scored.push({ score: hit.score, item: entry });
+      }
+      scored.sort((a, b) => byScoreThen(a, b, (x, y) => x.path.length - y.path.length || comparePath(x, y)));
+      chosen = scored.map((s) => s.item);
+    }
+    return chosen.slice(0, NOTE_LIMIT).map(({ path, link, label, folder }) => ({ path, link, label, folder }));
+  }
+
+  /**
+   * The headings of the note `noteText` names, matching `query` when it is not
+   * empty; null when no in-scope Markdown note is found (Decision 4).
+   */
+  headings(noteText: string, query: string): HeadingOption[] | null {
+    try {
+      const path = this.noteFor(noteText);
+      if (path === null || this.deps.inScope(path) !== true) return null;
+      const usable = this.deps.headingsOf(path).filter((h) => h.text !== '' && !NOT_IN_A_LINK.test(h.text));
+      let chosen: { text: string; level: number }[] = usable;
+      if (query.trim() !== '') {
+        const match = this.deps.prepareFuzzy(query);
+        const scored: { score: number; item: { text: string; level: number }; at: number }[] = [];
+        usable.forEach((h, at) => {
+          const hit = match(h.text);
+          if (hit) scored.push({ score: hit.score, item: h, at });
+        });
+        scored.sort((a, b) => b.score - a.score || a.at - b.at);
+        chosen = scored.map((s) => s.item);
+      }
+      return chosen.slice(0, HEADING_LIMIT).map((h) => {
+        const id = this.deps.identity(path, h.text);
+        return { heading: h.text, level: h.level, link: id.link, label: id.label };
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  /** The text a pick writes: the canonical labeled link (R1). */
+  insertText(option: Pick<NoteOption | HeadingOption, 'link' | 'label'>): string {
+    return `[[${option.link}|${option.label}]]`;
+  }
+
+  /** The note a link text names, as the tools resolve it: an exact path first, then Obsidian's pick. */
+  private noteFor(noteText: string): string | null {
+    const text = noteText.trim();
+    if (text === '') return null;
+    const exact = this.deps.pathsIgnoringCase(text);
+    if (exact.length === 1) return exact[0];
+    const resolved = this.deps.resolveLink(text);
+    return resolved && isNotePath(resolved.path) ? resolved.path : null;
+  }
+
+  private entries(): Entry[] {
+    if (this.cache) return this.cache;
+    try {
+      const list: Entry[] = [];
+      for (const path of this.deps.notes()) {
+        const text = path.replace(/\.md$/i, '');
+        if (NOT_IN_A_LINK.test(text) || this.deps.inScope(path) !== true) continue;
+        const { link, label } = this.deps.identity(path);
+        const slash = text.lastIndexOf('/');
+        list.push({ path, link, label, folder: slash === -1 ? '' : text.slice(0, slash), text });
+      }
+      this.cache = list;
+    } catch (error) {
+      // Nothing is offered until the next invalidate(); one warn per failure (log points).
+      this.cache = [];
+      this.deps.log.warn('Could not list notes for the note picker', { error });
+    }
+    return this.cache;
+  }
+}
+
+const comparePath = (a: { path: string }, b: { path: string }): number => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
