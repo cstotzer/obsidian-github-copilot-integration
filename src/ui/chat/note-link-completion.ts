@@ -11,19 +11,22 @@ import {
   closeBracketsKeymap,
   closeCompletion,
   type Completion,
+  completionStatus,
   type CompletionContext,
   type CompletionResult,
   type CompletionSource,
   moveCompletionSelection,
   pickedCompletion,
+  selectedCompletion,
   startCompletion,
 } from '@codemirror/autocomplete';
 import { Compartment, EditorState, Prec, type Extension } from '@codemirror/state';
-import { keymap, type EditorView, type KeyBinding } from '@codemirror/view';
+import { isolateHistory } from '@codemirror/commands';
+import { EditorView, keymap, type KeyBinding } from '@codemirror/view';
 import type { Log } from '../../core/diagnostics/logger';
-import { linkQueryAt, type NotePicker } from '../../core/notes/note-picker';
+import { hashAcceptAt, linkQueryAt, type NoteOption, type NotePicker } from '../../core/notes/note-picker';
 
-export type NoteLinkPicker = Pick<NotePicker, 'notes' | 'headings' | 'insertText'>;
+export type NoteLinkPicker = Pick<NotePicker, 'notes' | 'headings' | 'insertText' | 'hashText' | 'hashChoice'>;
 
 export interface NoteLinkCompletionDeps {
   picker: NoteLinkPicker;
@@ -39,6 +42,9 @@ const INDENT = '  ';
 
 /** The dimmed folder of each note row; heading rows have none (Decision 2, R3). */
 const folders = new WeakMap<Completion, string>();
+
+/** Each note row with the note text it was built for and its option: what a `#` accepts (Decision 2). */
+const noteRows = new WeakMap<Completion, { query: string; option: NoteOption }>();
 
 /** The row's second line: the note's full folder, dimmed, below the label (a block in `styles.css`); nothing for a root note or a heading. */
 export function renderFolder(completion: Completion, _state: unknown, view: EditorView): Node | null {
@@ -75,6 +81,7 @@ export function noteLinkSource({ picker, log }: NoteLinkCompletionDeps): Complet
       const options = picker.notes(query.note).map((note): Completion => {
         const completion: Completion = { label: note.label, displayLabel: note.label, apply: pick('note', picker.insertText(note)) };
         folders.set(completion, note.folder);
+        noteRows.set(completion, { query: query.note, option: note });
         return completion;
       });
       return { from, to, options, filter: false };
@@ -111,6 +118,39 @@ export function noteLinkBindings(): KeyBinding[] {
 }
 
 /**
+ * The `#` accept (note-link-hash-accept, Decision 2): typed at the end of the
+ * name while the picker lists, or is about to list, notes, it makes the
+ * highlighted note's full path the target, keeps the text after the caret, and
+ * reopens the picker for the note's headings. One undo step. It returns false
+ * (the `#` is typed) when anything does not hold; core decides which.
+ */
+export function hashAccept({ picker }: NoteLinkCompletionDeps): Extension {
+  return EditorView.inputHandler.of((view, from, to, text) => {
+    if (text !== '#' || view.composing) return false;
+    const { state } = view;
+    const range = state.selection.main;
+    if (state.selection.ranges.length !== 1 || !range.empty || from !== range.head || to !== range.head) return false;
+    const status = completionStatus(state);
+    if (status !== 'active' && status !== 'pending') return false;
+    const line = state.doc.lineAt(range.head);
+    const accept = hashAcceptAt(line.text, range.head - line.from);
+    if (!accept) return false;
+    const selected = selectedCompletion(state);
+    const option = picker.hashChoice(accept.note, (selected && noteRows.get(selected)) ?? null);
+    if (!option) return false;
+    const insert = picker.hashText(option);
+    view.dispatch({
+      changes: { from: line.from + accept.from, to: range.head, insert },
+      selection: { anchor: line.from + accept.from + insert.length },
+      userEvent: 'input.complete',
+      annotations: isolateHistory.of('full'),
+    });
+    startCompletion(view);
+    return true;
+  });
+}
+
+/**
  * The picker's extensions (Decisions 2 and 5): the completion (`[[` rows, no
  * filtering by CodeMirror, no icons, no other source, no default keymap) and
  * its keymap at `Prec.highest`. Put it before the chat's own keymap so its
@@ -126,6 +166,7 @@ export function noteLinkCompletion(deps: NoteLinkCompletionDeps): Extension[] {
       addToOptions: [{ render: renderFolder, position: 60 }],
     }),
     Prec.highest(keymap.of(noteLinkBindings())),
+    Prec.highest(hashAccept(deps)),
   ];
 }
 

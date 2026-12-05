@@ -242,3 +242,125 @@ test('baseline: applying "Goals" over [[Projects/Alpha/Plan#|Plan]] gives the he
   result.options[0].apply(t, result.options[0], result.from, result.to);
   assert.equal(t.state.doc.toString(), '[[Projects/Alpha/Plan#Goals|Plan > Goals]]');
 });
+
+// ── note-link-hash-accept 3.1 / 3.2: the `#` input handler ──
+
+const autocomplete = require('@codemirror/autocomplete');
+
+/** The picker with real-shaped hash methods over fixed notes; `completionStatus` / `selectedCompletion` / `startCompletion` are mocked. */
+function hashSetup({ notes = [NOTE], headings = [HEADING], status = 'active', doc = '[[pla^^]]', composing = false, selectIndex = null, pairing = true } = {}) {
+  const rec = recordingLogger();
+  const ranked = (q) => (q === 'zzq' ? [] : notes);
+  const picker = {
+    notes: ranked,
+    headings: () => headings,
+    insertText: (o) => `[[${o.link}|${o.label}]]`,
+    hashText: (o) => `[[${o.link}#`,
+    hashChoice: (note, shown) => (shown && shown.query === note ? shown.option : ranked(note)[0] ?? null),
+  };
+  const state = { status, selected: null, started: 0 };
+  const mocked = loadSource('ui/chat/note-link-completion.ts', {
+    '@codemirror/autocomplete': {
+      ...autocomplete,
+      completionStatus: () => state.status,
+      selectedCompletion: () => state.selected,
+      startCompletion: () => { state.started++; return true; },
+    },
+  });
+  const deps = { picker, log: rec.logger.forSource('chat-session') };
+  const handler = mocked.hashAccept(deps).value;
+  const source = mocked.noteLinkSource(deps);
+  const t = at(doc);
+  t.composing = composing;
+  t.dom = {};
+  const real = t.dispatch;
+  t.dispatch = (spec) => real(spec);
+  const type = (text = '#') => {
+    const head = t.state.selection.main.head;
+    return handler(t, head, head, text, () => null);
+  };
+  // Build the rows the list would show for the current text, select one like the user's highlight.
+  const rows = () => run(source, t);
+  if (selectIndex !== null) state.selected = rows().options[selectIndex];
+  return { t, state, type, rows, entries: rec.entries, picker };
+}
+const docOf = (t) => t.state.doc.toString();
+const caretOf = (t) => t.state.selection.main.head;
+
+test('hash accept: [[pla]] + # gives [[Projects/Alpha/Plan#]] with the caret after #, and reopens the picker', () => {
+  const h = hashSetup({ selectIndex: 0 });
+  assert.equal(h.type(), true);
+  assert.equal(docOf(h.t), '[[Projects/Alpha/Plan#]]');
+  assert.equal(caretOf(h.t), 22);
+  assert.equal(h.state.started, 1);
+});
+
+test('hash accept: a moved highlight wins over the first ranked note', () => {
+  const HOME = { path: 'Home/Plan.md', link: 'Home/Plan', label: 'Home/Plan', folder: 'Home' };
+  const h = hashSetup({ notes: [NOTE, HOME], doc: '[[plan^^', selectIndex: 1 });
+  assert.equal(h.type(), true);
+  assert.equal(docOf(h.t), '[[Home/Plan#');
+});
+
+test('hash accept: a stale row (built for another query) falls back to the first ranked note', () => {
+  const HOME = { path: 'Home/Plan.md', link: 'Home/Plan', label: 'Home/Plan', folder: 'Home' };
+  const h = hashSetup({ notes: [NOTE, HOME], doc: '[[pla^^', selectIndex: 1 });
+  h.t.dispatch({ changes: { from: 5, insert: 'n' }, selection: { anchor: 6 } }); // typed "n" while the old list stays
+  assert.equal(docOf(h.t), '[[plan');
+  assert.equal(h.type(), true);
+  assert.equal(docOf(h.t), '[[Projects/Alpha/Plan#');
+});
+
+test('hash accept: status pending with no row shown yet accepts the first ranked note', () => {
+  const h = hashSetup({ status: 'pending', doc: '[[plan^^' });
+  assert.equal(h.state.selected, null);
+  assert.equal(h.type(), true);
+  assert.equal(docOf(h.t), '[[Projects/Alpha/Plan#');
+  assert.equal(h.state.started, 1);
+});
+
+test('hash accept: closed picker, no results, [[#, mid-query, label, composition and other text change nothing', () => {
+  const cases = [
+    { name: 'closed', opts: { status: null } },
+    { name: 'no results', opts: { doc: '[[zzq^^' } },
+    { name: 'empty query', opts: { doc: '[[^^' } },
+    { name: 'mid-query', opts: { doc: '[[pl^^an]]' } },
+    { name: 'label', opts: { doc: '[[Projects/Alpha/Plan|La^^bel]]' } },
+    { name: 'composing', opts: { composing: true } },
+  ];
+  for (const { name, opts } of cases) {
+    const h = hashSetup(opts);
+    const before = docOf(h.t);
+    assert.equal(h.type(), false, name);
+    assert.equal(docOf(h.t), before, name);
+    assert.equal(h.state.started, 0, name);
+  }
+  assert.equal(hashSetup().type('a'), false, 'only # is caught');
+});
+
+test('hash accept: one undo restores [[pla]] with the caret before ]]; redo accepts again; it logs nothing', () => {
+  const h = hashSetup({ selectIndex: 0 });
+  h.type();
+  assert.equal(undo({ state: h.t.state, dispatch: h.t.dispatch }), true);
+  assert.equal(docOf(h.t), '[[pla]]');
+  assert.equal(caretOf(h.t), 5);
+  assert.equal(redo({ state: h.t.state, dispatch: h.t.dispatch }), true);
+  assert.equal(docOf(h.t), '[[Projects/Alpha/Plan#]]');
+  assert.equal(h.entries.length, 0, 'the accept writes no log line');
+});
+
+test('hash accept: after the accept a note without headings gives no list; a heading pick logs one debug line', () => {
+  const INBOX = { path: 'Inbox.md', link: 'Inbox', label: 'Inbox', folder: '' };
+  const none = hashSetup({ notes: [INBOX], headings: [], doc: '[[inb^^', selectIndex: 0 });
+  none.type();
+  assert.equal(docOf(none.t), '[[Inbox#');
+  assert.equal(none.rows(), null);
+  const h = hashSetup({ selectIndex: 0 });
+  h.type();
+  const result = h.rows();
+  result.options[0].apply(h.t, result.options[0], result.from, result.to);
+  assert.equal(docOf(h.t), '[[Projects/Alpha/Plan#Risks|Plan > Risks]]');
+  const lines = h.entries.filter((e) => e.level === 'debug');
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].text, 'Note link inserted from the picker {"kind":"heading"}');
+});
