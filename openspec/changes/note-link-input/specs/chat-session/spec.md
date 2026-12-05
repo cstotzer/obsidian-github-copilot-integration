@@ -1,21 +1,26 @@
 ## ADDED Requirements
 
 ### Requirement: Typing [[ in the chat input offers notes to link
-When the user types `[[` in the chat input, the chat SHALL open a note picker at the caret. It SHALL list only Markdown notes the vault tools may read, matched fuzzily on name and folder path against the text after `[[`, best first, in a bounded list. Each row SHALL show the note's shortest unique label with its folder dimmed after it, never `.md`. A single `[`, or the caret after a `|` in the link, SHALL NOT open it. Notes whose path contains `[`, `]`, `|`, `#` or `^` SHALL NOT be offered.
+Typing `[[` in the chat input SHALL open a note picker listing only Markdown notes the vault tools may read, matched fuzzily on name and folder against the text after `[[`, bounded: name matches first, then folder-only matches, best first in each. A row SHALL show the note's shortest unique label and, dimmed on a line below, its folder; never `.md`. A single `[`, or a caret after `|` in the link, SHALL NOT open it. A note whose path holds `[`, `]`, `|`, `#` or `^` SHALL NOT be offered.
 
 #### Scenario: The picker opens on [[
 - **WHEN** the user types "Read [[pla"
 - **THEN** a list of matching notes opens at the caret, best match first, and nothing is sent
 
+#### Scenario: Name matches come before folder matches
+- **GIVEN** the vault has `Concepts/Data Governance.md` and `Tools/Databases/MySQL.md`
+- **WHEN** the user types "[[dat"
+- **THEN** "Data Governance" is listed before "MySQL", which matches only through its folder
+
 #### Scenario: Rows show the label and the folder
 - **WHEN** the user types `[[` and the picker lists `Projects/Alpha/Plan.md` and `Inbox.md`
-- **THEN** the rows read "Plan" with "Projects/Alpha" dimmed after it, and "Inbox" with no folder
+- **THEN** one row reads "Plan" with "Projects/Alpha" dimmed on a line below it, and one reads "Inbox" with no folder line
 - **AND** no row shows `.md`
 
 #### Scenario: Two notes with the same name
 - **GIVEN** the vault has `Work/Plan.md` and `Home/Plan.md`
 - **WHEN** the user types "[[plan"
-- **THEN** the two rows read "Work/Plan" with "Work" dimmed after it and "Home/Plan" with "Home" dimmed after it
+- **THEN** the two rows read "Work/Plan" with "Work" dimmed below it and "Home/Plan" with "Home" dimmed below it
 
 #### Scenario: A note outside Allowed folders is not offered
 - **GIVEN** "Allowed folders" is `Projects` and the vault has `Private/Plan.md` and `Projects/Alpha/Plan.md`
