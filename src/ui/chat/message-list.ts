@@ -61,6 +61,13 @@ export class MessageList {
   resize: ResizeObserver | null = null;
   /** The ids of the shown user messages, the ones that lay out context labels. */
   private readonly userIds = new Set<string>();
+  /**
+   * Where the messages were scrolled to last, by the user or by the list itself: a
+   * scroll event that finds them higher up is a move up and unpins. The list's own
+   * scrolls set it too, so its scroll to the end of a shorter conversation is not
+   * read as a move up (gap-cleanup-2 verify, task 2.2).
+   */
+  private lastTop = 0;
 
   constructor(private readonly deps: MessageListDeps) {}
 
@@ -68,10 +75,10 @@ export class MessageList {
   attach(el: HTMLElement): void {
     // A user who scrolls away is not pulled back when a user message grows (user-message-markdown, Decision 7).
     // Only a move up, away from the end, unpins: growth and scroll anchoring never move up.
-    let lastTop = el.scrollTop;
+    this.lastTop = el.scrollTop;
     this.deps.listen(el, 'scroll', () => {
-      this.pinned = nextPinned(this.pinned, lastTop, el);
-      lastTop = el.scrollTop;
+      this.pinned = nextPinned(this.pinned, this.lastTop, el);
+      this.lastTop = el.scrollTop;
     });
     if (typeof ResizeObserver !== 'undefined') {
       this.resize = new ResizeObserver((entries) => {
@@ -81,7 +88,7 @@ export class MessageList {
         for (const [id, view] of this.views) {
           if (this.userIds.has(id) && resized.has(view.el)) view.layoutContext();
         }
-        if (this.pinned) el.scrollTop = el.scrollHeight;
+        if (this.pinned) this.scrollToEnd(el);
       });
     }
   }
@@ -203,9 +210,15 @@ export class MessageList {
     const el = this.deps.el();
     if (!el) return;
     if (force || isNearBottom(el)) {
-      el.scrollTop = el.scrollHeight;
+      this.scrollToEnd(el);
       this.pinned = true;
     }
+  }
+
+  /** Scrolls `el` to its end and records where that left it (the browser clamps `scrollTop`). */
+  private scrollToEnd(el: HTMLElement): void {
+    el.scrollTop = el.scrollHeight;
+    this.lastTop = el.scrollTop;
   }
 
   /** Whether the messages show their end now. */

@@ -251,3 +251,29 @@ test('message list: a callback holding only a reply lays out no context; one hol
     assert.deepEqual(['u1', 'u2', 'a1'].map(layouts), [0, 1, 0]);
   });
 });
+
+test('message list: the list\'s own scroll to the end of a shorter conversation does not unpin it, also when an embed grows it before the scroll event (gap-cleanup-2 verify, task 2.2)', () => {
+  withObserver((observers) => {
+    const { list, el, thread } = setup([msg('u1', 'user'), msg('a1', 'assistant')]);
+    list.attach(el);
+    // A long conversation, scrolled to its end.
+    el.scrollHeight = 23000; el.clientHeight = 600; el.scrollTop = 22400;
+    el.dispatch('scroll');
+    assert.equal(list.pinned, true);
+    // Another, shorter conversation is drawn: renderAll scrolls to its end.
+    thread.messages = [msg('u2', 'user'), msg('a2', 'assistant')];
+    el.scrollHeight = 700;
+    list.renderAll();
+    assert.equal(el.scrollTop, 700);
+    // A note embed grows the reply before the scroll event of that scroll arrives.
+    el.scrollHeight = 1900;
+    el.dispatch('scroll');
+    assert.equal(list.pinned, true, 'the list\'s own scroll is not a move up');
+    observers[0].fire([{ target: list.views.get('a2').el }]);
+    assert.equal(el.scrollTop, 1900, 'the late growth is followed to the end');
+    // A real scroll up still unpins.
+    el.scrollTop = 500;
+    el.dispatch('scroll');
+    assert.equal(list.pinned, false);
+  });
+});
