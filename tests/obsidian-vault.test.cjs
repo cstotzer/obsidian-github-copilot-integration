@@ -63,7 +63,9 @@ function app({ twin = false } = {}) {
       getRoot: () => root,
       getAbstractFileByPath: (path) => files.get(path) ?? null,
       cachedRead: async (file) => texts[file.path],
-      getMarkdownFiles: () => [...files.values()].filter((f) => f instanceof TFile && f.extension.toLowerCase() === 'md'),
+      // Obsidian's own call lists lower-case `md` only; `getFiles()` lists every file.
+      getMarkdownFiles: () => [...files.values()].filter((f) => f instanceof TFile && f.extension === 'md'),
+      getFiles: () => [...files.values()].filter((f) => f instanceof TFile),
     },
     metadataCache: {
       getFileCache: (file) => (file.path === 'VT/Plan.md' ? { frontmatterTags: ['#project/alpha'], tags: [{ tag: '#todo' }], headings } : null),

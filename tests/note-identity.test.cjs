@@ -159,3 +159,11 @@ test('noteLink and identity build the same target', () => {
   }
   assert.equal(idx.identity('Code/C#.md').link, 'Code/C#', 'the identity is unchanged for a path the agent form cannot carry');
 });
+
+test('noteLink: a heading with | ]] [[ # ^ is written the way Obsidian writes a heading link', () => {
+  assert.equal(noteLink('Plan.md', 'A | B'), '[[Plan#A B]]');
+  assert.equal(noteLink('Plan.md', 'Use [[x]] now'), '[[Plan#Use x now]]');
+  assert.equal(noteLink('Plan.md', 'C# and ^tips'), '[[Plan#C and tips]]');
+  assert.equal(noteLink('Plan.md', '  [ ]  '), '[[Plan]]', 'nothing left of the heading: the note alone');
+  assert.equal(noteLink('Plan.md', 'Goals'), '[[Plan#Goals]]');
+});

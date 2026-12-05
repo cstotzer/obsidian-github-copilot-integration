@@ -29,6 +29,11 @@ function linkTarget(path: string, subpath?: string): string {
 /** Characters that end or split a wikilink target; a path holding one cannot be written as a link (note-link-guidance, Decision 2). */
 export const NOT_IN_A_LINK = /[[\]|#^]/;
 
+/** A heading as Obsidian writes it into a link: `[ ] | # ^` become spaces, runs of spaces one space. Empty when nothing is left. */
+function headingForLink(heading: string): string {
+  return heading.replace(/^#/, '').replace(/[[\]|#^]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 /**
  * A note as the agent reads it (note-link-guidance, Decision 2): its full-folder
  * wikilink `[[Folder/Sub/Note]]`, or `[[Folder/Sub/Note#Heading]]`. A path
@@ -37,7 +42,7 @@ export const NOT_IN_A_LINK = /[[\]|#^]/;
  */
 export function noteLink(path: string, subpath?: string): string {
   if (NOT_IN_A_LINK.test(withoutExtension(path))) return `\`${path}\``;
-  return `[[${linkTarget(path, subpath)}]]`;
+  return `[[${linkTarget(path, subpath === undefined ? undefined : headingForLink(subpath))}]]`;
 }
 
 /**
