@@ -1824,6 +1824,50 @@ test('closing the chat view with no turn writes no "Chat closed during a turn" l
   assert.equal(chat.closedAll, 1);
 });
 
+// gap-cleanup-2 task 3.4: scenario "Another chat view keeps running" — two views, the real session manager and turn runner on one fake client.
+test('two chat views: closing one aborts only its own turn and closes only its own sessions; the other turn completes and is saved as completed', async () => {
+  const client = fakeClient();
+  const open = (id) => {
+    const { chat, thread: t } = createChat();
+    t.id = id;
+    chat.run.setCurrentThread(id);
+    chat.settings.currentThreadId = id;
+    chat.sessionManager = new ChatSessionManager(() => readyRuntime(client), chatLog, { timers: fakeTimers() });
+    chat.app = { workspace: {} };
+    const statuses = recordReplyStatusAtSave(chat, t);
+    return { chat, t, statuses };
+  };
+  const a = open('view-a');
+  const b = open('view-b');
+  const pendingA = a.chat.send('one');
+  await flush();
+  const pendingB = b.chat.send('two');
+  await flush();
+  const [sessionA, sessionB] = client.sessions;
+  sessionA.emit('assistant.message_delta', { deltaContent: 'a so far' });
+  sessionB.emit('assistant.message_delta', { deltaContent: 'b so far' });
+  const closing = a.chat.onClose();
+  await flush();
+  assert.deepEqual(sessionA.calls, ['deny:closed', 'deny:cancelled', 'abort'], 'the closing view denies its cards as closed and cancels its turn; the session stays open');
+  assert.deepEqual(sessionB.calls, [], 'the other view is untouched');
+  assert.equal(b.chat.run.hasTurn, true);
+  sessionA.emit('session.idle');
+  await pendingA;
+  await closing;
+  assert.equal(sessionA.calls.at(-1), 'disconnect', 'closed after the turn ended');
+  assert.ok(sessionA.calls.indexOf('abort') < sessionA.calls.indexOf('disconnect'));
+  assert.equal(a.t.messages.at(-1).turn.status, 'cancelled');
+  assert.equal(a.t.messages.at(-1).content, 'a so far');
+  assert.deepEqual(sessionB.calls, [], 'the other view keeps running');
+  sessionB.emit('assistant.message_delta', { deltaContent: ' and more' });
+  sessionB.emit('session.idle');
+  await pendingB;
+  assert.equal(b.t.messages.at(-1).turn.status, 'completed');
+  assert.equal(b.t.messages.at(-1).content, 'b so far and more');
+  assert.equal(b.statuses.at(-1), 'completed');
+  assert.equal(sessionB.disconnected, false);
+});
+
 test('starting another conversation denies open cards, cancels the turn, closes the old session and starts empty', async () => {
   const { chat, thread: t } = createChat();
   const order = [];
