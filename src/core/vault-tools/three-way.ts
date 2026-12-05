@@ -14,7 +14,7 @@ export interface RevertResult {
   kept: number;
 }
 
-interface Hunk {
+export interface Hunk {
   /** Offset and length in the origin (the agent's `after`). */
   start: number;
   length: number;
@@ -23,9 +23,9 @@ interface Hunk {
   otherLength: number;
 }
 
-const lines = (text: string): string[] => text.split('\n');
+export const lines = (text: string): string[] => text.split('\n');
 
-function hunksOf(origin: string[], other: string[]): Hunk[] {
+export function hunksOf(origin: string[], other: string[]): Hunk[] {
   return diffIndices(origin, other).map((h) => ({
     start: h.buffer1[0],
     length: h.buffer1[1],
@@ -39,7 +39,7 @@ function hunksOf(origin: string[], other: string[]): Hunk[] {
  * start of an agent change sits after lines the user inserted exactly there;
  * one at its end sits before them, so those lines stay outside the change.
  */
-function mapBoundary(user: readonly Hunk[], at: number, start: boolean): number {
+export function mapBoundary(user: readonly Hunk[], at: number, start: boolean): number {
   let delta = 0;
   for (const h of user) {
     const end = h.start + h.length;
