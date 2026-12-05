@@ -52,7 +52,8 @@ export class ObsidianVault implements VaultPort {
   }
 
   notes(): string[] {
-    return this.app.vault.getMarkdownFiles().map((file) => file.path);
+    // `getMarkdownFiles()` lists lower-case `.md` only; `isNote` also takes `.MD`.
+    return this.app.vault.getFiles().filter(isNote).map((file) => file.path);
   }
 
   tagsOf(path: string): string[] {
@@ -84,7 +85,7 @@ export class ObsidianVault implements VaultPort {
     // Obsidian has no public "all matches" call: the same suffix rule it applies, ignoring case.
     const wanted = linkpath.toLowerCase();
     const withExtension = /\.md$/i.test(linkpath);
-    const matches = this.app.vault.getMarkdownFiles()
+    const matches = this.app.vault.getFiles().filter(isNote)
       .filter((note) => {
         const name = (withExtension ? note.path : note.path.replace(/\.md$/i, '')).toLowerCase();
         return name === wanted || name.endsWith(`/${wanted}`);
