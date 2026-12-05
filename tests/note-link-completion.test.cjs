@@ -9,16 +9,16 @@ const { CompletionContext } = require('@codemirror/autocomplete');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { recordingLogger } = require('./helpers/recording-log.cjs');
 
-const { noteLinkSource, FOLDER_CLASS } = loadSource('ui/chat/note-link-completion.ts');
+const { noteLinkSource, renderFolder, FOLDER_CLASS } = loadSource('ui/chat/note-link-completion.ts');
 
 const NOTE = { path: 'Projects/Alpha/Plan.md', link: 'Projects/Alpha/Plan', label: 'Plan', folder: 'Projects/Alpha' };
 const HEADING = { heading: 'Risks', level: 2, link: 'Projects/Alpha/Plan#Risks', label: 'Plan > Risks' };
 
-function setup({ headings = [HEADING] } = {}) {
+function setup({ headings = [HEADING], notes = [NOTE] } = {}) {
   const rec = recordingLogger();
   const queries = [];
   const picker = {
-    notes: (q) => { queries.push(['notes', q]); return [NOTE]; },
+    notes: (q) => { queries.push(['notes', q]); return notes; },
     headings: (note, q) => { queries.push(['headings', note, q]); return headings; },
     insertText: (o) => `[[${o.link}|${o.label}]]`,
   };
@@ -47,13 +47,28 @@ test('source: the range for [[pla and for [[pla]] (an auto-paired ]] is swallowe
   assert.equal(paired.to, 11);
 });
 
-test('source: rows show the label and carry the folder for the dimmed span', () => {
+test('source: rows show the label; the folder is not part of the label or the detail', () => {
   const { source } = setup();
   const result = run(source, at('[[^^'));
   assert.equal(result.options.length, 1);
   assert.equal(result.options[0].displayLabel, 'Plan');
   assert.equal(result.options[0].detail, undefined, 'the folder is not put in detail');
-  assert.ok(FOLDER_CLASS);
+});
+
+/** A view-like target with a document that makes plain elements. */
+const fakeView = { dom: { ownerDocument: { createElement: (tag) => ({ tag, className: '', textContent: '' }) } } };
+
+test('render: a note row gets the full folder as a dimmed element of its own; a root note and a heading get none', () => {
+  const ROOT = { path: 'Inbox.md', link: 'Inbox', label: 'Inbox', folder: '' };
+  const { source } = setup({ notes: [NOTE, ROOT] });
+  const [plan, inbox] = run(source, at('[[^^')).options;
+  const span = renderFolder(plan, null, fakeView);
+  assert.equal(span.className, FOLDER_CLASS);
+  assert.equal(span.textContent, 'Projects/Alpha');
+  assert.equal(renderFolder(inbox, null, fakeView), null);
+  const [heading] = run(source, at('[[Plan#^^')).options;
+  assert.equal(renderFolder(heading, null, fakeView), null);
+  assert.equal(FOLDER_CLASS, 'copilot-note-picker-folder');
 });
 
 test('apply a note: the labeled link, the caret after ]], one undo returns [[pla', () => {

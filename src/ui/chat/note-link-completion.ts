@@ -40,8 +40,8 @@ const INDENT = '  ';
 /** The dimmed folder of each note row; heading rows have none (Decision 2, R3). */
 const folders = new WeakMap<Completion, string>();
 
-/** The row's second span: the note's full folder, dimmed; nothing for a root note or a heading. */
-function renderFolder(completion: Completion, _state: unknown, view: EditorView): Node | null {
+/** The row's second line: the note's full folder, dimmed, below the label (a block in `styles.css`); nothing for a root note or a heading. */
+export function renderFolder(completion: Completion, _state: unknown, view: EditorView): Node | null {
   const folder = folders.get(completion);
   if (!folder) return null;
   const span = view.dom.ownerDocument.createElement('span');

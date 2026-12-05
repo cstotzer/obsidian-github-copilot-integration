@@ -815,9 +815,9 @@
   color: var(--text-faint);
 }
 
-/* The note picker's rows (note-link-input): the label first, the note's folder dimmed after it. */
+/* The note picker's rows (note-link-input): the label on the first line, the note's folder dimmed on a second line below it. */
 .copilot-note-picker-folder {
-  margin-left: 0.5em;
+  display: block;
   color: var(--text-faint);
   font-size: var(--font-ui-smaller);
 }
