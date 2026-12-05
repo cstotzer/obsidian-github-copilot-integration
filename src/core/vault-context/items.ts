@@ -67,9 +67,9 @@ export interface ContextLabel {
 export function itemsFrom(source: ContextSource): ContextItem[] {
   const items: ContextItem[] = [];
   const note = source.activeNote;
-  const pinned = source.pinned && source.pinned.text !== '' ? source.pinned : null;
+  const pinned = source.pinned && source.pinned.text.trim() !== '' ? source.pinned : null;
   if (note && !source.activeRemoved) {
-    const selection = note.selection && note.selection.text !== '' ? note.selection : null;
+    const selection = note.selection && note.selection.text.trim() !== '' ? note.selection : null;
     if (selection) {
       const duplicate = pinned && pinned.path === note.path && pinned.text === selection.text;
       if (!duplicate) {

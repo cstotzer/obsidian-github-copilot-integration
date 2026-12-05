@@ -99,7 +99,7 @@ const { SentNotes } = loadSource('core/vault-context/sent-notes.ts', mocks);
 mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
 mocks['./chat-view'] = mocks['./ui/chat/chat-view'];
 const Plugin = loadSource('main.ts', mocks).default;
-const { sendSelectionToChat } = loadSource('ui/chat/send-selection.ts', mocks);
+const { sendSelectionToChat, sendSelectionMenu } = loadSource('ui/chat/send-selection.ts', mocks);
 
 const { fakeSession } = require('./helpers/fake-session.cjs');
 
@@ -4135,4 +4135,16 @@ test('log: a disconnect that rejects is logged at error from editor-actions as "
   await run;
   await flush();
   assert.ok(logged.some((e) => e.level === 'error' && e.source === 'editor-actions' && e.text.startsWith('Error disconnecting session: Error: socket closed')), JSON.stringify(logged));
+});
+
+test('editor menu: "Send to Copilot Chat" is offered for text, not for a blank selection', () => {
+  const offered = (selection) => {
+    const titles = [];
+    const menu = { addItem: (cb) => { const it = { setTitle(t) { titles.push(t); return it; }, setIcon: () => it, onClick: () => it }; cb(it); } };
+    sendSelectionMenu({}, () => ({ fromLine: 0, toLine: 0 }))(menu, { getSelection: () => selection }, {});
+    return titles.length;
+  };
+  assert.equal(offered('words'), 1);
+  assert.equal(offered(''), 0);
+  assert.equal(offered('  \n\t '), 0);
 });

@@ -37,6 +37,16 @@ test('items: a live selection replaces the full note and carries its lines', () 
   assert.equal(items[0].path, 'Projects/Plan.md');
 });
 
+test('items: a whitespace-only live selection counts as none, so the note goes whole', () => {
+  const items = itemsFrom(source({ activeNote: note({ selection: { text: ' \n\t ', fromLine: 1, toLine: 2 } }) }));
+  assert.deepEqual(items.map((i) => i.kind), ['note']);
+});
+
+test('items: a whitespace-only pinned selection gives no item', () => {
+  const items = itemsFrom(source({ pinned: pinned({ text: '  \n ' }) }));
+  assert.deepEqual(items.map((i) => i.origin), ['active']);
+});
+
 test('items: the pinned selection follows the active note', () => {
   const items = itemsFrom(source({ pinned: pinned() }));
   assert.deepEqual(items.map((i) => [i.kind, i.origin, i.name]), [['note', 'active', 'Plan'], ['selection', 'pinned', 'Ideas']]);
