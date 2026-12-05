@@ -11,7 +11,7 @@ import { showInlineDiff } from './inline-diff-view';
 import { InlineEditPopup } from './inline-edit-popup';
 import { CopilotActionModal } from './action-modal';
 import type { CopilotAction } from '../../core/actions/actions';
-import { actionModel, actionPrompt, actionStartedDetails, appendedText, inlineEditAction, type InlineEditMode } from '../../core/actions/run';
+import { actionModel, actionPrompt, completedReplyText, actionStartedDetails, appendedText, inlineEditAction, type InlineEditMode } from '../../core/actions/run';
 import type { ActionSettings } from '../../core/actions/settings';
 import type { Log } from '../../core/diagnostics/logger';
 import type { CatalogModel } from '../../core/ports/copilot-runtime';
@@ -249,49 +249,51 @@ export class EditorActions {
       try {
         // Insert only a completed reply; a failed, timed-out or cancelled turn
         // changes nothing in the note.
-        if (result?.status === 'completed') {
-          const finalText = result.text.trim();
-          if (finalText) {
-            const trackedRange = selectionTrackerId
-              ? getTrackedRange(editorView, selectionTrackerId)
-              : null;
-            const mappedRange = trackedRange || {
-              from: cursorOffsetFrom,
-              to: cursorOffsetTo,
-              insertAfter: cursorOffsetTo,
-            };
+        const finalText = completedReplyText(result);
+        if (finalText === '') {
+          // A completed reply with nothing in it: the note stays as it is, and the user is told.
+          actionLog.info('Action reply empty, nothing inserted', { action: action.name, model: actionModel(action, this.host.actionSettings().defaultModel) });
+          new Notice("Copilot's reply was empty. Nothing changed.");
+        } else if (finalText !== null) {
+          const trackedRange = selectionTrackerId
+            ? getTrackedRange(editorView, selectionTrackerId)
+            : null;
+          const mappedRange = trackedRange || {
+            from: cursorOffsetFrom,
+            to: cursorOffsetTo,
+            insertAfter: cursorOffsetTo,
+          };
 
-            if (action.replaceSelection && selection) {
-              // Show diff review and wait for user decision
-              this.pendingDiffReview = true;
-              const decision = await showInlineDiff(
-                editorView,
-                mappedRange.from,
-                mappedRange.to,
-                finalText,
-              );
-              this.pendingDiffReview = false;
+          if (action.replaceSelection && selection) {
+            // Show diff review and wait for user decision
+            this.pendingDiffReview = true;
+            const decision = await showInlineDiff(
+              editorView,
+              mappedRange.from,
+              mappedRange.to,
+              finalText,
+            );
+            this.pendingDiffReview = false;
 
-              if (decision === 'keep') {
-                const fromPos = editor.offsetToPos(mappedRange.from);
-                const toPos = editor.offsetToPos(mappedRange.to);
-                editor.replaceRange(finalText, fromPos, toPos);
-                new Notice(action.icon + ' ' + action.name + ' - done!');
-              } else {
-                new Notice(action.icon + ' ' + action.name + ' - undone');
-              }
-            } else {
-              // Insert after selection
-              const insertOffset = mappedRange.insertAfter;
-              const insertPos = editor.offsetToPos(insertOffset);
-              const isLastLine = editor.lastLine() === insertPos.line;
-              const text = appendedText(finalText, selection || '');
-              editor.replaceRange(isLastLine ? '\n' + text : text, {
-                ch: 0,
-                line: insertPos.line + 1,
-              });
+            if (decision === 'keep') {
+              const fromPos = editor.offsetToPos(mappedRange.from);
+              const toPos = editor.offsetToPos(mappedRange.to);
+              editor.replaceRange(finalText, fromPos, toPos);
               new Notice(action.icon + ' ' + action.name + ' - done!');
+            } else {
+              new Notice(action.icon + ' ' + action.name + ' - undone');
             }
+          } else {
+            // Insert after selection
+            const insertOffset = mappedRange.insertAfter;
+            const insertPos = editor.offsetToPos(insertOffset);
+            const isLastLine = editor.lastLine() === insertPos.line;
+            const text = appendedText(finalText, selection || '');
+            editor.replaceRange(isLastLine ? '\n' + text : text, {
+              ch: 0,
+              line: insertPos.line + 1,
+            });
+            new Notice(action.icon + ' ' + action.name + ' - done!');
           }
         }
       } finally {

@@ -4127,6 +4127,60 @@ test('action: replace mode leaves the note unchanged when the user undoes the ch
   assert.deepEqual(notices, ['📖 Fix - undone']);
 });
 
+const EMPTY_NOTICE = "Copilot's reply was empty. Nothing changed.";
+
+test('action: an append action whose completed reply is only whitespace inserts nothing and says the reply was empty', async () => {
+  notices.length = 0;
+  logged.length = 0;
+  const { plugin, client, editor, inserted } = createActionPlugin();
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  client.sessions[0].emit('assistant.message_delta', { deltaContent: ' \n\t ' });
+  client.sessions[0].emit('session.idle');
+  await run;
+  assert.deepEqual(inserted, []);
+  assert.deepEqual(notices, [EMPTY_NOTICE]);
+  const lines = logged.filter((e) => e.text.startsWith('Action reply empty'));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].source, 'editor-actions');
+  assert.equal(lines[0].level, 'info');
+  assert.match(lines[0].text, /"action":"Summarize"/);
+  assert.match(lines[0].text, /"model":"auto"/);
+  assert.ok(!lines[0].text.includes('selected text'), 'no note or reply text in the log');
+});
+
+test('action: a replace action whose completed reply is only whitespace offers no diff, leaves the note and says the reply was empty', async () => {
+  notices.length = 0;
+  const { plugin, client, editor, edits } = createEditorActionPlugin();
+  const run = plugin.executeAction(editor, replaceAction);
+  await flush();
+  client.sessions[0].emit('assistant.message_delta', { deltaContent: '   ' });
+  client.sessions[0].emit('session.idle');
+  await run;
+  assert.equal(editorStubs.calls.filter((c) => c[0] === 'showInlineDiff').length, 0, 'no diff');
+  assert.deepEqual(edits, []);
+  assert.deepEqual(notices, [EMPTY_NOTICE]);
+});
+
+test('action: a failed or cancelled action does not say the reply was empty', async () => {
+  notices.length = 0;
+  logged.length = 0;
+  const failed = createActionPlugin();
+  const run = failed.plugin.executeAction(failed.editor, appendAction);
+  await flush();
+  failed.client.sessions[0].emit('session.error', { message: 'model unavailable' });
+  failed.client.sessions[0].emit('session.idle');
+  await run;
+  const cancelled = createActionPlugin();
+  const second = cancelled.plugin.executeAction(cancelled.editor, appendAction);
+  await flush();
+  cancelled.plugin.editorActions.onKeydown({ key: 'Escape' });
+  cancelled.client.sessions[0].emit('session.idle');
+  await second;
+  assert.ok(!notices.includes(EMPTY_NOTICE));
+  assert.equal(logged.filter((e) => e.text.startsWith('Action reply empty')).length, 0);
+});
+
 test('action: an Escape keydown while the diff waits aborts nothing, not even another running action', async () => {
   const { plugin, client, editor, edits } = createEditorActionPlugin();
   const review = deferred();

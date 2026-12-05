@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 
-const { appendedText, actionPrompt, inlineEditAction, actionCommandId, actionModel, actionStartedDetails } = loadSource('core/actions/run.ts');
+const { completedReplyText, appendedText, actionPrompt, inlineEditAction, actionCommandId, actionModel, actionStartedDetails } = loadSource('core/actions/run.ts');
 
 const action = (overrides = {}) => ({ name: 'Summarize', icon: '🍭', system: 'sys', prompt: 'Summarize it.', ...overrides });
 
@@ -66,4 +66,12 @@ test('actionModel: the action\'s own model, else the default', () => {
 test('actionStartedDetails: the name and the model, and whether the action chose it; no text of the note or the prompt', () => {
   assert.deepEqual(actionStartedDetails(action({ model: 'gpt-x' }), 'auto'), { action: 'Summarize', model: 'gpt-x', ownModel: true });
   assert.deepEqual(actionStartedDetails(action(), 'auto'), { action: 'Summarize', model: 'auto', ownModel: false });
+});
+
+test('completedReplyText: the trimmed text of a completed reply, \'\' when it is empty, null for any other status', () => {
+  assert.equal(completedReplyText({ status: 'completed', text: '  Better text.\n' }), 'Better text.');
+  assert.equal(completedReplyText({ status: 'completed', text: ' \n\t ' }), '');
+  assert.equal(completedReplyText({ status: 'completed', text: '' }), '');
+  for (const status of ['failed', 'inactive', 'cancelled']) assert.equal(completedReplyText({ status, text: 'partial' }), null, status);
+  assert.equal(completedReplyText(null), null);
 });
