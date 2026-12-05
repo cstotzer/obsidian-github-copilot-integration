@@ -20,11 +20,3 @@ test('a second registration of a name throws', () => {
   assert.equal(rules.lookup('write_note').access, 'write');
 });
 
-test('describe uses the rule, and gives nothing without one', () => {
-  const rules = new ToolRuleRegistry();
-  rules.register({ name: 'write_note', access: 'write', describe: (args) => ({ mainArg: args.path }) });
-  rules.register({ name: 'read_note', access: 'read' });
-  assert.deepEqual(rules.describe('write_note', { path: 'Daily/2026-12-01.md' }), { mainArg: 'Daily/2026-12-01.md' });
-  assert.deepEqual(rules.describe('read_note', { path: 'x' }), {});
-  assert.deepEqual(rules.describe('unknown', {}), {});
-});

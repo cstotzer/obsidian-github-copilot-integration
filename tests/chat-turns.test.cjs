@@ -694,6 +694,87 @@ test('log: a note that cannot be read for context is logged at error from vault-
   assert.ok(!logged.some((e) => e.text.includes('Secret.md')), 'the error message holds a path and is not logged');
 });
 
+// ── model fallback (gap-cleanup-1 1.1): a model the catalog no longer offers ──
+
+/** A model picker fake that keeps the options `populateModelSelect()` creates. */
+function fallbackChat(model, catalog) {
+  const { chat, thread: t } = createChat();
+  t.model = model;
+  chat.host.values.availableModels = catalog;
+  chat.modelSelect = {
+    disabled: false, value: '', options: [],
+    empty() { this.options = []; },
+    createEl(_tag, option) { const el = { value: option.value, text: option.text }; this.options.push(el); return el; },
+  };
+  chat.defaultChatModel = () => 'auto';
+  chat.closed = [];
+  chat.sessionManager.closeSession = async (id) => { chat.closed.push(id); };
+  return { chat, thread: t };
+}
+
+test('model fallback: a conversation whose model is not offered takes the first model, is saved and its session is closed', () => {
+  const { chat, thread: t } = fallbackChat('gone', [{ id: 'auto', name: 'Auto' }, { id: 'big', name: 'Big' }]);
+  chat.populateModelSelect();
+  assert.equal(t.model, 'auto');
+  assert.equal(chat.modelSelect.value, 'auto');
+  assert.equal(chat.saveCount, 1);
+  assert.deepEqual(chat.closed, ['t1']);
+});
+
+test('model fallback: a catalog that offers the conversation\'s model leaves model and session alone', () => {
+  const { chat, thread: t } = fallbackChat('big', [{ id: 'auto', name: 'Auto' }, { id: 'big', name: 'Big' }]);
+  chat.populateModelSelect();
+  assert.equal(t.model, 'big');
+  assert.equal(chat.modelSelect.value, 'big');
+  assert.equal(chat.saveCount, 0);
+  assert.deepEqual(chat.closed, []);
+});
+
+const withMessage = (t) => { t.messages.push({ id: 'u1', role: 'user', content: 'private words', timestamp: 1 }); return t; };
+
+test('model fallback notice: a conversation with messages says which model went and which it uses now, and logs the ids only', () => {
+  notices.length = 0;
+  logged.length = 0;
+  const { chat, thread: t } = fallbackChat('gone-model', [{ id: 'auto', name: 'Auto' }, { id: 'big', name: 'Big' }]);
+  withMessage(t);
+  chat.populateModelSelect();
+  assert.deepEqual(notices, ['gone-model is no longer offered. This conversation now uses Auto.']);
+  const lines = logged.filter((e) => e.text.startsWith('Model no longer offered'));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].source, 'chat-session');
+  assert.equal(lines[0].level, 'info');
+  assert.match(lines[0].text, /"from":"gone-model"/);
+  assert.match(lines[0].text, /"to":"auto"/);
+  assert.ok(!lines[0].text.includes('private words') && !lines[0].text.includes('t1'), 'no message text or conversation id');
+});
+
+test('model fallback notice: once per fallback, not on a second catalog load or when the conversation is shown again', () => {
+  notices.length = 0;
+  const { chat, thread: t } = fallbackChat('gone-model', [{ id: 'auto', name: 'Auto' }]);
+  withMessage(t);
+  chat.populateModelSelect();
+  chat.populateModelSelect();
+  chat.updateModelSelectValue();
+  assert.equal(notices.length, 1);
+  chat.host.values.availableModels = [{ id: 'other', name: 'Other' }];
+  chat.populateModelSelect();
+  assert.equal(notices.length, 2, 'the new model going away is a new fallback');
+  assert.equal(notices[1], 'auto is no longer offered. This conversation now uses Other.');
+});
+
+test('model fallback notice: a conversation without messages falls back silently; a model still offered shows none', () => {
+  notices.length = 0;
+  logged.length = 0;
+  const empty = fallbackChat('gone-model', [{ id: 'auto', name: 'Auto' }]);
+  empty.chat.populateModelSelect();
+  assert.equal(empty.thread.model, 'auto');
+  const offered = fallbackChat('auto', [{ id: 'auto', name: 'Auto' }]);
+  withMessage(offered.thread);
+  offered.chat.populateModelSelect();
+  assert.deepEqual(notices, []);
+  assert.equal(logged.filter((e) => e.text.startsWith('Model no longer offered')).length, 0);
+});
+
 // ── executeAction ─────────────────────────────────────────────────────────────
 
 function createActionPlugin() {
@@ -4044,6 +4125,74 @@ test('action: replace mode leaves the note unchanged when the user undoes the ch
   assert.equal(editorStubs.calls.filter((c) => c[0] === 'showInlineDiff').length, 1, 'the diff was shown');
   assert.deepEqual(edits, []);
   assert.deepEqual(notices, ['📖 Fix - undone']);
+});
+
+const EMPTY_NOTICE = "Copilot's reply was empty. Nothing changed.";
+
+test('action: an append action whose completed reply is only whitespace inserts nothing and says the reply was empty', async () => {
+  notices.length = 0;
+  logged.length = 0;
+  const { plugin, client, editor, inserted } = createActionPlugin();
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  client.sessions[0].emit('assistant.message_delta', { deltaContent: ' \n\t ' });
+  client.sessions[0].emit('session.idle');
+  await run;
+  assert.deepEqual(inserted, []);
+  assert.deepEqual(notices, [EMPTY_NOTICE]);
+  const lines = logged.filter((e) => e.text.startsWith('Action reply empty'));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].source, 'editor-actions');
+  assert.equal(lines[0].level, 'info');
+  assert.match(lines[0].text, /"action":"Summarize"/);
+  assert.match(lines[0].text, /"model":"auto"/);
+  assert.ok(!lines[0].text.includes('selected text'), 'no note or reply text in the log');
+});
+
+test('action: the empty-reply info line names the model the action ran with, even when the default changes while it runs', async () => {
+  notices.length = 0;
+  logged.length = 0;
+  const { plugin, client, editor } = createActionPlugin();
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  plugin.settingsStore = storeWith({ defaultModel: 'other-model', actions: [] });
+  client.sessions[0].emit('session.idle');
+  await run;
+  const lines = logged.filter((e) => e.text.startsWith('Action reply empty'));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0].text, /"model":"auto"/);
+});
+
+test('action: a replace action whose completed reply is only whitespace offers no diff, leaves the note and says the reply was empty', async () => {
+  notices.length = 0;
+  const { plugin, client, editor, edits } = createEditorActionPlugin();
+  const run = plugin.executeAction(editor, replaceAction);
+  await flush();
+  client.sessions[0].emit('assistant.message_delta', { deltaContent: '   ' });
+  client.sessions[0].emit('session.idle');
+  await run;
+  assert.equal(editorStubs.calls.filter((c) => c[0] === 'showInlineDiff').length, 0, 'no diff');
+  assert.deepEqual(edits, []);
+  assert.deepEqual(notices, [EMPTY_NOTICE]);
+});
+
+test('action: a failed or cancelled action does not say the reply was empty', async () => {
+  notices.length = 0;
+  logged.length = 0;
+  const failed = createActionPlugin();
+  const run = failed.plugin.executeAction(failed.editor, appendAction);
+  await flush();
+  failed.client.sessions[0].emit('session.error', { message: 'model unavailable' });
+  failed.client.sessions[0].emit('session.idle');
+  await run;
+  const cancelled = createActionPlugin();
+  const second = cancelled.plugin.executeAction(cancelled.editor, appendAction);
+  await flush();
+  cancelled.plugin.editorActions.onKeydown({ key: 'Escape' });
+  cancelled.client.sessions[0].emit('session.idle');
+  await second;
+  assert.ok(!notices.includes(EMPTY_NOTICE));
+  assert.equal(logged.filter((e) => e.text.startsWith('Action reply empty')).length, 0);
 });
 
 test('action: an Escape keydown while the diff waits aborts nothing, not even another running action', async () => {

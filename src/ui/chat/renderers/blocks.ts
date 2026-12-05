@@ -196,10 +196,7 @@ export class ToolView implements EntryView<ToolItem> {
     // A note shows as its link with its label; any other file keeps its shortened path (note-link-display, Decision 5).
     let link: RowLink | undefined;
     if (target) link = { kind: 'found', target, in: slot, note: isNotePath(target) };
-    else if (item.mainArgIsPath && item.mainArgNote) {
-      // The note the card names, a create given a link (note-link-create, Decision 11): unresolved, a click never creates it.
-      link = { kind: 'missing', target: item.mainArgNote, in: slot };
-    } else {
+    else {
       // A path to a note that does not exist: the unresolved link, or the text without `.md` when the scope refuses it.
       const missing = this.missingNote(item);
       if (missing) link = missing.inScope ? { kind: 'missing', target: missing.path, in: slot } : { kind: 'plain', in: slot };

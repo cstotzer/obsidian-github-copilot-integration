@@ -150,15 +150,22 @@ export function isSavedItem(value: unknown): value is SavedItem {
   }
 }
 
+/** A copy without `mainArgNote`, a field of earlier versions that the types no longer declare (gap-cleanup-1, Decision 2); old files are not rewritten. */
+function withoutStaleNote<T extends object>(item: T): T {
+  const copy = { ...item } as Record<string, unknown>;
+  delete copy.mainArgNote;
+  return copy as T;
+}
+
 /** Saved items with every malformed item dropped on its own, also inside sub-agents. */
 export function readSavedItems(value: unknown): SavedItem[] {
   if (!Array.isArray(value)) return [];
   return value.filter(isSavedItem).map((item) => {
     if (item.kind === 'subagent') return { ...readEnding(item), items: readSavedItems(item.items) };
-    if (item.kind === 'tool') return { ...readEnding(item) };
+    if (item.kind === 'tool') return withoutStaleNote(readEnding(item));
     if (item.kind === 'permission') {
       // An optional field of a later version (ADR 0019): kept when well-formed, dropped otherwise.
-      const card = typeof item.subagentLabel === 'string' || item.subagentLabel === undefined ? { ...item } : omit(item, ['subagentLabel']);
+      const card = withoutStaleNote(typeof item.subagentLabel === 'string' || item.subagentLabel === undefined ? { ...item } : omit(item, ['subagentLabel']));
       // A card saved while open (a save during the turn) can no longer be answered.
       return card.state === 'open' ? { ...card, state: 'denied-closed' as const } : card;
     }

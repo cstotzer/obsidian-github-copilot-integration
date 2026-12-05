@@ -50,11 +50,6 @@ export interface ToolItem {
   mainArg?: string;
   /** The main argument is a path (note-links): the row links it when it names an existing vault file. */
   mainArgIsPath?: true;
-  /**
-   * The note the call's approval card names (a create given a link: where the card says it goes), copied from the card
-   * so the row shows its label unresolved before Allow and after Deny (note-link-create, Decision 11). A vault path, saved with the item.
-   */
-  mainArgNote?: string;
   /** All arguments as formatted JSON. */
   argsText?: string;
   progress?: string;
@@ -133,8 +128,6 @@ export interface PermissionItem {
   readOnlyHint?: boolean;
   /** Not saved. */
   mainArg?: string;
-  /** The vault path of the note the main argument names; the card shows it as a note link. Not saved. */
-  mainArgNote?: string;
   /** All arguments as formatted JSON. Not saved. */
   argsText?: string;
   /** The agent's stated reason. Not saved. */

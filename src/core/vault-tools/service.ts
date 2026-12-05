@@ -19,7 +19,6 @@ import { DeclinedNotes } from './declined-notes';
 import { ReviewSet } from './review';
 import { NoteWriteQueue } from './note-queue';
 import { NOTES_EXPLORER } from './notes-explorer';
-import { noteForDisplay } from './note-ref';
 import { LIST_FOLDER, READ_NOTE, listFolderTool, readNoteTool } from './read-tools';
 import { SEARCH_NOTES, searchNotesTool } from './search';
 import { checkPath } from './scope';
@@ -43,17 +42,6 @@ export interface VaultToolsOptions {
 /** Where rules are registered (`plugin.toolRules`). */
 export interface ToolRuleSink {
   register(rule: ToolRule): void;
-}
-
-const pathOf = (args: unknown): string | undefined => {
-  const path = typeof args === 'object' && args !== null ? (args as { path?: unknown }).path : undefined;
-  return typeof path === 'string' ? path : undefined;
-};
-
-/** A search's main argument: the query's length, never its text. */
-export function describeSearch(args: unknown): { mainArg?: string } {
-  const query = typeof args === 'object' && args !== null ? (args as { query?: unknown }).query : undefined;
-  return typeof query === 'string' ? { mainArg: `query of ${query.length} characters` } : {};
 }
 
 export class VaultTools {
@@ -111,19 +99,11 @@ export class VaultTools {
     return [NOTES_EXPLORER];
   }
 
-  /** Registers one rule per tool (read and write rules; only the read rules describe a call), whatever the setting; a second call throws (one owner per name). */
+  /** Registers one rule per tool (name and access only), whatever the setting; a second call throws (one owner per name). */
   registerRules(registry: ToolRuleSink): void {
-    registry.register({ name: LIST_FOLDER, access: 'read', describe: (args) => { const path = pathOf(args); return path === undefined ? {} : { mainArg: path }; } });
-    // A link shows as the note it resolves to, unless that note is outside the scope (note-link-tools, Decision 9).
-    registry.register({
-      name: READ_NOTE,
-      access: 'read',
-      describe: (args) => {
-        const path = pathOf(args);
-        return path === undefined ? {} : noteForDisplay(this.ctx.port, scopeOf(this.ctx), path);
-      },
-    });
-    registry.register({ name: SEARCH_NOTES, access: 'read', describe: describeSearch });
+    registry.register({ name: LIST_FOLDER, access: 'read' });
+    registry.register({ name: READ_NOTE, access: 'read' });
+    registry.register({ name: SEARCH_NOTES, access: 'read' });
     for (const rule of writeRules()) registry.register(rule);
   }
 }

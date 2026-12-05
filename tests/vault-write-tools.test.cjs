@@ -41,7 +41,6 @@ test('the write tools are offered with the read tools; their rules are write rul
     assert.equal('prepare' in rule, false);
     assert.equal('release' in rule, false);
     assert.equal('describe' in rule, false, 'no card shows for a write, so nothing describes it');
-    assert.deepEqual(rules.describe(name, { path: 'VT/Plan.md', content: 'secret' }), {});
     assert.equal(tools.tools().find((t) => t.name === name).access, 'write');
   }
 });

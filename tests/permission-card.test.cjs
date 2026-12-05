@@ -316,12 +316,12 @@ function cardWith(value, paths, state) {
   return el;
 }
 
-test('a card shows its main argument as sent: no note link, no .md stripped, even when the item carries a note', () => {
-  for (const extra of [{}, { mainArgNote: 'Projects/Plan.md' }]) {
-    const el = cardWith(readItem(extra), ['Projects/Plan.md']);
+test('a card shows its main argument as sent: no note link, no .md stripped', () => {
+  {
+    const el = cardWith(readItem(), ['Projects/Plan.md']);
     assert.equal(el.find('copilot-permission-main').textContent, 'Projects/Plan.md');
     assert.equal(el.querySelectorAll('a').length, 0);
-    const line = cardWith(readItem(extra), ['Projects/Plan.md'], 'allowed-once');
+    const line = cardWith(readItem(), ['Projects/Plan.md'], 'allowed-once');
     assert.equal(line.find('copilot-permission-outcome').textContent, 'Allowed once: vault_read_note Projects/Plan.md');
     assert.equal(line.querySelectorAll('a').length, 0);
   }

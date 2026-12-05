@@ -96,6 +96,21 @@ test('the tool path flag survives save and read; a saved tool item without it st
   assert.equal('mainArgIsPath' in old, false);
 });
 
+test('a conversation saved before gap-cleanup-1 loads: mainArgNote is dropped from a tool item and a permission item, the rest stays', () => {
+  const stale = JSON.parse(JSON.stringify([
+    tool('t', { name: 'vault_create_note', mainArg: '[[Ideas]]', mainArgIsPath: true, mainArgNote: 'Inbox/Ideas.md', status: 'denied' }),
+    { kind: 'permission', id: 'p', state: 'allowed-once', requestKind: 'custom-tool', toolName: 'vault_create_note', mainArgNote: 'Inbox/Ideas.md', openedAt: 0 },
+    text('reply', 'Created.'),
+  ]));
+  const [t, p, reply] = S.readSavedItems(stale);
+  assert.equal('mainArgNote' in t, false);
+  assert.equal(t.mainArg, '[[Ideas]]');
+  assert.equal(t.status, 'denied');
+  assert.equal('mainArgNote' in p, false);
+  assert.equal(p.state, 'allowed-once');
+  assert.equal(reply.markdown, 'Created.', 'the reply still shows');
+});
+
 // Baseline (tool-block-outcomes 1.1): a denied and a failed call keep their status and reason.
 test('baseline: a denied and a failed tool call keep status and error through save and read', () => {
   const items = [

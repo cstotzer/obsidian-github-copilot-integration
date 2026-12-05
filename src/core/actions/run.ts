@@ -1,6 +1,7 @@
 // Editor actions (editor-actions): the pure parts of running an action, apart
 // from the editor, the session and the notices.
 
+import type { TurnResult } from '../turn/run-turn';
 import type { CopilotAction } from './actions';
 
 /** How inline edit puts its result in the note: replacing the selection, or below it. */
@@ -11,6 +12,15 @@ export function appendedText(reply: string, selection: string): string {
   if (!reply.trim()) return '';
   const cleanText = reply.trim();
   return ['\n', cleanText.replace(selection, '').trim(), '\n'].join('');
+}
+
+/**
+ * The trimmed text of a completed reply, '' when that is empty, null for any
+ * other status (a failed, timed-out or cancelled turn changes nothing and says
+ * so in its own way; gap-cleanup-1, Decision 4).
+ */
+export function completedReplyText(result: Pick<TurnResult, 'status' | 'text'> | null | undefined): string | null {
+  return result?.status === 'completed' ? result.text.trim() : null;
 }
 
 /** The model an action runs with: its own, or the default when it names none. */
