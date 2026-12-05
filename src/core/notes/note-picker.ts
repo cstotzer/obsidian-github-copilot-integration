@@ -82,6 +82,9 @@ export interface NotePickerDeps {
 interface Entry extends NoteOption {
   /** The path without `.md`: what the query is matched against. */
   text: string;
+  /** The file name without `.md`, and its lower-case form (the name tier and the dictionary order, Decision 3). */
+  name: string;
+  lowerName: string;
 }
 
 const byScoreThen = <T>(a: { score: number; item: T }, b: { score: number; item: T }, tie: (x: T, y: T) => number): number =>
@@ -105,16 +108,39 @@ export class NotePicker {
     if (query.trim() === '') {
       chosen = [...entries].sort(comparePath);
     } else {
-      const match = this.deps.prepareFuzzy(query);
-      const scored: { score: number; item: Entry }[] = [];
-      for (const entry of entries) {
-        const hit = match(entry.text);
-        if (hit) scored.push({ score: hit.score, item: entry });
-      }
-      scored.sort((a, b) => byScoreThen(a, b, (x, y) => x.path.length - y.path.length || comparePath(x, y)));
-      chosen = scored.map((s) => s.item);
+      chosen = this.ranked(entries, query);
     }
     return chosen.slice(0, NOTE_LIMIT).map(({ path, link, label, folder }) => ({ path, link, label, folder }));
+  }
+
+  /**
+   * Two tiers (Decision 3): notes whose name matches, then notes that match only
+   * through their folder. In the name tier, names starting with the query come
+   * first in dictionary order, then the other name matches by score of the name;
+   * the folder tier by score of the path. Ties: shorter path, then path.
+   */
+  private ranked(entries: Entry[], query: string): Entry[] {
+    const match = this.deps.prepareFuzzy(query);
+    const typed = query.trim().toLowerCase();
+    const tie = (x: Entry, y: Entry): number => x.path.length - y.path.length || comparePath(x, y);
+    const prefix: Entry[] = [];
+    const named: { score: number; item: Entry }[] = [];
+    const folder: { score: number; item: Entry }[] = [];
+    for (const entry of entries) {
+      const hit = match(entry.text);
+      if (!hit) continue;
+      if (entry.lowerName.startsWith(typed)) {
+        prefix.push(entry);
+        continue;
+      }
+      const nameHit = match(entry.name);
+      if (nameHit) named.push({ score: nameHit.score, item: entry });
+      else folder.push({ score: hit.score, item: entry });
+    }
+    prefix.sort((a, b) => (a.lowerName < b.lowerName ? -1 : a.lowerName > b.lowerName ? 1 : 0) || tie(a, b));
+    named.sort((a, b) => byScoreThen(a, b, tie));
+    folder.sort((a, b) => byScoreThen(a, b, tie));
+    return [...prefix, ...named.map((s) => s.item), ...folder.map((s) => s.item)];
   }
 
   /**
@@ -170,7 +196,8 @@ export class NotePicker {
         if (NOT_IN_A_LINK.test(text) || this.deps.inScope(path) !== true) continue;
         const { link, label } = this.deps.identity(path);
         const slash = text.lastIndexOf('/');
-        list.push({ path, link, label, folder: slash === -1 ? '' : text.slice(0, slash), text });
+        const name = text.slice(slash + 1);
+        list.push({ path, link, label, folder: slash === -1 ? '' : text.slice(0, slash), text, name, lowerName: name.toLowerCase() });
       }
       this.cache = list;
     } catch (error) {

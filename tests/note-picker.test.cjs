@@ -107,6 +107,34 @@ test('notes: fuzzy on the path, best score first, ties by shorter path then path
   assert.deepEqual(got, ['Plan.md', 'Aa/Plan.md', 'Ab/Plan.md', 'Ab/Plan2.md', 'Old/P-l-a-n.md']);
 });
 
+test('notes: names that match come before notes that match only through their folder', () => {
+  const { picker } = setup({ notes: md('Tools/Databases/MySQL.md', 'Tools/Databases/Redis.md', 'Concepts/Data Governance.md', 'Data.md') });
+  assert.deepEqual(paths(picker.notes('dat')), ['Data.md', 'Concepts/Data Governance.md', 'Tools/Databases/MySQL.md', 'Tools/Databases/Redis.md']);
+});
+
+test('notes: a name that starts with the query comes first, in dictionary order; a prefix name before its longer sibling', () => {
+  const { picker } = setup({
+    notes: md('Concepts/Data Management/Data Governance.md', 'Guides/Data Governance Guide.md', 'Concepts/Data Governance/Google BigQuery.md'),
+  });
+  assert.deepEqual(paths(picker.notes('data gov')), [
+    'Concepts/Data Management/Data Governance.md',
+    'Guides/Data Governance Guide.md',
+    'Concepts/Data Governance/Google BigQuery.md',
+  ]);
+});
+
+test('notes: dictionary order ignores case and the path; a prefix name beats a better-scoring non-prefix name match', () => {
+  const { picker } = setup({ notes: md('Z/planet.md', 'A/Plan b.md', 'M/Plan A.md', 'X/a-plan.md', 'Plan.md') });
+  // Prefix names: plan, plan a, plan b, planet (case-insensitive); then the non-prefix name match a-plan.
+  assert.deepEqual(paths(picker.notes('plan')), ['Plan.md', 'M/Plan A.md', 'A/Plan b.md', 'Z/planet.md', 'X/a-plan.md']);
+});
+
+test('notes: other name matches by score of the name, then the folder tier by score of the path', () => {
+  const { picker } = setup({ notes: md('Misc/x-p-l-a-n.md', 'Misc/xplan.md', 'P/L/A/n-other.md') });
+  // Name tier (no prefix): xplan (no gap) before x-p-l-a-n; the folder-only note comes last.
+  assert.deepEqual(paths(picker.notes('plan')), ['Misc/xplan.md', 'Misc/x-p-l-a-n.md', 'P/L/A/n-other.md']);
+});
+
 test('notes: the query matches the folder too', () => {
   const { picker } = setup({ notes: md('Work/Alpha.md', 'Home/Beta.md') });
   assert.deepEqual(paths(picker.notes('work')), ['Work/Alpha.md']);
