@@ -10,7 +10,7 @@ import { EditorSelection, EditorState, Prec, type Extension } from '@codemirror/
 import { EditorView, keymap, placeholder, type KeyBinding } from '@codemirror/view';
 import { caretOf, type InputCaret } from '../../core/chat/input-keys';
 import type { Log } from '../../core/diagnostics/logger';
-import { noteLinkCompletion, type NoteLinkCompletionDeps } from './note-link-completion';
+import { autoPairing, noteLinkCompletion, syncAutoPair, type NoteLinkCompletionDeps } from './note-link-completion';
 
 export interface ChatInputKeys {
   /** Enter (also Mod-, Ctrl- and Alt-Enter) outside a composition. True: handled. */
@@ -30,6 +30,8 @@ export interface ChatInputOptions {
   log: Log;
   /** The note picker (note-link-input): `[[` opens it. Absent: no picker. */
   completion?: NoteLinkCompletionDeps;
+  /** Obsidian's "Auto pair brackets", read at each state creation and on focus. Absent: no pairing. */
+  autoPair?: () => boolean;
 }
 
 export interface ChatInput {
@@ -62,12 +64,21 @@ export function chatInputBindings(keys: ChatInputKeys): KeyBinding[] {
   ];
 }
 
+/** Bracket auto-pairing that follows Obsidian's setting: read now, and again when the input gains focus (Decision 8). */
+function pairingExtensions(read: () => boolean): Extension[] {
+  return [
+    autoPairing(read()),
+    EditorView.domEventHandlers({ focus: (_event, view) => { syncAutoPair(view, read()); return false; } }),
+  ];
+}
+
 export function chatInputExtensions(options: ChatInputOptions): Extension[] {
   return [
     history(),
     // The picker's keys run before the chat's (same precedence, earlier first).
     ...(options.completion ? noteLinkCompletion(options.completion) : []),
     Prec.highest(keymap.of(chatInputBindings(options.keys))),
+    ...(options.autoPair ? pairingExtensions(options.autoPair) : []),
     keymap.of([...historyKeymap, ...standardKeymap]),
     placeholder(options.placeholder),
     EditorView.lineWrapping,

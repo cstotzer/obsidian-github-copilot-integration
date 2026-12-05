@@ -7,6 +7,8 @@
 import {
   acceptCompletion,
   autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
   closeCompletion,
   type Completion,
   type CompletionContext,
@@ -16,7 +18,7 @@ import {
   pickedCompletion,
   startCompletion,
 } from '@codemirror/autocomplete';
-import { Prec, type Extension } from '@codemirror/state';
+import { Compartment, EditorState, Prec, type Extension } from '@codemirror/state';
 import { keymap, type EditorView, type KeyBinding } from '@codemirror/view';
 import type { Log } from '../../core/diagnostics/logger';
 import { linkQueryAt, type NotePicker } from '../../core/notes/note-picker';
@@ -125,4 +127,57 @@ export function noteLinkCompletion(deps: NoteLinkCompletionDeps): Extension[] {
     }),
     Prec.highest(keymap.of(noteLinkBindings())),
   ];
+}
+
+// ── Auto pair brackets (Decision 8) ──
+
+/** What `readAutoPairBrackets` needs of Obsidian's app: `vault.getConfig` is not in the public typings. */
+export interface AutoPairApp {
+  vault: { getConfig?: (key: string) => unknown };
+}
+
+/**
+ * A reader of Obsidian's "Auto pair brackets" (`vault.getConfig('autoPairBrackets')`)
+ * for one chat view: a boolean as is; a missing method, a throw or a non-boolean
+ * gives true (Obsidian's default) and one `chat-session` warn per view.
+ */
+export function readAutoPairBrackets(app: AutoPairApp, log: Log): () => boolean {
+  let warned = false;
+  return () => {
+    let value: unknown;
+    let error: unknown;
+    try {
+      value = app.vault.getConfig?.('autoPairBrackets');
+    } catch (thrown) {
+      error = thrown;
+    }
+    if (typeof value === 'boolean') return value;
+    if (!warned) {
+      warned = true;
+      log.warn('Could not read "Auto pair brackets"; pairing stays on', error === undefined ? undefined : { error });
+    }
+    return true;
+  };
+}
+
+/** Pairs `[ ( {` and backticks, never quotes; Backspace between a pair deletes both. */
+const PAIRING_ON: Extension = [
+  closeBrackets(),
+  keymap.of(closeBracketsKeymap),
+  EditorState.languageData.of(() => [{ closeBrackets: { brackets: ['(', '[', '{', '`'] } }]),
+];
+const PAIRING_OFF: Extension = [];
+
+const pairing = new Compartment();
+
+/** The pairing extension for a new state: `on` is the value read now. */
+export function autoPairing(on: boolean): Extension {
+  return pairing.of(on ? PAIRING_ON : PAIRING_OFF);
+}
+
+/** On focus: switches the pairing only when the value changed since the state was built or last synced. */
+export function syncAutoPair(view: EditorView, on: boolean): void {
+  const wanted = on ? PAIRING_ON : PAIRING_OFF;
+  if (pairing.get(view.state) === wanted) return;
+  view.dispatch({ effects: pairing.reconfigure(wanted) });
 }

@@ -114,3 +114,105 @@ test('a null heading list (no such note) gives no result', () => {
   const { source } = setup({ headings: null });
   assert.equal(run(source, at('[[Nope#^^')), null);
 });
+
+// ── 3.3 Auto pair brackets ──
+
+const view = require('@codemirror/view');
+const { chatInputState } = loadSource('ui/chat/chat-input.ts');
+
+function chatState(on, doc = '') {
+  const keys = { enter: () => true, escape() {}, up: () => true, down: () => true };
+  return chatInputState(doc, { placeholder: '', keys, onEdit() {}, log: recordingLogger().logger.forSource('chat-session'), autoPair: () => on });
+}
+/** A target for typing: user input goes through the state's input handlers first, as CodeMirror does. */
+function typing(state) {
+  const t = { state, composing: false, compositionStarted: false, dispatch: (spec) => { t.state = spec.state ?? t.state.update(spec).state; } };
+  t.type = (text) => {
+    const { from, to } = t.state.selection.main;
+    const insert = () => t.state.update({ changes: { from, to, insert: text }, selection: { anchor: from + text.length }, userEvent: 'input.type' });
+    for (const handler of t.state.facet(view.EditorView.inputHandler)) if (handler(t, from, to, text, insert)) return;
+    t.dispatch(insert());
+  };
+  return t;
+}
+const press = (t, key) => {
+  for (const layer of t.state.facet(view.keymap)) for (const b of layer) if (b.key === key && b.run?.(t)) return true;
+  return false;
+};
+
+test('pairing on: [ ( { and backtick pair; [[ gives [[]]; quotes do not', () => {
+  for (const [typed, expected] of [['[', '[]'], ['(', '()'], ['{', '{}'], ['`', '``'], ['[[', '[[]]'], ['"', '"'], ["'", "'"]]) {
+    const t = typing(chatState(true));
+    for (const ch of typed) t.type(ch);
+    assert.equal(t.state.doc.toString(), expected, typed);
+  }
+  const t = typing(chatState(true));
+  t.type('[');
+  t.type('[');
+  assert.equal(t.state.selection.main.head, 2, 'the caret stays inside [[]]');
+});
+
+test('pairing on: Backspace between a pair deletes both', () => {
+  const t = typing(chatState(true));
+  t.type('(');
+  assert.equal(t.state.doc.toString(), '()');
+  assert.equal(press(t, 'Backspace'), true);
+  assert.equal(t.state.doc.toString(), '');
+});
+
+test('pairing off: nothing is paired', () => {
+  const t = typing(chatState(false));
+  for (const ch of '[({`') t.type(ch);
+  assert.equal(t.state.doc.toString(), '[({`');
+});
+
+const { readAutoPairBrackets, syncAutoPair, autoPairing } = loadSource('ui/chat/note-link-completion.ts');
+
+test('readAutoPairBrackets: a boolean as is, with no warn', () => {
+  const rec = recordingLogger();
+  const log = rec.logger.forSource('chat-session');
+  assert.equal(readAutoPairBrackets({ vault: { getConfig: () => false } }, log)(), false);
+  assert.equal(readAutoPairBrackets({ vault: { getConfig: (k) => (k === 'autoPairBrackets' ? true : undefined) } }, log)(), true);
+  assert.equal(rec.entries.length, 0);
+});
+
+test('readAutoPairBrackets: a missing getConfig, a throw or a non-boolean gives true and one warn per view', () => {
+  for (const vault of [{}, { getConfig() { throw new Error('boom'); } }, { getConfig: () => 'yes' }, { getConfig: () => undefined }]) {
+    const rec = recordingLogger();
+    const read = readAutoPairBrackets({ vault }, rec.logger.forSource('chat-session'));
+    assert.equal(read(), true);
+    assert.equal(read(), true);
+    const warns = rec.entries.filter((e) => e.level === 'warn');
+    assert.equal(warns.length, 1, JSON.stringify(Object.keys(vault)));
+    assert.equal(warns[0].source, 'chat-session');
+    assert.match(warns[0].text, /^Could not read "Auto pair brackets"; pairing stays on/);
+  }
+  // A new view (reader) warns again.
+  const rec = recordingLogger();
+  const log = rec.logger.forSource('chat-session');
+  readAutoPairBrackets({ vault: {} }, log)();
+  readAutoPairBrackets({ vault: {} }, log)();
+  assert.equal(rec.entries.filter((e) => e.level === 'warn').length, 2);
+});
+
+test('syncAutoPair: reconfigures only when the value changed', () => {
+  // The same module copy builds the state and syncs it (loadSource gives each load its own constants).
+  const t = typing(EditorState.create({ doc: '', extensions: [autoPairing(true)] }));
+  const dispatched = [];
+  const real = t.dispatch;
+  t.dispatch = (spec) => { if (spec.effects && !spec.state) dispatched.push(spec); real(spec); };
+  syncAutoPair(t, true);
+  assert.equal(dispatched.length, 0, 'unchanged');
+  syncAutoPair(t, false);
+  assert.equal(dispatched.length, 1);
+  t.type('[');
+  assert.equal(t.state.doc.toString(), '[', 'off now');
+  syncAutoPair(t, false);
+  assert.equal(dispatched.length, 1);
+  syncAutoPair(t, true);
+  assert.equal(dispatched.length, 2);
+  const u = typing(t.state);
+  u.state = t.state.update({ changes: { from: 0, to: 1, insert: '' } }).state;
+  u.type('(');
+  assert.equal(u.state.doc.toString(), '()');
+});
