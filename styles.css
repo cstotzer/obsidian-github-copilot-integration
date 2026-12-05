@@ -815,6 +815,18 @@
   color: var(--text-faint);
 }
 
+/* The note picker's rows (note-link-input): the label on the first line, the note's folder dimmed on a second line below it. */
+.copilot-note-picker-folder {
+  display: block;
+  color: var(--text-faint);
+  font-size: var(--font-ui-smaller);
+}
+
+/* Two-line rows need more room than CodeMirror's default 150 px list (about eight rows). */
+.copilot-chat-view .copilot-chat-input .cm-tooltip.cm-tooltip-autocomplete > ul {
+  max-height: min(24em, 50vh);
+}
+
 .copilot-chat-input-error {
   flex: 1;
   padding: var(--size-4-2);

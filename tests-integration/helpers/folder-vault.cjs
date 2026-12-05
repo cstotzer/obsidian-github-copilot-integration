@@ -145,6 +145,24 @@ function folderVault(root) {
         return { score: 0, matches };
       };
     },
+    prepareFuzzy(query) {
+      const chars = [...query.toLowerCase().replace(/\s+/g, '')];
+      return (text) => {
+        const lower = text.toLowerCase();
+        let at = -1;
+        let first = -1;
+        const matches = [];
+        for (const c of chars) {
+          at = lower.indexOf(c, at + 1);
+          if (at === -1) return null;
+          if (first === -1) first = at;
+          matches.push([at, at + 1]);
+        }
+        // Higher is better, 0 the best: gaps and a late start cost.
+        const span = chars.length === 0 ? 0 : at - first + 1 - chars.length;
+        return { score: -(span + first * 0.01), matches };
+      };
+    },
   };
 }
 

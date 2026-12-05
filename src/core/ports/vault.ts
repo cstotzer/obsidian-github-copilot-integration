@@ -27,6 +27,8 @@ export interface VaultPort {
   tagsOf(path: string): string[];
   /** Obsidian's simple search: every word of the query must appear. */
   prepareSearch(query: string): PreparedSearch;
+  /** Obsidian's fuzzy search (prepareFuzzySearch), the matcher of its own link suggester: the query's characters in order; a higher score is a better match, 0 the best. */
+  prepareFuzzy(query: string): PreparedSearch;
 
   // ── Links (note-link-tools, design.md Decision 2). ──
 

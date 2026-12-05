@@ -10,6 +10,7 @@ class TFile extends TAbstractFile { constructor(path) { super(path); this.extens
 class TFolder extends TAbstractFile { constructor(path) { super(path); this.children = []; } }
 
 const searched = [];
+const fuzzied = [];
 const resolved = [];
 const obsidian = {
   TFile,
@@ -24,6 +25,10 @@ const obsidian = {
     const at = headings.findIndex((h) => h.heading === wanted);
     if (at === -1) return null;
     return { type: 'heading', current: headings[at], next: headings[at + 1] ?? null, start: {}, end: null };
+  },
+  prepareFuzzySearch: (query) => {
+    fuzzied.push(query);
+    return (text) => (text.includes(query) ? { score: -2, matches: [[text.indexOf(query), text.indexOf(query) + query.length]] } : null);
   },
   prepareSimpleSearch: (query) => {
     searched.push(query);
@@ -109,6 +114,14 @@ test('normalize is normalizePath; prepareSearch wraps prepareSimpleSearch', () =
   const match = vault.prepareSearch('plan');
   assert.deepEqual(searched, ['plan']);
   assert.deepEqual(match('the plan'), { score: -1, matches: [[4, 8]] });
+  assert.equal(match('nothing'), null);
+});
+
+test('prepareFuzzy wraps prepareFuzzySearch (note-link-input)', () => {
+  const vault = new ObsidianVault(app());
+  const match = vault.prepareFuzzy('pla');
+  assert.deepEqual(fuzzied, ['pla']);
+  assert.deepEqual(match('the plan'), { score: -2, matches: [[4, 7]] });
   assert.equal(match('nothing'), null);
 });
 

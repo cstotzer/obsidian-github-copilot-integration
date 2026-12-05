@@ -101,6 +101,16 @@ test('one rebuild for many lookups, one more after invalidate(); the log line ho
   assert.equal(entries.length, 2);
 });
 
+test('notes: every real-case path, rebuilt with the index (note-link-input)', () => {
+  const list = ['Projects/Plan.md', 'Notes/plan.md'];
+  const idx = new NoteNameIndex(() => list, recordingLogger().logger.forSource('chat-session'));
+  assert.deepEqual([...idx.notes()], ['Projects/Plan.md', 'Notes/plan.md']);
+  list.push('Inbox.md');
+  assert.deepEqual([...idx.notes()], ['Projects/Plan.md', 'Notes/plan.md'], 'same until invalidated');
+  idx.invalidate();
+  assert.deepEqual([...idx.notes()], ['Projects/Plan.md', 'Notes/plan.md', 'Inbox.md']);
+});
+
 test('pathsIgnoringCase: the real-case paths of the notes that match without case; two notes that differ only by case both show (note-link-replies)', () => {
   const { idx } = index(['Projects/Plan.md', 'Notes/Plan.md', 'Notes/plan.md', 'photo.png']);
   assert.deepEqual(idx.pathsIgnoringCase('projects/PLAN.md'), ['Projects/Plan.md']);

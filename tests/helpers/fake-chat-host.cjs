@@ -11,6 +11,7 @@ const { storeWith } = require('./settings-store.cjs');
 const { loadSource } = require('./load-source.cjs');
 
 const { NoteNameIndex } = loadSource('core/notes/note-identity.ts');
+const { NotePicker } = loadSource('core/notes/note-picker.ts');
 
 function fakeChatHost(values = {}) {
   const backing = {
@@ -34,6 +35,17 @@ function fakeChatHost(values = {}) {
   // Lazy defaults: built on first use, so a test that passes its own never pays for them.
   const logger = () => (backing.logger ??= recordingLogger().logger);
   const noteNames = () => (backing.noteNames ??= new NoteNameIndex(() => backing.notePaths, logger().forSource('chat-session')));
+  // Lazy: a picker over the host's note paths, every note in scope (`values.notePicker` replaces it).
+  const notePicker = () => (backing.notePicker ??= new NotePicker({
+    notes: () => noteNames().notes(),
+    inScope: (path) => backing.noteInScope(path),
+    identity: (path, subpath) => noteNames().identity(path, subpath),
+    pathsIgnoringCase: (path) => noteNames().pathsIgnoringCase(path),
+    resolveLink: () => null,
+    headingsOf: () => [],
+    prepareFuzzy: (query) => (text) => (text.toLowerCase().includes(query.toLowerCase()) ? { score: 0, matches: [] } : null),
+    log: logger().forSource('chat-session'),
+  }));
   const settings = () => (backing.settingsStore ??= storeWith({}));
   return {
     values: backing,
@@ -49,6 +61,7 @@ function fakeChatHost(values = {}) {
     canReadNote: (path) => backing.canReadNote(path),
     noteInScope: (path) => backing.noteInScope(path),
     noteNames: () => noteNames(),
+    notePicker: () => notePicker(),
     deleteConversation: (id) => backing.deleteConversation(id),
     messagesRemoved: (id, options) => backing.messagesRemoved(id, options),
     refreshChatTitles: () => backing.refreshChatTitles(),
