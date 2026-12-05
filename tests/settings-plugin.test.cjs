@@ -91,6 +91,7 @@ async function openChat(plugin) {
     denyOpenPermissions() {},
     closeSession: async () => {},
     closeAll: async () => {},
+    denyAllOpenPermissions: () => {},
     todos: () => [],
   };
   chat.statusLine = null;
@@ -352,6 +353,7 @@ test('closing a chat view saves its conversation and the running turn\'s, each o
   const { plugin, file } = await loadPlugin({ chatSettings: chatData({ threads: [conversation('a'), conversation('b')], currentThreadId: 'a' }) });
   const chat = await openChat(plugin);
   file.conversations.calls.length = 0;
+  chat.timers = { setTimeout: () => 0, clearTimeout() {} }; // no sendFlow turn runs, so the wait ends at once
   chat.run.startTurn('b');
   await chat.onClose();
   assert.deepEqual(file.conversations.written.sort(), ['a', 'b']);

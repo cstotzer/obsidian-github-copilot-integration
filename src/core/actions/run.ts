@@ -23,6 +23,23 @@ export function completedReplyText(result: Pick<TurnResult, 'status' | 'text'> |
   return result?.status === 'completed' ? result.text.trim() : null;
 }
 
+/** The CLI's `errorType` for a turn that got no response (gap-cleanup-2, Decision 7). */
+export const NO_RESPONSE_ERROR_TYPE = 'query';
+
+/**
+ * Whether a turn failed because the model returned no response: a failed turn
+ * whose `session.error` has the type `query` and no code, after the main agent
+ * sent only empty messages and no text streamed. Matches on the CLI's fields,
+ * never on its message text; anything else keeps "Copilot error: …".
+ */
+export function isNoResponse(result: Pick<TurnResult, 'status' | 'errorType' | 'errorCode' | 'replyEmpty' | 'runtimeLost'> | null | undefined): boolean {
+  return result?.status === 'failed'
+    && result.errorType === NO_RESPONSE_ERROR_TYPE
+    && result.errorCode === undefined
+    && result.replyEmpty === true
+    && !result.runtimeLost;
+}
+
 /** The model an action runs with: its own, or the default when it names none. */
 export function actionModel(action: CopilotAction, defaultModel: string): string {
   return action.model || defaultModel;

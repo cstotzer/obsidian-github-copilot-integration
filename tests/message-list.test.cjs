@@ -146,9 +146,9 @@ test('message list: attach listens to scroll; detach and destroy end the observe
     list.attach(el);
     assert.deepEqual(calls.listen.map(([, type]) => type), ['scroll']);
     list.renderAll();
-    assert.deepEqual(observers[0].observed.map((e) => e.className), ['message u1'], 'only user messages are watched');
+    assert.deepEqual(observers[0].observed.map((e) => e.className), ['message u1', 'message a1'], 'replies are watched too');
     el.scrollHeight = 1000; el.clientHeight = 400; el.scrollTop = 0;
-    observers[0].cb();
+    observers[0].cb([{ target: list.views.get('u1').el }]);
     assert.equal(el.scrollTop, 1000);
     assert.deepEqual(list.views.get('u1').calls.filter((c) => c[0] === 'layoutContext').length, 1);
     const view = list.views.get('u1');
@@ -161,4 +161,119 @@ test('message list: attach listens to scroll; detach and destroy end the observe
   } finally {
     globalThis.ResizeObserver = original;
   }
+});
+
+// A stub ResizeObserver that records observe/unobserve and lets the test fire the callback.
+function withObserver(fn) {
+  const observers = [];
+  const original = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class {
+    constructor(cb) { this.cb = cb; this.observed = []; this.unobserved = []; this.disconnected = 0; observers.push(this); }
+    observe(e) { this.observed.push(e); }
+    unobserve(e) { this.unobserved.push(e); }
+    disconnect() { this.disconnected++; }
+    fire(entries) { this.cb(entries); }
+  };
+  try { fn(observers); } finally { globalThis.ResizeObserver = original; }
+}
+
+test('message list: a shown user message is observed; growth while pinned scrolls to the end, after a scroll up it does not', () => {
+  withObserver((observers) => {
+    const { list, el } = setup();
+    list.attach(el);
+    list.show(msg('u1', 'user'));
+    const userEl = list.views.get('u1').el;
+    assert.deepEqual(observers[0].observed, [userEl]);
+    el.scrollHeight = 1000; el.clientHeight = 400; el.scrollTop = 0;
+    observers[0].fire([{ target: userEl }]);
+    assert.equal(el.scrollTop, 1000, 'pinned: follows the growth');
+    el.scrollTop = 100;
+    list.pinned = false;
+    observers[0].fire([{ target: userEl }]);
+    assert.equal(el.scrollTop, 100, 'a user who scrolled up stays');
+  });
+});
+
+test('message list: a reply is observed; its growth while pinned scrolls to the end, after a scroll up it does not', () => {
+  withObserver((observers) => {
+    const { list, el } = setup();
+    list.attach(el);
+    list.show(msg('u1', 'user'));
+    list.show(msg('a1', 'assistant'));
+    const replyEl = list.views.get('a1').el;
+    assert.ok(observers[0].observed.includes(replyEl));
+    el.scrollHeight = 1000; el.clientHeight = 400; el.scrollTop = 0;
+    observers[0].fire([{ target: replyEl }]);
+    assert.equal(el.scrollTop, 1000, 'an embed that loads late keeps the pinned view at the end');
+    el.scrollTop = 100;
+    list.pinned = false;
+    observers[0].fire([{ target: replyEl }]);
+    assert.equal(el.scrollTop, 100, 'a user who scrolled up is not pulled down');
+  });
+});
+
+test('message list: renderAll observes the replies again after the disconnect and a later callback scrolls to the end', () => {
+  withObserver((observers) => {
+    const { list, el } = setup([msg('u1', 'user'), msg('a1', 'assistant')]);
+    list.attach(el);
+    list.renderAll();
+    assert.equal(observers[0].disconnected, 1);
+    assert.deepEqual(observers[0].observed.map((e) => e.className), ['message u1', 'message a1']);
+    el.scrollHeight = 1500; el.clientHeight = 400; el.scrollTop = 0;
+    observers[0].fire([{ target: list.views.get('a1').el }]);
+    assert.equal(el.scrollTop, 1500);
+  });
+});
+
+test('message list: showing a message again unobserves the old element', () => {
+  withObserver((observers) => {
+    const { list, el } = setup();
+    list.attach(el);
+    list.show(msg('a1', 'assistant'));
+    const first = list.views.get('a1').el;
+    list.show(msg('a1', 'assistant'));
+    assert.deepEqual(observers[0].unobserved, [first]);
+    assert.equal(observers[0].observed.length, 2);
+  });
+});
+
+test('message list: a callback holding only a reply lays out no context; one holding a user message does, for that message only', () => {
+  withObserver((observers) => {
+    const { list, el } = setup();
+    list.attach(el);
+    list.show(msg('u1', 'user'));
+    list.show(msg('u2', 'user'));
+    list.show(msg('a1', 'assistant'));
+    const layouts = (id) => list.views.get(id).calls.filter((c) => c[0] === 'layoutContext').length;
+    observers[0].fire([{ target: list.views.get('a1').el }]);
+    assert.deepEqual(['u1', 'u2', 'a1'].map(layouts), [0, 0, 0]);
+    observers[0].fire([{ target: list.views.get('u2').el }]);
+    assert.deepEqual(['u1', 'u2', 'a1'].map(layouts), [0, 1, 0]);
+  });
+});
+
+test('message list: the list\'s own scroll to the end of a shorter conversation does not unpin it, also when an embed grows it before the scroll event (gap-cleanup-2 verify, task 2.2)', () => {
+  withObserver((observers) => {
+    const { list, el, thread } = setup([msg('u1', 'user'), msg('a1', 'assistant')]);
+    list.attach(el);
+    // A long conversation, scrolled to its end.
+    el.scrollHeight = 23000; el.clientHeight = 600; el.scrollTop = 22400;
+    el.dispatch('scroll');
+    assert.equal(list.pinned, true);
+    // Another, shorter conversation is drawn: renderAll scrolls to its end.
+    thread.messages = [msg('u2', 'user'), msg('a2', 'assistant')];
+    el.scrollHeight = 700;
+    list.renderAll();
+    assert.equal(el.scrollTop, 700);
+    // A note embed grows the reply before the scroll event of that scroll arrives.
+    el.scrollHeight = 1900;
+    el.dispatch('scroll');
+    assert.equal(list.pinned, true, 'the list\'s own scroll is not a move up');
+    observers[0].fire([{ target: list.views.get('a2').el }]);
+    assert.equal(el.scrollTop, 1900, 'the late growth is followed to the end');
+    // A real scroll up still unpins.
+    el.scrollTop = 500;
+    el.dispatch('scroll');
+    assert.equal(list.pinned, false);
+  });
 });

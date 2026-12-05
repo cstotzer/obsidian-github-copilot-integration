@@ -10,7 +10,7 @@ import type {
 } from './items';
 import { toolSummary } from './summary';
 import {
-  TURN_ENDED_WHILE_RUNNING, endingFields, endingFromCard, endingFromComplete, endingFromSubagentEnd, type EndingInfo,
+  CHAT_CLOSED_WHILE_RUNNING, TURN_ENDED_WHILE_RUNNING, endingFields, endingFromCard, endingFromComplete, endingFromSubagentEnd, type EndingInfo,
 } from './ending';
 import { stripAnsi } from './ansi';
 import { omit } from './omit';
@@ -451,6 +451,8 @@ function capped(text: string): string {
 export interface ReplyOutcome {
   status: ReplyStatus;
   error?: string;
+  /** Why a cancelled reply was cancelled, when it says more than "stopped": the chat view closed. */
+  cause?: 'chat-closed';
 }
 
 /** The line a reply starts with when the conversation's session could not be resumed (conversation-resume). */
@@ -483,9 +485,10 @@ export function outcomeNotice(outcome: ReplyOutcome): { notice: NoticeItem['noti
  */
 export function finish(state: TranscriptState, outcome: ReplyOutcome, at: number): ReduceResult {
   const draft = new Draft(state);
+  const leftRunning = outcome.cause === 'chat-closed' ? CHAT_CLOSED_WHILE_RUNNING : TURN_ENDED_WHILE_RUNNING;
   for (const item of Object.values(state.byId)) {
     if ((item.kind === 'tool' || item.kind === 'subagent') && item.status === 'running') {
-      const ended = item.ending === undefined ? withEnding(item, TURN_ENDED_WHILE_RUNNING) : { ...item, status: 'stopped' as const };
+      const ended = item.ending === undefined ? withEnding(item, leftRunning) : { ...item, status: 'stopped' as const };
       draft.put({ ...ended, endedAt: item.endedAt ?? at });
     } else if (item.kind === 'text' && item.streaming) {
       draft.put({ ...item, streaming: false });

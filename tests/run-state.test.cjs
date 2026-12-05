@@ -148,3 +148,16 @@ test('run state: unsubscribe stops the calls', () => {
   run.setCurrentThread('b');
   assert.deepEqual(changes, ['current-thread']);
 });
+
+test('run state: ChatClosed is recognised by name, also from another loaded copy of the module', () => {
+  const first = loadSource('core/chat/run-state.ts');
+  const second = loadSource('core/chat/run-state.ts');
+  const reason = new first.ChatClosed();
+  assert.equal(second.isChatClosed(reason), true);
+  assert.equal(first.isChatClosed(new Error('x')), false);
+  assert.equal(first.isChatClosed('ChatClosed'), false);
+  const run = new first.ChatRunState();
+  const signal = run.startTurn('t');
+  run.abortTurn(reason);
+  assert.equal(second.isChatClosed(signal.reason), true);
+});

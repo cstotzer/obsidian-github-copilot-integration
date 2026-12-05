@@ -344,3 +344,57 @@ test('a rejected send ends open cards', async () => {
   assert.equal(result.status, 'failed');
   assert.deepEqual(session.deniedOpen, ['turn-ended']);
 });
+
+// gap-cleanup-2 task 4.2: the failed result carries errorType, errorCode and replyEmpty.
+const noResponseTurn = async ({ before = () => {}, error = { errorType: 'query', message: 'No response was returned. Send your message again to retry.' } } = {}) => {
+  const session = fakeSession();
+  const turn = runTurn(session, 'hi', { timers: fakeTimers() });
+  before(session);
+  session.emit('session.error', error);
+  session.emit('session.idle');
+  return turn;
+};
+
+test('a failed result carries the errorType and errorCode of the session.error that failed it', async () => {
+  const result = await noResponseTurn({ error: { errorType: 'query', errorCode: 'E1', message: 'boom' } });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.errorType, 'query');
+  assert.equal(result.errorCode, 'E1');
+  const bare = await noResponseTurn({ error: { message: 'boom' } });
+  assert.equal('errorType' in bare, false);
+  assert.equal('errorCode' in bare, false);
+});
+
+test('replyEmpty: set for an empty main-agent message then the error', async () => {
+  const result = await noResponseTurn({ before: (s) => s.emit('assistant.message', { messageId: 'm', content: '' }) });
+  assert.equal(result.replyEmpty, true);
+  assert.equal(result.errorType, 'query');
+  const twice = await noResponseTurn({ before: (s) => { s.emit('assistant.message', { content: '' }); s.emit('assistant.message', { content: '' }); } });
+  assert.equal(twice.replyEmpty, true);
+});
+
+test('replyEmpty: not set with streamed text, a non-empty message, only a sub-agent\'s empty message, or no message at all', async () => {
+  const streamed = await noResponseTurn({ before: (s) => { s.emit('assistant.message', { content: '' }); s.emit('assistant.message_delta', { deltaContent: 'x' }); } });
+  assert.equal(streamed.replyEmpty, undefined);
+  const withContent = await noResponseTurn({ before: (s) => { s.emit('assistant.message', { content: '' }); s.emit('assistant.message', { content: 'hello' }); } });
+  assert.equal(withContent.replyEmpty, undefined);
+  const subAgent = await noResponseTurn({ before: (s) => s.emit('assistant.message', { content: '' }, { agentId: 'child' }) });
+  assert.equal(subAgent.replyEmpty, undefined);
+  const none = await noResponseTurn();
+  assert.equal(none.replyEmpty, undefined);
+});
+
+test('a completed or cancelled result has no errorType, errorCode or replyEmpty', async () => {
+  const session = fakeSession();
+  const done = runTurn(session, 'hi', { timers: fakeTimers() });
+  session.emit('assistant.message', { content: '' });
+  session.emit('session.idle');
+  assert.deepEqual(await done, { status: 'completed', text: '' });
+  const other = fakeSession();
+  const controller = new AbortController();
+  const cancelled = runTurn(other, 'hi', { timers: fakeTimers(), signal: controller.signal });
+  other.emit('assistant.message', { content: '' });
+  controller.abort();
+  other.emit('session.idle');
+  assert.deepEqual(await cancelled, { status: 'cancelled', text: '', cancelConfirmed: true });
+});

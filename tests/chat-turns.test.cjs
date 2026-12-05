@@ -249,6 +249,10 @@ function createChat({ threads = [], statusLine = false } = {}) {
   chat.rewindCalls = [];
   chat.resets = [];
   chat.openSessions = new Set();
+  chat.deniedAll = [];
+  chat.closedAll = 0;
+  // The close sequence's time limit runs on a manual clock.
+  chat.timers = fakeTimers();
   // The Copilot session the fake runs turns in, and what it holds of the notes (vault-context).
   chat.sessionId = 's1';
   chat.sentNotes = new SentNotes();
@@ -262,6 +266,8 @@ function createChat({ threads = [], statusLine = false } = {}) {
       if (chat.rewindOutcome instanceof Error) throw chat.rewindOutcome;
       return chat.rewindOutcome;
     },
+    denyAllOpenPermissions(reason) { chat.deniedAll.push(reason); },
+    async closeAll() { chat.closedAll++; },
     resetSession(id) { chat.resets.push(id); chat.openSessions.delete(id); chat.sentNotes.forgetSession(chat.sessionId); },
     hasSession: (id) => chat.openSessions.has(id),
     todos: () => [],
@@ -1315,6 +1321,26 @@ test('chat view: cancel while a tool runs: the tool is stopped, earlier blocks k
   assert.equal(t.messages[1].turn.status, 'cancelled');
 });
 
+// gap-cleanup-2 task 1.2: the status the saved reply has when the turn's own save runs.
+function recordReplyStatusAtSave(chat, t) {
+  const statuses = [];
+  chat.conversations.save = async () => { chat.saveCount++; statuses.push(t.messages.at(-1)?.turn?.status); };
+  return statuses;
+}
+
+test('gap-cleanup-2 baseline: Stop while a reply streams saves the reply as cancelled with its text', async () => {
+  const { chat, thread: t } = createChat();
+  const statuses = recordReplyStatusAtSave(chat, t);
+  const pending = chat.send('one');
+  await flush();
+  chat.turns[0].onDelta('partial');
+  chat.sendFlow.abort();
+  chat.turns[0].finish({ status: 'cancelled', text: 'partial', cancelConfirmed: true });
+  await pending;
+  assert.equal(statuses.at(-1), 'cancelled');
+  assert.equal(t.messages.at(-1).content, 'partial');
+});
+
 test('chat view: an error after a tool call keeps the block and shows the error below it', async () => {
   const { chat, thread: t } = createChat();
   const pending = chat.send('one');
@@ -1621,6 +1647,51 @@ test('closeAll denies open cards, then disconnects every session of the view, al
   assert.equal((await running).status, 'cancelled');
 });
 
+test('denyAllOpenPermissions denies the cards of every session and disconnects none', async () => {
+  const client = fakeClient();
+  const manager = new ChatSessionManager(() => readyRuntime(client), chatLog, { timers: fakeTimers() });
+  await manager.getOrCreateSession({ ...thread(), id: 'a' });
+  await manager.getOrCreateSession({ ...thread(), id: 'b' });
+  manager.denyAllOpenPermissions('closed');
+  assert.deepEqual(client.sessions[0].calls, ['deny:closed']);
+  assert.deepEqual(client.sessions[1].calls, ['deny:closed']);
+  assert.equal(manager.hasSession('a'), true);
+  assert.equal(manager.hasSession('b'), true);
+});
+
+test('whenTurnEnded: resolves at once with no turn, and after the reply is saved when one runs', async () => {
+  const { chat, thread: t } = createChat();
+  await chat.sendFlow.whenTurnEnded();
+  let releaseSave;
+  chat.conversations.save = () => new Promise((resolve) => { releaseSave = resolve; });
+  const pending = chat.send('one');
+  await flush();
+  let ended = false;
+  const waiting = chat.sendFlow.whenTurnEnded().then(() => { ended = true; });
+  chat.turns[0].finish({ status: 'completed', text: 'done' });
+  await flush();
+  assert.equal(ended, false, 'the turn has ended but the save has not finished');
+  releaseSave();
+  await waiting;
+  await pending;
+  assert.equal(ended, true);
+  assert.equal(t.messages.at(-1).turn.status, 'completed');
+});
+
+test('a renderReply that throws after the turn has ended still leaves the reply saved with its final status', async () => {
+  const { chat, thread: t } = createChat();
+  const statuses = recordReplyStatusAtSave(chat, t);
+  const pending = chat.send('one');
+  await flush();
+  chat.turns[0].onDelta('partial');
+  chat.messageList.renderReply = () => { throw new Error('view destroyed'); };
+  chat.sendFlow.abort();
+  chat.turns[0].finish({ status: 'cancelled', text: 'partial', cancelConfirmed: true });
+  await assert.rejects(pending, /view destroyed/);
+  assert.deepEqual(statuses, ['cancelled']);
+  await chat.sendFlow.whenTurnEnded();
+});
+
 test('closeAll denies the cards of every session before it waits for any disconnect', async () => {
   const client = fakeClient();
   const manager = new ChatSessionManager(() => readyRuntime(client), chatLog, { timers: fakeTimers() });
@@ -1662,20 +1733,258 @@ test('a session dropped after an unconfirmed cancel denies open cards before it 
   assert.deepEqual(client.sessions[0].calls, ['deny:cancelled', 'abort', 'deny:turn-ended', 'deny:closed', 'disconnect']);
 });
 
-test('closing the chat view denies open cards, closes its sessions and cancels the running turn (moved from the 1.2 baseline)', async () => {
-  const { chat } = createChat();
+test('closing the chat view: cards denied as closed, the turn aborted with a ChatClosed, the safety-net save, and the sessions closed only after the turn ended; the reply is cancelled and its running tool reads "cancelled: chat closed"', async () => {
+  logged.length = 0;
+  const { chat, thread: t } = createChat();
   const order = [];
-  chat.sessionManager.closeAll = async () => { order.push('cards denied, sessions closed'); };
+  const savedStatuses = [];
+  chat.sessionManager.denyAllOpenPermissions = (reason) => order.push(`cards denied ${reason}`);
+  chat.sessionManager.closeAll = async () => { order.push('sessions closed'); };
+  chat.conversations.save = async () => { order.push('save'); savedStatuses.push(t.messages.at(-1)?.turn?.status); };
   chat.app = { workspace: {} };
   const pending = chat.send('one');
   await flush();
-  const { signal } = chat.turns[0];
-  signal.addEventListener('abort', () => order.push('turn cancelled'));
-  await chat.onClose();
+  const { signal, onEvent, onDelta } = chat.turns[0];
+  onDelta('so far');
+  onEvent(ev('tool-start', { toolCallId: 'busy', toolName: 'bash' }));
+  signal.addEventListener('abort', () => order.push('turn aborted'));
+  const closing = chat.onClose();
   assert.equal(signal.aborted, true);
-  assert.deepEqual(order, ['cards denied, sessions closed', 'turn cancelled']);
-  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  assert.equal(signal.reason.name, 'ChatClosed');
+  await flush();
+  assert.deepEqual(order, ['cards denied closed', 'turn aborted', 'save'], 'the sessions stay open while the turn ends');
+  chat.turns[0].finish({ status: 'cancelled', text: 'so far', cancelConfirmed: true });
   await pending;
+  await closing;
+  assert.deepEqual(order, ['cards denied closed', 'turn aborted', 'save', 'save', 'sessions closed']);
+  assert.deepEqual(savedStatuses, [undefined, 'cancelled'], 'the safety-net save holds the running reply; the turn\'s own save the cancelled one');
+  const reply = t.messages.at(-1);
+  assert.equal(reply.turn.status, 'cancelled');
+  assert.equal(reply.content, 'so far');
+  const tool = reply.items.find((i) => i.kind === 'tool');
+  assert.equal(tool.status, 'stopped');
+  assert.equal(tool.endingReason, 'cancelled: chat closed');
+  assert.equal(reply.items.at(-1).text, 'Cancelled');
+  const lines = logged.filter((e) => e.text.startsWith('Chat closed during a turn'));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].source, 'chat-session');
+  assert.equal(lines[0].level, 'info');
+  assert.match(lines[0].text, /"ended":true/);
+  assert.match(lines[0].text, /"by":"close"/);
+  assert.match(lines[0].text, new RegExp(`"conversation":"${t.id}"`));
+  assert.ok(!lines[0].text.includes('so far'), 'no message text in the log');
+});
+
+test('closing the chat view when the CLI does not confirm: at 2 s the sessions close and the view is destroyed; the reply is never saved as completed and is saved as cancelled when the turn ends', async () => {
+  logged.length = 0;
+  const { chat, thread: t } = createChat();
+  const order = [];
+  const savedStatuses = [];
+  const destroyed = [];
+  chat.sessionManager.closeAll = async () => { order.push('sessions closed'); };
+  chat.conversations.save = async () => { savedStatuses.push(t.messages.at(-1)?.turn?.status); };
+  chat.statusLine = { destroy: () => destroyed.push('status line'), start() {}, stop() {}, setIntent() {} };
+  chat.input.destroy = () => destroyed.push('input');
+  chat.app = { workspace: {} };
+  const pending = chat.send('one');
+  await flush();
+  chat.turns[0].onDelta('so far');
+  const closing = chat.onClose();
+  await flush();
+  assert.deepEqual(order, [], 'waiting for the turn');
+  assert.deepEqual(destroyed, []);
+  chat.timers.advance(1999);
+  await flush();
+  assert.deepEqual(order, []);
+  chat.timers.advance(1);
+  await closing;
+  assert.deepEqual(order, ['sessions closed'], 'closed at the limit');
+  assert.deepEqual(destroyed, ['status line', 'input'], 'the views are destroyed at the limit');
+  assert.equal(chat.statusLine, null);
+  assert.ok(!savedStatuses.includes('completed'));
+  // runTurn's own confirm timer ends the turn as cancelled, unconfirmed, after the view is gone.
+  chat.turns[0].finish({ status: 'cancelled', text: 'so far', cancelConfirmed: false });
+  await pending;
+  assert.equal(t.messages.at(-1).turn.status, 'cancelled');
+  assert.equal(savedStatuses.at(-1), 'cancelled');
+  assert.ok(!savedStatuses.includes('completed'));
+  const lines = logged.filter((e) => e.text.startsWith('Chat closed during a turn'));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0].text, /"ended":false/);
+  assert.match(lines[0].text, /"by":"close"/);
+});
+
+test('closing the chat view with no turn writes no "Chat closed during a turn" line, still saves and closes the sessions', async () => {
+  logged.length = 0;
+  const { chat } = createChat();
+  chat.app = { workspace: {} };
+  await chat.onClose();
+  assert.equal(logged.filter((e) => e.text.startsWith('Chat closed during a turn')).length, 0);
+  assert.equal(chat.saveCount, 1);
+  assert.equal(chat.closedAll, 1);
+});
+
+// gap-cleanup-2 task 3.4: scenario "Another chat view keeps running" — two views, the real session manager and turn runner on one fake client.
+test('two chat views: closing one aborts only its own turn and closes only its own sessions; the other turn completes and is saved as completed', async () => {
+  const client = fakeClient();
+  const open = (id) => {
+    const { chat, thread: t } = createChat();
+    t.id = id;
+    chat.run.setCurrentThread(id);
+    chat.settings.currentThreadId = id;
+    chat.sessionManager = new ChatSessionManager(() => readyRuntime(client), chatLog, { timers: fakeTimers() });
+    chat.app = { workspace: {} };
+    const statuses = recordReplyStatusAtSave(chat, t);
+    return { chat, t, statuses };
+  };
+  const a = open('view-a');
+  const b = open('view-b');
+  const pendingA = a.chat.send('one');
+  await flush();
+  const pendingB = b.chat.send('two');
+  await flush();
+  const [sessionA, sessionB] = client.sessions;
+  sessionA.emit('assistant.message_delta', { deltaContent: 'a so far' });
+  sessionB.emit('assistant.message_delta', { deltaContent: 'b so far' });
+  const closing = a.chat.onClose();
+  await flush();
+  assert.deepEqual(sessionA.calls, ['deny:closed', 'deny:cancelled', 'abort'], 'the closing view denies its cards as closed and cancels its turn; the session stays open');
+  assert.deepEqual(sessionB.calls, [], 'the other view is untouched');
+  assert.equal(b.chat.run.hasTurn, true);
+  sessionA.emit('session.idle');
+  await pendingA;
+  await closing;
+  assert.equal(sessionA.calls.at(-1), 'disconnect', 'closed after the turn ended');
+  assert.ok(sessionA.calls.indexOf('abort') < sessionA.calls.indexOf('disconnect'));
+  assert.equal(a.t.messages.at(-1).turn.status, 'cancelled');
+  assert.equal(a.t.messages.at(-1).content, 'a so far');
+  assert.deepEqual(sessionB.calls, [], 'the other view keeps running');
+  sessionB.emit('assistant.message_delta', { deltaContent: ' and more' });
+  sessionB.emit('session.idle');
+  await pendingB;
+  assert.equal(b.t.messages.at(-1).turn.status, 'completed');
+  assert.equal(b.t.messages.at(-1).content, 'b so far and more');
+  assert.equal(b.statuses.at(-1), 'completed');
+  assert.equal(sessionB.disconnected, false);
+});
+
+// gap-cleanup-2 task 3.6: unload and restart run the close sequence with the real session manager and turn runner on a fake client.
+function realChat(client, managerTimers = fakeTimers()) {
+  const { chat, thread: t } = createChat();
+  chat.sessionManager = new ChatSessionManager(() => readyRuntime(client), chatLog, { timers: managerTimers });
+  chat.app = { workspace: {} };
+  const statuses = recordReplyStatusAtSave(chat, t);
+  return { chat, t, statuses, managerTimers };
+}
+
+test('unload while a reply streams: cards denied, the turn aborted with a ChatClosed, the sessions closed after the turn ended and before the CLI stops; cancelled, no notice, log by "unload"', async () => {
+  logged.length = 0;
+  notices.length = 0;
+  const client = fakeClient();
+  const { chat, t, statuses } = realChat(client);
+  const pending = chat.send('one');
+  await flush();
+  const session = client.sessions[0];
+  session.emit('assistant.message_delta', { deltaContent: 'so far' });
+  session.emitEvent({ type: 'tool-start', toolCallId: 'busy', toolName: 'bash', at: 0 });
+  session.emitEvent({ type: 'permission-request', requestId: 'r1', card: { requestKind: 'url', toolName: 'web_fetch' } });
+  const order = [];
+  const stopping = (async () => { await chat.resetSessions('unload'); order.push('cli stopped'); })();
+  await flush();
+  assert.ok(session.calls.includes('deny:closed'));
+  assert.equal(session.calls.indexOf('deny:closed') < session.calls.indexOf('abort'), true, 'cards denied before the abort');
+  assert.equal(session.disconnected, false, 'the session stays open until the CLI confirmed');
+  assert.deepEqual(order, []);
+  session.emit('session.idle');
+  await pending;
+  await stopping;
+  assert.equal(session.disconnected, true);
+  assert.deepEqual(order, ['cli stopped']);
+  const reply = t.messages.at(-1);
+  assert.equal(reply.turn.status, 'cancelled');
+  assert.ok(!statuses.includes('completed'));
+  assert.equal(statuses.at(-1), 'cancelled');
+  assert.equal(reply.items.find((i) => i.kind === 'tool').endingReason, 'cancelled: chat closed');
+  assert.ok(!notices.includes('Request aborted'));
+  const lines = logged.filter((e) => e.text.startsWith('Chat closed during a turn'));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0].text, /"by":"unload"/);
+  assert.match(lines[0].text, /"ended":true/);
+});
+
+test('unload and onClose at once on the same view close the sessions once and write one log line (by of the first call)', async () => {
+  logged.length = 0;
+  const client = fakeClient();
+  const { chat, t } = realChat(client);
+  const disconnects = [];
+  const create = client.createSession;
+  client.createSession = async (o) => { const sess = await create(o); const d = sess.disconnect; sess.disconnect = async () => { disconnects.push(1); return d.call(sess); }; return sess; };
+  const pending = chat.send('one');
+  await flush();
+  const session = client.sessions[0];
+  const first = chat.resetSessions('unload');
+  const second = chat.onClose();
+  await flush();
+  session.emit('session.idle');
+  await pending;
+  await Promise.all([first, second]);
+  assert.deepEqual(disconnects, [1]);
+  const lines = logged.filter((e) => e.text.startsWith('Chat closed during a turn'));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0].text, /"by":"unload"/);
+  assert.equal(t.messages.at(-1).turn.status, 'cancelled');
+});
+
+test('unload when the CLI does not confirm: the sessions close at 2 s and the reply is still never saved as completed', async () => {
+  const client = fakeClient();
+  const { chat, t, statuses, managerTimers } = realChat(client);
+  const pending = chat.send('one');
+  await flush();
+  const session = client.sessions[0];
+  session.emit('assistant.message_delta', { deltaContent: 'so far' });
+  const resetting = chat.resetSessions('unload');
+  await flush();
+  chat.timers.advance(1999);
+  await flush();
+  assert.equal(session.disconnected, false);
+  chat.timers.advance(1);
+  await resetting;
+  assert.equal(session.disconnected, true, 'closed at the limit');
+  assert.ok(!statuses.includes('completed'));
+  managerTimers.advance(turnRunner.ABORT_CONFIRM_MS);
+  await pending;
+  assert.equal(t.messages.at(-1).turn.status, 'cancelled');
+  assert.equal(statuses.at(-1), 'cancelled');
+  assert.ok(!statuses.includes('completed'));
+});
+
+test('Reconnect during a reply with a running tool and an open card: denied, aborted as Stop does, sessions closed after the turn ended and before the CLI stops; "Request aborted" shows, the tool reads "cancelled: turn stopped", the reply is cancelled and no close line is logged', async () => {
+  logged.length = 0;
+  notices.length = 0;
+  const client = fakeClient();
+  const { chat, t, statuses } = realChat(client);
+  const pending = chat.send('one');
+  await flush();
+  const session = client.sessions[0];
+  session.emit('assistant.message_delta', { deltaContent: 'so far' });
+  session.emitEvent({ type: 'tool-start', toolCallId: 'busy', toolName: 'bash', at: 0 });
+  session.emitEvent({ type: 'permission-request', requestId: 'r1', card: { requestKind: 'url', toolName: 'web_fetch' } });
+  const order = [];
+  const stopping = (async () => { await chat.resetSessions('restart'); order.push('cli stopped'); })();
+  await flush();
+  assert.ok(session.calls.indexOf('deny:closed') < session.calls.indexOf('abort'));
+  assert.equal(session.disconnected, false);
+  assert.ok(notices.includes('Request aborted'));
+  session.emit('session.idle');
+  await pending;
+  await stopping;
+  assert.equal(session.disconnected, true);
+  assert.deepEqual(order, ['cli stopped']);
+  const reply = t.messages.at(-1);
+  assert.equal(reply.turn.status, 'cancelled');
+  assert.equal(statuses.at(-1), 'cancelled');
+  assert.equal(reply.items.find((i) => i.kind === 'tool').endingReason, 'cancelled: turn stopped');
+  assert.equal(logged.filter((e) => e.text.startsWith('Chat closed during a turn')).length, 0);
 });
 
 test('starting another conversation denies open cards, cancels the turn, closes the old session and starts empty', async () => {
@@ -1692,11 +2001,13 @@ test('starting another conversation denies open cards, cancels the turn, closes 
   const { signal } = chat.turns[0];
   signal.addEventListener('abort', () => order.push('turn cancelled'));
   chat.conversations.createNew();
-  assert.deepEqual(order, [`deny ${t.id} left`, 'turn cancelled', `close ${t.id} left`]);
+  assert.deepEqual(order, [`deny ${t.id} left`, 'turn cancelled'], 'the session closes once the turn has ended');
   assert.notEqual(chat.run.currentThreadId, t.id);
   assert.deepEqual(chat.conversations.current().messages, []);
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
+  await flush();
+  assert.deepEqual(order, [`deny ${t.id} left`, 'turn cancelled', `close ${t.id} left`]);
   assert.deepEqual(chat.conversations.current().messages, [], 'the old reply does not reach the new conversation');
   assert.equal(t.messages.at(-1).turn.status, 'cancelled', 'the earlier turn is marked as cancelled');
 });
@@ -1711,6 +2022,7 @@ test('starting another conversation while a reply streams without a card cancels
   chat.sessionManager.denyOpenPermissions = () => {};
   chat.sessionManager.closeSession = async () => {};
   chat.sessionManager.todos = () => [];
+  const statuses = recordReplyStatusAtSave(chat, t);
   const pending = chat.send('one');
   await flush();
   chat.turns[0].onDelta('partial text');
@@ -1723,6 +2035,7 @@ test('starting another conversation while a reply streams without a card cancels
   assert.equal(reply.turn.status, 'cancelled');
   assert.equal(reply.content, 'partial text', 'the reply keeps its text');
   assert.ok(chat.settings.threads.includes(t), 'saved with the earlier conversation');
+  assert.equal(statuses.at(-1), 'cancelled', 'the save after the turn holds the reply as cancelled');
   assert.deepEqual(chat.conversations.current().messages, []);
   assert.equal(chat.sendButton.text, 'Send');
   assert.equal(chat.sendButton.disabled, false);
@@ -1776,21 +2089,22 @@ test('starting another conversation while idle closes the old session', async ()
   assert.deepEqual(order, [`deny ${t.id} left`, `close ${t.id} left`]);
 });
 
-test('Reconnect denies open cards before it cancels the turn, then waits for the sessions to close', async () => {
+test('Reconnect denies open cards before it cancels the turn, then waits for the turn to end before it closes the sessions', async () => {
   const { chat } = createChat();
   const order = [];
-  chat.sessionManager.closeAll = () => {
-    order.push('cards denied');
-    return flush().then(() => { order.push('sessions closed'); });
-  };
+  chat.sessionManager.denyAllOpenPermissions = () => order.push('cards denied');
+  chat.sessionManager.closeAll = async () => { order.push('sessions closed'); };
   const pending = chat.send('one');
   await flush();
   const { signal } = chat.turns[0];
   signal.addEventListener('abort', () => order.push('turn cancelled'));
-  await chat.resetSessions();
-  assert.deepEqual(order, ['cards denied', 'turn cancelled', 'sessions closed']);
+  const resetting = chat.resetSessions('restart');
+  await flush();
+  assert.deepEqual(order, ['cards denied', 'turn cancelled']);
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
+  await resetting;
+  assert.deepEqual(order, ['cards denied', 'turn cancelled', 'sessions closed']);
 });
 
 test('baseline: an action run creates a new session, sends one prompt with the selection, and closes the session; a second run gets its own', async () => {
@@ -2655,6 +2969,7 @@ test('switch: picking the conversation already shown changes nothing; one that i
 
 test('switch: scenario "Switch while a reply streams": the turn is cancelled and stays with the earlier conversation, not the switched-to one', async () => {
   const { chat, current, earlier } = chatWithHistory();
+  const statuses = recordReplyStatusAtSave(chat, current);
   const pending = chat.send('one');
   await flush();
   chat.turns[0].onDelta('partial');
@@ -2663,6 +2978,7 @@ test('switch: scenario "Switch while a reply streams": the turn is cancelled and
   chat.turns[0].finish({ status: 'cancelled', text: 'partial', cancelConfirmed: true });
   await pending;
   assert.equal(current.messages.at(-1).turn.status, 'cancelled');
+  assert.equal(statuses.at(-1), 'cancelled', 'saved as cancelled');
   assert.equal(current.messages.at(-1).content, 'partial');
   assert.equal(earlier.messages.length, 2, 'the switched-to conversation does not get the reply');
   assert.equal(chat.sendButton.text, 'Send');
@@ -2674,9 +2990,52 @@ test('switch: scenario "Switch while a card waits": the card\'s call is denied b
   await flush();
   chat.turns[0].signal.addEventListener('abort', () => calls.push('turn cancelled'));
   chat.conversations.switchTo('w1');
-  assert.deepEqual(calls.slice(0, 3), ['deny t1 left', 'turn cancelled', 'close t1 left']);
+  assert.deepEqual(calls.slice(0, 2), ['deny t1 left', 'turn cancelled']);
+  assert.ok(!calls.includes('close t1 left'), 'the session stays open until the turn has ended');
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
+  await flush();
+  assert.deepEqual(calls.filter((c) => c !== 'save index').slice(0, 3), ['deny t1 left', 'turn cancelled', 'close t1 left'], 'closed after the turn ended');
+});
+
+test('switch: after a switch during a reply the new conversation\'s button reads Send once the CLI confirms, and a message sent then is sent, not held', async () => {
+  const { chat, calls } = chatWithHistory();
+  const pending = chat.send('one');
+  await flush();
+  chat.conversations.switchTo('w1');
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+  await flush();
+  assert.equal(chat.sendButton.text, 'Send');
+  assert.equal(chat.sendButton.disabled, false);
+  assert.ok(calls.includes('close t1 left'));
+  const second = chat.send('two');
+  await flush();
+  assert.equal(chat.turns.length, 2, 'the message was sent');
+  assert.equal(chat.sendFlow.queue.items.length, 0, 'not queued or held');
+  chat.turns[1].finish({ status: 'completed', text: 'ok' });
+  await second;
+});
+
+// gap-cleanup-2 task 3.7: a second switch while the first switch's turn is still ending.
+test('switch: a second switch while the first conversation\'s turn is still ending closes the idle conversation\'s session at once, the first only after its turn ends', async () => {
+  const { chat, calls } = chatWithHistory();
+  chat.settings.threads.push({
+    id: 'c1', model: 'gpt', created: 1, updated: 3,
+    messages: [{ id: 'c', role: 'user', content: 'Third', timestamp: 1 }],
+  });
+  const pending = chat.send('one');
+  await flush();
+  chat.conversations.switchTo('w1');
+  chat.conversations.switchTo('c1');
+  await flush();
+  assert.ok(calls.includes('close w1 left'), 'the idle conversation closes at once');
+  assert.ok(!calls.includes('close t1 left'), 'the first conversation stays open until its turn has ended');
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+  await flush();
+  assert.ok(calls.includes('close t1 left'), 'closed after its turn ended');
+  assert.equal(chat.run.currentThreadId, 'c1');
 });
 
 test('switch: scenario "Switch with queued messages": they go into the input with the trigger "switch", and none is sent', async () => {
@@ -3003,6 +3362,22 @@ test('delete on screen: the view leaves it like a switch, shows the most recentl
   assert.equal(chat.settings.currentThreadId, 'w1');
   assert.ok(calls.indexOf(`deny ${current.id} left`) < calls.indexOf(`close ${current.id} left`));
   assert.equal(calls.at(-1), `closed ${current.id}`, 'resolves after the disconnect settled');
+});
+
+test('delete on screen: while its reply streams, the delete waits for the turn to end, then for the close', async () => {
+  const { chat, current, calls } = deletingChat();
+  const pending = chat.send('one');
+  await flush();
+  let done = false;
+  const deleting = chat.conversationDeleting(current.id).then(() => { done = true; });
+  await flush();
+  assert.equal(done, false);
+  assert.ok(!calls.includes(`close ${current.id} left`));
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+  await deleting;
+  assert.ok(calls.indexOf(`deny ${current.id} left`) < calls.indexOf(`close ${current.id} left`));
+  assert.equal(calls.at(-1), `closed ${current.id}`);
 });
 
 test('delete on screen: with no other conversation, a new empty one is shown and saved', async () => {
@@ -4193,6 +4568,96 @@ test('action: a failed or cancelled action does not say the reply was empty', as
   await second;
   assert.ok(!notices.includes(EMPTY_NOTICE));
   assert.equal(logged.filter((e) => e.text.startsWith('Action reply empty')).length, 0);
+});
+
+test('gap-cleanup-2 baseline: an append action that fails with session.error shows "Copilot error: <message>", inserts nothing and logs the error line', async () => {
+  notices.length = 0;
+  logged.length = 0;
+  const { plugin, client, editor, inserted } = createActionPlugin();
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  client.sessions[0].emit('session.error', { message: 'model unavailable' });
+  client.sessions[0].emit('session.idle');
+  await run;
+  assert.deepEqual(inserted, []);
+  assert.deepEqual(notices, ['Copilot error: model unavailable']);
+  const lines = logged.filter((e) => e.source === 'editor-actions' && e.level === 'error');
+  assert.equal(lines.length, 1);
+  assert.match(lines[0].text, /Copilot SDK error:/);
+});
+
+// gap-cleanup-2 task 4.3: the CLI's no-response failure (an empty message, then session.error with errorType "query" and no code).
+const NO_RESPONSE = { errorType: 'query', message: 'No response was returned. Send your message again to retry.' };
+
+test('action: a no-response failure on an append action shows only the empty-reply notice, changes nothing and logs the info line with errorType', async () => {
+  notices.length = 0;
+  logged.length = 0;
+  const { plugin, client, editor, inserted } = createActionPlugin();
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  client.sessions[0].emit('assistant.message', { messageId: 'm', content: '' });
+  client.sessions[0].emit('session.error', NO_RESPONSE);
+  client.sessions[0].emit('session.idle');
+  await run;
+  assert.deepEqual(inserted, []);
+  assert.deepEqual(notices, [EMPTY_NOTICE]);
+  assert.equal(logged.filter((e) => e.source === 'editor-actions' && e.level === 'error').length, 0, 'no Copilot SDK error line');
+  const lines = logged.filter((e) => e.text.startsWith('Action reply empty'));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].source, 'editor-actions');
+  assert.equal(lines[0].level, 'info');
+  assert.match(lines[0].text, /"action":"Summarize"/);
+  assert.match(lines[0].text, /"model":"auto"/);
+  assert.match(lines[0].text, /"errorType":"query"/);
+  assert.ok(!lines[0].text.includes('No response was returned'), 'no message text in the log');
+});
+
+test('action: a no-response failure on a replace action opens no diff and leaves the note', async () => {
+  notices.length = 0;
+  const { plugin, client, editor, edits } = createEditorActionPlugin();
+  const run = plugin.executeAction(editor, replaceAction);
+  await flush();
+  client.sessions[0].emit('assistant.message', { content: '' });
+  client.sessions[0].emit('session.error', NO_RESPONSE);
+  client.sessions[0].emit('session.idle');
+  await run;
+  assert.equal(editorStubs.calls.filter((c) => c[0] === 'showInlineDiff').length, 0);
+  assert.deepEqual(edits, []);
+  assert.deepEqual(notices, [EMPTY_NOTICE]);
+});
+
+test('action: the same error with an errorCode, or without the empty message, still shows "Copilot error: …"', async () => {
+  for (const [events, label] of [
+    [(s) => { s.emit('assistant.message', { content: '' }); s.emit('session.error', { ...NO_RESPONSE, errorCode: 'E1' }); }, 'with a code'],
+    [(s) => { s.emit('session.error', NO_RESPONSE); }, 'without the empty message'],
+    [(s) => { s.emit('assistant.message', { content: '' }); s.emit('session.error', { message: NO_RESPONSE.message }); }, 'without a type'],
+    [(s) => { s.emit('assistant.message', { content: '' }); s.emit('session.error', { ...NO_RESPONSE, errorType: 'rate_limit' }); }, 'another type'],
+  ]) {
+    notices.length = 0;
+    const { plugin, client, editor, inserted } = createActionPlugin();
+    const run = plugin.executeAction(editor, appendAction);
+    await flush();
+    events(client.sessions[0]);
+    client.sessions[0].emit('session.idle');
+    await run;
+    assert.deepEqual(inserted, [], label);
+    assert.deepEqual(notices, [`Copilot error: ${NO_RESPONSE.message}`], label);
+  }
+});
+
+test('chat: the same no-response events still end the reply with the CLI\'s error note', async () => {
+  const client = fakeClient();
+  const { chat, t } = realChat(client);
+  const pending = chat.send('one');
+  await flush();
+  const session = client.sessions[0];
+  session.emit('assistant.message', { content: '' });
+  session.emit('session.error', NO_RESPONSE);
+  session.emit('session.idle');
+  await pending;
+  const reply = t.messages.at(-1);
+  assert.equal(reply.turn.status, 'failed');
+  assert.equal(noteOf(reply), `Error: ${NO_RESPONSE.message}`);
 });
 
 test('action: an Escape keydown while the diff waits aborts nothing, not even another running action', async () => {

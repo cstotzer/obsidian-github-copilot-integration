@@ -269,3 +269,19 @@ test('rewindTo: an answer without an outcome has outcome "unknown"; an RPC rejec
   answer = new Error('Unhandled method session.history.rewind');
   await assert.rejects(session.rewindTo('e'), /Unhandled method/);
 });
+
+// gap-cleanup-2 task 4.1: session.error carries the CLI's errorType and errorCode.
+test('session.error maps its message, errorType and errorCode (the recorded no-response payload has a type and no code)', () => {
+  const recorded = { type: 'session.error', data: { errorType: 'query', message: 'No response was returned. Send your message again to retry.' } };
+  assert.deepEqual(mapSessionEvent(recorded, () => 0), {
+    type: 'error', at: 0, message: 'No response was returned. Send your message again to retry.', errorType: 'query',
+  });
+  const withCode = mapSessionEvent({ type: 'session.error', data: { errorType: 'query', errorCode: 'E42', message: 'x' } }, () => 0);
+  assert.equal(withCode.errorType, 'query');
+  assert.equal(withCode.errorCode, 'E42');
+});
+
+test('session.error: an empty or non-string errorType and errorCode are left out; a missing message is "Unknown error"', () => {
+  const event = mapSessionEvent({ type: 'session.error', data: { errorType: '', errorCode: 7 } }, () => 0);
+  assert.deepEqual(event, { type: 'error', at: 0, message: 'Unknown error' });
+});

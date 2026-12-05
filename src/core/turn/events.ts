@@ -116,7 +116,8 @@ export type TurnEventBody =
   | { type: 'session-resumed' }
   /** The turn's prompt reached the session: the CLI's id of that `user.message` event, the point an edit rewinds to (message-edit, Decision 2). `sessionId` is added by the session manager. */
   | { type: 'user-turn'; eventId: string; sessionId?: string }
-  | { type: 'error'; message: string }
+  /** `errorType` and `errorCode` are the CLI's own values for the failure, when it sent them (gap-cleanup-2, Decision 7). */
+  | { type: 'error'; message: string; errorType?: string; errorCode?: string }
   | { type: 'idle' };
 
 export type TurnEvent = TurnEventBase & TurnEventBody;

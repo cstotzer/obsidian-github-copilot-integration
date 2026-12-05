@@ -4,6 +4,7 @@
 
 import type { TurnResult } from '../turn/run-turn';
 import { isRuntimeNotRunning } from '../runtime/state';
+import { isChatClosed } from './run-state';
 import type { ChatMessage } from './types';
 import type { ReplyOutcome } from './transcript/reducer';
 import type { ReplyTranscript } from './transcript/reply-transcript';
@@ -37,17 +38,21 @@ export function turnErrorResult(error: unknown): { result: TurnResult; notConnec
 }
 
 /** How a turn's result ends the reply (chat-transcript, design.md Decision 3). */
-export function replyOutcome(result: TurnResult): ReplyOutcome {
+export function replyOutcome(result: TurnResult, reason?: unknown): ReplyOutcome {
   if (result.runtimeLost) return { status: 'stopped-unexpectedly', error: result.error };
-  return { status: result.status, ...(result.error !== undefined ? { error: result.error } : {}) };
+  return {
+    status: result.status,
+    ...(result.error !== undefined ? { error: result.error } : {}),
+    ...(result.status === 'cancelled' && isChatClosed(reason) ? { cause: 'chat-closed' as const } : {}),
+  };
 }
 
 /**
  * The message is final: no later output reaches it. Running blocks stop, the note for how the turn
  * ended is added, and the reply text is only the agent's own text (Copy and Insert use it).
  */
-export function finishReply(reply: ChatMessage, transcript: ReplyTranscript, result: TurnResult, started: number, now: number): void {
-  const outcome = replyOutcome(result);
+export function finishReply(reply: ChatMessage, transcript: ReplyTranscript, result: TurnResult, started: number, now: number, reason?: unknown): void {
+  const outcome = replyOutcome(result, reason);
   transcript.finish(outcome, result.text);
   const { tokens } = transcript.state;
   reply.content = transcript.replyText;

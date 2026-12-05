@@ -292,3 +292,15 @@ test('user-turn (message-edit): the reducer ignores it and adds no item', () => 
   state = R.reduce(state, ev('user-turn', { eventId: 'evt-1', sessionId: 's-1' })).state;
   assert.deepEqual(R.listItems(state), []);
 });
+
+test('finish("cancelled") with the cause "chat-closed" ends running tools and sub-agents as "cancelled: chat closed"; the note stays "Cancelled"', () => {
+  let state = R.emptyTranscript();
+  state = R.reduce(state, ev('tool-start', { toolCallId: 'busy', toolName: 'bash' })).state;
+  const closed = R.listItems(R.finish(state, { status: 'cancelled', cause: 'chat-closed' }, 5).state);
+  assert.equal(closed[0].status, 'stopped');
+  assert.equal(closed[0].ending, 'cancelled');
+  assert.equal(closed[0].endingReason, 'cancelled: chat closed');
+  assert.equal(closed.at(-1).text, 'Cancelled');
+  const stopped = R.listItems(R.finish(state, { status: 'cancelled' }, 5).state);
+  assert.equal(stopped[0].endingReason, 'cancelled: turn stopped');
+});

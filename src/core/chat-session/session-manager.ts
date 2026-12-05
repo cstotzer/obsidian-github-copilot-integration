@@ -535,6 +535,15 @@ export class ChatSessionManager {
   }
 
   /**
+   * Denies the open approval cards of every session of the view with `reason`;
+   * no session is disconnected or forgotten (the deny half of `closeAll()`,
+   * gap-cleanup-2, Decision 3).
+   */
+  denyAllOpenPermissions(reason: DenyOpenReason): void {
+    for (const session of this.activeSessions.values()) denyOpen(session, reason, this.log);
+  }
+
+  /**
    * Closes every session of the view (view closed, unload, Reconnect). The open
    * cards of all sessions are denied before this returns its promise and before
    * any disconnect, so a caller that cancels the turn right after sees the
@@ -542,8 +551,8 @@ export class ChatSessionManager {
    */
   async closeAll(): Promise<void> {
     const sessions = Array.from(this.activeSessions.entries());
+    this.denyAllOpenPermissions('closed');
     this.forgetAllSessions();
-    for (const [, session] of sessions) denyOpen(session, 'closed', this.log);
     await Promise.all(sessions.map(([threadId, session]) => this.trackClosing(threadId, this.disconnect(session))));
   }
 

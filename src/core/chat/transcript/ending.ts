@@ -73,6 +73,9 @@ const CANCELLED = {
 /** A running call the turn's end left behind (`finish()`). */
 export const TURN_ENDED_WHILE_RUNNING: EndingInfo = CANCELLED.turnEnded;
 
+/** A running call a closed chat view left behind (`finish()` with the cause `chat-closed`). */
+export const CHAT_CLOSED_WHILE_RUNNING: EndingInfo = CANCELLED.closed;
+
 /** A sub-agent the CLI ended as cancelled. */
 export const SUBAGENT_CANCELLED: EndingInfo = CANCELLED.subagent;
 

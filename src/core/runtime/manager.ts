@@ -46,14 +46,21 @@ export interface ManagerTimers {
   clearTimeout(handle: unknown): void;
 }
 
+/** Why the CLI is about to stop: the plugin unloads, or a stop or Reconnect restarts it. */
+export type BeforeStopCause = 'unload' | 'restart';
+
 export interface RuntimeManagerOptions<S> {
   launcher: CliLauncher;
   factory: CopilotRuntimeFactory<S>;
   store: RuntimeSettingsSource;
   /** The runtime-connection Log. */
   log: Log;
-  /** Runs before a running CLI is stopped: cancel chat turns, close chat sessions. */
-  beforeStop?: () => Promise<void>;
+  /**
+   * Runs before a running CLI is stopped: cancel chat turns, close chat sessions.
+   * `cause` is `'unload'` for the plugin's shutdown and `'restart'` for a stop or a
+   * Reconnect, so a chat can word the end of its turn (gap-cleanup-2, Decision 11).
+   */
+  beforeStop?: (cause: BeforeStopCause) => Promise<void>;
   timers?: ManagerTimers;
   now?: () => number;
   restartDebounceMs?: number;
@@ -381,7 +388,7 @@ export class RuntimeManager<S> {
       const seconds = this.shutdownTimeoutMs / 1000;
       this.log.debug(`Stopping Copilot CLI on unload (waiting up to ${seconds} s)`);
       const began = this.now();
-      await this.runBeforeStop();
+      await this.runBeforeStop('unload');
       const stopped = await this.stopWithin(runtime, this.shutdownTimeoutMs);
       let result: ShutdownResult = 'stopped';
       if (stopped) {
@@ -618,7 +625,7 @@ export class RuntimeManager<S> {
       return;
     }
     const began = this.now();
-    await this.runBeforeStop();
+    await this.runBeforeStop('restart');
     try {
       await runtime.stop();
     } catch (error) {
@@ -629,9 +636,9 @@ export class RuntimeManager<S> {
     this.setState({ status: 'stopped' }, { durationMs: this.now() - began });
   }
 
-  private async runBeforeStop(): Promise<void> {
+  private async runBeforeStop(cause: BeforeStopCause): Promise<void> {
     try {
-      await this.options.beforeStop?.();
+      await this.options.beforeStop?.(cause);
     } catch (error) {
       this.log.warn('Closing chat sessions before the stop failed', error);
     }
