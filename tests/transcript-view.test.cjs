@@ -680,6 +680,19 @@ test('tool row: a create row for a missing in-scope note shows the unresolved id
   }
 });
 
+test('tool row: a create row read back from saved items shows the unresolved identity link (the missingNote path, gap-cleanup-1 1.1)', () => {
+  const S = loadSource('core/chat/transcript/saved.ts');
+  const [saved] = S.toSavedItems([tool('n', { name: 'vault_create_note', title: undefined, summary: 'Ideas/New.md', mainArg: 'Ideas/New.md', mainArgIsPath: true, status: 'failed' })]);
+  const [read] = S.readSavedItems(JSON.parse(JSON.stringify([saved])));
+  const { ctx } = context({ notes: fakeNotes(['Projects/Plan.md'], { basePath: '/Users/me/Vault' }) });
+  const container = new FakeElement();
+  new TranscriptView(container, ctx).render([read]);
+  const [a] = noteRowLinks(rows(container)[0]);
+  assert.equal(a.textContent, 'New');
+  assert.equal(a.getAttribute('data-note-path'), 'Ideas/New.md');
+  assert.ok(a.hasClass('is-unresolved'));
+});
+
 test('tool row: after the note exists, the next update shows the resolved link', () => {
   const { row, ctx, view, item, container } = createRow('Ideas/New.md', { status: 'running' });
   assert.ok(noteRowLinks(row)[0].hasClass('is-unresolved'));

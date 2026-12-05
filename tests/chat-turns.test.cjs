@@ -694,6 +694,42 @@ test('log: a note that cannot be read for context is logged at error from vault-
   assert.ok(!logged.some((e) => e.text.includes('Secret.md')), 'the error message holds a path and is not logged');
 });
 
+// ── model fallback (gap-cleanup-1 1.1): a model the catalog no longer offers ──
+
+/** A model picker fake that keeps the options `populateModelSelect()` creates. */
+function fallbackChat(model, catalog) {
+  const { chat, thread: t } = createChat();
+  t.model = model;
+  chat.host.values.availableModels = catalog;
+  chat.modelSelect = {
+    disabled: false, value: '', options: [],
+    empty() { this.options = []; },
+    createEl(_tag, option) { const el = { value: option.value, text: option.text }; this.options.push(el); return el; },
+  };
+  chat.defaultChatModel = () => 'auto';
+  chat.closed = [];
+  chat.sessionManager.closeSession = async (id) => { chat.closed.push(id); };
+  return { chat, thread: t };
+}
+
+test('model fallback: a conversation whose model is not offered takes the first model, is saved and its session is closed', () => {
+  const { chat, thread: t } = fallbackChat('gone', [{ id: 'auto', name: 'Auto' }, { id: 'big', name: 'Big' }]);
+  chat.populateModelSelect();
+  assert.equal(t.model, 'auto');
+  assert.equal(chat.modelSelect.value, 'auto');
+  assert.equal(chat.saveCount, 1);
+  assert.deepEqual(chat.closed, ['t1']);
+});
+
+test('model fallback: a catalog that offers the conversation\'s model leaves model and session alone', () => {
+  const { chat, thread: t } = fallbackChat('big', [{ id: 'auto', name: 'Auto' }, { id: 'big', name: 'Big' }]);
+  chat.populateModelSelect();
+  assert.equal(t.model, 'big');
+  assert.equal(chat.modelSelect.value, 'big');
+  assert.equal(chat.saveCount, 0);
+  assert.deepEqual(chat.closed, []);
+});
+
 // ── executeAction ─────────────────────────────────────────────────────────────
 
 function createActionPlugin() {
