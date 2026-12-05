@@ -1509,3 +1509,95 @@
   margin-left: auto;
   color: var(--text-faint);
 }
+
+/* The Changed notes block, between the status line and the input (turn-review, design.md Decision 8):
+   one row per note the agent changed, with Accept and Decline as icon buttons, and Accept all and Decline all below. */
+.copilot-changed-notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-2-1);
+  margin: 0 var(--size-4-4) var(--size-2-3);
+  padding: var(--size-2-3) var(--size-4-3);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  font-size: var(--font-ui-small);
+}
+
+.copilot-changed-notes.is-hidden {
+  display: none;
+}
+
+.copilot-changed-notes-header {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2-3);
+  font-weight: var(--font-semibold);
+  color: var(--text-muted);
+}
+
+.copilot-changed-notes-count {
+  font-weight: var(--font-normal);
+  color: var(--text-faint);
+}
+
+.copilot-changed-notes-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 10em;
+  overflow-y: auto;
+}
+
+.copilot-changed-notes-row {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2-3);
+  min-width: 0;
+}
+
+.copilot-changed-notes-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.copilot-changed-notes-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--size-2-1);
+}
+
+.copilot-changed-notes-actions .clickable-icon {
+  padding: var(--size-2-1);
+}
+
+.copilot-changed-notes-actions .clickable-icon svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+/* The warning style of Decline as an icon button: the icon in the error colour, without a filled background. */
+.copilot-changed-notes-actions .clickable-icon.mod-destructive,
+.copilot-changed-notes-actions .clickable-icon.mod-warning {
+  background: transparent;
+  color: var(--text-error);
+}
+
+.copilot-changed-notes-actions .clickable-icon.mod-destructive:hover,
+.copilot-changed-notes-actions .clickable-icon.mod-warning:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-error);
+}
+
+.copilot-changed-notes-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--size-2-2);
+  margin-top: var(--size-2-1);
+}
+
+.copilot-changed-notes-footer button {
+  font-size: var(--font-ui-smaller);
+}

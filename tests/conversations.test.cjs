@@ -21,9 +21,11 @@ const { Conversations } = loadSource('ui/chat/conversations.ts', {
 const thread = (id, messages = []) => ({ id, model: 'auto', messages, created: 1, updated: 1 });
 const message = (id, content = id) => ({ id, role: 'user', content, timestamp: 1 });
 
-function setup({ threads = [thread('t1')], current = 't1' } = {}) {
+function setup({ threads = [thread('t1')], current = 't1', elsewhere = false } = {}) {
   const { logger, entries } = recordingLogger();
   const calls = [];
+  /** The reviews accepted, as [conversation, trigger] (turn-review). */
+  const accepted = [];
   const data = { threads, currentThreadId: current, autoIncludeContext: true };
   const run = new ChatRunState();
   run.setCurrentThread(current);
@@ -62,8 +64,10 @@ function setup({ threads = [thread('t1')], current = 't1' } = {}) {
     renderMessages: () => calls.push('renderMessages'),
     renderTodos: (id) => calls.push(`renderTodos ${id}`),
     setTitle: (text) => { titles.push(text); calls.push(`title ${text}`); },
+    acceptReviews: (id, trigger) => accepted.push([id, trigger]),
+    shownElsewhere: () => elsewhere,
   });
-  return { conversations, run, data, calls, titles, entries, store };
+  return { conversations, run, data, calls, titles, entries, store, accepted };
 }
 
 test('conversations: current is the shown conversation, or null', () => {
@@ -232,4 +236,34 @@ test('conversations: openRename opens the dialog with the title and renames the 
   Conversations.lastRename.onSubmit('New');
   await new Promise((resolve) => setImmediate(resolve));
   assert.ok(calls.includes('store.rename t1 New'));
+});
+
+// ── turn-review: leaving accepts the open reviews (design.md Decision 9, task 4.2) ──
+
+test('reviews: a switch with one view accepts the conversation left; a second view showing it keeps them', () => {
+  const alone = setup({ threads: [thread('t1', [message('m1')]), thread('t2', [message('m2')])] });
+  alone.conversations.switchTo('t2');
+  assert.deepEqual(alone.accepted, [['t1', 'switch']]);
+  const shared = setup({ threads: [thread('t1', [message('m1')]), thread('t2', [message('m2')])], elsewhere: true });
+  shared.conversations.switchTo('t2');
+  assert.deepEqual(shared.accepted, []);
+});
+
+test('reviews: a new conversation over one with messages accepts it, unless another view shows it', () => {
+  const alone = setup({ threads: [thread('t1', [message('m1')])] });
+  alone.conversations.createNew();
+  assert.deepEqual(alone.accepted, [['t1', 'new-conversation']]);
+  const shared = setup({ threads: [thread('t1', [message('m1')])], elsewhere: true });
+  shared.conversations.createNew();
+  assert.deepEqual(shared.accepted, []);
+});
+
+test('reviews: a delete always accepts, for the shown conversation, another one, and while another view shows it', async () => {
+  const shown = setup({ threads: [thread('t1', [message('m1')]), thread('t2', [message('m2')])], elsewhere: true });
+  await shown.conversations.deleting('t1');
+  assert.deepEqual(shown.accepted[0], ['t1', 'delete'], 'also while another view shows it');
+  assert.equal(shown.accepted.length, 1, 'leaving as part of the delete does not accept again');
+  const other = setup({ threads: [thread('t1', [message('m1')]), thread('t2', [message('m2')])] });
+  await other.conversations.deleting('t2');
+  assert.deepEqual(other.accepted, [['t2', 'delete']]);
 });

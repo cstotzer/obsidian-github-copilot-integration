@@ -1,4 +1,4 @@
-import { Editor, FileSystemAdapter, Plugin, Notice } from 'obsidian';
+import { Editor, FileSystemAdapter, Plugin, Notice, type TAbstractFile } from 'obsidian';
 import type { CopilotSession } from './core/ports/copilot-session';
 import { existsSync } from 'fs';
 import { homedir } from 'os';
@@ -17,7 +17,8 @@ import { actionsSection, type ActionSettings } from './core/actions/settings';
 import { chatSection } from './core/chat/settings';
 import { chatSessionSection, type ChatSessionSettings } from './core/chat-session/settings';
 import { vaultToolsSection, type VaultToolsSettings } from './core/vault-tools/settings';
-import { undoNoticeParts } from './core/vault-tools/journal';
+import { NO_ACTIVE_NOTE_NOTICE, declineNoticeParts, noReviewNoticeParts, restartNotice } from './core/vault-tools/review-notices';
+import { ObsidianReviewCount } from './adapters/obsidian/review-count';
 import { noteNoticeDeps, showNoteNotice } from './ui/chat/note-notice';
 import { NoteNameIndex } from './core/notes/note-identity';
 import { NotePicker } from './core/notes/note-picker';
@@ -233,6 +234,7 @@ export default class CopilotPlugin extends Plugin {
       noteNames: () => this.noteNames,
       notePicker: () => this.notePicker,
       deleteConversation: (id) => this.deleteConversation(id),
+      conversationShownElsewhere: (id, view) => this.chatViews.shownElsewhere(id, view as CopilotChatView),
       messagesRemoved: (id, options) => this.messagesRemoved(id, options),
       refreshChatTitles: () => this.refreshChatTitles(),
       reportConversationSaveFailure: () => this.reportConversationSaveFailure(),
@@ -249,9 +251,13 @@ export default class CopilotPlugin extends Plugin {
     this.startVaultTools();
     // A note created, deleted or renamed changes which names are unique: the next label lookup rebuilds the index (note-link-display, Decision 3).
     for (const event of ['create', 'delete', 'rename'] as const) {
-      this.registerEvent(this.app.vault.on(event as 'create', () => {
+      this.registerEvent(this.app.vault.on(event as 'rename', (file?: TAbstractFile, oldPath?: string) => {
         this.noteNames.invalidate();
         this.notePickerInstance?.invalidate();
+        // A review follows its note when it is renamed or moved, and closes when it is deleted (turn-review, Decision 2).
+        if (!file) return;
+        if (event === 'rename' && oldPath !== undefined) this.vaultTools?.reviews.renamed(oldPath, file.path);
+        else if (event === 'delete') this.vaultTools?.reviews.deleted(file.path);
       }));
     }
     // "Allowed folders" decides which notes the picker offers (note-link-input, Decision 3).
@@ -348,12 +354,13 @@ export default class CopilotPlugin extends Plugin {
       },
     });
 
-    // Undo of agent writes for this Obsidian run (vault-undo, design.md Decision 5); no default hotkey (Ctrl+Z is the editor's).
+    // Declines the agent's changes in the active note (turn-review, Decision 11); no default hotkey.
+    // The id stays `undo-last-agent-edit`, so a hotkey the user set for the old command still runs this one.
     this.addCommand({
       id: 'undo-last-agent-edit',
-      name: 'Undo last agent edit',
+      name: 'Decline agent changes in this note',
       callback: () => {
-        void this.undoLastAgentEdit();
+        void this.declineActiveNote();
       },
     });
 
@@ -684,21 +691,47 @@ export default class CopilotPlugin extends Plugin {
     new Notice('Copilot Agents could not save a conversation. See the log.', 10000);
   }
 
-  /** Undoes the newest applied agent write not undone yet, and says how it went (vault-undo). */
-  async undoLastAgentEdit(): Promise<void> {
-    const outcome = (await this.vaultTools?.journal.undoLast('command')) ?? null;
-    showNoteNotice(undoNoticeParts(outcome), noteNoticeDeps(this.app, this.noteNames, this.logger.forSource('vault-tools')));
+  /**
+   * Declines the open review of the active note and says how it went (turn-review, Decision 11): the review of the
+   * conversation the active chat view shows, else the one with the newest write.
+   */
+  async declineActiveNote(): Promise<void> {
+    const deps = noteNoticeDeps(this.app, this.noteNames, this.logger.forSource('vault-tools'));
+    const file = this.app.workspace.getActiveFile();
+    const reviews = this.vaultTools?.reviews;
+    if (!reviews || !file || file.extension !== 'md') {
+      showNoteNotice(NO_ACTIVE_NOTE_NOTICE, deps);
+      return;
+    }
+    const open = reviews.reviewsOf(file.path);
+    if (open.length === 0) {
+      showNoteNotice(noReviewNoticeParts(file.path), deps);
+      return;
+    }
+    const shown = this.chatViews.shownConversationId();
+    const pick = open.find((review) => review.conversationId === shown) ?? open.reduce((newest, review) => (review.at > newest.at ? review : newest));
+    const outcome = await reviews.decline(pick.conversationId, file.path, 'command');
+    if (outcome) showNoteNotice(declineNoticeParts(outcome), deps);
   }
 
   /** The vault tools on the settings store; their read rules go into toolRules (vault-tools, ADR 0022). */
   startVaultTools(): void {
+    const count = new ObsidianReviewCount(this.app);
     this.vaultTools = new VaultTools({
       port: this.vaultPort,
       log: this.logger.forSource('vault-tools'),
       settings: () => this.settingsStore.get('vaultTools'),
       conversationExists: (id) => this.conversations.data.threads.some((thread) => thread.id === id),
+      reviewCount: count,
     });
     this.vaultTools.registerRules(this.toolRules);
+    // Reviews end with a restart: the ones open at the end of the last run count as accepted (turn-review, Decision 10).
+    const stale = count.read();
+    if (stale > 0) {
+      new Notice(restartNotice(stale), 10000);
+      this.logger.forSource('vault-tools').info(`Reviews accepted by restart: ${stale}`);
+      count.write(0);
+    }
   }
 
   /** Starts the log file and applies the log settings live (diagnostics-logging). */

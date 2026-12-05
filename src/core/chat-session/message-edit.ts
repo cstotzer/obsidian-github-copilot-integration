@@ -94,7 +94,7 @@ export function editDialogText(plan: EditPlan, options: { draft: boolean }): Edi
     first,
     ...(plan.mode.kind === 'reset' ? ["Copilot's memory of this conversation is reset."] : []),
     ...(options.draft ? ['The text in the input is replaced.'] : []),
-    "The agent's note edits from these turns stay in your notes.",
+    "The agent's note edits from these turns stay in your notes and in Changed notes.",
     'This cannot be undone.',
   ].join(' ');
   return { title: 'Edit message', body, confirm: 'Remove and edit', cancel: 'Cancel' };

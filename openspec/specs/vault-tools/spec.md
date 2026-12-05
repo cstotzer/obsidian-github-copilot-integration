@@ -313,108 +313,6 @@ An applied write SHALL be logged from `vault-tools` at info with the tool, the p
 - **WHEN** the user allows the agent's create of `[[Ideas]]` and it is written
 - **THEN** the log has a `vault-tools` info line naming `vault_create_note`, `Inbox/Ideas.md`, its size and that the location for new notes placed it
 
-### Requirement: An applied agent write can be undone from its card
-The one-line form of an approved vault write's card SHALL offer an Undo button once the write was applied. Undo SHALL restore the note's text from before the write, or, for a note the agent created, move the note to the trash as Obsidian's "Deleted files" setting says. After an undo, the line SHALL say that the write was undone and SHALL offer no Undo button.
-
-#### Scenario: Undo an edit
-- **GIVEN** the user allowed an edit that changed "Status: draft" to "Status: final" in `Projects/Plan.md`
-- **WHEN** the user clicks Undo on that card's line
-- **THEN** the note holds "Status: draft" again, and the line says the edit was undone
-
-#### Scenario: Undo a created note
-- **GIVEN** the user allowed the agent to create `Projects/Ideas.md`
-- **WHEN** the user clicks Undo on that card's line
-- **THEN** `Projects/Ideas.md` is moved to the trash
-
-#### Scenario: A denied or refused write
-- **WHEN** a write was denied, or failed because the note changed
-- **THEN** its card's line offers no Undo button
-
-### Requirement: Undo does not depend on the scope or the note-changes setting
-An undo SHALL NOT depend on "Allowed folders" or on "Agents can change notes". It only reverses the agent's own write, and only while the note still holds the text the agent wrote.
-
-#### Scenario: The folder is no longer allowed
-- **GIVEN** the agent's edit of `Projects/Plan.md` was applied, and the user then set "Allowed folders" to `Journal` and turned "Agents can change notes" off
-- **WHEN** the user clicks Undo on that card's line
-- **THEN** the note holds its text from before the edit again
-
-### Requirement: The command "Undo last agent edit" undoes the newest write
-The plugin SHALL offer the command "Undo last agent edit". It SHALL undo the newest applied agent write of the current Obsidian run that was not undone yet, as the Undo button does. Without such a write, it SHALL show a notice saying there is no agent edit to undo in this Obsidian session.
-
-#### Scenario: Two edits
-- **GIVEN** the agent applied an edit to `A.md`, then one to `B.md`
-- **WHEN** the user runs "Undo last agent edit" twice
-- **THEN** the first run undoes the edit of `B.md`, the second the edit of `A.md`
-
-#### Scenario: Nothing to undo
-- **WHEN** the user runs "Undo last agent edit" and no agent write was applied since Obsidian started
-- **THEN** a notice says there is no agent edit to undo in this Obsidian session
-
-### Requirement: Undo is refused when the note changed since the write
-An undo SHALL change the vault only if the note still holds exactly the text the agent wrote. Otherwise it SHALL change nothing and show a notice naming the note by its label as a link and the reason: the note changed since the agent's write, or it no longer exists (the link then in the unresolved look, and a click on it SHALL NOT create the note). The Undo button SHALL stay available, so the user can try again after reverting their own change.
-
-#### Scenario: The user typed in the note after the write
-- **GIVEN** the agent's edit of `Projects/Plan.md` was applied, and the user then typed in the note
-- **WHEN** the user clicks Undo on that card's line
-- **THEN** the note keeps the user's typing, and a notice says that "Plan" changed since the agent's edit and was not undone, with "Plan" linking to the note
-
-#### Scenario: The note was renamed
-- **GIVEN** the agent created `Projects/Ideas.md`, and the user then renamed it
-- **WHEN** the user clicks Undo
-- **THEN** nothing is moved to the trash, and a notice says that "Ideas" no longer exists, with "Ideas" as a link in the unresolved look
-- **AND** clicking "Ideas" creates no note and says that the note was not found
-
-### Requirement: Undo lasts for the current Obsidian run
-Agent writes SHALL be undoable until Obsidian restarts or the plugin reloads, and only the most recent writes up to a fixed number SHALL be kept. The Undo button SHALL say so in its tooltip. After a restart, a saved reply's card lines SHALL show no Undo button.
-
-#### Scenario: After a restart
-- **GIVEN** the agent applied an edit, and Obsidian restarted
-- **WHEN** the user opens that conversation
-- **THEN** the card's line shows no Undo button, and "Undo last agent edit" says there is nothing to undo
-
-### Requirement: The agent is told about an undo with the next message
-After an undo is applied, the plugin SHALL tell the agent of the conversation the write came from, with that conversation's next user message, before the user's text and not shown in the chat. The note SHALL name the note by its link from the vault root, not by its path, and the tool; say that the user undid the edit or creation and that the note is back to its earlier text or in the trash; and ask the agent to read it again. It SHALL hold no note text.
-
-#### Scenario: Undo from the button
-- **GIVEN** the agent's edit of `Animals/Sloths.md` in a conversation was applied, and the user clicked Undo on its card's line
-- **WHEN** the user sends "What did you change in Sloths?" in that conversation
-- **THEN** the agent gets, before that text, a note that the user undid its vault_edit_note of `[[Animals/Sloths]]`, that the note is back to its earlier text, and that it should read it again; the chat shows the user's message without the note
-- **AND** the note does not contain `Animals/Sloths.md`
-
-#### Scenario: Undo from the command
-- **GIVEN** the agent created `Projects/Ideas.md` in a conversation, and the user ran "Undo last agent edit"
-- **WHEN** the user sends the next message in that conversation
-- **THEN** the agent gets a note that the user undid its vault_create_note of `[[Projects/Ideas]]` and that the note is in the trash
-
-### Requirement: Undo notes are sent once, in order, for applied undos only
-There SHALL be one note per applied undo, sent once, in the order the undos happened. A refused or failed undo SHALL send nothing. An undo while a reply of that conversation is running SHALL be sent with the next message, not to the running reply. When the conversation no longer exists, its note SHALL be dropped.
-
-#### Scenario: A refused undo sends nothing
-- **GIVEN** the user's Undo was refused because the note changed since the agent's edit
-- **WHEN** the user sends the next message in that conversation
-- **THEN** the agent gets the user's message with no note
-
-#### Scenario: Two undos in a row
-- **GIVEN** the user undid the agent's edit of `B.md`, then the one of `A.md`, both from one conversation
-- **WHEN** the user sends the next message in that conversation
-- **THEN** the agent gets one note with two lines, `B.md` first, then `A.md`, and the message after that gets no note
-
-#### Scenario: An undo while a reply runs
-- **GIVEN** a reply of a conversation is running, and the user undoes an earlier edit of that conversation
-- **WHEN** the reply ends and the user sends the next message
-- **THEN** the note goes with that message, and the running reply got none
-
-### Requirement: Undo is logged without note content
-Each undo SHALL be logged from `vault-tools`: at info when it is applied (the path, whether the note was restored or moved to the trash, and the trigger: `button` or `command`), and at info when it is refused (the path, the reason and the trigger). A restore or trash that fails in the vault SHALL be logged at error and shown in a notice. No log line SHALL contain note text.
-
-#### Scenario: A refused undo
-- **WHEN** an undo from the Undo button is refused because the note changed
-- **THEN** the log has a `vault-tools` info line naming the path, "note changed" and `button`, and no text of the note
-
-#### Scenario: An undo from the command
-- **WHEN** "Undo last agent edit" restores a note
-- **THEN** the log has a `vault-tools` info line naming the path, "restored" and `command`
-
 ### Requirement: The write tools describe note text as Obsidian Flavored Markdown
 The tool definitions of `vault_create_note` and `vault_edit_note` SHALL say that the note text is Obsidian Flavored Markdown. Their `content` and `new_text` parameter descriptions SHALL say the same and SHALL say that the text is not wrapped in a code fence, so every caller of the write tools, including sub-agents, sees the note format.
 
@@ -541,25 +439,6 @@ A write card SHALL name its note above the diff by the note's label (the shortes
 - **WHEN** the agent creates a note that goes to the vault root
 - **THEN** its card says that the new note goes to the vault root
 
-### Requirement: Undo notices name the note by its label
-Every undo notice that names a note SHALL name it by its label as a link: while the note exists, a click opens it; once it no longer exists, the link SHALL show as unresolved, and a click SHALL NOT create the note but SHALL say that the note was not found. Whether the note exists SHALL be checked when the link is clicked.
-
-#### Scenario: Undo an edit
-- **GIVEN** the user allowed an edit of `Projects/Plan.md`
-- **WHEN** the user clicks Undo on that card's line, or runs "Undo last agent edit"
-- **THEN** a notice says that the agent's edit of "Plan" was undone, with "Plan" as a link that opens the note
-
-#### Scenario: Undo a created note
-- **GIVEN** the user allowed the agent to create `Projects/Ideas.md`
-- **WHEN** the user clicks Undo on that card's line
-- **THEN** a notice says that "Ideas" was moved to the trash, with "Ideas" as a link in the unresolved look
-- **AND** when the user clicks "Ideas", no note is created, and a notice says that the note "Ideas" was not found
-
-#### Scenario: The note is gone after the notice was shown
-- **GIVEN** a notice says that the agent's edit of "Plan" was undone, with "Plan" as a link
-- **WHEN** the user deletes `Projects/Plan.md` and then clicks "Plan" in the notice
-- **THEN** no note is created, and a notice says that the note "Plan" was not found
-
 ### Requirement: A create link places the note as Obsidian does
 The create tool SHALL place a note given as a link where Obsidian creates the note for an unresolved link followed from no note: a link with a folder part at that path from the vault root; a link without a folder in the folder "Default location for new notes" gives, where a click on that link in the chat creates it. Display text SHALL be ignored. The scope rules SHALL be checked on the resulting path.
 
@@ -608,3 +487,164 @@ The create tool's description SHALL give a full-folder link as its example, say 
 #### Scenario: The description
 - **WHEN** a chat session is created
 - **THEN** the create tool's description gives an example full-folder link such as `[[Projects/Ideas]]`, says that a link without a folder goes where Obsidian creates new notes and that a vault path works too, and contains no example ending in `.md`
+
+### Requirement: Each note the agent changed has one open review per conversation
+An applied agent write SHALL open a review of its note in the conversation it ran in, or add to that conversation's open review of the note. A review SHALL span turns: later writes to the same note add to it until it is accepted or declined. A write in another conversation SHALL open that conversation's own review. Sending the next message SHALL NOT wait for any review.
+
+#### Scenario: Two turns edit the same note
+- **GIVEN** in one conversation the agent edited `Projects/Plan.md` in one turn
+- **WHEN** the agent edits `Projects/Plan.md` again in the next turn
+- **THEN** the conversation has one open review of `Projects/Plan.md`, holding both edits
+
+#### Scenario: A write after a decline
+- **GIVEN** the user declined the review of `Projects/Plan.md`
+- **WHEN** the agent edits `Projects/Plan.md` again
+- **THEN** a new review of `Projects/Plan.md` opens, starting from the note's text before that edit
+
+#### Scenario: The next message is not blocked
+- **GIVEN** the conversation has an open review
+- **WHEN** the user sends a message
+- **THEN** the message is sent and the review stays open
+
+### Requirement: Accept closes a review and leaves the note as it is
+Accepting a review SHALL close it and SHALL NOT change the note.
+
+#### Scenario: Accept an edit
+- **GIVEN** an open review of `Projects/Plan.md`
+- **WHEN** the user accepts it
+- **THEN** the review is closed and `Projects/Plan.md` keeps its current text
+
+### Requirement: Decline reverts only the agent's changes the user did not touch
+Declining a review of a note that existed before SHALL revert each change of the agent's writes in that review, newest first, on the note's text as it is at that moment, and SHALL keep every change the user made. Where the user edited a line the agent changed, the user's text SHALL stay. A line the user only added or removed next to a line the agent changed SHALL NOT keep the agent's change. A notice SHALL say the changes were declined and, when changes stayed, how many. The review SHALL close.
+
+#### Scenario: The user edited another line
+- **GIVEN** the agent changed "Status: draft" to "Status: final" in `Projects/Plan.md`, and the user then added a line "Owner: Kim" elsewhere in the note
+- **WHEN** the user declines the review
+- **THEN** the note holds "Status: draft" and still holds "Owner: Kim"
+
+#### Scenario: The user added a line right below the agent's line
+- **GIVEN** the agent changed "Status: draft" to "Status: final" in `Projects/Plan.md`, and the user then added a line "Owner: Kim" directly below it
+- **WHEN** the user declines the review
+- **THEN** the note holds "Status: draft" followed by "Owner: Kim", and the notice does not say that a change stayed
+
+#### Scenario: The user edited the agent's line
+- **GIVEN** the agent changed "Status: draft" to "Status: final", and the user then changed that line to "Status: final (checked)"
+- **WHEN** the user declines the review
+- **THEN** the line stays "Status: final (checked)", and the notice says one change stayed because the user had edited it
+
+#### Scenario: A typed key during a decline
+- **WHEN** the user declines a review while typing in the note
+- **THEN** no typed character is lost
+
+### Requirement: Decline of a note the agent created moves it to the trash
+Declining a review that started with the agent creating the note SHALL move the note to the trash as Obsidian's "Deleted files" setting says, but only while the note holds exactly what the agent wrote. If the user edited it, the decline SHALL change nothing, SHALL show a notice that says so, and the review SHALL stay open.
+
+#### Scenario: Decline a created note
+- **GIVEN** the agent created `Projects/Ideas.md`
+- **WHEN** the user declines its review
+- **THEN** `Projects/Ideas.md` is in the trash and the review is closed
+
+#### Scenario: Decline a created note the user edited
+- **GIVEN** the agent created `Projects/Ideas.md`, and the user then typed in it
+- **WHEN** the user declines its review
+- **THEN** the note stays, a notice says it was not moved to the trash because the user edited it, and the review stays open
+
+### Requirement: Decline does not depend on the scope or the note-changes setting
+A decline SHALL NOT depend on "Allowed folders" or on "Agents can change notes". It only reverts the agent's own writes.
+
+#### Scenario: The folder is no longer allowed
+- **GIVEN** the agent edited `Projects/Plan.md`, and the user then set "Allowed folders" to `Journal` and turned "Agents can change notes" off
+- **WHEN** the user declines the review of `Projects/Plan.md`
+- **THEN** the agent's change is reverted
+
+### Requirement: A review follows a renamed note and closes with a deleted one
+When a note with an open review is renamed or moved, the review SHALL follow it to its new path. When the note is deleted, its open reviews SHALL close without a notice. A decline of a note that no longer exists SHALL change nothing, SHALL say so in a notice, and SHALL close the review.
+
+#### Scenario: The note is renamed
+- **GIVEN** an open review of `Projects/Plan.md`
+- **WHEN** the user renames it to `Projects/Roadmap.md` and then declines the review
+- **THEN** the agent's change is reverted in `Projects/Roadmap.md`
+
+#### Scenario: The note is deleted
+- **GIVEN** an open review of `Projects/Plan.md`
+- **WHEN** the user deletes `Projects/Plan.md`
+- **THEN** the conversation has no review of `Projects/Plan.md`
+
+### Requirement: The command "Decline agent changes in this note"
+The plugin SHALL offer the command "Decline agent changes in this note", without a default hotkey. It SHALL decline the open review of the note in the active editor, as the block's Decline does. When the note has open reviews in two conversations, it SHALL decline the one shown in the active chat view, else the one with the newest write. Without an active note or an open review, a notice SHALL say so.
+
+#### Scenario: Decline from the command
+- **GIVEN** the agent edited `Projects/Plan.md`, and `Projects/Plan.md` is the active note
+- **WHEN** the user runs "Decline agent changes in this note"
+- **THEN** the agent's change is reverted and its review is closed
+
+#### Scenario: No open review
+- **WHEN** the user runs the command on a note without an open review
+- **THEN** a notice says the note has no agent changes to decline
+
+### Requirement: A conversation's open reviews are accepted when the user leaves it
+When the user switches a chat view to another conversation or starts a new conversation, and no other chat view still shows the conversation left, its open reviews SHALL be accepted. When the user deletes a conversation, its open reviews SHALL be accepted, also while another chat view shows it. Each time, a notice SHALL say how many notes were accepted.
+
+#### Scenario: Switching conversations
+- **GIVEN** the shown conversation has open reviews of two notes, and no other chat view shows it
+- **WHEN** the user switches to another conversation
+- **THEN** both reviews are accepted, and a notice says the agent's changes in 2 notes were accepted
+
+#### Scenario: Another view still shows it
+- **GIVEN** two chat views show the same conversation, which has an open review
+- **WHEN** the user switches one of them to another conversation
+- **THEN** the review stays open, and the other view still lists it
+
+#### Scenario: Deleting a conversation another view shows
+- **GIVEN** two chat views show the same conversation, which has an open review of `Projects/Plan.md`
+- **WHEN** the user deletes that conversation
+- **THEN** the review is accepted, `Projects/Plan.md` keeps its current text, and a notice says the agent's changes in "Plan" were accepted
+
+### Requirement: Open reviews do not survive a restart
+Open reviews SHALL last until Obsidian restarts or the plugin reloads, and then count as accepted. On the next start, when reviews were open at the end of the last run, a notice SHALL say how many were dropped and that their changes stay in the notes. Only that count SHALL be kept across the restart.
+
+#### Scenario: Plugin reload with open reviews
+- **GIVEN** three reviews are open
+- **WHEN** the plugin reloads
+- **THEN** a notice says that the agent's changes in 3 notes were kept because reviews end with a restart, and no review is open
+
+### Requirement: The agent is told about a declined note with the next message
+After a decline, the conversation's next user message SHALL tell the agent, as context the chat does not show, one line per declined note: its link from the vault root, that the user declined the changes, how many stayed for a partly kept note or that a created note is in the trash, and to read it again. No note text. Notes go once, in order; a refused decline sends none.
+
+#### Scenario: Decline and ask
+- **GIVEN** the user declined the review of `Animals/Sloths.md` in a conversation
+- **WHEN** the user sends "What did you change in Sloths?" there
+- **THEN** the agent gets, as context of that message, a line that the user declined its changes to `[[Animals/Sloths]]` and to read it again; the chat and the saved message show only the user's text
+- **AND** the line does not contain `Animals/Sloths.md`
+
+#### Scenario: Two declines in a row
+- **GIVEN** the user declined `B.md`, then `A.md`, both in one conversation
+- **WHEN** the user sends the next message there
+- **THEN** the agent gets two lines, `B.md` first, and the message after that gets none
+
+#### Scenario: A decline while a reply runs
+- **GIVEN** a reply of the conversation is running
+- **WHEN** the user declines a review of that conversation, and after the reply sends the next message
+- **THEN** the line goes with that message, and the running reply got none
+
+### Requirement: Reviews are logged without note content
+Reviews SHALL be logged from `vault-tools`: at info when accepted or declined (path, number of changes, and what did it: button, all, command, leaving the conversation, restart), at info when a decline kept user-edited changes (path, count), at warn when a decline or trash is refused (path, reason), at error when it fails, with a notice. No log line SHALL contain note text.
+
+#### Scenario: A decline that kept changes
+- **WHEN** a decline from the block's button keeps 2 changes the user edited in `Projects/Plan.md`
+- **THEN** the log has `vault-tools` info lines naming `Projects/Plan.md`, `button` and 2, and no text of the note
+
+#### Scenario: A refused trash
+- **WHEN** the decline of a created note is refused because the user edited it
+- **THEN** the log has a `vault-tools` warn line naming the path and the reason
+
+### Requirement: Review notices name the note by its label
+Every review notice that names a note SHALL name it by its label as a link: while the note exists, a click opens it; once it no longer exists, the link SHALL show as unresolved, and a click SHALL NOT create the note but SHALL say that the note was not found. Whether the note exists SHALL be checked when the link is clicked.
+
+#### Scenario: Decline an edit
+- **WHEN** the user declines the review of `Projects/Plan.md`
+- **THEN** a notice says the agent's changes in "Plan" were declined, with "Plan" as a link that opens the note
+
+#### Scenario: Decline a created note
+- **WHEN** the user declines the review of the created `Projects/Ideas.md`
+- **THEN** a notice says "Ideas" was moved to the trash, with "Ideas" as a link in the unresolved look, and clicking it creates no note

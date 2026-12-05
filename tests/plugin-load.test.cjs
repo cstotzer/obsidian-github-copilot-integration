@@ -87,11 +87,13 @@ function createPlugin() {
   useRecordingLogger(plugin);
   // Field initializers do not run without the constructor.
   Object.defineProperty(plugin, 'toolRules', { value: new ToolRuleRegistry() });
-  const registered = { commands: [], commandObjects: [], tabs: 0, views: [], ribbon: 0, order: [], vaultEvents: [] };
+  const registered = { commands: [], commandObjects: [], tabs: 0, views: [], ribbon: 0, order: [], vaultEvents: [], localStorage: {}, activeFile: null };
   plugin.manifest = { id: 'copilot-agents' };
   plugin.app = {
     vault: { getName: () => 'Vault', adapter: {}, on: (name, callback) => { registered.vaultEvents.push([name, callback]); return {}; } },
-    workspace: { getLeavesOfType: () => [], on: () => ({}) },
+    workspace: { getLeavesOfType: () => [], on: () => ({}), getActiveFile: () => registered.activeFile },
+    loadLocalStorage: (key) => registered.localStorage[key] ?? null,
+    saveLocalStorage: (key, value) => { if (value === null) delete registered.localStorage[key]; else registered.localStorage[key] = value; },
   };
   plugin.loadSettings = async function () { this.settingsStore = storeWith({}); };
   plugin.addSettingTab = () => { registered.tabs++; registered.order.push('settings tab'); };
@@ -350,57 +352,124 @@ test('onload creates the vault tools on the settings store, registers their read
   runtime.shutdown();
 });
 
-// ── vault-undo: the command "Undo last agent edit" (task 3.2) ──
+// ── turn-review: the command "Decline agent changes in this note" (design.md Decision 11, task 4.3) ──
 
-test('undo-last-agent-edit: registered without a hotkey; nothing to undo, then two edits undone newest first', async () => {
+test('the command: same id as the old undo command, the new name, no hotkey; no active note, no review, a decline, and two conversations', async () => {
   const { fakeVault } = require('./helpers/fake-vault.cjs');
   const { plugin, registered, gate } = createPlugin();
-  const vault = fakeVault({ notes: { 'VT/Plan.md': 'plan after', 'VT/Other.md': 'other after' } });
+  const vault = fakeVault({ notes: { 'VT/Plan.md': 'plan after', 'VT/Other.md': 'other' } });
   Object.defineProperty(plugin, 'vaultPort', { value: vault });
   const opened = [];
   plugin.app.vault.getFileByPath = (path) => (vault.stat(path) ? { path } : null);
   plugin.app.workspace.openLinkText = async (...args) => { opened.push(args); };
   await plugin.onload();
-  // onload attaches the diagnostics file sink; record the lines from here on.
-  const logEntries = [];
-  plugin.logger.setFileSink({
-    write: (r) => logEntries.push({ level: r.level, source: r.source, text: r.line.split('] ').slice(1).join('] ') }),
-    flush: async () => {},
-    close: async () => {},
-  });
   const command = registered.commandObjects.find((c) => c.id === 'undo-last-agent-edit');
-  assert.equal(command.name, 'Undo last agent edit');
+  assert.equal(command.name, 'Decline agent changes in this note');
   assert.equal(command.hotkeys, undefined);
   assert.equal(typeof command.callback, 'function');
+  const run = async () => { notices.length = 0; fragments.length = 0; command.callback(); await settle(); return notices.slice(); };
 
-  notices.length = 0;
-  fragments.length = 0;
-  command.callback();
-  await settle();
-  assert.deepEqual(notices, ['No agent edit to undo in this Obsidian session.']);
+  assert.deepEqual(await run(), ["Open a note to decline the agent's changes in it."]);
+  registered.activeFile = { path: 'VT/Plan.md', extension: 'md' };
+  assert.deepEqual(await run(), ['Plan has no agent changes to decline.']);
+  registered.activeFile = { path: 'VT/image.png', extension: 'png' };
+  assert.deepEqual(await run(), ["Open a note to decline the agent's changes in it."], 'Markdown notes only');
 
-  const journal = plugin.vaultTools.journal;
-  journal.record({ id: 'a', tool: 'vault_edit_note', path: 'VT/Plan.md', before: 'plan before', after: 'plan after' });
-  journal.record({ id: 'b', tool: 'vault_edit_note', path: 'VT/Other.md', before: 'other before', after: 'other after' });
-  command.callback();
-  await settle();
-  assert.equal(vault.textOf('VT/Other.md'), 'other before');
-  assert.equal(vault.textOf('VT/Plan.md'), 'plan after');
-  command.callback();
-  await settle();
+  // Two conversations changed the note: the one shown in the active chat view is declined.
+  registered.activeFile = { path: 'VT/Plan.md', extension: 'md' };
+  const { reviews } = plugin.vaultTools;
+  plugin.conversations = { data: { threads: ['conv-1', 'conv-2', 'conv-3'].map((id) => ({ id, model: 'auto', messages: [], created: 0, updated: 0 })) } };
+  reviews.bind('a', 'conv-1', 't1');
+  reviews.bind('b', 'conv-2', 't1');
+  plugin.vaultTools.journal.record({ id: 'a', tool: 'vault_edit_note', path: 'VT/Plan.md', before: 'plan before', after: 'plan after' });
+  plugin.vaultTools.journal.record({ id: 'b', tool: 'vault_edit_note', path: 'VT/Plan.md', before: 'plan after', after: 'plan after' });
+  plugin.chatViewsInstance = { shownConversationId: () => 'conv-1' };
+  assert.deepEqual(await run(), ["Declined the agent's changes in Plan."]);
   assert.equal(vault.textOf('VT/Plan.md'), 'plan before');
-  assert.deepEqual(notices.slice(1), ["Undid the agent's edit of Other.", "Undid the agent's edit of Plan."]);
+  assert.deepEqual(reviews.reviewsOf('VT/Plan.md').map((r) => r.conversationId), ['conv-2'], 'the other conversation keeps its review');
+  assert.match(plugin.vaultTools.declinedNotes.take('conv-1'), /\[\[VT\/Plan\]\]/);
+  assert.equal(plugin.vaultTools.declinedNotes.take('conv-2'), null);
   // The note in the notice is a link that opens the note's vault path (note-link-display, Decision 6).
-  const [link] = fragments[1].nodes.filter((node) => typeof node !== 'string');
-  assert.equal(link.getAttribute('data-note-path'), 'VT/Other.md');
+  const [link] = fragments[0].nodes.filter((node) => typeof node !== 'string');
+  assert.equal(link.getAttribute('data-note-path'), 'VT/Plan.md');
   link.dispatch('click');
-  assert.deepEqual(opened, [['VT/Other.md', '', false]]);
-  assert.deepEqual(logEntries.filter((e) => e.source === 'vault-tools' && e.level === 'info').map((e) => e.text),
-    ['Undo applied by command: VT/Other.md (restored)', 'Undo applied by command: VT/Plan.md (restored)']);
+  assert.deepEqual(opened, [['VT/Plan.md', '', false]]);
+
+  // Without a chat view showing either, the review with the newest write is declined.
+  reviews.bind('c', 'conv-3', 't1');
+  plugin.vaultTools.journal.record({ id: 'c', tool: 'vault_edit_note', path: 'VT/Plan.md', before: 'plan before', after: 'plan later' });
+  vault.setText('VT/Plan.md', 'plan later');
+  plugin.chatViewsInstance = { shownConversationId: () => null };
+  await run();
+  assert.deepEqual(reviews.reviewsOf('VT/Plan.md').map((r) => r.conversationId), ['conv-2']);
+  assert.equal(vault.textOf('VT/Plan.md'), 'plan before');
 
   gate.resolve();
   await settle();
   await plugin.runtime.shutdown();
+});
+
+test('reviews: the vault\'s rename and delete events reach the review set', async () => {
+  const { plugin, registered, gate } = createPlugin();
+  await plugin.onload();
+  const { reviews, journal } = plugin.vaultTools;
+  reviews.bind('a', 'conv-1', 't1');
+  journal.record({ id: 'a', tool: 'vault_edit_note', path: 'VT/Plan.md', before: 'x', after: 'y' });
+  const fire = (name, ...args) => registered.vaultEvents.filter(([n]) => n === name).forEach(([, callback]) => callback(...args));
+  fire('rename', { path: 'VT/Roadmap.md' }, 'VT/Plan.md');
+  assert.deepEqual(reviews.list('conv-1').map((r) => r.path), ['VT/Roadmap.md']);
+  fire('delete', { path: 'VT/Roadmap.md' });
+  assert.deepEqual(reviews.list('conv-1'), []);
+  fire('create', { path: 'VT/New.md' });
+  fire('rename');
+  gate.resolve();
+  await settle();
+  await plugin.runtime.shutdown();
+});
+
+// ── turn-review: the count of open reviews across a restart (Decision 10, task 2.5) ──
+
+test('reviews: the count is written on open and close; a start with a stored count of 3 shows the restart notice and writes 0', async () => {
+  const { plugin, registered, gate } = createPlugin();
+  registered.localStorage['copilot-agents-open-reviews'] = 3;
+  notices.length = 0;
+  await plugin.onload();
+  assert.ok(notices.includes("Copilot Agents: the agent's changes in 3 notes from the last session were kept. Reviews end when Obsidian restarts."));
+  assert.equal(registered.localStorage['copilot-agents-open-reviews'], undefined, 'written back as 0 (removed)');
+  const { reviews, journal } = plugin.vaultTools;
+  reviews.bind('a', 'conv-1', 't1');
+  journal.record({ id: 'a', tool: 'vault_edit_note', path: 'VT/Plan.md', before: 'x', after: 'y' });
+  reviews.bind('b', 'conv-1', 't1');
+  journal.record({ id: 'b', tool: 'vault_edit_note', path: 'VT/Other.md', before: 'x', after: 'y' });
+  assert.equal(registered.localStorage['copilot-agents-open-reviews'], 2);
+  reviews.acceptAll('conv-1', 'switch');
+  assert.equal(registered.localStorage['copilot-agents-open-reviews'], undefined);
+  gate.resolve();
+  await settle();
+  await plugin.runtime.shutdown();
+});
+
+test('reviews: a start with a stored count of 0 shows no notice; a stored 1 says "1 note" and logs the restart', async () => {
+  const none = createPlugin();
+  none.registered.localStorage['copilot-agents-open-reviews'] = 0;
+  notices.length = 0;
+  await none.plugin.onload();
+  assert.ok(!notices.some((text) => text.includes('from the last session')));
+  none.gate.resolve();
+  await settle();
+  await none.plugin.runtime.shutdown();
+
+  const one = createPlugin();
+  one.registered.localStorage['copilot-agents-open-reviews'] = 1;
+  const entries = useRecordingLogger(one.plugin);
+  one.plugin.logger.setFileSink = () => {}; // keep the recording sink through onload
+  notices.length = 0;
+  await one.plugin.onload();
+  assert.ok(notices.includes("Copilot Agents: the agent's changes in 1 note from the last session were kept. Reviews end when Obsidian restarts."));
+  assert.ok(entries.some((e) => e.source === 'vault-tools' && e.level === 'info' && e.text === 'Reviews accepted by restart: 1'));
+  one.gate.resolve();
+  await settle();
+  await one.plugin.runtime.shutdown();
 });
 
 // ── conversation-retention: the run at load (design.md Decisions 6 and 8) ─────

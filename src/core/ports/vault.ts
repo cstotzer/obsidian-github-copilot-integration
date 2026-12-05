@@ -63,7 +63,15 @@ export interface VaultPort {
   /** An existing note or folder whose path equals `path` ignoring case; null when there is none. */
   findIgnoringCase(path: string): string | null;
 
-  // ── Undo (vault-undo, design.md Decision 3). ──
+  /**
+   * Reads the note and writes `fn`'s answer in one step (vault.process), so a
+   * key typed meanwhile is not lost (turn-review, Decision 3): `unchanged`
+   * when `fn` gives null or the same text, `missing` when no note is at the
+   * path. Rejects on any other error. `fn` may run more than once.
+   */
+  transform(path: string, fn: (text: string) => string | null): Promise<'written' | 'unchanged' | 'missing'>;
+
+  // ── Trash (vault-undo, design.md Decision 3). ──
 
   /**
    * Moves the note to the trash (Obsidian's "Deleted files" setting) only if

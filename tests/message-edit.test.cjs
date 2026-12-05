@@ -98,7 +98,7 @@ test('dropFrom: the first message empties the conversation; an index past the en
 
 const rewind = (removed) => ({ index: 0, removed, mode: { kind: 'rewind', sessionId: 's', eventId: 'e' } });
 const reset = (removed) => ({ index: 0, removed, mode: { kind: 'reset', reason: 'no-record' } });
-const NOTES = "The agent's note edits from these turns stay in your notes.";
+const NOTES = "The agent's note edits from these turns stay in your notes and in Changed notes.";
 
 test('editDialogText: rewind with later messages says how many go with it; title and confirm are fixed', () => {
   const text = editDialogText(rewind(4), { draft: false });

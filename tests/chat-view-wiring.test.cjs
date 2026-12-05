@@ -55,7 +55,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
 const settle = async () => { for (let i = 0; i < 10; i++) await flush(); };
 
 /** A chat view opened as Obsidian does: onOpen builds the real DOM on a fake container. */
-async function openView({ note = null } = {}) {
+async function openView({ note = null, vaultTools = null, threads = [], hostValues = {} } = {}) {
   const { logger } = recordingLogger();
   const client = {
     sessions: [],
@@ -70,7 +70,9 @@ async function openView({ note = null } = {}) {
     activeNote,
     availableModels: [{ id: 'auto', name: 'Auto' }],
     conversations: { save: async () => {}, saveIndex: async () => {}, recordSession: async () => {}, summaries: () => [] },
-    chatData: { threads: [], currentThreadId: null, autoIncludeContext: true },
+    chatData: { threads, currentThreadId: null, autoIncludeContext: true },
+    vaultTools,
+    ...hostValues,
   });
   const view = new CopilotChatView({}, host);
   const containerEl = new FakeElement('div');
@@ -247,4 +249,89 @@ test('the input is mounted with the note picker and the auto-pair reader (note-l
   assert.ok(completion.log, 'the chat-session log');
   assert.equal(autoPair(), true);
   await chat.finish();
+});
+
+// ── turn-review: the Changed notes block (design.md Decision 8) and leaving (Decision 9), tasks 4.1 and 4.2 ──
+
+const { fakeVault } = require('./helpers/fake-vault.cjs');
+const { ReviewSet } = loadSource('core/vault-tools/review.ts');
+
+function reviewWorld() {
+  const vault = fakeVault({ notes: { 'VT/Plan.md': 'Status: final' } });
+  const { logger } = recordingLogger();
+  const reviews = new ReviewSet({ port: vault, log: logger.forSource('vault-tools') });
+  const vaultTools = { tools: () => [], agents: () => [], writesEnabled: false, reviews, declinedNotes: { take: () => null, putBack() {} } };
+  let n = 0;
+  const write = (conversation, path = 'VT/Plan.md') => {
+    const id = `call${++n}`;
+    reviews.bind(id, conversation, 't1');
+    reviews.add({ id, tool: 'vault_edit_note', path, before: 'Status: draft', after: 'Status: final', at: n });
+  };
+  return { vault, reviews, vaultTools, write };
+}
+const thread = (id) => ({ id, model: 'auto', messages: [{ id: `${id}-m`, role: 'user', content: 'hi', timestamp: 1 }], created: 1, updated: 1 });
+
+test('wiring: the Changed notes block sits between the status line and the input, is hidden without a review, and follows the shown conversation\'s reviews', async () => {
+  const world = reviewWorld();
+  const ui = await openView({ vaultTools: world.vaultTools });
+  const block = ui.content.find('copilot-changed-notes');
+  const children = ui.content.children;
+  assert.ok(children.indexOf(block) > children.indexOf(ui.content.find('copilot-status-line') ?? children[children.indexOf(block) - 1]), 'after the status line');
+  assert.equal(children.indexOf(block), children.indexOf(ui.content.find('copilot-chat-input-container')) - 1, 'right above the input');
+  assert.ok(block.classes.has('is-hidden'));
+  const id = ui.view.run.currentThreadId;
+  world.write('some-other-conversation');
+  assert.ok(block.classes.has('is-hidden'), 'another conversation\'s review does not show');
+  world.write(id);
+  assert.ok(!block.classes.has('is-hidden'));
+  assert.equal(block.findAll('copilot-changed-notes-row').length, 1);
+  block.find('clickable-icon').click(); // Accept
+  assert.ok(block.classes.has('is-hidden'));
+  await ui.finish();
+});
+
+test('wiring: a click on a row opens the note at its first change', async () => {
+  const world = reviewWorld();
+  const ui = await openView({ vaultTools: world.vaultTools });
+  world.write(ui.view.run.currentThreadId);
+  const link = ui.content.find('copilot-changed-notes').find('copilot-changed-notes-label').children[0];
+  link.dispatch('click', { preventDefault() {} });
+  await settle();
+  assert.equal(ui.opened.length, 1);
+  assert.deepEqual(ui.opened[0].slice(0, 2), ['VT/Plan.md', '']);
+  await ui.finish();
+});
+
+test('wiring: switching conversations accepts the reviews with one notice; a second view showing it keeps them; closing the view does not accept; delete always accepts', async () => {
+  const world = reviewWorld();
+  const threads = [thread('a'), thread('b')];
+  const ui = await openView({ vaultTools: world.vaultTools, threads, hostValues: { conversationShownElsewhere: () => false } });
+  ui.view.conversations.show(threads[0]);
+  notices.length = 0;
+  world.write('a');
+  ui.view.conversations.switchTo('b');
+  assert.equal(world.reviews.openCount, 0);
+  assert.deepEqual(notices.filter((n) => typeof n !== 'string' || n.startsWith('Accepted')).length, 1);
+
+  // A second view still shows it: the reviews stay open and the other view lists them.
+  ui.view.host.values.conversationShownElsewhere = () => true;
+  world.write('b');
+  ui.view.conversations.switchTo('a');
+  assert.equal(world.reviews.openCount, 1);
+
+  // New conversation: accepted when no other view shows it.
+  ui.view.host.values.conversationShownElsewhere = () => false;
+  ui.view.conversations.show(threads[1]);
+  ui.view.conversations.createNew();
+  assert.equal(world.reviews.openCount, 0);
+
+  // Closing the view keeps the reviews (a quit cannot be told apart).
+  world.write('b');
+  await ui.view.onClose();
+  assert.equal(world.reviews.openCount, 1);
+
+  // Deleting accepts, also while another view shows it.
+  ui.view.host.values.conversationShownElsewhere = () => true;
+  await ui.view.conversations.deleting('b');
+  assert.equal(world.reviews.openCount, 0);
 });

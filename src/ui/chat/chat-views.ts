@@ -28,6 +28,17 @@ export class ChatViews {
       .filter((view): view is CopilotChatView => view instanceof CopilotChatView);
   }
 
+  /** The conversation the active chat view shows, else the first view's; null without a view or a conversation. */
+  shownConversationId(): string | null {
+    const view = this.host.workspace().getActiveViewOfType(CopilotChatView) ?? this.list()[0];
+    return view?.run.currentThreadId ?? null;
+  }
+
+  /** Whether a chat view other than `except` shows conversation `id` (turn-review, Decision 9). */
+  shownElsewhere(id: string, except: CopilotChatView): boolean {
+    return this.list().some((view) => view !== except && view.run.currentThreadId === id);
+  }
+
   /** The first chat leaf's view, not filtered by class ("Send to Copilot Chat" has always used it so). */
   firstLeafView(): CopilotChatView | undefined {
     const leaves = this.host.workspace().getLeavesOfType(VIEW_TYPE_COPILOT_CHAT);

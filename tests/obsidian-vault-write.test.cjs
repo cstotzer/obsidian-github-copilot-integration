@@ -118,6 +118,33 @@ test('replaceIfUnchanged: another error from process is rethrown', async () => {
   await assert.rejects(vault.replaceIfUnchanged('VT/Plan.md', 'Status: draft\n', 'x'), /disk full/);
 });
 
+test('transform: written, through vault.process, with fn on the text process hands over', async () => {
+  const { app, texts, calls, stub } = stubApp();
+  stub.processSees = 'Status: final\nuser typing\n';
+  const vault = new ObsidianVault(app);
+  assert.equal(await vault.transform('VT/Plan.md', (text) => text.replace('final', 'draft')), 'written');
+  assert.equal(texts.get('VT/Plan.md'), 'Status: draft\nuser typing\n');
+  assert.deepEqual(calls, [['process', 'VT/Plan.md']]);
+});
+
+test('transform: unchanged when fn gives null or the same text', async () => {
+  const { app, texts } = stubApp();
+  const vault = new ObsidianVault(app);
+  assert.equal(await vault.transform('VT/Plan.md', () => null), 'unchanged');
+  assert.equal(await vault.transform('VT/Plan.md', (text) => text), 'unchanged');
+  assert.equal(texts.get('VT/Plan.md'), 'Status: draft\n');
+});
+
+test('transform: missing when there is no note, or a folder, at the path; another error is rethrown', async () => {
+  const { app, calls, stub } = stubApp();
+  const vault = new ObsidianVault(app);
+  assert.equal(await vault.transform('VT/Gone.md', () => 'x'), 'missing');
+  assert.equal(await vault.transform('VT', () => 'x'), 'missing');
+  assert.deepEqual(calls, []);
+  stub.processError = new Error('disk full');
+  await assert.rejects(vault.transform('VT/Plan.md', () => 'x'), /disk full/);
+});
+
 test('createIfAbsent: creates two missing parent folders, in order, then the note', async () => {
   const { app, texts, calls } = stubApp();
   const vault = new ObsidianVault(app);

@@ -136,6 +136,19 @@ export class ObsidianVault implements VaultPort {
     }
   }
 
+  async transform(path: string, fn: (text: string) => string | null): Promise<'written' | 'unchanged' | 'missing'> {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile) || !isNote(file)) return 'missing';
+    let changed = false;
+    // fn runs on the text process hands over, so a key typed meanwhile is not lost (turn-review, Decision 3).
+    await this.app.vault.process(file, (data) => {
+      const next = fn(data);
+      changed = next !== null && next !== data;
+      return changed ? (next as string) : data;
+    });
+    return changed ? 'written' : 'unchanged';
+  }
+
   async createIfAbsent(path: string, text: string): Promise<'created' | 'exists'> {
     if (this.app.vault.getAbstractFileByPath(path) || this.findIgnoringCase(path) !== null) return 'exists';
     const parts = path.split('/');

@@ -143,3 +143,13 @@ test('chat styles: the "earlier turns" divider label takes --copilot-divider-lab
   assert.match(label, /color:\s*var\(--copilot-divider-label\)/);
   assert.doesNotMatch(bodyOf('.copilot-transcript-divider.is-resumed .copilot-transcript-divider-label'), /color:/, '"Resumed" keeps the muted colour of the divider');
 });
+
+test('chat styles: the Changed notes block is hidden when empty and lays its rows out in a line (turn-review, design.md Decision 8)', () => {
+  const all = rules(css);
+  const rule = (selector) => all.find((r) => r.selector.split(',').some((s) => s.trim() === selector));
+  assert.match(rule('.copilot-changed-notes.is-hidden')?.body ?? '', /display:\s*none/);
+  assert.match(rule('.copilot-changed-notes-row')?.body ?? '', /display:\s*flex/);
+  assert.match(rule('.copilot-changed-notes-actions')?.body ?? '', /display:\s*flex/);
+  const block = all.filter((r) => r.selector.includes('copilot-changed-notes')).map((r) => r.body).join('\n');
+  assert.doesNotMatch(block, /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/);
+});

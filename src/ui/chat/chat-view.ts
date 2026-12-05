@@ -1,13 +1,14 @@
-import { ItemView, WorkspaceLeaf, MarkdownRenderer, setIcon } from 'obsidian';
+import { ButtonComponent, ItemView, Keymap, WorkspaceLeaf, MarkdownRenderer, setIcon } from 'obsidian';
 import type { ChatViewHost } from './chat-view-host';
 import { CHAT_SYSTEM_MESSAGE, ChatSessionManager, chatSystemMessage } from '../../core/chat-session/session-manager';
 import { ChatRunState, type RunChange } from '../../core/chat/run-state';
 import { defaultChatData, type ChatData } from '../../core/chat/types';
 import type { Log } from '../../core/diagnostics/logger';
 import type { TodoItem } from '../../core/ports/copilot-session';
-import { browserTimers, type RenderContext, type UndoHost } from './context';
+import { browserTimers, type RenderContext } from './context';
 import { noteNoticeDeps, showNoteNotice } from './note-notice';
-import { undoHostFor } from './undo-host';
+import { ChangedNotesView } from './changed-notes';
+import { reviewHostFor, type ReviewHost } from './review-host';
 import { mountChatInput, type ChatInput } from './chat-input';
 import { readAutoPairBrackets } from './note-link-completion';
 import { NoteActions } from './note-actions';
@@ -51,6 +52,10 @@ export class CopilotChatView extends ItemView {
   /** The last context use the CLI reported, per conversation, in this session. */
   private contextUse: Map<string, ContextUse> = new Map();
   private renderCtx: RenderContext | null = null;
+  /** The Changed notes block above the input (turn-review). */
+  private changedNotes: ChangedNotesView | null = null;
+  private unsubscribeReviews: (() => void) | null = null;
+  private reviewHostInstance: { reviews: unknown; host: ReviewHost } | null = null;
   /** The queued blocks below the messages (chat-queue). */
   private queueView: QueuedMessagesView | null = null;
   /** Note links and Insert (note-actions.ts). */
@@ -76,10 +81,11 @@ export class CopilotChatView extends ItemView {
       agents: () => host.vaultTools()?.agents() ?? [],
       // Without VaultTools the session gets no tools, so its message names none (vault-write-toggle, Decision 4).
       systemMessage: () => { const vaultTools = host.vaultTools(); return vaultTools ? chatSystemMessage(vaultTools.writesEnabled) : CHAT_SYSTEM_MESSAGE; },
-      // Undo notes for the agent (vault-undo), read when used like the tools above.
-      undoNotes: {
-        bind: (toolCallId, conversationId) => host.vaultTools()?.undoNotes.bind(toolCallId, conversationId),
-        take: (conversationId) => host.vaultTools()?.undoNotes.take(conversationId) ?? null,
+      // Declined notes for the agent (turn-review, Decision 7), read when used like the tools above.
+      turnNotes: {
+        bind: (toolCallId, conversationId, turn) => host.vaultTools()?.reviews.bind(toolCallId, conversationId, turn),
+        take: (conversationId) => host.vaultTools()?.declinedNotes.take(conversationId) ?? null,
+        putBack: (conversationId, block) => host.vaultTools()?.declinedNotes.putBack(conversationId, block),
       },
       // A conversation records its Copilot sessions (conversation-store, Decision 8).
       onSessionCreated: (threadId, sessionId) => {
@@ -127,7 +133,10 @@ export class CopilotChatView extends ItemView {
         this.todoList?.render(this.sessionManager.todos(thread.id));
         this.updateIdleStatus();
         this.context.refresh();
+        this.changedNotes?.render();
       },
+      acceptReviews: (id, trigger) => this.reviewHost()?.leave(id, trigger),
+      shownElsewhere: (id) => host.conversationShownElsewhere(id, this),
       takeBackQueue: (trigger) => this.prompt.takeBack(this.sendFlow.queue.takeAll(trigger)),
       endWalk: () => this.prompt.endWalk(),
       abort: () => this.sendFlow.abort(),
@@ -191,18 +200,34 @@ export class CopilotChatView extends ItemView {
           log: this.host.log('tool-permissions'),
         },
         notes: this.notes.resolver(),
-        undo: this.undoHost(),
       };
     }
     return this.renderCtx;
   }
 
-  /** The plugin's undo journal for the cards' Undo (vault-undo, design.md Decision 4); none before the vault tools exist. */
-  private undoHost(): UndoHost | undefined {
-    const journal = this.host.vaultTools()?.journal;
-    if (!journal) return undefined;
-    const deps = noteNoticeDeps(this.app, this.host.noteNames(), this.log);
-    return undoHostFor(journal, (parts) => showNoteNotice(parts, deps));
+  /** The review host of the Changed notes block (turn-review, Decision 8); none before the vault tools exist. */
+  private reviewHost(): ReviewHost | null {
+    const reviews = this.host.vaultTools()?.reviews;
+    if (!reviews) return null;
+    if (this.reviewHostInstance?.reviews !== reviews) {
+      const deps = noteNoticeDeps(this.app, this.host.noteNames(), this.log);
+      const names = this.host.noteNames();
+      this.reviewHostInstance = {
+        reviews,
+        host: reviewHostFor(reviews, {
+          notify: (parts) => showNoteNotice(parts, deps),
+          confirm: (options) => confirmDialog(this.app, options),
+          openAt: (path, line, newTab) => {
+            this.app.workspace
+              .openLinkText(path, '', newTab, line === null ? undefined : { eState: { line } })
+              .catch((error: unknown) => this.log.error('Could not open note', { linktext: path }, error));
+          },
+          exists: (path) => this.app.vault.getFileByPath(path) !== null,
+          label: (path) => names.identity(path).label,
+        }),
+      };
+    }
+    return this.reviewHostInstance.host;
   }
 
   getViewType(): string {
@@ -241,6 +266,9 @@ export class CopilotChatView extends ItemView {
 
   async onClose(): Promise<void> {
     this.context.stop();
+    // The open reviews stay in memory: a close cannot be told from a quit (turn-review, Decision 9).
+    this.unsubscribeReviews?.();
+    this.unsubscribeReviews = null;
     this.messageList.detach();
     // Save this view's conversation and, while a turn runs, the turn's (conversation-store, Decision 1).
     const toSave = new Set(this.run.heldThreadIds());
@@ -256,6 +284,25 @@ export class CopilotChatView extends ItemView {
     this.statusLine?.destroy();
     this.input?.destroy();
     this.input = null;
+  }
+
+  /** The Changed notes block, redrawn on review events of the shown conversation. */
+  private buildChangedNotes(el: HTMLElement): void {
+    const host = this.reviewHost();
+    const noReviews: ReviewHost = {
+      list: () => [], accept() {}, acceptAll() {}, decline: async () => {}, declineAll: async () => {}, open: async () => {}, leave() {}, subscribe: () => () => {},
+    };
+    const reviewHost = host ?? noReviews;
+    this.changedNotes = new ChangedNotesView(el, {
+      setIcon,
+      destructive: (button) => button.addClass(typeof ButtonComponent === 'function' && typeof ButtonComponent.prototype.setDestructive === 'function' ? 'mod-destructive' : 'mod-warning'),
+      isModEvent: (event) => Keymap.isModEvent(event) !== false,
+      notes: this.notes.resolver(),
+      onError: (error) => this.log.error('A Changed notes action failed', error),
+    }, reviewHost, () => this.run.currentThreadId);
+    this.unsubscribeReviews = reviewHost.subscribe((conversationId) => {
+      if (conversationId === this.run.currentThreadId) this.changedNotes?.render();
+    });
   }
 
   private buildUI(): void {
@@ -299,6 +346,9 @@ export class CopilotChatView extends ItemView {
     this.registerDomEvent(todoEl, 'mouseover', (event) => this.notes.preview(event));
     this.statusLine = new StatusLine(container.createDiv(), this.renderContext());
     this.updateIdleStatus();
+
+    // The Changed notes block (turn-review): the agent's changes to notes, empty and hidden until there is one.
+    this.buildChangedNotes(container.createDiv());
 
     // Input container
     const inputContainer = container.createDiv({ cls: 'copilot-chat-input-container' });

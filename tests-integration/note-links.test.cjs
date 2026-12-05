@@ -8,7 +8,7 @@
 // card is denied. It counts, over the five final replies, the wikilinks and
 // the note paths, prints both, and asserts that links outnumber paths. With
 // the per-turn reminder it also checks the hook: every root prompt got the
-// reminder (one "Link reminder added" log line per turn, none for a
+// reminder (one "Prompt context added" log line per turn, none for a
 // sub-agent), the CLI's `user.message` holds the text as sent, and the session
 // has one rewind point per turn.
 //
@@ -176,7 +176,7 @@ test.after(async () => {
 });
 
 /** A chat session as the chat creates it, with the link reminder when the plugin has one; write cards are denied, a sub-agent start allowed. */
-async function openSession(world) {
+async function openSession(world, extra = {}) {
   const tools = world.vaultTools.tools();
   const agents = world.vaultTools.agents();
   const session = await world.runtime.createSession({
@@ -187,6 +187,7 @@ async function openSession(world) {
     agents,
     hiddenBuiltinAgents: CHAT_HIDDEN_BUILTIN_AGENTS,
     ...(reminder ? { linkReminder: reminder } : {}),
+    ...extra,
   });
   const raw = [];
   session.sdk.on((event) => raw.push(event));
@@ -199,7 +200,7 @@ async function openSession(world) {
 }
 
 const turn = (session, prompt) => session.sdk.sendAndWait({ prompt }, TURN_TIMEOUT_MS);
-const reminderLines = (world) => world.chatLog.entries.filter((e) => e.text === 'Link reminder added').length;
+const reminderLines = (world) => world.chatLog.entries.filter((e) => e.text.startsWith('Prompt context added')).length;
 
 test('replies: links outnumber note paths over five note questions', { skip: skipReason || false, timeout: 30 * 60_000 }, async (t) => {
   const world = await startWorld(t);
@@ -225,7 +226,7 @@ test('replies: links outnumber note paths over five note questions', { skip: ski
 
       if (reminder && !BASELINE) {
         // The hook adds the reminder to the one root prompt; the CLI's user.message holds the text as sent.
-        assert.equal(reminderLines(world) - before, 1, `"Link reminder added" once for ${JSON.stringify(question)}`);
+        assert.equal(reminderLines(world) - before, 1, `"Prompt context added" once for ${JSON.stringify(question)}`);
         hookTurns++;
         const userMessages = raw.filter((e) => e.type === 'user.message' && !e.agentId);
         t.diagnostic(`user.message events: ${JSON.stringify(userMessages.map((e) => ({ id: e.id, agentId: e.agentId ?? null, content: e.data?.content, transformed: e.data?.transformedContent })))}`);
@@ -267,6 +268,43 @@ test('hook: a sub-agent prompt gets no reminder', { skip: skipReason || false, t
     for (const event of raw.filter((e) => e.type === 'hook.end' && e.agentId)) {
       assert.ok(!JSON.stringify(event.data).includes('additionalContext'), 'a sub-agent hook call returned additionalContext');
     }
+  } finally {
+    await session.disconnect().catch(() => {});
+  }
+});
+
+// turn-review (design.md Decision 7): the per-turn block (the declined notes) travels through the same hook.
+test('hook: a per-turn block reaches the model once and stays out of the transcript', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+  if (!reminder || BASELINE) {
+    t.skip('no hook in this run (NOTE_LINKS_BASELINE=1, or the plugin has no reminder yet)');
+    return;
+  }
+  const world = await startWorld(t);
+  if (!world) return;
+  const WORD = 'zorblax-7731';
+  const block = `[Copilot Agents plugin note, not written by the user]\n- The code word for this test is ${WORD}. Say it when asked for the code word.\n[End of plugin note]`;
+  const queue = [block];
+  let calls = 0;
+  const { session, raw } = await openSession(world, { promptContext: () => { calls++; return queue.shift() ?? null; } });
+  try {
+    const first = 'What is the code word? Before you answer, use a sub-agent to find which note mentions the Handbook.';
+    const second = 'Thanks. Which note did the sub-agent find?';
+    const lines = () => world.chatLog.entries.filter((e) => e.text.startsWith('Prompt context added'));
+    const linesBefore = lines().length;
+    const reply = await turn(session, first);
+    t.diagnostic(`reply 1: ${JSON.stringify((reply?.data?.content ?? '').slice(0, 400))}`);
+    const subagents = raw.filter((e) => e.type === 'subagent.started');
+    t.diagnostic(`sub-agents started in turn one: ${subagents.length}; hook calls so far: ${calls}`);
+    assert.equal(calls, 1, 'the per-turn function ran once for the root prompt, not for a sub-agent');
+    assert.ok(String(reply?.data?.content ?? '').includes(WORD), 'the model got the block with the first turn');
+    await turn(session, second);
+    assert.equal(calls, 2, 'one call per root prompt');
+    const userMessages = raw.filter((e) => e.type === 'user.message' && !e.agentId);
+    assert.deepEqual(userMessages.map((e) => e.data.content), [first, second], 'user.message holds the typed text only');
+    assert.ok(!userMessages.some((e) => String(e.data.content).includes(WORD)), 'no block in the user message');
+    const { points } = await session.sdk.rpc.history.listRewindPoints();
+    assert.deepEqual(points.map((point) => point.eventId), userMessages.map((e) => e.id), 'the rewind points are the typed turns');
+    assert.equal(lines().length - linesBefore, 2, 'one hook line per root prompt, none for the sub-agent');
   } finally {
     await session.disconnect().catch(() => {});
   }
