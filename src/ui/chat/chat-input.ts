@@ -4,11 +4,13 @@
 // `ChatInputKeys`. The pure parts (`chatInputState`, `chatInputExtensions`,
 // `chatInputBindings`) run on the real libraries in tests.
 
+import { completionStatus } from '@codemirror/autocomplete';
 import { history, historyKeymap, insertNewline, standardKeymap } from '@codemirror/commands';
 import { EditorSelection, EditorState, Prec, type Extension } from '@codemirror/state';
 import { EditorView, keymap, placeholder, type KeyBinding } from '@codemirror/view';
 import { caretOf, type InputCaret } from '../../core/chat/input-keys';
 import type { Log } from '../../core/diagnostics/logger';
+import { noteLinkCompletion, type NoteLinkCompletionDeps } from './note-link-completion';
 
 export interface ChatInputKeys {
   /** Enter (also Mod-, Ctrl- and Alt-Enter) outside a composition. True: handled. */
@@ -26,6 +28,8 @@ export interface ChatInputOptions {
   /** The user changed the text (typing, paste, cut, undo); never called for setText() or clear(). */
   onEdit(): void;
   log: Log;
+  /** The note picker (note-link-input): `[[` opens it. Absent: no picker. */
+  completion?: NoteLinkCompletionDeps;
 }
 
 export interface ChatInput {
@@ -39,24 +43,30 @@ export interface ChatInput {
   destroy(): void;
 }
 
-/** The input's own keys, ahead of the standard ones (Decision 10). */
+/** Whether the note picker has rows open: then its keys decide and the chat's keys do nothing (Decision 5). */
+const pickerOpen = (view: EditorView): boolean => completionStatus(view.state) === 'active';
+
+/** The input's own keys, ahead of the standard ones (Decision 10); inert while the note picker is open. */
 export function chatInputBindings(keys: ChatInputKeys): KeyBinding[] {
-  const enter = (view: EditorView): boolean => (view.composing ? false : keys.enter());
+  // Open picker: the key is handled and nothing happens (the picker's own keys ran first and declined, e.g. in its first 75 ms).
+  const enter = (view: EditorView): boolean => (pickerOpen(view) ? true : view.composing ? false : keys.enter());
   return [
     { key: 'Enter', run: enter },
     { key: 'Mod-Enter', run: enter },
     { key: 'Ctrl-Enter', run: enter },
     { key: 'Alt-Enter', run: enter },
     { key: 'Shift-Enter', run: insertNewline },
-    { key: 'Escape', run: () => { keys.escape(); return false; } },
-    { key: 'ArrowUp', run: (view) => (view.composing ? false : keys.up()) },
-    { key: 'ArrowDown', run: (view) => (view.composing ? false : keys.down()) },
+    { key: 'Escape', run: (view) => { if (!pickerOpen(view)) keys.escape(); return false; } },
+    { key: 'ArrowUp', run: (view) => (pickerOpen(view) ? true : view.composing ? false : keys.up()) },
+    { key: 'ArrowDown', run: (view) => (pickerOpen(view) ? true : view.composing ? false : keys.down()) },
   ];
 }
 
 export function chatInputExtensions(options: ChatInputOptions): Extension[] {
   return [
     history(),
+    // The picker's keys run before the chat's (same precedence, earlier first).
+    ...(options.completion ? noteLinkCompletion(options.completion) : []),
     Prec.highest(keymap.of(chatInputBindings(options.keys))),
     keymap.of([...historyKeymap, ...standardKeymap]),
     placeholder(options.placeholder),

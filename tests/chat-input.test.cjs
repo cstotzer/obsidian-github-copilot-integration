@@ -128,16 +128,26 @@ test('keymap: Up and Down return the handler\'s answer', () => {
   assert.deepEqual(k.calls, ['up', 'down']);
 });
 
-test('keymap: ours runs before standardKeymap and historyKeymap; code-editor keys stay unbound', () => {
-  const s = chatInputState('', options());
+const pickerDeps = () => ({
+  picker: { notes: () => [], headings: () => null, insertText: () => '' },
+  log: recordingLogger().logger.forSource('chat-session'),
+});
+
+test('keymap: the picker\'s keys first, ours next, then history and standard; code-editor keys stay unbound; Tab only accepts', () => {
+  const s = chatInputState('', options({ completion: pickerDeps() }));
   const layers = s.facet(view.keymap);
-  assert.ok(layers[0].some((b) => b.key === 'Enter'), 'ours is the first layer');
+  assert.ok(layers[0].some((b) => b.key === 'Tab') && layers[0].some((b) => b.key === 'Ctrl-Space'), 'the picker\'s keymap is the first layer');
+  assert.ok(layers[1].some((b) => b.key === 'Shift-Enter'), 'ours is the next layer');
   const all = layers.flat();
   const bound = new Set(all.flatMap((b) => [b.key, b.mac, b.win, b.linux].filter(Boolean)));
   for (const key of ['Alt-ArrowUp', 'Alt-ArrowDown', 'Mod-]', 'Mod-[', 'Shift-Mod-k', 'Mod-/', 'Alt-l']) {
     assert.equal(bound.has(key), false, `${key} stays unbound`);
   }
   assert.ok(bound.has('Mod-z'), 'undo is bound');
+  const tabs = layers.map((layer, i) => [i, layer.filter((b) => b.key === 'Tab' || b.mac === 'Tab')]).filter(([, l]) => l.length > 0);
+  assert.deepEqual(tabs.map(([i]) => i), [0], 'Tab is bound only by the picker');
+  const withoutPicker = chatInputState('', options()).facet(view.keymap);
+  assert.ok(withoutPicker[0].some((b) => b.key === 'Enter'), 'without a picker ours is first');
 });
 
 // ── note-link-input 1.2: keys through the state's whole keymap, in precedence order ──
@@ -278,4 +288,77 @@ test('mountChatInput: a view that cannot be created logs one error without text,
   assert.match(errors[0].text, /boom/);
   assert.equal(rec.entries.length, 1);
   assert.match(JSON.stringify(parent.children.map((c) => c.textContent)), /The chat input could not be created\. See the log\./);
+});
+
+// ── note-link-input 3.2: keys while the picker is open ──
+
+const autocomplete = require('@codemirror/autocomplete');
+function withStatus(status) {
+  return loadSource('ui/chat/chat-input.ts', { '@codemirror/autocomplete': { ...autocomplete, completionStatus: () => status } });
+}
+function viewFor(mod, k, extra = {}) {
+  const t = { composing: false, ...extra, state: mod.chatInputState('x', options({ keys: k, completion: pickerDeps() })) };
+  t.dispatch = (spec) => { t.state = spec.state ?? t.state.update(spec).state; };
+  return t;
+}
+
+test('picker open: Enter (all four), Up, Down and Escape call no chat handler', () => {
+  const k = keys();
+  const t = viewFor(withStatus('active'), k);
+  for (const name of ['Enter', 'Mod-Enter', 'Ctrl-Enter', 'Alt-Enter', 'ArrowUp', 'ArrowDown']) assert.equal(press(t, name), true, `${name} is handled`);
+  assert.equal(press(t, 'Escape'), false);
+  assert.deepEqual(k.calls, []);
+});
+
+test('picker closed: the chat\'s keys keep today\'s meaning', () => {
+  for (const status of [null, 'pending']) {
+    const k = keys();
+    const t = viewFor(withStatus(status), k);
+    for (const name of ['Enter', 'Mod-Enter', 'Ctrl-Enter', 'Alt-Enter']) press(t, name);
+    press(t, 'Escape');
+    press(t, 'ArrowUp');
+    press(t, 'ArrowDown');
+    assert.deepEqual(k.calls, ['enter', 'enter', 'enter', 'enter', 'escape', 'up', 'down'], String(status));
+  }
+});
+
+test('picker open or closed: composing sends nothing and the picker\'s Enter and Tab pick nothing', () => {
+  for (const status of [null, 'active']) {
+    const k = keys();
+    const t = viewFor(withStatus(status), k, { composing: true });
+    for (const name of ['Enter', 'Tab', 'ArrowUp', 'ArrowDown']) press(t, name);
+    assert.deepEqual(k.calls, [], String(status));
+  }
+  const accepted = [];
+  const t = viewFor(loadSource('ui/chat/chat-input.ts', { '@codemirror/autocomplete': { ...autocomplete, acceptCompletion: () => { accepted.push(1); return true; } } }), keys(), { composing: true });
+  press(t, 'Enter');
+  press(t, 'Tab');
+  assert.deepEqual(accepted, []);
+  t.composing = false;
+  assert.equal(press(t, 'Tab'), true);
+  assert.deepEqual(accepted, [1]);
+});
+
+test('picker keys: Escape closes, Ctrl-Space starts, Up and Down move; Tab declines with no picker open', () => {
+  const calls = [];
+  const mod = loadSource('ui/chat/chat-input.ts', {
+    '@codemirror/autocomplete': {
+      ...autocomplete,
+      closeCompletion: () => { calls.push('close'); return true; },
+      startCompletion: () => { calls.push('start'); return true; },
+      moveCompletionSelection: (forward, by) => () => { calls.push(`move ${forward ? 'down' : 'up'}${by ? ` ${by}` : ''}`); return true; },
+    },
+  });
+  const t = viewFor(mod, keys());
+  assert.equal(press(t, 'Escape'), true);
+  assert.equal(press(t, 'Ctrl-Space'), true);
+  assert.equal(press(t, 'ArrowDown'), true);
+  assert.equal(press(t, 'ArrowUp'), true);
+  assert.equal(press(t, 'PageDown'), true);
+  assert.equal(press(t, 'PageUp'), true);
+  assert.deepEqual(calls, ['close', 'start', 'move down', 'move up', 'move down page', 'move up page']);
+  // The real accept takes no key with no picker open; Tab keeps moving the focus.
+  const k = keys();
+  const closed = viewFor(loadSource('ui/chat/chat-input.ts'), k);
+  assert.equal(press(closed, 'Tab'), false);
 });

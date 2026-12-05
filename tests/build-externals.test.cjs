@@ -38,3 +38,11 @@ test('the release bundle loads @codemirror/commands from Obsidian and holds no c
   assert.match(js, /require\("@codemirror\/commands"\)/, '@codemirror/commands is loaded from Obsidian');
   assert.ok(!js.includes('// node_modules/@codemirror/commands/'), '@codemirror/commands is not bundled');
 });
+
+test('the release bundle loads @codemirror/autocomplete from Obsidian and holds no copy of it', async () => {
+  const options = buildOptions(false);
+  const result = await esbuild.build({ ...options, absWorkingDir: ROOT, write: false, sourcemap: false, logLevel: 'silent' });
+  const js = result.outputFiles.find((f) => f.path.endsWith('main.js')).text;
+  assert.match(js, /require\("@codemirror\/autocomplete"\)/, '@codemirror/autocomplete is loaded from Obsidian');
+  assert.ok(!js.includes('// node_modules/@codemirror/autocomplete/'), '@codemirror/autocomplete is not bundled');
+});
