@@ -409,6 +409,38 @@ test('the command: same id as the old undo command, the new name, no hotkey; no 
   await plugin.runtime.shutdown();
 });
 
+test('the command: a note the agent created and nothing typed is moved to the trash; an edited note is reverted (change-highlights 1.1, today\'s behaviour)', async () => {
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const { plugin, registered, gate } = createPlugin();
+  const vault = fakeVault({ notes: { 'VT/New.md': 'agent text', 'VT/Plan.md': 'plan after' } });
+  Object.defineProperty(plugin, 'vaultPort', { value: vault });
+  plugin.app.vault.getFileByPath = (path) => (vault.stat(path) ? { path } : null);
+  await plugin.onload();
+  const command = registered.commandObjects.find((c) => c.id === 'undo-last-agent-edit');
+  plugin.chatViewsInstance = { shownConversationId: () => 'conv-1' };
+  plugin.conversations = { data: { threads: [{ id: 'conv-1', model: 'auto', messages: [], created: 0, updated: 0 }] } };
+  const { reviews, journal } = plugin.vaultTools;
+  reviews.bind('a', 'conv-1', 't1');
+  journal.record({ id: 'a', tool: 'vault_create_note', path: 'VT/New.md', before: null, after: 'agent text' });
+  registered.activeFile = { path: 'VT/New.md', extension: 'md' };
+  command.callback();
+  await settle();
+  assert.equal(vault.stat('VT/New.md'), null, 'the created note is gone');
+  assert.equal(reviews.reviewsOf('VT/New.md').length, 0);
+
+  reviews.bind('b', 'conv-1', 't2');
+  journal.record({ id: 'b', tool: 'vault_edit_note', path: 'VT/Plan.md', before: 'plan before', after: 'plan after' });
+  registered.activeFile = { path: 'VT/Plan.md', extension: 'md' };
+  command.callback();
+  await settle();
+  assert.equal(vault.textOf('VT/Plan.md'), 'plan before');
+  assert.equal(reviews.reviewsOf('VT/Plan.md').length, 0);
+
+  gate.resolve();
+  await settle();
+  await plugin.runtime.shutdown();
+});
+
 test('reviews: the vault\'s rename and delete events reach the review set', async () => {
   const { plugin, registered, gate } = createPlugin();
   await plugin.onload();

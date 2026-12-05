@@ -13,7 +13,7 @@ Every task group ends with `npm test` and `npm run build:release` passing. Run e
 
 ## 1. Tests first for the touched baseline
 
-- [ ] 1.1 Against today's code, before anything moves, add the tests the evidence table in design.md lacks: in `tests/plugin-load.test.cjs`, today's correct behaviour only: the command on a created note with nothing typed trashes it, and the command on an edited note reverts it; in `tests/review-set.test.cjs`, `firstChange` for a review with two parts and a user line added between them; `tests/build-externals.test.cjs` passes unchanged. Verify: `npm test`, `npm run build:release`.
+- [x] 1.1 Against today's code, before anything moves, add the tests the evidence table in design.md lacks: in `tests/plugin-load.test.cjs`, today's correct behaviour only: the command on a created note with nothing typed trashes it, and the command on an edited note reverts it; in `tests/review-set.test.cjs`, `firstChange` for a review with two parts and a user line added between them; `tests/build-externals.test.cjs` passes unchanged. Verify: `npm test`, `npm run build:release`.
 
 ## 2. Remove the dead merge view
 

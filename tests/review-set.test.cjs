@@ -317,3 +317,16 @@ test('firstChange reads the note fresh and finds the line; a created note gives 
   assert.equal(await reviews.firstChange('c1', 'VT/New.md'), null);
   assert.equal(await reviews.firstChange('c1', 'VT/None.md'), null);
 });
+
+test('firstChange with two parts and a user line added between them (change-highlights 1.1)', async () => {
+  const { reviews, write, vault } = setup();
+  const A = L('l0', 'l1', 'l2', 'l3', 'l4', 'l5', '');
+  const B = L('l0', 'L1', 'l2', 'l3', 'l4', 'l5', '');
+  const C = L('l0', 'L1', 'l2', 'l3', 'l4', 'L5', '');
+  write('VT/Plan.md', { before: A, after: B, turn: 't1' });
+  write('VT/Plan.md', { before: B, after: C, turn: 't2' });
+  vault.setText('VT/Plan.md', L('l0', 'L1', 'mine', 'l2', 'l3', 'l4', 'L5', ''));
+  assert.equal(await reviews.firstChange('c1', 'VT/Plan.md'), 1);
+  vault.setText('VT/Plan.md', L('top', 'mine', 'l0', 'L1', 'l2', 'l3', 'l4', 'L5', ''));
+  assert.equal(await reviews.firstChange('c1', 'VT/Plan.md'), 3);
+});
