@@ -249,6 +249,10 @@ function createChat({ threads = [], statusLine = false } = {}) {
   chat.rewindCalls = [];
   chat.resets = [];
   chat.openSessions = new Set();
+  chat.deniedAll = [];
+  chat.closedAll = 0;
+  // The close sequence's time limit runs on a manual clock.
+  chat.timers = fakeTimers();
   // The Copilot session the fake runs turns in, and what it holds of the notes (vault-context).
   chat.sessionId = 's1';
   chat.sentNotes = new SentNotes();
@@ -262,6 +266,8 @@ function createChat({ threads = [], statusLine = false } = {}) {
       if (chat.rewindOutcome instanceof Error) throw chat.rewindOutcome;
       return chat.rewindOutcome;
     },
+    denyAllOpenPermissions(reason) { chat.deniedAll.push(reason); },
+    async closeAll() { chat.closedAll++; },
     resetSession(id) { chat.resets.push(id); chat.openSessions.delete(id); chat.sentNotes.forgetSession(chat.sessionId); },
     hasSession: (id) => chat.openSessions.has(id),
     todos: () => [],
@@ -1727,20 +1733,95 @@ test('a session dropped after an unconfirmed cancel denies open cards before it 
   assert.deepEqual(client.sessions[0].calls, ['deny:cancelled', 'abort', 'deny:turn-ended', 'deny:closed', 'disconnect']);
 });
 
-test('closing the chat view denies open cards, closes its sessions and cancels the running turn (moved from the 1.2 baseline)', async () => {
-  const { chat } = createChat();
+test('closing the chat view: cards denied as closed, the turn aborted with a ChatClosed, the safety-net save, and the sessions closed only after the turn ended; the reply is cancelled and its running tool reads "cancelled: chat closed"', async () => {
+  logged.length = 0;
+  const { chat, thread: t } = createChat();
   const order = [];
-  chat.sessionManager.closeAll = async () => { order.push('cards denied, sessions closed'); };
+  const savedStatuses = [];
+  chat.sessionManager.denyAllOpenPermissions = (reason) => order.push(`cards denied ${reason}`);
+  chat.sessionManager.closeAll = async () => { order.push('sessions closed'); };
+  chat.conversations.save = async () => { order.push('save'); savedStatuses.push(t.messages.at(-1)?.turn?.status); };
   chat.app = { workspace: {} };
   const pending = chat.send('one');
   await flush();
-  const { signal } = chat.turns[0];
-  signal.addEventListener('abort', () => order.push('turn cancelled'));
-  await chat.onClose();
+  const { signal, onEvent, onDelta } = chat.turns[0];
+  onDelta('so far');
+  onEvent(ev('tool-start', { toolCallId: 'busy', toolName: 'bash' }));
+  signal.addEventListener('abort', () => order.push('turn aborted'));
+  const closing = chat.onClose();
   assert.equal(signal.aborted, true);
-  assert.deepEqual(order, ['cards denied, sessions closed', 'turn cancelled']);
-  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  assert.equal(signal.reason.name, 'ChatClosed');
+  await flush();
+  assert.deepEqual(order, ['cards denied closed', 'turn aborted', 'save'], 'the sessions stay open while the turn ends');
+  chat.turns[0].finish({ status: 'cancelled', text: 'so far', cancelConfirmed: true });
   await pending;
+  await closing;
+  assert.deepEqual(order, ['cards denied closed', 'turn aborted', 'save', 'save', 'sessions closed']);
+  assert.deepEqual(savedStatuses, [undefined, 'cancelled'], 'the safety-net save holds the running reply; the turn\'s own save the cancelled one');
+  const reply = t.messages.at(-1);
+  assert.equal(reply.turn.status, 'cancelled');
+  assert.equal(reply.content, 'so far');
+  const tool = reply.items.find((i) => i.kind === 'tool');
+  assert.equal(tool.status, 'stopped');
+  assert.equal(tool.endingReason, 'cancelled: chat closed');
+  assert.equal(reply.items.at(-1).text, 'Cancelled');
+  const lines = logged.filter((e) => e.text.startsWith('Chat closed during a turn'));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].source, 'chat-session');
+  assert.equal(lines[0].level, 'info');
+  assert.match(lines[0].text, /"ended":true/);
+  assert.match(lines[0].text, /"by":"close"/);
+  assert.match(lines[0].text, new RegExp(`"conversation":"${t.id}"`));
+  assert.ok(!lines[0].text.includes('so far'), 'no message text in the log');
+});
+
+test('closing the chat view when the CLI does not confirm: at 2 s the sessions close and the view is destroyed; the reply is never saved as completed and is saved as cancelled when the turn ends', async () => {
+  logged.length = 0;
+  const { chat, thread: t } = createChat();
+  const order = [];
+  const savedStatuses = [];
+  const destroyed = [];
+  chat.sessionManager.closeAll = async () => { order.push('sessions closed'); };
+  chat.conversations.save = async () => { savedStatuses.push(t.messages.at(-1)?.turn?.status); };
+  chat.statusLine = { destroy: () => destroyed.push('status line'), start() {}, stop() {}, setIntent() {} };
+  chat.input.destroy = () => destroyed.push('input');
+  chat.app = { workspace: {} };
+  const pending = chat.send('one');
+  await flush();
+  chat.turns[0].onDelta('so far');
+  const closing = chat.onClose();
+  await flush();
+  assert.deepEqual(order, [], 'waiting for the turn');
+  assert.deepEqual(destroyed, []);
+  chat.timers.advance(1999);
+  await flush();
+  assert.deepEqual(order, []);
+  chat.timers.advance(1);
+  await closing;
+  assert.deepEqual(order, ['sessions closed'], 'closed at the limit');
+  assert.deepEqual(destroyed, ['status line', 'input'], 'the views are destroyed at the limit');
+  assert.equal(chat.statusLine, null);
+  assert.ok(!savedStatuses.includes('completed'));
+  // runTurn's own confirm timer ends the turn as cancelled, unconfirmed, after the view is gone.
+  chat.turns[0].finish({ status: 'cancelled', text: 'so far', cancelConfirmed: false });
+  await pending;
+  assert.equal(t.messages.at(-1).turn.status, 'cancelled');
+  assert.equal(savedStatuses.at(-1), 'cancelled');
+  assert.ok(!savedStatuses.includes('completed'));
+  const lines = logged.filter((e) => e.text.startsWith('Chat closed during a turn'));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0].text, /"ended":false/);
+  assert.match(lines[0].text, /"by":"close"/);
+});
+
+test('closing the chat view with no turn writes no "Chat closed during a turn" line, still saves and closes the sessions', async () => {
+  logged.length = 0;
+  const { chat } = createChat();
+  chat.app = { workspace: {} };
+  await chat.onClose();
+  assert.equal(logged.filter((e) => e.text.startsWith('Chat closed during a turn')).length, 0);
+  assert.equal(chat.saveCount, 1);
+  assert.equal(chat.closedAll, 1);
 });
 
 test('starting another conversation denies open cards, cancels the turn, closes the old session and starts empty', async () => {
@@ -1843,21 +1924,22 @@ test('starting another conversation while idle closes the old session', async ()
   assert.deepEqual(order, [`deny ${t.id} left`, `close ${t.id} left`]);
 });
 
-test('Reconnect denies open cards before it cancels the turn, then waits for the sessions to close', async () => {
+test('Reconnect denies open cards before it cancels the turn, then waits for the turn to end before it closes the sessions', async () => {
   const { chat } = createChat();
   const order = [];
-  chat.sessionManager.closeAll = () => {
-    order.push('cards denied');
-    return flush().then(() => { order.push('sessions closed'); });
-  };
+  chat.sessionManager.denyAllOpenPermissions = () => order.push('cards denied');
+  chat.sessionManager.closeAll = async () => { order.push('sessions closed'); };
   const pending = chat.send('one');
   await flush();
   const { signal } = chat.turns[0];
   signal.addEventListener('abort', () => order.push('turn cancelled'));
-  await chat.resetSessions();
-  assert.deepEqual(order, ['cards denied', 'turn cancelled', 'sessions closed']);
+  const resetting = chat.resetSessions('restart');
+  await flush();
+  assert.deepEqual(order, ['cards denied', 'turn cancelled']);
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
+  await resetting;
+  assert.deepEqual(order, ['cards denied', 'turn cancelled', 'sessions closed']);
 });
 
 test('baseline: an action run creates a new session, sends one prompt with the selection, and closes the session; a second run gets its own', async () => {

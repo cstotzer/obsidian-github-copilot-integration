@@ -1,11 +1,11 @@
 import { ButtonComponent, ItemView, Keymap, Notice, WorkspaceLeaf, MarkdownRenderer, setIcon } from 'obsidian';
 import type { ChatViewHost } from './chat-view-host';
 import { CHAT_SYSTEM_MESSAGE, ChatSessionManager, chatSystemMessage } from '../../core/chat-session/session-manager';
-import { ChatRunState, type RunChange } from '../../core/chat/run-state';
+import { ChatClosed, ChatRunState, type RunChange } from '../../core/chat/run-state';
 import { defaultChatData, type ChatData } from '../../core/chat/types';
 import type { Log } from '../../core/diagnostics/logger';
 import type { TodoItem } from '../../core/ports/copilot-session';
-import { browserTimers, type RenderContext } from './context';
+import { browserTimers, type RenderContext, type UiTimers } from './context';
 import { noteNoticeDeps, showNoteNotice } from './note-notice';
 import { ChangedNotesView } from './changed-notes';
 import { reviewHostFor, type ReviewHost } from './review-host';
@@ -27,6 +27,16 @@ import { confirmDialog } from '../settings/confirm-modal';
 
 export const VIEW_TYPE_COPILOT_CHAT = 'copilot-chat';
 
+/**
+ * How long closing a view (or an unload, or a restart) waits for its running
+ * turn to end before it closes the sessions anyway (gap-cleanup-2, Decision 3):
+ * about 300 times the CLI's usual time to confirm a cancel.
+ */
+export const CLOSE_WAIT_MS = 2000;
+
+/** Why a view's sessions end: the view closes, the plugin unloads, or the CLI restarts (Reconnect, a stop). */
+export type EndSessionsCause = 'close' | 'unload' | 'restart';
+
 // ── Copilot Chat View ──────────────────────────────────────────────────────────
 
 export class CopilotChatView extends ItemView {
@@ -36,6 +46,10 @@ export class CopilotChatView extends ItemView {
   settings: ChatData;
   /** What this view runs: its current conversation (the saved one is the one most recently started in any view), the running turn and a waiting regenerate. */
   readonly run = new ChatRunState();
+  /** The timers of the close sequence's time limit; a test replaces them. */
+  timers: UiTimers = browserTimers;
+  /** The close sequence while it runs, so a second call joins it (gap-cleanup-2, Decision 11). */
+  private endingSessions: Promise<void> | null = null;
 
   private messagesContainer: HTMLElement | null = null;
   /** The message input (a CodeMirror editor, src/ui/chat/chat-input.ts); null before onOpen and when it could not be created. */
@@ -271,20 +285,70 @@ export class CopilotChatView extends ItemView {
     this.unsubscribeReviews?.();
     this.unsubscribeReviews = null;
     this.messageList.detach();
-    // Save this view's conversation and, while a turn runs, the turn's (conversation-store, Decision 1).
-    const toSave = new Set(this.run.heldThreadIds());
-    await Promise.all([...toSave].map((id) => this.conversations.save(id)));
-
-    // Deny open approval cards and close the sessions, then cancel the turn.
-    await this.sessionManager.closeAll();
-
-    // Abort any in-flight requests
-    this.run.abortTurn();
+    // Deny the open cards, cancel the running turn the way a switch does, save, wait for the turn
+    // (at most CLOSE_WAIT_MS) and close the sessions (gap-cleanup-2, Decisions 3 and 11).
+    await this.endSessions('close');
 
     this.messageList.destroy();
     this.statusLine?.destroy();
+    this.statusLine = null;
     this.input?.destroy();
     this.input = null;
+  }
+
+  /**
+   * The close sequence of a view's sessions, shared by `onClose`, an unload and a restart (Decision 11).
+   * In this order: the open cards are denied as closed; the running turn is aborted with no await between
+   * (a close and an unload with a `ChatClosed`, a restart as Stop does); the held conversations are saved
+   * (always on a close, otherwise only while a turn ran); the turn gets CLOSE_WAIT_MS to end, so the CLI
+   * confirms the cancel before its session closes; then the sessions close. A second call while the
+   * sequence runs returns the same promise.
+   */
+  endSessions(by: EndSessionsCause): Promise<void> {
+    if (this.endingSessions) return this.endingSessions;
+    const sequence = this.runEndSessions(by).finally(() => {
+      if (this.endingSessions === sequence) this.endingSessions = null;
+    });
+    this.endingSessions = sequence;
+    return sequence;
+  }
+
+  private async runEndSessions(by: EndSessionsCause): Promise<void> {
+    const turnRunning = this.run.hasTurn;
+    const conversation = this.run.turnThreadId;
+    const held = new Set(this.run.heldThreadIds());
+
+    this.sessionManager.denyAllOpenPermissions('closed');
+    const turnEnded = this.sendFlow.whenTurnEnded();
+    if (by === 'restart') this.sendFlow.abort();
+    else this.run.abortTurn(new ChatClosed());
+
+    // The safety net: called after the abort and before the turn can end, so it is queued before the turn's own save.
+    const saving = by === 'close' || turnRunning
+      ? Promise.allSettled([...held].map((id) => this.conversations.save(id)))
+      : Promise.resolve();
+
+    let ended = true;
+    if (turnRunning) {
+      ended = await this.waitForTurn(turnEnded);
+    }
+    await saving;
+    await this.sessionManager.closeAll();
+
+    if (turnRunning && by !== 'restart') {
+      this.log.info('Chat closed during a turn', { conversation, ended, by });
+    }
+  }
+
+  /** Waits for `turnEnded` or CLOSE_WAIT_MS; true when the turn ended in time. */
+  private waitForTurn(turnEnded: Promise<void>): Promise<boolean> {
+    return new Promise((resolve) => {
+      const handle = this.timers.setTimeout(() => resolve(false), CLOSE_WAIT_MS);
+      void turnEnded.then(() => {
+        this.timers.clearTimeout(handle);
+        resolve(true);
+      });
+    });
   }
 
   /** The Changed notes block, redrawn on review events of the shown conversation. */
@@ -455,14 +519,14 @@ export class CopilotChatView extends ItemView {
   }
 
   /**
-   * Abort any in-flight request and close all Copilot sessions, e.g. before
-   * the plugin replaces its Copilot client. closeAll() denies the open approval
-   * cards at once, before the turn is cancelled (tool-permissions).
+   * Cancel any running turn and close all Copilot sessions, before the plugin
+   * unloads or the CLI restarts (the same sequence as a closing view,
+   * `endSessions`): the open cards are denied first, then the turn is aborted,
+   * and the sessions close once the turn has ended, so the CLI still confirms
+   * the cancel (gap-cleanup-2, Decision 11).
    */
-  async resetSessions(): Promise<void> {
-    const closing = this.sessionManager.closeAll();
-    this.sendFlow.abort();
-    await closing;
+  resetSessions(cause: 'unload' | 'restart' = 'restart'): Promise<void> {
+    return this.endSessions(cause);
   }
 
   /** "Default chat model" (chat-session), read when needed so a change applies to the next conversation. */
