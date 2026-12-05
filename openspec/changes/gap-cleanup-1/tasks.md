@@ -31,11 +31,11 @@ Every task group ends with `npm test` and `npm run build:release` passing. Run e
 
 ## 4. Titles show link labels (d)
 
-- [ ] 4.1 In `src/core/conversation-history/titles.ts` add `titleText(line)` on `findWikilinks()` and use it in `conversationTitle()` before spaces collapse and the line is cut (design.md Decisions 5 and 6). Replace the test "wikilinks stay as typed" (`tests/conversation-titles.test.cjs:61`) with one case per row of Decision 6's table (`[[A]]`, `[[Folder/A]]`, `[[A|L]]`, `[[A#H]]`, `[[A#H|L]]`, `[[#H]]`, `![[A]]`, `[[A\|L]]`, unbalanced brackets, a code span), plus: a link in the middle and two links (spec scenario "A first message with picked links"); the cut counts the labels, not the link syntax; a given name keeps its links; `serializeIndex` writes the label title. Verify: `npm test`, `npm run lint`, `npm run build:release`.
+- [x] 4.1 In `src/core/conversation-history/titles.ts` add `titleText(line)` on `findWikilinks()` and use it in `conversationTitle()` before spaces collapse and the line is cut (design.md Decisions 5 and 6). Replace the test "wikilinks stay as typed" (`tests/conversation-titles.test.cjs:61`) with one case per row of Decision 6's table (`[[A]]`, `[[Folder/A]]`, `[[A|L]]`, `[[A#H]]`, `[[A#H|L]]`, `[[#H]]`, `![[A]]`, `[[A\|L]]`, unbalanced brackets, a code span), plus: a link in the middle and two links (spec scenario "A first message with picked links"); the cut counts the labels, not the link syntax; a given name keeps its links; `serializeIndex` writes the label title. Verify: `npm test`, `npm run lint`, `npm run build:release`.
 
 ## 5. Checks
 
-- [ ] 5.1 Full run: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release`; `openspec validate gap-cleanup-1 --strict`. Record the counts here.
+- [x] 5.1 Full run: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release`; `openspec validate gap-cleanup-1 --strict`. Counts (APPLY-1): `npm test` 2332 pass, 0 fail (2324 before); `npm run lint` clean; `npm run typecheck` clean; `npm run build:release` ok, `dist/main.js` 715302 bytes (715859 before); `openspec validate gap-cleanup-1 --strict` valid.
 - [ ] 5.2 Manual checks in the dev Obsidian (AGENTS.md, Manual checks; `obsidian-ui` MCP; screenshots `.ui-checks/gap-cleanup-1-<step>.png`), recorded here with what was done:
   - chat in which the agent creates `Scratch/gap-cleanup-1.md`: the row shows the unresolved label while it runs, then the link; `browser_console_messages` has no errors (`-create`);
   - an older conversation in the dev vault with an approval card or tool row from before PR 58 opens from the history without errors (`-old-conversation`);

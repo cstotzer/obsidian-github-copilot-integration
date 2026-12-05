@@ -58,8 +58,51 @@ test('title: a given name wins, trimmed; a blank name is ignored', () => {
   assert.equal(conversationTitle(thread(messages, { title: '   ' })), 'Summarise the meeting notes from Monday');
 });
 
-test('title: wikilinks stay as typed', () => {
-  assert.equal(conversationTitle(thread([msg('user', 'Tidy [[Projects/Plan]] please')])), 'Tidy [[Projects/Plan]] please');
+const titleOf = (content, extra) => conversationTitle(thread([msg('user', content)], extra));
+
+test('title: scenario "A first message with picked links": every link shows its label, or its note\'s name', () => {
+  assert.equal(titleOf('[[Projects/Plan|Plan]] compare with [[Archive/Old Plan]]'), 'Plan compare with Old Plan');
+  assert.equal(titleOf('Tidy [[Projects/Plan]] please'), 'Tidy Plan please', 'a link in the middle');
+});
+
+test('title: each form of a link (gap-cleanup-1, Decision 6)', () => {
+  const cases = [
+    ['[[A]]', 'A'], ['[[Folder/A]]', 'A'], ['[[Folder/A.md]]', 'A'],
+    ['[[A|L]]', 'L'], ['[[Folder/A|L]]', 'L'], ['[[A| L ]]', 'L'],
+    ['[[A#H]]', 'A > H'], ['[[Folder/A#H]]', 'A > H'], ['[[A#H|L]]', 'L'], ['[[#H]]', 'H'],
+    ['![[A]]', 'A'], ['![[A|L]]', 'L'],
+    ['[[A\\|L]]', 'L'], ['[[Folder/A\\|L]]', 'L'],
+  ];
+  for (const [written, shown] of cases) assert.equal(titleOf(written), shown, written);
+});
+
+test('title: scenario "A link to a heading" and "Brackets that are not a link"', () => {
+  assert.equal(titleOf('Check [[Projects/Plan#Goals]]'), 'Check Plan > Goals');
+  for (const text of ['Why does [[Plan stay open', 'Plan]] is odd', 'empty [[]] link']) assert.equal(titleOf(text), text, text);
+});
+
+test('title: a code span is never a link', () => {
+  assert.equal(titleOf('what does `[[A]]` mean for [[B]]'), 'what does `[[A]]` mean for B');
+});
+
+test('title: the cut counts the labels the user sees, not the link syntax', () => {
+  const link = '[[Some/Very/Long/Folder/Path/Of/Notes/Plan|Plan]]';
+  const title = titleOf(`${link} ${'word '.repeat(10)}end`);
+  assert.equal(title, `Plan ${'word '.repeat(10)}end`, 'about 55 visible characters fit without a cut');
+  const long = titleOf(`${link} ${'word '.repeat(20)}`);
+  assert.ok(long.startsWith('Plan word word') && long.endsWith('…'));
+  assert.ok(long.length <= TITLE_MAX + 1);
+});
+
+test('title: a given name keeps its links as typed', () => {
+  assert.equal(titleOf('Hello [[A]]', { title: 'My [[Folder/A|a]] chat' }), 'My [[Folder/A|a]] chat');
+});
+
+test('title: index.json takes the title with labels', () => {
+  const { serializeIndex } = loadSource('core/conversation-history/format.ts');
+  const t = thread([msg('user', '[[Projects/Plan|Plan]] and [[Archive/Old Plan]]')]);
+  const index = JSON.parse(serializeIndex({ threads: [t], currentThreadId: t.id }));
+  assert.equal(index.conversations[0].title, 'Plan and Old Plan');
 });
 
 test('summarize: id, title, times, message count and model', () => {

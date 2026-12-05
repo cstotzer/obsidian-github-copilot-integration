@@ -1,6 +1,7 @@
 // Conversation titles, the summaries the history lists and its filter
 // (conversation-list, design.md Decisions 2, 4 and 5). Pure: no Obsidian.
 
+import { findWikilinks } from '../chat/note-links';
 import type { ChatThread } from '../chat/types';
 
 /** The title of a conversation without a name and without a prompt. */
@@ -27,8 +28,30 @@ export function conversationTitle(thread: ChatThread): string {
   const named = thread.title?.trim();
   if (named) return named;
   const prompt = thread.messages.find((message) => message.role === 'user')?.content ?? '';
-  const line = prompt.split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim()).find((l) => l !== '');
+  const line = prompt.split(/\r?\n/).map((l) => titleText(l).replace(/\s+/g, ' ').trim()).find((l) => l !== '');
   return line ? cut(line) : NEW_CONVERSATION_TITLE;
+}
+
+/** The `|label` of a wikilink or embed as written, trimmed; undefined without one. */
+function aliasOf(raw: string): string | undefined {
+  const alias = /\|([^[\]\n]*)\]\]$/.exec(raw)?.[1].trim();
+  return alias || undefined;
+}
+
+/** A link's name without its label: the note's last path segment, `.md` dropped, then each `#` part after ` > `; `[[#H]]` is `H`. */
+function nameOf(linktext: string): string {
+  const [note, ...subpath] = linktext.replace(/\\$/, '').split('#');
+  const name = (note.split('/').pop() ?? '').replace(/\.md$/i, '').trim();
+  return [name, ...subpath.map((part) => part.trim())].filter((part) => part !== '').join(' > ');
+}
+
+/** The line with every wikilink or embed as its label, or as its note's name without one; code spans and other text stay as typed (gap-cleanup-1, Decision 6). */
+export function titleText(line: string): string {
+  return findWikilinks(line).map((segment) => {
+    if (segment.kind === 'text') return segment.text;
+    if (segment.kind === 'code') return segment.raw;
+    return aliasOf(segment.raw) ?? (nameOf(segment.linktext) || segment.raw);
+  }).join('');
 }
 
 function cut(line: string): string {
