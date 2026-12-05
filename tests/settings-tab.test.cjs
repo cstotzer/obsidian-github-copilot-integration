@@ -208,6 +208,22 @@ test('opening the tab with an empty catalog loads it in the background, once', a
   assert.match(ui.setting('Model catalog').desc, /Could not load models: offline/);
 });
 
+test('a tab opened while the catalog loads after the runtime became ready does not load it a second time', async () => {
+  let loads = 0;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const { plugin } = await loadPlugin({}, { listModels: async () => { loads++; await gate; return models; } });
+  plugin.onRuntimeStateChanged({ previous: { status: 'starting' }, current: plugin.runtime.state });
+  await settle();
+  const tab = openTab(plugin);
+  await settle();
+  release();
+  await settle();
+  assert.equal(loads, 1, 'one listModels call for the start and the tab together');
+  assert.equal(tab.catalog.state, 'loaded');
+  assert.deepEqual(plugin.availableModels.map((m) => m.id), ['auto', 'gpt-x']);
+});
+
 // ── runtime-connection: path texts ────────────────────────────────────────────
 
 for (const [platform, must, mustNot] of [
