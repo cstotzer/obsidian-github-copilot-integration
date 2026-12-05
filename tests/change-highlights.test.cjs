@@ -2,14 +2,21 @@
 // state field and its markers on the real @codemirror/state and view.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { EditorState } = require('@codemirror/state');
+const { EditorState, StateEffect, StateField } = require('@codemirror/state');
 const { FakeElement } = require('./helpers/fake-dom.cjs');
 const { loadSource } = require('./helpers/load-source.cjs');
+const { recordingLogger } = require('./helpers/recording-log.cjs');
 
 globalThis.createDiv = (options = {}) => new FakeElement('div', options);
 
-const mod = loadSource('ui/editor/change-highlights.ts');
-const { agentLinesField, setAgentLines, agentGutter } = mod;
+// Obsidian's editorInfoField, stood in for by a field a test sets with `setFile`.
+const setFile = StateEffect.define();
+const editorInfoField = StateField.define({
+  create: () => ({ file: null }),
+  update: (value, tr) => tr.effects.reduce((v, e) => (e.is(setFile) ? { file: e.value ? { path: e.value } : null } : v), value),
+});
+const mod = loadSource('ui/editor/change-highlights.ts', { obsidian: { editorInfoField } });
+const { agentLinesField, setAgentLines, agentGutter, changeHighlights } = mod;
 
 const L = (...lines) => lines.join('\n');
 const state = (doc) => EditorState.create({ doc, extensions: [agentLinesField] });
@@ -91,4 +98,110 @@ test('a new setAgentLines replaces the set', () => {
   assert.deepEqual(marks(s), [['bar', 2]]);
   s = withLines(s, { lines: [], removals: [] });
   assert.deepEqual(marks(s), []);
+});
+
+// ── 5.2: the plugin: which editors, when they recompute ──
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+/** A view-like editor of `path` on the real state; `update(spec)` applies a transaction and tells the plugin like CodeMirror does. */
+function editor(api, path, doc) {
+  const view = {
+    state: EditorState.create({ doc, extensions: [agentLinesField, editorInfoField] }),
+    dispatch(spec) { this.state = this.state.update(spec).state; },
+  };
+  if (path) view.state = view.state.update({ effects: setFile.of(path) }).state;
+  const plugin = new api.plugin(view);
+  view.apply = (spec) => {
+    const tr = view.state.update(spec);
+    view.state = tr.state;
+    plugin.update({ state: tr.state, docChanged: tr.docChanged, transactions: [tr] });
+  };
+  view.plugin = plugin;
+  return view;
+}
+
+function world(highlightsOf) {
+  const rec = recordingLogger();
+  const calls = [];
+  const host = {
+    highlightsOf: (path, text) => { calls.push([path, text]); return highlightsOf(path, text); },
+    log: rec.logger.forSource('vault-tools'),
+  };
+  return { api: changeHighlights(host), calls, entries: rec.entries };
+}
+const PLAN = L('one', 'two', 'three');
+const markedLines = (view) => marks(view.state).map((m) => m[1]);
+
+test('refresh: every editor of the note gets the marks; another note and an editor without a file get none', async () => {
+  const { api } = world((path) => (path === 'VT/Plan.md' ? { lines: [1], removals: [] } : { lines: [], removals: [] }));
+  const a = editor(api, 'VT/Plan.md', PLAN);
+  const b = editor(api, 'VT/Plan.md', PLAN);
+  const other = editor(api, 'VT/Other.md', PLAN);
+  const none = editor(api, null, PLAN);
+  await tick();
+  api.refresh();
+  assert.deepEqual([a, b, other, none].map(markedLines), [[1], [1], [], []]);
+  for (const v of [a, b, other, none]) v.plugin.destroy();
+});
+
+test('an editor that opens later gets the marks without a refresh', async () => {
+  const { api } = world(() => ({ lines: [0], removals: [] }));
+  const view = editor(api, 'VT/Plan.md', PLAN);
+  await tick();
+  assert.deepEqual(markedLines(view), [0]);
+  view.plugin.destroy();
+});
+
+test('a path change (rename) recomputes; the marks of a closed review go on refresh', async () => {
+  let open = true;
+  const { api, calls } = world((path) => (open && path === 'VT/Roadmap.md' ? { lines: [2], removals: [] } : { lines: [], removals: [] }));
+  const view = editor(api, 'VT/Plan.md', PLAN);
+  await tick();
+  assert.deepEqual(markedLines(view), []);
+  view.apply({ effects: setFile.of('VT/Roadmap.md') });
+  await tick();
+  assert.deepEqual(markedLines(view), [2]);
+  assert.equal(calls.at(-1)[0], 'VT/Roadmap.md');
+  open = false;
+  api.refresh();
+  assert.deepEqual(markedLines(view), []);
+  view.plugin.destroy();
+});
+
+test('a non-user change recomputes; typing does not', async () => {
+  const { api, calls } = world(() => ({ lines: [1], removals: [] }));
+  const view = editor(api, 'VT/Plan.md', PLAN);
+  await tick();
+  const before = calls.length;
+  view.apply({ changes: { from: 0, insert: 'x' }, userEvent: 'input.type' });
+  await tick();
+  assert.equal(calls.length, before, 'typing only maps the marks');
+  view.apply({ changes: { from: 0, insert: 'y' } });
+  await tick();
+  assert.equal(calls.length, before + 1);
+  assert.deepEqual(markedLines(view), [1]);
+  assert.equal(calls.at(-1)[1], view.state.doc.toString());
+  view.plugin.destroy();
+});
+
+test('a host that throws logs the error line once per path, clears the marks and keeps working', async () => {
+  let fail = false;
+  const { api, entries } = world(() => { if (fail) throw new Error('boom'); return { lines: [1], removals: [] }; });
+  const view = editor(api, 'VT/Plan.md', PLAN);
+  await tick();
+  assert.deepEqual(markedLines(view), [1]);
+  fail = true;
+  api.refresh();
+  api.refresh();
+  assert.deepEqual(markedLines(view), []);
+  const errors = entries.filter((e) => e.level === 'error');
+  assert.equal(errors.length, 1);
+  assert.ok(errors[0].text.startsWith('Editor highlights failed: VT/Plan.md'));
+  assert.equal(errors[0].source, 'vault-tools');
+  fail = false;
+  api.refresh();
+  assert.deepEqual(markedLines(view), [1]);
+  view.plugin.destroy();
+  api.refresh();
 });
