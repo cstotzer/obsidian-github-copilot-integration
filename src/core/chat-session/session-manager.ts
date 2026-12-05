@@ -6,7 +6,7 @@
 // Decision 7): a session's open approval cards are denied before the session
 // is closed or replaced, and its session approvals end with it. vault-undo
 // (design.md Decision 7): a write's card binds its tool call to the
-// conversation, and the conversation's undo notes go before its next prompt.
+// conversation, and the conversation's declined notes reach its next turn as context.
 
 import { endingFromCard, type ToolEnding } from '../chat/transcript/ending';
 import type { ChatThread } from '../chat/types';
@@ -98,12 +98,14 @@ export { SUBAGENT_OUTPUT_TOOLS, SUBAGENT_PROMPT_TOOLS, subagentArguments, subage
 /** Tool output logged at debug is cut here. */
 export const LOGGED_OUTPUT_MAX = 2_048;
 
-/** Notes for the agent that go before a conversation's next prompt (vault-undo: undo notes). */
-export interface ConversationNotes {
-  /** An approval card for this tool call opened in this conversation. */
-  bind(toolCallId: string, conversationId: string): void;
+/** Notes for the agent that reach a conversation's next turn as additional context (turn-review: declined notes). */
+export interface TurnNotes {
+  /** A write's tool call runs in this conversation and turn (`tool-start` and `permission-request`). */
+  bind(toolCallId: string, conversationId: string, turn: string): void;
   /** The conversation's notes as one block, or null; taking clears them. */
   take(conversationId: string): string | null;
+  /** A taken block that the hook never took goes back to the front of the queue. */
+  putBack(conversationId: string, block: string): void;
 }
 
 /** The part of the runtime manager chat uses (runtime-connection). */
@@ -128,8 +130,8 @@ export interface ChatSessionManagerOptions extends Pick<RunTurnOptions, 'inactiv
   systemMessage?: () => string;
   /** The line added to every chat prompt (note-link-guidance); called per new or resumed session. Default: CHAT_NOTE_LINKS_REMINDER; null or empty: none. */
   linkReminder?: () => string | null;
-  /** Undo notes (vault-undo); none by default. */
-  undoNotes?: ConversationNotes;
+  /** Declined notes for the agent (turn-review, Decision 7); none by default. */
+  turnNotes?: TurnNotes;
   /** A new Copilot session started for a conversation (conversation-store, Decision 8): the store records its id. */
   onSessionCreated?: (threadId: string, sessionId: string) => void;
 }
@@ -156,6 +158,10 @@ export class ChatSessionManager {
   private readonly running = new Set<string>();
   /** What each Copilot session last received of each note (vault-context, Decision 4); in memory only. */
   private readonly sentNotes = new SentNotes();
+  /** Declined notes staged for a thread's running turn, until the prompt hook takes them (turn-review, Decision 7). */
+  private readonly staged = new Map<string, string>();
+  /** Counts turns before their `user-turn` event gives the turn its key. */
+  private localTurns = 0;
   private readonly now: () => number;
 
   /**
@@ -248,7 +254,9 @@ export class ChatSessionManager {
     const hiddenBuiltinAgents = CHAT_HIDDEN_BUILTIN_AGENTS;
     const systemMessage = this.options.systemMessage?.() ?? CHAT_SYSTEM_MESSAGE;
     const linkReminder = this.options.linkReminder ? this.options.linkReminder() : CHAT_NOTE_LINKS_REMINDER;
-    return { kind: 'chat', model: thread.model, systemMessage, tools, agents, hiddenBuiltinAgents, ...(linkReminder ? { linkReminder } : {}) };
+    // The hook takes the block staged for the turn, once (turn-review, Decision 7); the prompt itself stays the user's text.
+    const promptContext = this.options.turnNotes ? () => this.takeStaged(thread.id) : undefined;
+    return { kind: 'chat', model: thread.model, systemMessage, tools, agents, hiddenBuiltinAgents, ...(linkReminder ? { linkReminder } : {}), ...(promptContext ? { promptContext } : {}) };
   }
 
   /** Keeps an opened session for its thread, with its todo tracker and plugin tool names, and logs it at debug. */
@@ -293,24 +301,28 @@ export class ChatSessionManager {
       const started = this.now();
       this.log.info('Turn started', { thread: thread.id, model: thread.model });
 
-      // Undo notes queued until now (also during an earlier turn) go before this prompt, once.
-      const undoNotes = this.options.undoNotes;
-      const notes = undoNotes?.take(thread.id) ?? null;
+      // Declined notes queued until now (also during an earlier turn) are staged for this turn's hook, once.
+      const turnNotes = this.options.turnNotes;
+      const block = turnNotes?.take(thread.id) ?? null;
+      if (block) this.staged.set(thread.id, block);
+      let turnKey = `local-${++this.localTurns}`;
       // The prompt is built now that the session is known: what it holds decides what the context carries.
       const built = typeof content === 'string' ? { text: content, notes: [] } : content({ id: session.id, sent: this.sentNotes });
-      const prompt = notes ? `${notes}\n\n${built.text}` : built.text;
 
-      const result = await runTurn(session, prompt, {
+      const result = await runTurn(session, built.text, {
         inactivityMs: this.options.inactivityMs,
         abortConfirmMs: this.options.abortConfirmMs,
         timers: this.options.timers,
         signal,
         onEvent: (event) => {
           stats.count(event, this.log);
-          if (event.type === 'permission-request' && event.toolCallId) undoNotes?.bind(event.toolCallId, thread.id);
+          if ((event.type === 'tool-start' || event.type === 'permission-request') && event.toolCallId) turnNotes?.bind(event.toolCallId, thread.id, turnKey);
           if (event.type === 'todos-changed') void tracker?.changed();
           // The CLI holds the prompt now: the session holds the notes it sent in full (Decision 4).
-          if (event.type === 'user-turn') this.sentNotes.record(session.id, built.notes);
+          if (event.type === 'user-turn') {
+            this.sentNotes.record(session.id, built.notes);
+            turnKey = event.eventId;
+          }
           // A compacted conversation may no longer hold them.
           if (event.type === 'compaction' && event.phase === 'end') this.sentNotes.forgetSession(session.id);
           if (event.type === 'user-turn') {
@@ -340,8 +352,25 @@ export class ChatSessionManager {
       return result;
     } finally {
       this.running.delete(thread.id);
+      this.putBackStaged(thread.id);
       endActivity();
     }
+  }
+
+  /** The block staged for the thread's running turn, once (the prompt hook's `promptContext`). */
+  private takeStaged(threadId: string): string | null {
+    const block = this.staged.get(threadId) ?? null;
+    this.staged.delete(threadId);
+    return block;
+  }
+
+  /** A block the hook never took (a CLI that stopped calling it, or a turn that failed before the prompt) waits for the next message. */
+  private putBackStaged(threadId: string): void {
+    const block = this.staged.get(threadId);
+    if (block === undefined) return;
+    this.staged.delete(threadId);
+    this.options.turnNotes?.putBack(threadId, block);
+    this.log.warn('Declined notes not delivered', { conversation: threadId });
   }
 
   /**

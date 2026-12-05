@@ -1005,15 +1005,15 @@ test('link reminder: a sub-agent\'s prompt input (agentId set) gets nothing and 
   const chat = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', linkReminder: REMINDER });
   const hook = chat.sdk.config.hooks.handlers.onUserPromptSubmitted;
   assert.equal(await hook({ prompt: 'find it', agentId: 'agent-1', sessionId: 's' }, { sessionId: 's' }), undefined);
-  assert.deepEqual(entries.filter((e) => e.source === 'chat-session' && /Link reminder/.test(e.text)), []);
+  assert.deepEqual(entries.filter((e) => e.source === 'chat-session' && /Prompt context/.test(e.text)), []);
 });
 
-test('link reminder log: debug "Link reminder added" with the session for a root prompt; no prompt or reminder text in any line', async () => {
+test('link reminder log: debug "Prompt context added" with the session for a root prompt; no prompt or reminder text in any line', async () => {
   const { runtime, entries } = await reminderRuntime();
   const chat = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', linkReminder: REMINDER });
   await chat.sdk.config.hooks.handlers.onUserPromptSubmitted({ prompt: 'secret question', sessionId: 'abc' }, { sessionId: 'abc' });
-  const lines = entries.filter((e) => /Link reminder/.test(e.text));
-  assert.deepEqual(lines.map((e) => [e.level, e.source, e.text]), [['debug', 'chat-session', 'Link reminder added {"session":"abc"}']]);
+  const lines = entries.filter((e) => /Prompt context/.test(e.text));
+  assert.deepEqual(lines.map((e) => [e.level, e.source, e.text]), [['debug', 'chat-session', 'Prompt context added {"session":"abc","reminder":true,"perTurnLength":0}']]);
   const all = JSON.stringify(entries);
   assert.ok(!all.includes('secret question'), 'no prompt text');
   assert.ok(!all.includes('Reminder: write every note'), 'no reminder text');
@@ -1024,16 +1024,40 @@ test('link reminder log: a log that throws leaves the turn input untouched and e
   const { logger, entries } = recordingLogger();
   const sessionLog = logger.forSource('chat-session');
   const base = sessionLog.debug.bind(sessionLog);
-  sessionLog.debug = (text, ...rest) => { if (text === 'Link reminder added') throw new Error('log sink broke'); return base(text, ...rest); };
+  sessionLog.debug = (text, ...rest) => { if (text === 'Prompt context added') throw new Error('log sink broke'); return base(text, ...rest); };
   const runtime = new SdkCopilotRuntime(logger.forSource('runtime-connection'), 'darwin', { sessionLog, now: () => 1000 });
   await runtime.start(launch);
   const chat = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', linkReminder: REMINDER });
   const out = await chat.sdk.config.hooks.handlers.onUserPromptSubmitted({ prompt: 'secret question', sessionId: 'abc' }, { sessionId: 'abc' });
   assert.equal(out, undefined, 'nothing added: the prompt goes as it is');
-  const warn = entries.filter((e) => e.level === 'warn' && /^Link reminder not added/.test(e.text));
+  const warn = entries.filter((e) => e.level === 'warn' && /^Prompt context not added/.test(e.text));
   assert.equal(warn.length, 1);
   assert.equal(warn[0].source, 'chat-session');
-  assert.match(warn[0].text, /^Link reminder not added \{"session":"abc"\}/);
+  assert.match(warn[0].text, /^Prompt context not added \{"session":"abc"\}/);
   assert.match(warn[0].text, /log sink broke/);
   assert.ok(!JSON.stringify(entries).includes('secret question'));
+});
+
+// ── turn-review: the per-turn prompt context (design.md Decision 7, task 3.2) ──
+
+test('prompt context: the hook is present with only a reminder, with only promptContext, and with both; absent with neither', async () => {
+  const { runtime } = await reminderRuntime();
+  const base = { kind: 'chat', model: 'auto', systemMessage: 'sys' };
+  const hookOf = (s) => s.sdk.config.hooks.handlers.onUserPromptSubmitted;
+  assert.equal(typeof hookOf(await runtime.createSession({ ...base, linkReminder: REMINDER })), 'function');
+  assert.equal(typeof hookOf(await runtime.createSession({ ...base, promptContext: () => 'B' })), 'function');
+  assert.equal(typeof hookOf(await runtime.createSession({ ...base, linkReminder: REMINDER, promptContext: () => 'B' })), 'function');
+  assert.equal(hookOf(await runtime.createSession(base)), undefined);
+  assert.equal(typeof hookOf(await runtime.resumeSession('s-9', { ...base, promptContext: () => 'B' })), 'function', 'a resumed session too');
+});
+
+test('prompt context: a root prompt gets the reminder and the block, a sub-agent neither, and the context text is in no log line', async () => {
+  const { runtime, entries } = await reminderRuntime();
+  let blocks = ['PER-TURN SECRET', null];
+  const chat = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', linkReminder: REMINDER, promptContext: () => blocks.shift() ?? null });
+  const hook = chat.sdk.config.hooks.handlers.onUserPromptSubmitted;
+  assert.equal(await hook({ prompt: 'find it', agentId: 'agent-1', sessionId: 's' }, { sessionId: 's' }), undefined);
+  assert.deepEqual(await hook({ prompt: 'q1', sessionId: 's' }, { sessionId: 's' }), { additionalContext: `${REMINDER}\n\nPER-TURN SECRET` });
+  assert.deepEqual(await hook({ prompt: 'q2', sessionId: 's' }, { sessionId: 's' }), { additionalContext: REMINDER });
+  assert.ok(!JSON.stringify(entries).includes('PER-TURN SECRET'));
 });

@@ -1827,42 +1827,44 @@ test('the chat view gives new sessions plugin.vaultTools.tools(), .agents() and 
   assert.equal(chatSystemMessage(true), CHAT_SYSTEM_MESSAGE_READ_WRITE);
 });
 
-// ── vault-undo: the undo note goes to the agent, not into the shown or saved user message (task 3.5, suggestion) ──
+// ── turn-review: the declined notes go to the agent as prompt context, not into the shown or saved user message ──
 
-test('chat view: an undo note reaches the agent with the next message, but not the shown or the saved user message', async () => {
-  const { UndoNotes } = loadSource('core/vault-tools/undo-notes.ts');
+test('chat view: a declined note reaches the agent as prompt context of the next message, but not the prompt, the shown or the saved user message', async () => {
+  const { DeclinedNotes } = loadSource('core/vault-tools/declined-notes.ts');
   const { manager, sessions } = managerWorld();
   void manager.start();
   for (let i = 0; i < 10; i++) await flush();
-  const undoNotes = new UndoNotes({ log: testLogger.forSource('vault-tools'), conversationExists: () => true });
+  const declined = new DeclinedNotes({ log: testLogger.forSource('vault-tools'), conversationExists: () => true });
   const { chat, thread: t } = createChat();
   chat.host.values.runtime = manager;
-  chat.sessionManager = new ChatSessionManager(() => manager, chatLog, { undoNotes });
+  const turnNotes = { bind() {}, take: (id) => declined.take(id), putBack: (id, block) => declined.putBack(id, block) };
+  chat.sessionManager = new ChatSessionManager(() => manager, chatLog, { turnNotes });
+  const optionsSeen = [];
+  const createSession = manager.createSession.bind(manager);
+  manager.createSession = (options, signal) => { optionsSeen.push(options); return createSession(options, signal); };
   const shown = [];
   chat.messageList.renderMessage = (message) => {
     shown.push(message);
     return { el: {}, render() {}, setStarting() {}, finish() {}, setVerbose() {}, destroy() {}, setRegenerate() {}, setContext() {}, layoutContext() {} };
   };
 
-  undoNotes.bind('c1', t.id);
-  undoNotes.queue({ id: 'c1', tool: 'vault_edit_note', path: 'VT/Plan.md', before: 'Status: draft', after: 'Status: final', at: 1, state: 'undone' });
+  declined.queue(t.id, { path: 'VT/Plan.md', how: 'reverted', kept: 0 });
 
   const pending = chat.send('What did you change?');
   for (let i = 0; i < 10; i++) await flush();
   assert.equal(sessions.length, 1);
+  assert.deepEqual(sessions[0].sent, ['What did you change?'], 'the prompt is the user\'s text only');
+  const context = optionsSeen[0].promptContext();
+  assert.match(context, /^\[Copilot Agents plugin note, not written by the user\]\n- The user declined your changes to \[\[VT\/Plan\]\]\./);
   sessions[0].emit('session.idle');
   await pending;
-
-  const [prompt] = sessions[0].sent;
-  assert.match(prompt, /^\[Copilot Agents plugin note, not written by the user\]\n- The user undid your vault_edit_note of \[\[VT\/Plan\]\]\./);
-  assert.ok(prompt.endsWith('\n\nWhat did you change?'), 'the user\'s text comes after the note');
 
   const userShown = shown.find((m) => m.role === 'user');
   assert.equal(userShown.content, 'What did you change?', 'the shown message is the user\'s text only');
   const userSaved = t.messages.find((m) => m.role === 'user');
   assert.equal(userSaved.content, 'What did you change?', 'the saved message is the user\'s text only');
   assert.ok(!JSON.stringify(t.messages).includes('plugin note'), 'no note in the saved conversation');
-  assert.equal(undoNotes.take(t.id), null, 'the note was sent once, and is gone');
+  assert.equal(declined.take(t.id), null, 'the block was taken once, and is gone');
 });
 
 // ── chat-queue: Enter while a turn runs queues; one send path; holding; Play (task 3.1) ──

@@ -67,7 +67,7 @@ Every task group ends with `npm test` and `npm run build:release` passing. No ve
 
 ## 3. Session and SDK: the per-turn prompt context
 
-- [ ] 3.1 In `src/core/chat-session/session-manager.ts` replace `undoNotes` with `turnNotes` (Decision 7):
+- [x] 3.1 In `src/core/chat-session/session-manager.ts` replace `undoNotes` with `turnNotes` (Decision 7):
   - `bind` on `tool-start` and `permission-request` with the turn key (the `user-turn` event id, else `local-<n>`);
   - the block staged before `runTurn` and taken by `promptContext`, never prepended to the prompt;
   - a block not taken goes back to the queue with the warn line.
@@ -79,12 +79,13 @@ Every task group ends with `npm test` and `npm run build:release` passing. No ve
   - a decline during a running turn waits for the next one;
   - an untaken block comes back;
   - `tool-start` binds with the turn key.
-- [ ] 3.2 Add `SessionOptions.promptContext` (`src/core/ports/copilot-runtime.ts`), `createPromptContextHook` in `src/adapters/sdk/prompt-hook.ts` (reminder plus per-turn block; nothing and no `perTurn` call for a sub-agent; warn and no context on a throw; the debug line with lengths only), and its wiring in `src/adapters/sdk/copilot-runtime.ts` when either is set.
+- [x] 3.2 Add `SessionOptions.promptContext` (`src/core/ports/copilot-runtime.ts`), `createPromptContextHook` in `src/adapters/sdk/prompt-hook.ts` (reminder plus per-turn block; nothing and no `perTurn` call for a sub-agent; warn and no context on a throw; the debug line with lengths only), and its wiring in `src/adapters/sdk/copilot-runtime.ts` when either is set.
   - Tests: `tests/prompt-hook.test.cjs` (from 1.1, rewritten) and `tests/sdk-copilot-runtime.test.cjs`:
     - the hook is present with only a reminder, with only `promptContext`, and with both;
     - absent with neither;
     - the context text never in a log line.
-- [ ] 3.3 Add the integration case "hook: a per-turn block reaches the model once and stays out of the transcript" to `tests-integration/note-links.test.cjs` (Decision 7): two turns; `user.message` and `history.listRewindPoints()` hold the typed text only; the second turn gets no block; a sub-agent in turn one does not consume it. Verify: `npm run test:integration -- tests-integration/note-links.test.cjs` passes against the installed CLI (`copilot login`). Record the CLI version here.
+- [x] 3.3 Add the integration case "hook: a per-turn block reaches the model once and stays out of the transcript" to `tests-integration/note-links.test.cjs` (Decision 7): two turns; `user.message` and `history.listRewindPoints()` hold the typed text only; the second turn gets no block; a sub-agent in turn one does not consume it. Verify: `npm run test:integration -- tests-integration/note-links.test.cjs` passes against the installed CLI (`copilot login`). Record the CLI version here.
+  - Done 2026-12-05: `node --test tests-integration/note-links.test.cjs` against Copilot CLI 1.0.117 (protocol 4): the new case passes (the model repeated the code word in turn one, `user.message` and the rewind points held the typed text, the sub-agent in turn one did not take the block, two hook lines for two root prompts).
 
 ## 4. UI: the Changed notes block, leaving, the card and the command
 

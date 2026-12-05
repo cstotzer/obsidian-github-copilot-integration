@@ -77,6 +77,11 @@ export interface SessionOptions {
    * the plugin stores or shows. Chat sessions only; an action session ignores it, like `tools` and `agents`.
    */
   linkReminder?: string;
+  /**
+   * A block for the agent that reaches the model as the turn's additional context, once (turn-review, Decision 7):
+   * called for every root prompt, null when there is none. Never part of the user's message. Chat sessions only.
+   */
+  promptContext?: () => string | null;
 }
 
 /** The call a plugin tool's handler runs for. */

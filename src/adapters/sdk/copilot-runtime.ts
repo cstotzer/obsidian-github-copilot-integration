@@ -43,7 +43,7 @@ import {
   type RuleDescriber,
 } from './permissions';
 import { EndingsSink, toSdkTool } from './plugin-tools';
-import { createLinkReminderHook } from './prompt-hook';
+import { createPromptContextHook } from './prompt-hook';
 
 /** The SDK's COPILOT_CLI_VERSION, put in by build.js (esbuild define); tests set the global. */
 declare const __COPILOT_SDK_CLI_VERSION__: string | undefined;
@@ -509,7 +509,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
             hooks: {
               handlers: {
                 onPreToolUse: createPreToolUseHook(broker, this.permissionLog),
-                ...(options.linkReminder ? { onUserPromptSubmitted: createLinkReminderHook(options.linkReminder, this.sessionLog) } : {}),
+                ...(options.linkReminder || options.promptContext ? { onUserPromptSubmitted: createPromptContextHook({ reminder: options.linkReminder, perTurn: options.promptContext }, this.sessionLog) } : {}),
               },
             },
           }
