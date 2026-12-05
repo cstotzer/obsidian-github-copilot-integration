@@ -386,8 +386,14 @@ test('the command: same id as the old undo command, the new name, no hotkey; no 
   plugin.conversations = { data: { threads: ['conv-1', 'conv-2', 'conv-3'].map((id) => ({ id, model: 'auto', messages: [], created: 0, updated: 0 })) } };
   reviews.bind('a', 'conv-1', 't1');
   reviews.bind('b', 'conv-2', 't1');
-  plugin.vaultTools.journal.record({ id: 'a', tool: 'vault_edit_note', path: 'VT/Plan.md', before: 'plan before', after: 'plan after' });
-  plugin.vaultTools.journal.record({ id: 'b', tool: 'vault_edit_note', path: 'VT/Plan.md', before: 'plan after', after: 'plan after' });
+  // A clock that always advances: two writes in one millisecond would tie for "newest" (a flaky test before).
+  const realNow = Date.now;
+  let tick = realNow();
+  Date.now = () => ++tick;
+  try {
+    plugin.vaultTools.journal.record({ id: 'a', tool: 'vault_edit_note', path: 'VT/Plan.md', before: 'plan before', after: 'plan after' });
+    plugin.vaultTools.journal.record({ id: 'b', tool: 'vault_edit_note', path: 'VT/Plan.md', before: 'plan after', after: 'plan after' });
+  } finally { Date.now = realNow; }
   plugin.chatViewsInstance = { shownConversationId: () => 'conv-1' };
   assert.deepEqual(await run(), ["Declined the agent's changes in Plan."]);
   assert.equal(vault.textOf('VT/Plan.md'), 'plan before');
@@ -402,7 +408,10 @@ test('the command: same id as the old undo command, the new name, no hotkey; no 
 
   // Without a chat view showing either, the review with the newest write is declined.
   reviews.bind('c', 'conv-3', 't1');
-  plugin.vaultTools.journal.record({ id: 'c', tool: 'vault_edit_note', path: 'VT/Plan.md', before: 'plan before', after: 'plan later' });
+  Date.now = () => ++tick;
+  try {
+    plugin.vaultTools.journal.record({ id: 'c', tool: 'vault_edit_note', path: 'VT/Plan.md', before: 'plan before', after: 'plan later' });
+  } finally { Date.now = realNow; }
   vault.setText('VT/Plan.md', 'plan later');
   plugin.chatViewsInstance = { shownConversationId: () => null };
   await run();

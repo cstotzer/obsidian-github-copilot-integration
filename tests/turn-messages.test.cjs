@@ -8,10 +8,22 @@ const { RuntimeNotRunning } = loadSource('core/runtime/state.ts');
 const { ReplyTranscript } = loadSource('core/chat/transcript/reply-transcript.ts');
 const { recordingLogger } = require('./helpers/recording-log.cjs');
 
-test('turn messages: the user message and the streaming reply get the ids now and now + 1', () => {
+test('turn messages: the user message and the streaming reply get ids made of the time and a counter', () => {
   const { userMessage, assistantMessage } = newTurnMessages('hello', 1000);
-  assert.deepEqual(userMessage, { id: '1000', role: 'user', content: 'hello', timestamp: 1000 });
-  assert.deepEqual(assistantMessage, { id: '1001', role: 'assistant', content: '', timestamp: 1000, streaming: true });
+  assert.match(userMessage.id, /^1000-\d+$/);
+  assert.equal(assistantMessage.id, `${userMessage.id}-reply`);
+  assert.deepEqual({ ...userMessage, id: '' }, { id: '', role: 'user', content: 'hello', timestamp: 1000 });
+  assert.deepEqual({ ...assistantMessage, id: '' }, { id: '', role: 'assistant', content: '', timestamp: 1000, streaming: true });
+});
+
+test('turn messages: turns in the same millisecond, one after the other, never share an id', () => {
+  const ids = [];
+  for (let turn = 0; turn < 3; turn++) {
+    const { userMessage, assistantMessage } = newTurnMessages('hi', 5000);
+    ids.push(userMessage.id, assistantMessage.id);
+  }
+  assert.equal(new Set(ids).size, 6);
+  for (const id of ids) assert.match(id, /^[0-9A-Za-z_-]+$/, 'file-safe');
 });
 
 test('turn error: an AbortError is a confirmed cancel', () => {

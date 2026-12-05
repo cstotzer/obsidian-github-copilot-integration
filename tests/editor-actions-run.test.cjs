@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 
-const { appendedText, actionPrompt, inlineEditAction, actionCommandId } = loadSource('core/actions/run.ts');
+const { appendedText, actionPrompt, inlineEditAction, actionCommandId, actionModel, actionStartedDetails } = loadSource('core/actions/run.ts');
 
 const action = (overrides = {}) => ({ name: 'Summarize', icon: '🍭', system: 'sys', prompt: 'Summarize it.', ...overrides });
 
@@ -55,4 +55,15 @@ test('actionCommandId: the name in lower case, runs of other characters as one h
   assert.equal(actionCommandId(action({ name: 'Summarize' })), 'copilot-summarize');
   assert.equal(actionCommandId(action({ name: '✨ Make it  pop!!' })), 'copilot--make-it-pop-');
   assert.equal(actionCommandId(action({ name: 'A/B test (v2)' })), 'copilot-a-b-test-v2-');
+});
+
+test('actionModel: the action\'s own model, else the default', () => {
+  assert.equal(actionModel(action({ model: 'gpt-x' }), 'auto'), 'gpt-x');
+  assert.equal(actionModel(action({ model: '' }), 'auto'), 'auto');
+  assert.equal(actionModel(action(), 'auto'), 'auto');
+});
+
+test('actionStartedDetails: the name and the model, and whether the action chose it; no text of the note or the prompt', () => {
+  assert.deepEqual(actionStartedDetails(action({ model: 'gpt-x' }), 'auto'), { action: 'Summarize', model: 'gpt-x', ownModel: true });
+  assert.deepEqual(actionStartedDetails(action(), 'auto'), { action: 'Summarize', model: 'auto', ownModel: false });
 });

@@ -271,7 +271,7 @@ test('log: a message with a note logs one info line with counts and debug lines 
   const info = entries.filter((e) => e.level === 'info');
   assert.equal(info.length, 1);
   assert.equal(info[0].source, 'vault-context');
-  assert.equal(info[0].text, 'Context sent {"items":2,"notes":1,"selections":1,"chars":21,"inline":2,"references":0,"unchanged":0,"leftOut":0}');
+  assert.equal(info[0].text, 'Context sent {"items":2,"notes":1,"selections":1,"chars":21,"inline":2,"references":0,"unchanged":0,"leftOut":0,"budgetChars":128000,"itemCapChars":64000}');
   assert.equal(entries.filter((e) => e.level === 'debug' && e.text.startsWith('Context item resolved')).length, 2);
   assert.equal(entries.filter((e) => e.level === 'warn').length, 0);
 });

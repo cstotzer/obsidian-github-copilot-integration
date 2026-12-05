@@ -13,6 +13,16 @@ export function appendedText(reply: string, selection: string): string {
   return ['\n', cleanText.replace(selection, '').trim(), '\n'].join('');
 }
 
+/** The model an action runs with: its own, or the default when it names none. */
+export function actionModel(action: CopilotAction, defaultModel: string): string {
+  return action.model || defaultModel;
+}
+
+/** The details of the "Action started" log line: the action's name and the model it runs with, nothing of the text. */
+export function actionStartedDetails(action: CopilotAction, defaultModel: string): { action: string; model: string; ownModel: boolean } {
+  return { action: action.name, model: actionModel(action, defaultModel), ownModel: Boolean(action.model) };
+}
+
 /** The message an action sends: its prompt, then the selection after a blank line. */
 export function actionPrompt(action: CopilotAction, selection: string): string {
   return action.prompt + (selection ? '\n\n' + selection : '');
