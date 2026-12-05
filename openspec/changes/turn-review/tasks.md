@@ -27,6 +27,8 @@ Every task group ends with `npm test` and `npm run build:release` passing. No ve
   - Tests in `tests/review-three-way.test.cjs`:
     - an agent line reverted while a user line elsewhere stays;
     - a user edit on the agent's line kept and counted;
+    - F1: a user line inserted directly above the agent's changed line, one inserted directly below it, and a user line deleted directly next to it: each time the agent's line is reverted, the user's change stays and nothing counts as kept;
+    - F1: an agent deletion at the same place as a user insertion counts as kept;
     - two writes reverted newest first, with a user edit between them kept (Decision 6);
     - CRLF text round-trips byte for byte;
     - a missing final newline kept;
@@ -87,7 +89,7 @@ Every task group ends with `npm test` and `npm run build:release` passing. No ve
 ## 4. UI: the Changed notes block, leaving, the card and the command
 
 - [ ] 4.1 Add `src/ui/chat/review-host.ts` (replacing `undo-host.ts`) and `src/ui/chat/changed-notes.ts` (`ChangedNotesView`) between the status line and the input in `chat-view.ts` (Decision 8):
-  - rows by label link with Accept and Decline;
+  - rows by label link with Accept and Decline as icon buttons (`setIcon` from the view's context: `check`, `x`; aria-label as tooltip, Decision 8, G1);
   - Accept all, and Decline all through `confirmDialog`;
   - hidden when empty;
   - re-rendered on review events for the view's conversation and on `shown`;
@@ -104,14 +106,15 @@ Every task group ends with `npm test` and `npm run build:release` passing. No ve
   - a refused row stays;
   - two views of one conversation both update;
   - the open call with its line;
+  - each row button has its aria-label ("Accept the agent's changes in <label>", "Decline the agent's changes in <label>") and its icon (`check`, `x`);
   - Decline and Decline all use the warning style.
 - [ ] 4.2 Accept on leave (Decision 9):
   - `Conversations.leave('switch' | 'new-conversation')` accepts only when `ChatViewHost.conversationShownElsewhere(id)` is false (new, in `ChatViews`);
-  - `deleting(id)` always accepts, with trigger `delete`, also through retention's `leaveConversations`;
+  - `deleting(id)` always accepts, with trigger `delete`, also through retention's `leaveConversations` and while another view shows the conversation;
   - `onClose` does not accept;
   - the leave notice once, only for N > 0.
 
-  Verify with tests in `tests/chat-view-wiring.test.cjs` or the conversations tests: switch with one view, switch with a second view showing it, new conversation, delete, close.
+  Verify with tests in `tests/chat-view-wiring.test.cjs` or the conversations tests: switch with one view, switch with a second view showing it, new conversation, delete, delete while a second view shows it (accepted, notice), close.
 - [ ] 4.3 Remove the card's Undo:
   - in `renderers/permission.ts`: `renderUndo`, the subscription and `UNDO_LABEL`;
   - `UndoHost` in `context.ts`.
@@ -141,7 +144,7 @@ Every task group ends with `npm test` and `npm run build:release` passing. No ve
   Verify: each new module is named once in architecture.md; `npm test` and `npm run build:release` pass.
 - [ ] 5.2 Manual checks, run in VERIFY. Use the dev Obsidian and the `obsidian-ui` MCP (AGENTS.md "Manual checks in Obsidian"), with "Agents can change notes" on, and scratch notes in the dev vault that are deleted afterwards. Take screenshots as `.ui-checks/turn-review-<step>.png`. Record the steps and results here:
   - (a) two turns that edit the same note: one entry in the block;
-  - (b) Accept: the entry goes, the note stays;
+  - (b) Accept: the entry goes, the note stays; the row's Accept and Decline show the check and x icons with their tooltips;
   - (c) Decline after the user edited another line: the agent's change goes, the user's edit stays, and the notice says so;
   - (d) Decline where the user edited the agent's own line: that change stays, and the notice says how many;
   - (e) Decline of a created note: in the trash; created and then edited: refused, with a notice, and the row stays;
@@ -152,6 +155,7 @@ Every task group ends with `npm test` and `npm run build:release` passing. No ve
   - (j) the command "Decline agent changes in this note", on a note with and without a review;
   - (k) plugin reload (`npm run dev:obsidian -- reload`) with 2 open reviews: notice with 2;
   - (l) the write card has no Undo;
-  - (m) `browser_console_messages` shows no errors.
+  - (m) `browser_console_messages` shows no errors;
+  - (n) typing during a decline: in an open note with an open review, type a line and click Decline within a second; the typed line stays. If it is lost, stop and report: the plan comes back through UPDATE (design.md, Risks).
 
   Restarting Obsidian itself is "(human)" if the dev instance cannot do it.

@@ -55,14 +55,29 @@ Christoph, 2026-12-05, drafts/agent-write-review.md ("Ok" to the plan and questi
 - **The command** becomes "Decline agent changes in this note" (Christoph, BRIEF thread 2026-12-05 14:09Z, "1"). No default hotkey.
 - **Logging** as in Log points. ADR 0036 is Proposed.
 
-### Decision 1 (Q1, Proposed). The three-way merge and the change ranges run in core on `node-diff3`, by line
+At gate P (2026-12-05 14:29Z, "All picks, F1 yes", and 14:28Z on glyphs) Christoph accepted:
+
+- Q1 to Q6 as proposed: Decisions 1, 2, 3, 5, 6, 7 and 8;
+- Q7, Decline of one note without a dialog (Decision 12);
+- Q8, closing the chat view keeps the open reviews (Decision 9);
+- Q9, the command keeps the id `undo-last-agent-edit` (Decision 11);
+- F1, a user line added right next to the agent's change does not keep the agent's change (Decision 1);
+- G1, the row's Accept and Decline as icon buttons (Decisions 8 and 12).
+
+Decision 4's mechanism and Decision 10 stay Proposed. ADR 0036 stays Proposed.
+
+### Decision 1 (Q1 and F1, accepted by Christoph on 2026-12-05 (gate P)). The three-way merge and the change ranges run in core on `node-diff3`, by line
 
 New `src/core/vault-tools/three-way.ts`, pure, imports only `node-diff3`:
 
 - `revertWrite(current, write: { before, after }): { text, reverted, kept }` takes back one agent write from the current text. It calls `diff3Merge(current, after, before)` on lines: origin `after`, one side `current`, the other side `before`.
   - A region only the agent's write touched goes back to `before`.
   - A region only the user touched keeps `current`.
-  - A conflict keeps `current` and counts as `kept`.
+  - A conflict region is split further (F1). `diff3Merge` reports a conflict even when the user only inserted a line directly next to the agent's changed line (measured at gate P with node-diff3 4.0.0: `a / Status: final / Owner: Kim / c` against the agent's `Status: draft → Status: final`; with one untouched line between, it merges cleanly). Inside the region, with `o` the `after` lines, `a` the `current` lines and `b` the `before` lines:
+    - the agent's lines are the lines of `o` that the agent's change (`o` → `b`, `diffIndices`) replaced or added;
+    - the user's lines are the lines of `o` that the user's change (`o` → `a`, `diffIndices`) replaced or removed;
+    - when the two sets do not share a line, the agent's lines still appear unchanged and in order in `current`, and the user only added or removed lines around them. The region is rebuilt from `a` with the agent's lines replaced by their `b` lines, and the user's added lines stay where they are. It counts as `reverted`;
+    - otherwise the user changed one of the agent's lines: the region keeps `current` and counts as `kept`. So does an agent deletion (lines of `b` with no line in `o`) at the same place where the user inserted lines, because the order of the two cannot be told.
   - `reverted` counts the regions taken back.
 - `changeCount(before, after)` counts the hunks of one write. It is used for logs and notices.
 - `firstChangeLine(origin, agent, current)` gives the 0-based line in `current` of the first region where `agent` differs from `origin`, or null.
@@ -91,7 +106,7 @@ That is under the 20 KB limit. APPLY measures again with the final imports and r
 | Review UI in the editor | `@codemirror/merge` `unifiedMergeView` | Rejected for now: the look is too strong and untested over Live Preview (ADR 0036) |
 | Changes kept in the note text | CriticMarkup plugins | Rejected: changes the note's content |
 
-### Decision 2 (Q2, Proposed). The review's model, and how it reacts to the vault
+### Decision 2 (Q2, accepted by Christoph on 2026-12-05 (gate P)). The review's model, and how it reacts to the vault
 
 New `src/core/vault-tools/review.ts`, class `ReviewSet`, created by `VaultTools` and exposed as `vaultTools.reviews`:
 
@@ -118,7 +133,7 @@ interface Review {
 - **Events.** `subscribe(listener: (conversationId) => void)` fires on every open, part, close and rename. `openCount` counts the open reviews across conversations (Decision 10).
 - **Memory.** A review keeps its parts' texts, so there is no cap per review. This trades memory for correctness: a note edited 30 times keeps 30 before and after pairs. Writes are capped at 100,000 characters (`plan.ts`), so this is acceptable for one run. The journal's cap of 100 no longer limits Decline.
 
-### Decision 3 (Proposed). Decline reads and writes in one `vault.process`
+### Decision 3 (Q2, accepted by Christoph on 2026-12-05 (gate P)). Decline reads and writes in one `vault.process`
 
 New `VaultPort.transform(path, fn: (text: string) => string | null): Promise<'written' | 'unchanged' | 'missing'>`. The Obsidian adapter runs `vault.process(file, (data) => fn(data) ?? data)`. It returns `'unchanged'` when `fn` gives null, and `'missing'` when the path is not a Markdown note. Because the merge runs inside the callback on the text `process` hands over, a keystroke between a read and a write cannot be lost: Obsidian applies `process` atomically against the editor buffer, as `replaceIfUnchanged` relies on today.
 
@@ -143,7 +158,7 @@ The trash is allowed only while the user never edited the note:
 
 Otherwise the outcome is `{ type: 'refused', reason: 'note-edited' }`, and the review stays open with a notice and a warn line. The trash follows Obsidian's "Deleted files" setting (`fileManager.trashFile`, as Undo does today). The window of one read in `trashIfUnchanged` stays (vault-undo, Risks).
 
-### Decision 5 (Q3, Proposed). One note in two conversations: two reviews, independent
+### Decision 5 (Q3, accepted by Christoph on 2026-12-05 (gate P)). One note in two conversations: two reviews, independent
 
 Reviews are keyed by `(conversationId, path)`. When A and B both changed a note, each review holds only its own parts.
 
@@ -154,13 +169,13 @@ Three-way per part makes the two orders commute where they touch different lines
 
 The command (Decision 11) picks one review, as the spec says. A single note row cannot show the other conversation's review, because the block shows only its own conversation. That is acceptable: the other conversation is shown in another view, or its reviews were already accepted when it was left.
 
-### Decision 6 (Q4, Proposed). Writes while a review is open, and after it closed
+### Decision 6 (Q4, accepted by Christoph on 2026-12-05 (gate P)). Writes while a review is open, and after it closed
 
 - **An agent write after the user edited the note** adds a part whose `before` holds the user's edit. The baseline stays. Decline reverts part by part (Decision 3), so the user's edit is outside every part's change and stays. Reverting with the review's baseline against the latest `after` would wrongly revert that edit; reverting part by part avoids it.
 - **An agent write after a Decline or Accept** finds no open review and opens a new one. Its baseline is that write's `before`, which is the declined or accepted text.
 - **An agent write to a created note the user then edited** adds a part. A decline is then refused by Decision 4.
 
-### Decision 7 (Q5, Proposed). The declined notes reach the agent through a per-turn prompt context
+### Decision 7 (Q5, accepted by Christoph on 2026-12-05 (gate P)). The declined notes reach the agent through a per-turn prompt context
 
 - **Core.** New `src/core/vault-tools/declined-notes.ts`, class `DeclinedNotes`, which replaces `UndoNotes`. A `declined` outcome calls `queue(conversationId, { path, how, kept })`. `take(conversationId)` returns the block once and clears it, or null.
   - The block has the same head and tail lines as today and one line per note in decline order (texts below).
@@ -190,12 +205,13 @@ The command (Decision 11) picks one review, as the spec says. A single note row 
   - A sub-agent started in turn one does not consume the block.
 - **Why not `modifiedPrompt` or text before the prompt:** see ADR 0034's alternatives. The CLI would store it as the user's message, in the rewind points and the resumed history.
 
-### Decision 8 (Q6, Proposed). The block sits between the status line and the input, and reaches the reviews through a host
+### Decision 8 (Q6 and G1, accepted by Christoph on 2026-12-05 (gate P)). The block sits between the status line and the input, and reaches the reviews through a host
 
-- **DOM.** `buildUI` creates `this.changedNotes = new ChangedNotesView(container.createDiv(), …)` right after the status line and before `copilot-chat-input-container` (`chat-view.ts:300-304`). It is above the input and its chips, below the messages, the queue and the todo list. It is a block (`copilot-changed-notes`) with:
+- **DOM.** `buildUI` creates `this.changedNotes = new ChangedNotesView(container.createDiv(), { setIcon }, …)` right after the status line and before `copilot-chat-input-container` (`chat-view.ts:300-304`). It is above the input and its chips, below the messages, the queue and the todo list. It is a block (`copilot-changed-notes`) with:
   - a header "Changed notes" and a count;
-  - a list of rows (label link, Accept, Decline);
-  - a footer with Accept all and Decline all.
+  - a list of rows: the label link, then Accept and Decline as icon buttons (G1);
+  - a footer with Accept all and Decline all as text buttons.
+- **Row buttons (G1).** Each is a `button.clickable-icon` with Obsidian's Lucide icon put in through `setIcon`: `check` for Accept, `x` for Decline. Each keeps its aria-label (Texts). Obsidian shows a button's aria-label as its tooltip (as `toolbar.ts` notes), so the tooltip is the aria-label, which starts with "Accept" or "Decline"; no separate `title`. Decline keeps the warning style (Decision 12).
 
   With no open review it is empty and hidden (`display: none` via a class).
 - **Host.** New `src/ui/chat/review-host.ts`, `reviewHostFor(reviews, notify, confirm, openAt)`, replaces `undo-host.ts`. It returns a `ReviewHost`:
@@ -210,7 +226,7 @@ The command (Decision 11) picks one review, as the spec says. A single note row 
 - **Opening at the first change.** The row's link uses `noteIdentityLinkEl` (ADR 0032). A click runs `openAt(path, line, newTab)`, which is `app.workspace.openLinkText(path, '', newTab, { eState: { line } })`, or without `eState` for a created note or a null line. `Keymap.isModEvent` decides a new tab or split, as the chat's note links do. Whether the note exists is checked at click time, and a missing note shows "Note not found" and is never created.
 - **Labels:** see Texts.
 
-### Decision 9 (Proposed). Which events accept a conversation's reviews
+### Decision 9 (Q8, accepted by Christoph on 2026-12-05 (gate P)). Which events accept a conversation's reviews
 
 | Event | Accepts? | Trigger logged |
 | --- | --- | --- |
@@ -235,7 +251,7 @@ The command (Decision 11) picks one review, as the spec says. A single note row 
 - **Why not a file next to the conversations (ADR 0025):** that would need an async write on every change, and a file write could be cut off at quit, where local storage is synchronous.
 - Only the count is kept: no paths, no text.
 
-### Decision 11 (Accepted, "1"; details Proposed). The card and the command
+### Decision 11 (Accepted, "1"; the id accepted by Christoph on 2026-12-05 (gate P, Q9); other details Proposed). The card and the command
 
 - **The card's line** keeps the outcome text ("Allowed once …") and gets no Undo, no "Undone" and no pointer. The block right under the messages is the pointer. Removed: `renderUndo`, the journal subscription in `PermissionView`, `UNDO_LABEL`, `UndoHost` in `context.ts`, and `undo-host.ts`.
 - **The command** keeps the id `undo-last-agent-edit`, so a hotkey the user set in Obsidian's Hotkeys still runs it. Its name becomes "Decline agent changes in this note", and it has no default hotkey. `main.ts` `declineActiveNote()`:
@@ -247,9 +263,9 @@ The command (Decision 11) picks one review, as the spec says. A single note row 
 
   The id's old name is kept for the hotkey, at the cost of a misleading id. A comment says why.
 
-### Decision 12 (Proposed). Button styles and dialogs (ADR 0014)
+### Decision 12 (Q7 and G1, accepted by Christoph on 2026-12-05 (gate P)). Button styles and dialogs (ADR 0014)
 
-- **Styles.** Accept and Accept all use the default style. Decline and Decline all use the warning style (`styleDestructive()` from `src/ui/settings/button-styles.ts`). The block has no call-to-action button.
+- **Styles.** Accept (the `check` icon button) and Accept all use the default style. Decline (the `x` icon button) and Decline all use the warning style (`styleDestructive()` from `src/ui/settings/button-styles.ts`). The block has no call-to-action button.
 - **Decline all asks** through `confirmDialog`:
   - title "Decline all agent changes?";
   - body "Reverts the agent's changes in N notes. Your own edits stay. Notes the agent created go to the trash.";
@@ -259,7 +275,7 @@ The command (Decision 11) picks one review, as the spec says. A single note row 
   - the row names the note;
   - a dialog per note would bring back the click-through cost this change removes.
 
-  ADR 0036 records it, and Christoph confirms it at gate P.
+  ADR 0036 records it. Christoph accepted it at gate P (Q7).
 - **Accept all does not ask**, because it changes no note.
 
 ## Texts
@@ -269,7 +285,7 @@ The command (Decision 11) picks one review, as the spec says. A single note row 
 | Where | Text |
 | --- | --- |
 | Block header | "Changed notes" · count "N" · tooltip "The agent's changes to these notes. Leaving this conversation or restarting Obsidian accepts them." |
-| Row buttons | "Accept" (aria-label "Accept the agent's changes in <label>"), "Decline" (aria-label "Decline the agent's changes in <label>") |
+| Row buttons (icons, G1) | Accept: icon `check`, aria-label and tooltip "Accept the agent's changes in <label>". Decline: icon `x`, aria-label and tooltip "Decline the agent's changes in <label>". No visible text |
 | Footer | "Accept all", "Decline all" |
 | Decline, all reverted | "Declined the agent's changes in {X}." |
 | Decline, some kept | "Declined the agent's changes in {X}; kept N changes you had edited." |
@@ -354,12 +370,14 @@ All lines are written in core (`review.ts`, `declined-notes.ts`), where vault re
 - **adapters:** `src/adapters/obsidian/vault.ts` (`transform`), `src/adapters/obsidian/review-count.ts` (new), `src/adapters/sdk/prompt-hook.ts`, `copilot-runtime.ts`.
 - **ui:** `src/ui/chat/changed-notes.ts` and `review-host.ts` (new); `undo-host.ts` removed; `chat-view.ts`, `conversations.ts`, `chat-views.ts`, `chat-view-host.ts`, `context.ts`, `renderers/permission.ts`, `note-notice.ts` (imports `NoticePart` from `review-notices.ts`).
 - **main.ts:** the command, the `rename`/`delete` events added to the existing loop at `main.ts:251`, the restart count, and `conversationShownElsewhere` in the view host.
-- **Lint:** no new folder, so no new lint block. The tests that load `main.ts` or `chat-view.ts` add `review-host.ts` and `changed-notes.ts` to their `mocks` only if those touch Obsidian. `changed-notes.ts` uses DOM helpers and `noteIdentityLinkEl` only; `openAt` comes from the host.
+- **Lint:** no new folder, so no new lint block.
+- **Mocks:** `changed-notes.ts` does not import `obsidian`. It gets `setIcon` through its context from `chat-view.ts`, as `ChatToolbar` and `ContextChipRow` do (`{ setIcon }`), and `openAt` from the host. It uses DOM helpers and `noteIdentityLinkEl` only. So the tests that load `main.ts` or `chat-view.ts` need no new `mocks` entry for it; `tests/changed-notes.test.cjs` passes a fake `setIcon` that records the icon name.
 - `docs/architecture.md` is updated in the same change (task 5.1).
 
 ## Risks / Trade-offs
 
-- **Line-based merge.** A user edit on the same line as an agent change counts as a conflict and keeps the user's line with the agent's part of it, even when they touched different words. This is accepted: the notice says how many stayed, and per-chunk actions come later.
+- **Line-based merge.** A user edit on the same line as an agent change counts as a conflict and keeps the user's line with the agent's part of it, even when they touched different words. This is accepted: the notice says how many stayed, and per-chunk actions come later. A line the user only added or removed next to the agent's change does not count: `node-diff3` reports it as a conflict, and `revertWrite` splits that region so the agent's lines are still reverted (Decision 1, F1). An agent deletion at the same place as a user insertion still counts as kept.
+- **Typing during a decline** relies on `vault.process` running against an open editor with unsaved keystrokes (Decision 3), and no automated test covers it. Manual check 5.2 (n) checks it. If it fails, APPLY or VERIFY stops, and the plan comes back through UPDATE.
 - **`trashIfUnchanged` keeps its one-read window** (as today).
 - **The hook stops being called** (a CLI change): the staged block goes back to the queue with a warn line, so it is not lost, but the agent is never told. The integration test catches this after each CLI update.
 - **ESM-only library in CJS tests:** see Decision 1. CI runs Node 20 (newest 20.x, with `require(esm)`).
@@ -376,8 +394,6 @@ None:
 
 ## Open Questions (for gate P)
 
-- **Q1 to Q6** above: each is Proposed with a pick.
-- **New, Q7.** Should Decline of one note ask (ADR 0014)? The pick is no (Decision 12).
-- **New, Q8.** Closing the chat view keeps the reviews instead of accepting them (Decision 9). The pick is to keep them.
-- **New, Q9.** Should the command keep the id `undo-last-agent-edit` for existing hotkeys? The pick is yes (Decision 11).
+- **Q1 to Q9** were answered at gate P (Decision 0).
+- **New, Q10.** G1 asks for a tooltip "Accept" / "Decline" and the existing aria-labels. Obsidian shows a button's aria-label as its tooltip, so the two cannot differ without a second mechanism. The pick is the aria-label as the tooltip ("Accept the agent's changes in Plan"), which starts with the word asked for (Decision 8).
 - **Size.** The change has 14 tasks and no split. If APPLY finds it bigger, the cut is `turn-review` (core, session, SDK: groups 1 to 3) and `turn-review-block` (UI and command: groups 4 and 5).

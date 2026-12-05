@@ -27,12 +27,17 @@ Accepting a review SHALL close it and SHALL NOT change the note.
 - **THEN** the review is closed and `Projects/Plan.md` keeps its current text
 
 ### Requirement: Decline reverts only the agent's changes the user did not touch
-Declining a review of a note that existed before SHALL revert each change of the agent's writes in that review, newest first, on the note's text as it is at that moment, and SHALL keep every change the user made. Where the user edited a part the agent changed, the user's text SHALL stay. A notice SHALL say the changes were declined and, when changes stayed, how many. The review SHALL close.
+Declining a review of a note that existed before SHALL revert each change of the agent's writes in that review, newest first, on the note's text as it is at that moment, and SHALL keep every change the user made. Where the user edited a line the agent changed, the user's text SHALL stay. A line the user only added or removed next to a line the agent changed SHALL NOT keep the agent's change. A notice SHALL say the changes were declined and, when changes stayed, how many. The review SHALL close.
 
 #### Scenario: The user edited another line
 - **GIVEN** the agent changed "Status: draft" to "Status: final" in `Projects/Plan.md`, and the user then added a line "Owner: Kim" elsewhere in the note
 - **WHEN** the user declines the review
 - **THEN** the note holds "Status: draft" and still holds "Owner: Kim"
+
+#### Scenario: The user added a line right below the agent's line
+- **GIVEN** the agent changed "Status: draft" to "Status: final" in `Projects/Plan.md`, and the user then added a line "Owner: Kim" directly below it
+- **WHEN** the user declines the review
+- **THEN** the note holds "Status: draft" followed by "Owner: Kim", and the notice does not say that a change stayed
 
 #### Scenario: The user edited the agent's line
 - **GIVEN** the agent changed "Status: draft" to "Status: final", and the user then changed that line to "Status: final (checked)"
@@ -90,7 +95,7 @@ The plugin SHALL offer the command "Decline agent changes in this note", without
 - **THEN** a notice says the note has no agent changes to decline
 
 ### Requirement: A conversation's open reviews are accepted when the user leaves it
-When the user switches a chat view to another conversation, starts a new conversation, or deletes the conversation, and no other chat view still shows it, its open reviews SHALL be accepted, with a notice saying how many notes were accepted. Closing a chat view or the plugin unloading SHALL NOT accept them.
+When the user switches a chat view to another conversation or starts a new conversation, and no other chat view still shows the conversation left, its open reviews SHALL be accepted. When the user deletes a conversation, its open reviews SHALL be accepted, also while another chat view shows it. Each time, a notice SHALL say how many notes were accepted.
 
 #### Scenario: Switching conversations
 - **GIVEN** the shown conversation has open reviews of two notes, and no other chat view shows it
@@ -101,6 +106,11 @@ When the user switches a chat view to another conversation, starts a new convers
 - **GIVEN** two chat views show the same conversation, which has an open review
 - **WHEN** the user switches one of them to another conversation
 - **THEN** the review stays open, and the other view still lists it
+
+#### Scenario: Deleting a conversation another view shows
+- **GIVEN** two chat views show the same conversation, which has an open review of `Projects/Plan.md`
+- **WHEN** the user deletes that conversation
+- **THEN** the review is accepted, `Projects/Plan.md` keeps its current text, and a notice says the agent's changes in "Plan" were accepted
 
 ### Requirement: Open reviews do not survive a restart
 Open reviews SHALL last until Obsidian restarts or the plugin reloads, and then count as accepted. On the next start, when reviews were open at the end of the last run, a notice SHALL say how many were dropped and that their changes stay in the notes. Only that count SHALL be kept across the restart.
