@@ -32,6 +32,8 @@ export interface ConversationsDeps {
   endWalk(): void;
   /** Stops the running turn, as Escape does. */
   abort(): void;
+  /** Resolves once the running turn's reply is finished and saved; null when no turn runs. */
+  turnEnded(): Promise<void> | null;
   /** Draws the shown conversation's messages again. */
   renderMessages(): void;
   /** Shows the todo list of conversation `id`. */
@@ -72,7 +74,7 @@ export class Conversations {
       new Notice('New conversation started');
       return;
     }
-    this.leave('new-conversation');
+    void this.leave('new-conversation');
     this.addEmptyThread();
     new Notice('New conversation started');
   }
@@ -100,13 +102,17 @@ export class Conversations {
   async deleting(id: string): Promise<void> {
     // A deleted conversation is gone: its reviews are accepted, also while another view shows it (turn-review, Decision 9).
     this.deps.acceptReviews(id, 'delete');
+    let leftClosing: Promise<void> | null = null;
     if (this.run.currentThreadId === id) {
-      this.leave('switch');
+      leftClosing = this.leave('switch');
       const next = this.host.conversations().summaries().find((summary) => summary.id !== id);
       const thread = next ? this.deps.data().threads.find((t) => t.id === next.id) : undefined;
       if (thread) this.show(thread);
       else this.addEmptyThread();
     }
+    // The session closes once the turn has ended: closing it earlier stops the CLI from confirming the cancel (gap-cleanup-2, Decision 6).
+    if (leftClosing) await leftClosing;
+    else if (this.run.turnThreadId === id) await this.deps.turnEnded();
     await this.deps.sessions().closeSession(id, 'left');
     await this.deps.sessions().whenClosed(id);
   }
@@ -138,8 +144,9 @@ export class Conversations {
   /**
    * Leaves the current conversation (chat-session, "Starting another
    * conversation ends the running turn"; conversation-list, Decision 6).
+   * Resolves once its session is closed, which waits for the turn to end.
    */
-  leave(trigger: 'new-conversation' | 'switch'): void {
+  leave(trigger: 'new-conversation' | 'switch'): Promise<void> {
     // Queued messages, waiting or held, go into the input and are not sent (chat-queue, Decision 9).
     this.deps.takeBackQueue(trigger);
     this.deps.endWalk();
@@ -148,11 +155,15 @@ export class Conversations {
     const previous = this.current();
     // Its open reviews are accepted unless another view still shows it (turn-review, Decision 9).
     if (previous && !this.deps.shownElsewhere(previous.id)) this.deps.acceptReviews(previous.id, trigger);
-    if (previous) {
-      this.deps.sessions().denyOpenPermissions(previous.id, 'left');
-      this.deps.abort();
-      void this.deps.sessions().closeSession(previous.id, 'left');
-    }
+    if (!previous) return Promise.resolve();
+    this.deps.sessions().denyOpenPermissions(previous.id, 'left');
+    const turnEnded = this.deps.turnEnded();
+    this.deps.abort();
+    // The session closes once the turn has ended (at once with no turn): closing it right after the
+    // abort stops the CLI from confirming the cancel, so the turn would end only after 10 s and the
+    // new conversation's Send button would stay disabled meanwhile (gap-cleanup-2, Decision 6).
+    const close = () => this.deps.sessions().closeSession(previous.id, 'left');
+    return turnEnded ? turnEnded.then(close) : close();
   }
 
   /** Makes `thread` this view's and the saved current conversation, and shows it. */
@@ -176,7 +187,7 @@ export class Conversations {
       new Notice('That conversation is no longer available');
       return;
     }
-    this.leave('switch');
+    void this.leave('switch');
     this.show(thread);
     this.host.conversations().saveIndex().catch((error: unknown) => this.saveFailed(id, error));
     this.historyLog.info('Switched conversation', { id, messages: thread.messages.length });

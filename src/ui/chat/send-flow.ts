@@ -180,6 +180,11 @@ export class SendFlow {
     return this.turnEnded ?? Promise.resolve();
   }
 
+  /** The running turn's end as a promise, or null while no turn runs (a caller that must act at once without one). */
+  pendingTurnEnd(): Promise<void> | null {
+    return this.turnEnded;
+  }
+
   /** The running turn's end, for `whenTurnEnded()`. */
   private turnEnded: Promise<void> | null = null;
 

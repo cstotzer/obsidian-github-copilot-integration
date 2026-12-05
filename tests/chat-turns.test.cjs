@@ -1882,11 +1882,13 @@ test('starting another conversation denies open cards, cancels the turn, closes 
   const { signal } = chat.turns[0];
   signal.addEventListener('abort', () => order.push('turn cancelled'));
   chat.conversations.createNew();
-  assert.deepEqual(order, [`deny ${t.id} left`, 'turn cancelled', `close ${t.id} left`]);
+  assert.deepEqual(order, [`deny ${t.id} left`, 'turn cancelled'], 'the session closes once the turn has ended');
   assert.notEqual(chat.run.currentThreadId, t.id);
   assert.deepEqual(chat.conversations.current().messages, []);
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
+  await flush();
+  assert.deepEqual(order, [`deny ${t.id} left`, 'turn cancelled', `close ${t.id} left`]);
   assert.deepEqual(chat.conversations.current().messages, [], 'the old reply does not reach the new conversation');
   assert.equal(t.messages.at(-1).turn.status, 'cancelled', 'the earlier turn is marked as cancelled');
 });
@@ -2869,9 +2871,31 @@ test('switch: scenario "Switch while a card waits": the card\'s call is denied b
   await flush();
   chat.turns[0].signal.addEventListener('abort', () => calls.push('turn cancelled'));
   chat.conversations.switchTo('w1');
-  assert.deepEqual(calls.slice(0, 3), ['deny t1 left', 'turn cancelled', 'close t1 left']);
+  assert.deepEqual(calls.slice(0, 2), ['deny t1 left', 'turn cancelled']);
+  assert.ok(!calls.includes('close t1 left'), 'the session stays open until the turn has ended');
   chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
   await pending;
+  await flush();
+  assert.deepEqual(calls.filter((c) => c !== 'save index').slice(0, 3), ['deny t1 left', 'turn cancelled', 'close t1 left'], 'closed after the turn ended');
+});
+
+test('switch: after a switch during a reply the new conversation\'s button reads Send once the CLI confirms, and a message sent then is sent, not held', async () => {
+  const { chat, calls } = chatWithHistory();
+  const pending = chat.send('one');
+  await flush();
+  chat.conversations.switchTo('w1');
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+  await flush();
+  assert.equal(chat.sendButton.text, 'Send');
+  assert.equal(chat.sendButton.disabled, false);
+  assert.ok(calls.includes('close t1 left'));
+  const second = chat.send('two');
+  await flush();
+  assert.equal(chat.turns.length, 2, 'the message was sent');
+  assert.equal(chat.sendFlow.queue.items.length, 0, 'not queued or held');
+  chat.turns[1].finish({ status: 'completed', text: 'ok' });
+  await second;
 });
 
 test('switch: scenario "Switch with queued messages": they go into the input with the trigger "switch", and none is sent', async () => {
@@ -3198,6 +3222,22 @@ test('delete on screen: the view leaves it like a switch, shows the most recentl
   assert.equal(chat.settings.currentThreadId, 'w1');
   assert.ok(calls.indexOf(`deny ${current.id} left`) < calls.indexOf(`close ${current.id} left`));
   assert.equal(calls.at(-1), `closed ${current.id}`, 'resolves after the disconnect settled');
+});
+
+test('delete on screen: while its reply streams, the delete waits for the turn to end, then for the close', async () => {
+  const { chat, current, calls } = deletingChat();
+  const pending = chat.send('one');
+  await flush();
+  let done = false;
+  const deleting = chat.conversationDeleting(current.id).then(() => { done = true; });
+  await flush();
+  assert.equal(done, false);
+  assert.ok(!calls.includes(`close ${current.id} left`));
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+  await deleting;
+  assert.ok(calls.indexOf(`deny ${current.id} left`) < calls.indexOf(`close ${current.id} left`));
+  assert.equal(calls.at(-1), `closed ${current.id}`);
 });
 
 test('delete on screen: with no other conversation, a new empty one is shown and saved', async () => {

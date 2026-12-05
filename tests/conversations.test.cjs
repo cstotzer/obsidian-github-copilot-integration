@@ -61,6 +61,7 @@ function setup({ threads = [thread('t1')], current = 't1', elsewhere = false } =
     takeBackQueue: (trigger) => calls.push(`takeBack ${trigger}`),
     endWalk: () => calls.push('endWalk'),
     abort: () => calls.push('abort'),
+    turnEnded: () => null,
     renderMessages: () => calls.push('renderMessages'),
     renderTodos: (id) => calls.push(`renderTodos ${id}`),
     setTitle: (text) => { titles.push(text); calls.push(`title ${text}`); },

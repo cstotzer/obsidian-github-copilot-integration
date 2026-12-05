@@ -154,6 +154,7 @@ export class CopilotChatView extends ItemView {
       takeBackQueue: (trigger) => this.prompt.takeBack(this.sendFlow.queue.takeAll(trigger)),
       endWalk: () => this.prompt.endWalk(),
       abort: () => this.sendFlow.abort(),
+      turnEnded: () => this.sendFlow.pendingTurnEnd(),
       renderMessages: () => this.messageList.renderAll(),
       renderTodos: (id) => this.todoList?.render(this.sessionManager.todos(id)),
       setTitle: (text) => this.toolbar?.setTitle(text),
