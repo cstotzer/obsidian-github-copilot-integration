@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: A heading of the note can be linked
-When the text after `[[` holds a `#`, the note picker SHALL list, bounded and fuzzily matched, the headings of the note named before it (its full path, else Obsidian's pick), in order, if the vault tools may read it. A `#` typed at the end of the name while notes show SHALL first make it the highlighted note's full path. A pick SHALL insert `[[Folder/Note#Heading|Label > Heading]]`. No note, no headings or `#^` SHALL open no list. Headings holding `[ ] | # ^`, and aliases, SHALL NOT be offered.
+When the text after `[[` holds a `#`, the note picker SHALL list, bounded and fuzzily matched, the headings of the note named before it, in order, if the vault tools may read it. A `#` typed at the name's end while notes are listed, or about to be, SHALL first make it the highlighted note's full path. A pick SHALL insert `[[Folder/Note#Heading|Label > Heading]]`, caret after `]]`. No note, no headings or `#^` SHALL open no list. Headings holding `[ ] | # ^`, and aliases, SHALL NOT be offered.
 
 #### Scenario: Link a heading
 - **GIVEN** `Projects/Alpha/Plan.md` has the headings "Goals" and "Risks", and "Auto pair brackets" is on
@@ -25,6 +25,11 @@ When the text after `[[` holds a `#`, the note picker SHALL list, bounded and fu
 - **WHEN** the user types "[[pla", so the picker lists "Plan" highlighted and the input holds `[[pla]]`, and then types "#"
 - **THEN** the input holds `[[Projects/Alpha/Plan#]]` with the caret after `#`, and the picker lists "Goals" and "Risks"
 - **AND** picking "Risks" gives `[[Projects/Alpha/Plan#Risks|Plan > Risks]]`
+
+#### Scenario: # typed before the list appears
+- **GIVEN** `Projects/Alpha/Plan.md` has the headings "Goals" and "Risks", it is the first note ranked for "plan", and "Auto pair brackets" is off
+- **WHEN** the user types "[[plan#" so fast that the picker has not yet listed notes for "plan" when "#" comes
+- **THEN** the input holds `[[Projects/Alpha/Plan#` with the caret after `#`, and the picker lists "Goals" and "Risks"
 
 #### Scenario: A moved highlight wins over the typed name
 - **GIVEN** the vault has `Work/Plan.md` and `Home/Plan.md`, "Auto pair brackets" is off, and "[[plan" would resolve to `Work/Plan`

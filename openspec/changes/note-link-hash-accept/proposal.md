@@ -6,12 +6,12 @@ Today `#` after a partial name in the chat input (`[[pla#`) lists headings only 
 
 ## What Changes
 
-- While the `[[` note picker lists notes, typing `#` at the end of the typed name accepts the highlighted note: the typed name becomes the note's full path (`[[Folder/Note#`), a `]]` already after the caret stays, the caret sits after `#`, and the note's heading list opens at once. Picking a heading inserts `[[Folder/Note#Heading|Label > Heading]]` as today.
+- While the `[[` note picker lists, or is about to list, notes, typing `#` at the end of the typed name accepts the highlighted note: the typed name becomes the note's full path (`[[Folder/Note#`), a `]]` already after the caret stays, the caret sits after `#`, and the note's heading list opens at once. Picking a heading inserts `[[Folder/Note#Heading|Label > Heading]]` as today.
 - The highlighted row wins, also over a typed name that would resolve to another note.
 - `#` stays plain text, with today's heading rule (exact path, then Obsidian's link resolution), when the picker shows no notes (no results, closed with Escape), for an empty query (`[[#`), in the middle of the typed name, and in the label after `|`.
 - A note without headings: the same insert, no list opens.
 - One Undo restores the text before the `#`.
-- This replaces, for the case where a list is on screen, note-link-input's design Decision 4 sentence "The first fuzzy match is not used". The list on screen is the user's choice.
+- This replaces, for the case where a list of notes is on screen or about to open, note-link-input's design Decision 4 sentence "The first fuzzy match is not used". The highlighted row (or, before the list appears, the first ranked note) is the user's choice.
 
 Out of scope: `@` mentions (`note-mentions`), label pills (`note-link-input-pills`), aliases, block links (`#^`), `[[#` for headings of the active note, `##` to search all headings, any other key accepting a row (such as `|`).
 
