@@ -726,31 +726,27 @@ test('tool row: a path outside the vault and a missing .png stay as today; a rea
 
 // ── A create given a link (note-link-create 3.3, Decision 11) ────────────────
 
-test('tool row: a create of [[Ideas]] shows the card\'s note unresolved, no brackets, before Allow and after Deny; a click creates nothing', () => {
-  for (const status of ['running', 'denied']) {
-    for (const arg of ['[[Ideas]]', 'Ideas', '[[Ideas|my ideas]]']) {
-      const { row } = createRow(arg, { status, mainArgNote: 'Inbox/Ideas.md' });
-      const [a] = noteRowLinks(row);
-      assert.equal(a.textContent, 'Ideas', `${status} ${arg}`);
-      assert.equal(a.getAttribute('data-note-path'), 'Inbox/Ideas.md');
-      assert.equal(a.getAttribute('data-href'), 'Inbox/Ideas');
-      assert.ok(a.hasClass('is-unresolved'));
-      assert.equal(a.hasAttribute('data-note-create'), false, 'a click says "Note not found" and never creates');
+test('tool row: a create of a link whose note does not exist yet shows its note part as text, no brackets, while running and after denial or failure (gap-cleanup-1)', () => {
+  for (const status of ['running', 'denied', 'failed']) {
+    for (const arg of ['[[Ideas]]', '[[Ideas|my ideas]]']) {
+      const { container, row } = createRow(arg, { status });
+      assert.equal(container.querySelectorAll('a').length, 0, `${status} ${arg}`);
+      assert.equal(row.find('copilot-transcript-summary').textContent, 'Ideas', `${status} ${arg}`);
       assert.ok(!/\[\[|\.md/.test(row.textContent), row.textContent);
     }
   }
 });
 
-test('tool row: with a title, the note of a link create sits in the extra span', () => {
-  const { row } = createRow('[[Ideas]]', { title: 'Creating file', summary: 'Creating file', mainArgNote: 'Inbox/Ideas.md' });
-  const [a] = noteRowLinks(row);
-  assert.ok(a.parentElement.classes.has('copilot-transcript-arg'));
-  assert.equal(a.textContent, 'Ideas');
+test('tool row: with a title, the note part of a link create shows as text', () => {
+  const { row, container } = createRow('[[Ideas]]', { title: 'Creating file', summary: 'Creating file' });
+  assert.equal(container.querySelectorAll('a').length, 0);
+  assert.ok(row.textContent.includes('Ideas'));
+  assert.ok(!row.textContent.includes('[['));
 });
 
-test('tool row: once the link\'s note is created, the row links to it', () => {
-  const { row, ctx, view, item, container } = createRow('[[Ideas]]', { status: 'running', mainArgNote: 'Inbox/Ideas.md' });
-  assert.ok(noteRowLinks(row)[0].hasClass('is-unresolved'));
+test('tool row: once the link\'s note exists, the row links to it', () => {
+  const { row, ctx, view, item, container } = createRow('[[Ideas]]', { status: 'running' });
+  assert.equal(noteRowLinks(row).length, 0);
   ctx.notes.files.add('Inbox/Ideas.md');
   view.render([{ ...item, status: 'succeeded' }]);
   const [a] = noteRowLinks(rows(container)[0]);
@@ -769,7 +765,7 @@ test('tool row: a link refused before a card shows its note part as text, withou
 });
 
 test('tool row: IN shows the argument of a link create as written', () => {
-  const { block, row } = createRow('[[Ideas]]', { mainArgNote: 'Inbox/Ideas.md' });
+  const { block, row } = createRow('[[Ideas]]');
   row.dispatch('click', { target: row });
   const pre = block.find('copilot-transcript-body').querySelector('pre');
   assert.equal(pre.textContent, '[[Ideas]]');

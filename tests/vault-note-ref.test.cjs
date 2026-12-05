@@ -6,7 +6,7 @@ const { loadSource } = require('./helpers/load-source.cjs');
 const { fakeVault } = require('./helpers/fake-vault.cjs');
 const { vaultToolContext } = require('./helpers/vault-tool-context.cjs');
 
-const { parseNoteArg, resolveNoteArg, notePathForDisplay, ambiguityClause } = loadSource('core/vault-tools/note-ref.ts');
+const { parseNoteArg, resolveNoteArg, ambiguityClause } = loadSource('core/vault-tools/note-ref.ts');
 const { scopeOf } = loadSource('core/vault-tools/context.ts');
 
 const REFUSAL = 'Not a user decision: the plugin refused this call because';
@@ -192,25 +192,6 @@ test('ambiguityClause names the link, the count, the note used and the others', 
     '[[Plan]] fits 2 notes; this is the one Obsidian opens; others: [[Archive/Plan]]',
   );
   assert.equal(ambiguityClause(undefined), '');
-});
-
-test('notePathForDisplay: the resolved path in scope; the argument as written otherwise', () => {
-  const { vault, scope } = setup({ folders: ['Projects'] });
-  assert.equal(notePathForDisplay(vault, scope, '[[Plan]]'), 'Projects/Plan.md');
-  assert.equal(notePathForDisplay(vault, scope, 'Plan#Goals'), 'Projects/Plan.md');
-  assert.equal(notePathForDisplay(vault, scope, '[[Diary]]'), '[[Diary]]', 'out of scope: never the resolved path');
-  assert.equal(notePathForDisplay(vault, scope, '[[photo.png]]'), '[[photo.png]]');
-  assert.equal(notePathForDisplay(vault, scope, '[[Missing]]'), '[[Missing]]');
-  assert.equal(notePathForDisplay(vault, scope, '[[#x]]'), '[[#x]]');
-  assert.equal(notePathForDisplay(vault, scope, 'Projects/Plan.md'), 'Projects/Plan.md');
-  assert.equal(notePathForDisplay(vault, scope, '.obsidian/app.json'), '.obsidian/app.json');
-});
-
-test('notePathForDisplay writes no log line', () => {
-  const { vault, scope, entries } = setup({ folders: ['Projects'] });
-  notePathForDisplay(vault, scope, '[[Diary]]');
-  notePathForDisplay(vault, scope, '[[Plan]]');
-  assert.deepEqual(entries, []);
 });
 
 // ── placeNewNote (note-link-create 1.1; design.md Decisions 3 and 4) ─────────

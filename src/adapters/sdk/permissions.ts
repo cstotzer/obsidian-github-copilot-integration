@@ -86,18 +86,13 @@ type Data = Record<string, unknown>;
 const str = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
 const obj = (value: unknown): Data => (value !== null && typeof value === 'object' ? (value as Data) : {});
 
-/** What the mapping needs from the tool rule registry. */
-export interface RuleDescriber {
-  describe(name: string, args: unknown): { mainArg?: string; mainArgNote?: string };
-}
-
 /**
  * The core request for one SDK permission request. The kind comes from the
  * request, never from `promptRequest` (which says `path` for shell and write);
  * `promptRequest` is read only for the raw MCP tool name. Throws without a
  * request id: the handler then denies.
  */
-export function toAsk(request: PermissionRequest, invocation: PermissionHandlerInvocation, rules?: RuleDescriber): PermissionAsk {
+export function toAsk(request: PermissionRequest, invocation: PermissionHandlerInvocation): PermissionAsk {
   const r = request as unknown as Data;
   const rawKind = str(r.kind) ?? 'unknown';
   const toolCallId = str(r.toolCallId);
@@ -137,8 +132,7 @@ export function toAsk(request: PermissionRequest, invocation: PermissionHandlerI
       break;
     }
     case 'custom-tool': {
-      const described = rules?.describe(ask.toolName, r.args);
-      assign(ask, { reason: str(r.toolDescription), mainArg: described?.mainArg, mainArgNote: described?.mainArgNote });
+      assign(ask, { reason: str(r.toolDescription) });
       if (r.args !== undefined) ask.args = r.args;
       break;
     }
@@ -190,10 +184,10 @@ export interface PermissionDecider {
  * The session's `permissions.onRequest`: maps the request, lets the broker
  * decide, maps the answer. Fails closed: any exception rejects the call.
  */
-export function createPermissionHandler(broker: PermissionDecider, log: Log, rules?: RuleDescriber): PermissionHandler {
+export function createPermissionHandler(broker: PermissionDecider, log: Log): PermissionHandler {
   return async (request, invocation) => {
     try {
-      return toDecision(await broker.handle(toAsk(request, invocation, rules)));
+      return toDecision(await broker.handle(toAsk(request, invocation)));
     } catch (error) {
       const kind = str((request as unknown as Data)?.kind) ?? 'unknown';
       log.error(`Handling a permission request failed, denied (kind ${kind})`, error);

@@ -22,9 +22,4 @@ export class ToolRuleRegistry implements ToolRuleLookup {
   lookup(name: string): ToolRule | undefined {
     return this.rules.get(name);
   }
-
-  /** The rule's display details for a call; empty without a rule or a describe. */
-  describe(name: string, args: unknown): { mainArg?: string; mainArgNote?: string } {
-    return this.rules.get(name)?.describe?.(args) ?? {};
-  }
 }

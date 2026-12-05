@@ -1,8 +1,7 @@
 // Where a note argument becomes a path (note-link-tools; design.md Decisions
 // 3, 4, 8 and 9, ADR 0031). `parseNoteArg` tells a path from a link and splits
 // a link; `resolveNoteArg` asks the port for Obsidian's pick, then runs the
-// scope check on the note it resolved to; `notePathForDisplay` does the same
-// without a log line, for `describe()`. Pure: only the port and the scope.
+// scope check on the note it resolved to. Pure: only the port and the scope.
 
 import { noteLink } from '../notes/note-identity';
 import type { VaultPort } from '../ports/vault';
@@ -151,36 +150,6 @@ export function resolveNoteArg(ctx: VaultToolContext, scope: ScopeContext, tool:
   }
   ctx.log.debug(`Link resolved: ${tool} ${name} → ${checked.path}${checked.link.fits > 1 ? ` (${checked.link.fits} notes fit)` : ''}`);
   return { ok: true, path: checked.path, link: checked.link };
-}
-
-/**
- * The argument for `describe()` (the approval card, the broker's log lines):
- * the resolved path when the link resolves and the note passes the scope,
- * otherwise the argument as written, so a note outside the scope never shows
- * its path. No log line.
- */
-export function notePathForDisplay(port: VaultPort, scope: ScopeContext, raw: string): string {
-  return noteForDisplay(port, scope, raw).mainArg;
-}
-
-/**
- * What `describe()` returns for a note argument (note-link-display, Decision 4):
- * `mainArg` as `notePathForDisplay` gives it, and `mainArgNote`, the vault path
- * of the note, only when the argument names one inside the scope: a link that
- * resolves there, or a `.md` path there. A link to nothing and a note outside
- * the scope give none, so the card never reveals a path outside the scope.
- */
-export function noteForDisplay(port: VaultPort, scope: ScopeContext, raw: string): { mainArg: string; mainArgNote?: string } {
-  const parsed = parseNoteArg(raw, pathTest(port, scope));
-  if (parsed.kind === 'invalid') return { mainArg: raw };
-  if (parsed.kind === 'path') {
-    const checked = checkPath(raw, 'note', scope);
-    return checked.ok ? { mainArg: raw, mainArgNote: checked.path } : { mainArg: raw };
-  }
-  const resolved = port.resolveLink(parsed.linkpath);
-  if (!resolved) return { mainArg: raw };
-  const checked = checkPath(resolved.path, 'note', scope);
-  return checked.ok ? { mainArg: checked.path, mainArgNote: checked.path } : { mainArg: raw };
 }
 
 // ── A new note's argument (note-link-create, design.md Decisions 3 and 4, ADR 0035) ──

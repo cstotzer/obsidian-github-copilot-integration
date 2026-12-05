@@ -9,13 +9,12 @@ const { recordingLogger } = require('./helpers/recording-log.cjs');
 
 const permissions = loadSource('adapters/sdk/permissions.ts');
 const { toAsk, toDecision, availableToolsFor, CHAT_AVAILABLE_TOOLS, createPreToolUseHook, createPermissionHandler } = permissions;
-const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
 const { TOOL_NOT_AVAILABLE_FEEDBACK } = loadSource('core/permissions/feedback.ts');
 
 const fixture = (name) => require(`./fixtures/permission-requests/${name}.json`);
-const askFor = (name, rules) => {
+const askFor = (name) => {
   const f = fixture(name);
-  return toAsk(f.request, f.invocation, rules);
+  return toAsk(f.request, f.invocation);
 };
 
 const HUMAN = { source: 'human_response', responseCapability: 'interactive', surface: 'sdk', outcome: 'prompted_user' };
@@ -73,25 +72,14 @@ test('mcp: without promptRequest the raw tool comes from toolTitle, then from th
   assert.equal(toAsk(noTitle, invocation).toolTitle, undefined);
 });
 
-test('custom-tool: name, description as reason, args; the rule describes the main argument', () => {
-  const rules = new ToolRuleRegistry();
-  rules.register({ name: 'note_lookup', access: 'write', describe: (args) => ({ mainArg: args.title }) });
-  const ask = askFor('custom-tool', rules);
+test('custom-tool: name, description as reason, args; no main argument comes from a rule (gap-cleanup-1)', () => {
+  const ask = askFor('custom-tool');
   assert.equal(ask.kind, 'custom-tool');
   assert.equal(ask.toolName, 'note_lookup');
   assert.equal(ask.reason, "Looks up a note by its title in the user's vault.");
   assert.deepEqual(ask.args, { title: '<title>' });
-  assert.equal(ask.mainArg, '<title>');
-  assert.equal(askFor('custom-tool').mainArg, undefined, 'no rule: no main argument');
-});
-
-test('custom-tool: the rule\'s note path goes to the ask next to the main argument (note-link-display)', () => {
-  const rules = new ToolRuleRegistry();
-  rules.register({ name: 'note_lookup', access: 'read', describe: (args) => ({ mainArg: args.title, mainArgNote: 'Notes/Plan.md' }) });
-  const ask = askFor('custom-tool', rules);
-  assert.equal(ask.mainArg, '<title>');
-  assert.equal(ask.mainArgNote, 'Notes/Plan.md');
-  assert.equal('mainArgNote' in askFor('custom-tool'), false);
+  assert.equal(ask.mainArg, undefined, 'a custom tool has no main argument');
+  assert.equal('mainArgNote' in ask, false);
 });
 
 test('hook (task): the description is the main argument, the prompt is in args, the hook message is the reason', () => {

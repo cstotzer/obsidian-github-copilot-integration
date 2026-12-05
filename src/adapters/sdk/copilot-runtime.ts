@@ -40,7 +40,6 @@ import {
   createPermissionHandler,
   createPreToolUseHook,
   managedPolicyFor,
-  type RuleDescriber,
 } from './permissions';
 import { EndingsSink, toSdkTool } from './plugin-tools';
 import { createPromptContextHook } from './prompt-hook';
@@ -179,7 +178,7 @@ export interface SdkCopilotRuntimeOptions {
   /** The `tool-permissions` log: decisions, the filter, the hook. Defaults to the runtime's log. */
   permissionLog?: Log;
   /** Rules for the plugin's own tools (tool-permissions). Defaults to an empty registry. */
-  toolRules?: ToolRuleLookup & RuleDescriber;
+  toolRules?: ToolRuleLookup;
   /** The log of the plugin tools' handler guard (`vault-tools`, ADR 0022). Defaults to the runtime's log. */
   pluginToolLog?: Log;
 }
@@ -202,7 +201,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
   private readonly vaultId: string;
   private readonly sessionLog: Log;
   private readonly permissionLog: Log;
-  private readonly toolRules: ToolRuleLookup & RuleDescriber;
+  private readonly toolRules: ToolRuleLookup;
   private readonly pluginToolLog: Log;
   /** Set by stop() and forceStop() before they act: the exit that follows is not a crash. */
   private stopping = false;
@@ -517,7 +516,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
       ...agentsConfig(options),
       ...(policy ? { policy } : {}),
       permissions: {
-        onRequest: createPermissionHandler(broker, this.permissionLog, this.toolRules),
+        onRequest: createPermissionHandler(broker, this.permissionLog),
       },
       workingDirectory: this.workingDirectory ?? undefined,
       systemMessage: {

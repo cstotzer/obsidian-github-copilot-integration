@@ -17,8 +17,6 @@ export interface PermissionCardData {
   /** The MCP server's own read-only flag ("read-only (server says)"). */
   readOnlyHint?: boolean;
   mainArg?: string;
-  /** The vault path of the note the main argument names; the card shows it as a note link (note-link-display); never saved. */
-  mainArgNote?: string;
   /** All arguments as indented JSON; absent without arguments. */
   argsText?: string;
   /** The agent's stated reason, or the tool's description. */
@@ -37,7 +35,6 @@ export function toCardData(opened: PermissionOpened): PermissionCardData {
   if (ask.mcpServer !== undefined) card.mcpServer = ask.mcpServer;
   if (ask.readOnlyHint !== undefined) card.readOnlyHint = ask.readOnlyHint;
   if (ask.mainArg !== undefined) card.mainArg = ask.mainArg;
-  if (ask.mainArgNote !== undefined) card.mainArgNote = ask.mainArgNote;
   const argsText = formatArgs(ask.args);
   if (argsText !== undefined) card.argsText = argsText;
   if (ask.reason !== undefined) card.reason = ask.reason;
