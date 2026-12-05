@@ -12,6 +12,7 @@ Decided by Christoph and not reopened here:
 
 - **Accepted** (Christoph, BRIEF thread 2026-12-04, picks 1, 8, 9, 10): (1) own change before `note-mentions`, which reuses the picker for `@`; (8) only Markdown notes inside "Allowed folders", fuzzy-matched on name and path, best first, bounded; (9) `#` after a name lists its headings, aliases stay out; (10) `closeBrackets()` with `closeBracketsKeymap` for `[ ( {` and backticks, not quotes, following Obsidian's "Auto pair brackets", read defensively, on when unreadable; `[[` with pairing gives `[[]]`, caret inside, picker open.
 - **Accepted** (Christoph, BRIEF (re-brief) thread 2026-12-05, picks R1 to R3): (R1) picking inserts `[[Folder/Note|Label]]` from `note-identity.ts`, caret after `]]`; a heading inserts `[[Folder/Note#Heading|Label > Heading]]`; the input shows this text as is (no pill: `note-link-input-pills`); (R2) the agent gets the prompt as typed, label included; (R3) rows show the label first and the folder dimmed after it, root notes without folder, never `.md`.
+- **Accepted** (Christoph, gate P 2026-12-05, all as recommended): Decisions 1 (Q2), 2 and 3 (Q3, Q6), 4 (Q4), 5 (Q1), 6, 7 (Q7), 8 (Q5) and 11; rows keep the full dimmed folder also for notes of the same name (Decision 2); Decision 6 is Obsidian's behaviour, not a gap.
 
 ## Goals / Non-Goals
 
@@ -21,7 +22,7 @@ Decided by Christoph and not reopened here:
 
 ## Decisions
 
-### Decision 1 (Q2, Proposed). The note source is a core module over small deps; the completion is UI
+### Decision 1 (Q2, Accepted). The note source is a core module over small deps; the completion is UI
 
 - **`src/core/notes/note-picker.ts`** (new, pure; no Obsidian, CodeMirror or Node):
   - `linkQueryAt(line: string, caret: number): LinkQuery | null` — the open link around the caret (Decision 2). Pure string work.
@@ -39,7 +40,7 @@ Decided by Christoph and not reopened here:
 
 *ADR:* none (Decision 9).
 
-### Decision 2 (Q3, Proposed). When the picker opens and what it matches
+### Decision 2 (Q3, Accepted). When the picker opens and what it matches
 
 `linkQueryAt(line, caret)` looks only at the caret's line:
 
@@ -51,24 +52,26 @@ Decided by Christoph and not reopened here:
 
 Rows (R3): `displayLabel` is the label; the folder goes into the row as a second, dimmed span (`addToOptions` render, class `copilot-note-picker-folder`, `color: var(--text-faint)`), absent for root notes. Paths never show `.md`. Obsidian's CSS hides `.cm-completionDetail` in some contexts, so the folder is not put in `detail`.
 
+The dimmed folder is always the note's full folder, also when two notes share a name and the label already holds folder parts: `Work/Plan.md` shows the label `Work/Plan` with `Work` dimmed after it, `Projects/Alpha/Work/Plan.md` the label `Alpha/Work/Plan` (as the index gives it) with `Projects/Alpha/Work` dimmed. The label tells the rows apart; the folder says where the note is.
+
 **Empty query** (`[[` just typed): the in-scope notes sorted by path, first 20. *Alternative considered:* recently opened notes first, as Obsidian does (`workspace.getLastOpenFiles()`): a reasonable follow-up, not asked for; out of scope.
 
-### Decision 3 (Q3, Q6, Proposed). Note matching, bounds and cache
+### Decision 3 (Q3, Q6, Accepted). Note matching, bounds and cache
 
-- **Match:** `prepareFuzzy(query)` against the note's path without `.md` (so both name and folder match, pick 8). Order: score descending, then shorter path, then path alphabetically. At most **20** rows (`NOTE_LIMIT`).
+- **Match:** `prepareFuzzy(query)` against the note's path without `.md` (so both name and folder match, pick 8). Order: score descending, then shorter path, then path alphabetically. At most **20** rows (`NOTE_LIMIT`; the spec says "a bounded number").
 - **Not offered:** notes outside scope (Decision 1); a path holding `[`, `]`, `|`, `#` or `^` (`NOT_IN_A_LINK`, R1): no canonical link exists for it (Decision 6).
 - **Cache (Q6):** `NotePicker` keeps the in-scope list (path, link, label, folder, the text matched) and rebuilds it on the first query after `invalidate()`. `main.ts` calls `notePicker.invalidate()` next to `noteNames.invalidate()` on vault create, delete and rename, and on a change of the vault tool settings (`settingsStore.subscribe('vaultTools', …)`), which changes "Allowed folders". Per keystroke the cost is one fuzzy pass over the cached list (Obsidian's quick switcher does the same over every file) and building at most 20 rows. No scope check, label computation or vault read per keystroke.
 - A note's label comes from the shared `NoteNameIndex` (Decision 7), computed once per rebuild.
 
-### Decision 4 (Q4, Proposed). Headings
+### Decision 4 (Q4, Accepted). Headings
 
 - **Detection:** heading mode is a `#` in the target part (Decision 2), also when the user edits back an inserted link: caret after `Folder/Note`, typing `#` gives `[[Folder/Note#|Label]]`; the replace range covers the old `|Label]]`.
 - **Which note:** the note text is resolved as the tools resolve a link, in this order: (1) an exact path, `pathsIgnoringCase(noteText + '.md')` with exactly one match; (2) else `resolveLink(noteText)` (Obsidian's pick from the vault root) when it names a Markdown note. The note must be in scope (Decision 1). Not found or out of scope → no list. The first fuzzy match is not used: `#` after a typed partial name would otherwise list a note the user did not name.
-- **List:** `headingsOf(path)` in document order; with a heading query, fuzzy-matched on the heading text and ranked like notes; at most **50** rows (`HEADING_LIMIT`). Rows show the heading text, indented by level. A heading whose text holds `[`, `]`, `|`, `#` or `^` is not offered (Decision 6).
+- **List:** `headingsOf(path)` in document order; with a heading query, fuzzy-matched on the heading text and ranked like notes; at most **50** rows (`HEADING_LIMIT`; the spec says "a bounded number"). Rows show the heading text, indented by level. A heading whose text holds `[`, `]`, `|`, `#` or `^` is not offered (Decision 6).
 - **No headings:** no list (the completion source returns null), so Enter keeps its normal meaning. *Alternative:* a disabled "No headings" row — a row that does nothing but blocks Enter.
 - **Insert:** `identity(path, heading)` → `[[Folder/Note#Heading|Label > Heading]]` (R1).
 
-### Decision 5 (Q1, Proposed). Keys while the picker is open
+### Decision 5 (Q1, Accepted). Keys while the picker is open
 
 - **Own completion keymap:** `autocompletion({ defaultKeymap: false, … })`, and the completion module adds its own keymap at `Prec.highest`, placed **before** the chat's own keymap in `chatInputExtensions` (within one precedence the earlier extension runs first): Enter and Tab → `acceptCompletion`, Up/Down/PageUp/PageDown → `moveCompletionSelection`, Escape → `closeCompletion`, Ctrl-Space → `startCompletion`. Enter and Tab return false while `view.composing`, so a composition is never confirmed into a pick. Each returns false with the picker closed, so every key keeps today's meaning then (Tab keeps moving the focus).
 - **Guard in the chat's bindings:** `acceptCompletion` and `moveCompletionSelection` return false during the picker's first 75 ms (`interactionDelay`) or when no row is selected, and the key would then fall through to "send" or "recall". So each chat binding first checks `completionStatus(view.state) === 'active'`: Enter (all four), Up and Down return **true** (handled, nothing happens), Escape returns false without calling `keys.escape()` (no turn is stopped). `chatInputBindings` gets this check; `ChatInputKeys` and `PromptInput` do not change.
@@ -77,15 +80,15 @@ Rows (R3): `displayLabel` is the label; the folder goes into the row as a second
 
 *Alternatives:* the default `completionKeymap` (`defaultKeymap: true`) — no composition check on its Enter, and no Tab. The chat's keymap lowered to `Prec.high` — Enter would fall below `closeBracketsKeymap` and any keymap Obsidian adds at `Prec.highest`; the guard keeps today's order for everything else.
 
-### Decision 6 (Proposed). Paths and headings a link cannot carry
+### Decision 6 (Accepted). Paths and headings a link cannot carry
 
-A note whose path holds `[`, `]`, `|`, `#` or `^` is not offered: `noteLink()` gives such a note as a backticked path, which is not a link the user's message renders and which `[[`…`]]` cannot hold. A heading holding one of those characters is not offered either (Obsidian rewrites such headings in its own links; that rule is not public API). Recorded as a found gap.
+A note whose path holds `[`, `]`, `|`, `#` or `^` is not offered: `noteLink()` gives such a note as a backticked path, which is not a link the user's message renders and which `[[`…`]]` cannot hold. A heading holding one of those characters is not offered either (Obsidian rewrites such headings in its own links; that rule is not public API). This is Obsidian's own behaviour (such notes and headings cannot be wikilinked), not a gap (Christoph, re-brief thread 2026-12-05); no known gap is recorded for it.
 
-### Decision 7 (Q7, Proposed). The picker reuses the chat's `NoteNameIndex`
+### Decision 7 (Q7, Accepted). The picker reuses the chat's `NoteNameIndex`
 
 The picker's `notes()`, `identity()` and `pathsIgnoringCase()` come from the one `plugin.noteNames` (a new `NoteNameIndex.notes()` returns the real-case paths it was built from, `readonly string[]`, rebuilt with the index). So the vault is listed once per vault event, the picker's labels equal those of every other surface (rows and inserted links differ by folder parts exactly where the chat's labels do), and a rename invalidates both. The label shown in a row is the label written into the link.
 
-### Decision 8 (Q5, Proposed). "Auto pair brackets"
+### Decision 8 (Q5, Accepted). "Auto pair brackets"
 
 - **Read:** `readAutoPairBrackets(app)` in `note-link-completion.ts` reads `app.vault.getConfig('autoPairBrackets')` (not in the public typings; called through a narrow cast). A boolean is used as is. A missing method, a throw or a non-boolean gives **on** (Obsidian's default) and one `chat-session` warn per chat view.
 - **When:** at each state creation (mount, `setText`, `clear`: after every send) and each time the input gains focus. The pairing lives in a `Compartment`; on focus it is reconfigured only when the value changed. A change in Obsidian's settings applies the next time the user clicks or tabs into the chat input.
@@ -103,9 +106,9 @@ The link form is ADR 0032's; the editor and the use of `@codemirror/autocomplete
 - A pick is one transaction (`userEvent: 'input.complete'`), so one Undo returns the input to the typed `[[Proj`; Redo brings the link back. The undo history stays as today (`chat-input.ts` `history()`).
 - Nothing is rewritten before sending (R2): Enter sends `input.text` as today. Up recall, Edit, take-back and resume all see `[[Folder/Note|Label]]`.
 
-### Decision 11 (Proposed). The picker's key exception is one added requirement, not four modified ones
+### Decision 11 (Accepted). The picker's key exception is one added requirement, not four modified ones
 
-The brief allowed MODIFIED requirements where Enter, Up/Down or Escape need "unless the note picker is open". Copying "The user sends a message from the chat input", "Cancel stops the chat turn on the CLI", "Up and Edit return queued messages to the input" and "Up and Down recall earlier prompts" whole with one added sentence each pushes three of them over `openspec validate --strict`'s 500-character limit (a warning, which fails `--strict`). Instead the added "Keys act on the note picker while it is open" states the exception once, with a scenario per key and one that the keys behave as before once the picker is closed. The four requirements stay as they are; their behaviour with the picker closed is unchanged. Gate P may prefer the MODIFIED form with the requirement texts shortened.
+The brief allowed MODIFIED requirements where Enter, Up/Down or Escape need "unless the note picker is open". Copying "The user sends a message from the chat input", "Cancel stops the chat turn on the CLI", "Up and Edit return queued messages to the input" and "Up and Down recall earlier prompts" whole with one added sentence each pushes three of them over `openspec validate --strict`'s 500-character limit (a warning, which fails `--strict`). Instead the added "Keys act on the note picker while it is open" states the exception once, with a scenario per key and one that the keys behave as before once the picker is closed. The four requirements stay as they are; their behaviour with the picker closed is unchanged. Gate P kept this form.
 
 ## Libraries considered
 
@@ -158,4 +161,4 @@ None: no setting, no stored data. Rollback is reverting the change.
 
 ## Open Questions
 
-None beyond the Proposed decisions above (Q1 → Decision 5, Q2 → 1, Q3 → 2 and 3, Q4 → 4, Q5 → 8, Q6 → 3, Q7 → 7; also Decisions 6, 10 and 11), which gate P confirms or changes.
+None. Q1 to Q7 are settled by Decisions 5, 1, 2 and 3, 4, 8, 3 and 7, accepted at gate P (Christoph, gate P 2026-12-05, all as recommended), as are Decisions 6 and 11.

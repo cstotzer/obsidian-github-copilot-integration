@@ -41,7 +41,6 @@ None.
 
 - **Partly fixed:** chat-session · "Note links not covered by note-links: bare paths and note names in prose or inline code …, links in the chat input while typing, and links in reasoning text, todo items and approval-card headers stay plain text. … · open (partly fixed by note-link-tools, note-link-guidance)". Typing a link in the chat input now gets a picker. The link in the input is still shown as plain text while typing (`note-link-input-pills`). New status: open (partly fixed by note-link-tools, note-link-guidance, note-link-input).
 - **Found (candidate):** chat-session: a link in the chat input is not styled as a link and shows its full target and label while typing (`note-link-input-pills`).
-- **Found:** chat-session: a note whose path a wikilink cannot carry (`[`, `]`, `|`, `#`, `^`) and a heading holding one of those characters are not offered by the picker (design.md Decision 6).
 - **Found (accepted risk):** the `@codemirror/autocomplete` version Obsidian ships at runtime cannot be read from the app bundle; the dev dependency is pinned to a version whose peers match Obsidian's declared `state` and `view` (design.md, Libraries). A changed export shows in the UI checks, not in `npm test`, as for `@codemirror/commands` (ADR 0030).
 - APPLY and VERIFY add any further gaps they find in `tasks.md`.
 

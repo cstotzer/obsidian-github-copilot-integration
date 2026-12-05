@@ -3,10 +3,9 @@
 Known gaps (register kept outside this repo):
 - Partly fixes: chat-session · "Note links not covered by note-links: … links in the chat input while typing … stay plain text" (open, partly fixed by note-link-tools, note-link-guidance): typing a link in the chat input gets a note picker. New status: open (partly fixed by note-link-tools, note-link-guidance, note-link-input); the link is still plain text while typing.
 - Found (candidate): chat-session: a link in the chat input is not styled and shows its full target and label while typing (`note-link-input-pills`, before `note-mentions`).
-- Found: chat-session: notes whose path holds `[`, `]`, `|`, `#` or `^`, and headings holding one of them, are not offered by the picker (design.md Decision 6).
 - Found (accepted risk, as ADR 0030): the `@codemirror/autocomplete` version Obsidian ships cannot be read from its bundle; the dev dependency is pinned to 6.20.4 (design.md, Libraries).
 
-Every group ends with `npm test` and `npm run build:release` passing. Run each command on its own, from the repo root; no `cd … &&` chains. Design decisions marked Proposed in design.md wait for gate P.
+Every group ends with `npm test` and `npm run build:release` passing. Run each command on its own, from the repo root; no `cd … &&` chains. Design decisions in design.md are accepted (gate P, 2026-12-05).
 
 ## 1. Library and tests first
 

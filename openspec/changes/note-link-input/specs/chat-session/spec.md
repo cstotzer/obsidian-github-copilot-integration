@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Typing [[ in the chat input offers notes to link
-When the user types `[[` in the chat input, the chat SHALL open a note picker at the caret. It SHALL list only Markdown notes the vault tools may read, matched fuzzily on name and folder path against the text after `[[`, best first, at most 20. Each row SHALL show the note's shortest unique label with its folder dimmed after it, never `.md`. A single `[`, or the caret after a `|` in the link, SHALL NOT open it. Notes whose path contains `[`, `]`, `|`, `#` or `^` SHALL NOT be offered.
+When the user types `[[` in the chat input, the chat SHALL open a note picker at the caret. It SHALL list only Markdown notes the vault tools may read, matched fuzzily on name and folder path against the text after `[[`, best first, in a bounded list. Each row SHALL show the note's shortest unique label with its folder dimmed after it, never `.md`. A single `[`, or the caret after a `|` in the link, SHALL NOT open it. Notes whose path contains `[`, `]`, `|`, `#` or `^` SHALL NOT be offered.
 
 #### Scenario: The picker opens on [[
 - **WHEN** the user types "Read [[pla"
@@ -15,7 +15,7 @@ When the user types `[[` in the chat input, the chat SHALL open a note picker at
 #### Scenario: Two notes with the same name
 - **GIVEN** the vault has `Work/Plan.md` and `Home/Plan.md`
 - **WHEN** the user types "[[plan"
-- **THEN** the two rows read "Work/Plan" and "Home/Plan", each with its folder dimmed
+- **THEN** the two rows read "Work/Plan" with "Work" dimmed after it and "Home/Plan" with "Home" dimmed after it
 
 #### Scenario: A note outside Allowed folders is not offered
 - **GIVEN** "Allowed folders" is `Projects` and the vault has `Private/Plan.md` and `Projects/Alpha/Plan.md`
@@ -35,18 +35,19 @@ When the user types `[[` in the chat input, the chat SHALL open a note picker at
 Picking a note in the note picker with Enter, Tab or a click SHALL replace the typed link, including a `]]` already after the caret, with `[[Folder/Note|Label]]`: the note's full path without `.md` and its shortest unique label, caret after `]]`. The input SHALL show this text as is, and the message SHALL be sent with it as typed. One Undo SHALL revert a pick.
 
 #### Scenario: Pick a note
-- **GIVEN** the vault has `Projects/Alpha/Plan.md` and no other note named "Plan"
-- **WHEN** the user types "Read [[pla" and presses Enter
-- **THEN** the input holds "Read [[Projects/Alpha/Plan|Plan]]" with the caret after `]]`, and nothing is sent
+- **GIVEN** the vault has `Projects/Alpha/Plan.md` and no other note named "Plan", and "Auto pair brackets" is on
+- **WHEN** the user types "Read [[pla", so the input holds "Read [[pla]]", and presses Enter
+- **THEN** the input holds "Read [[Projects/Alpha/Plan|Plan]]" with the caret after `]]`, no extra `]]`, and nothing is sent
 
 #### Scenario: Pick one of two notes with the same name
-- **GIVEN** the vault has `Work/Plan.md` and `Home/Plan.md`
+- **GIVEN** the vault has `Work/Plan.md` and `Home/Plan.md`, and "Auto pair brackets" is off
 - **WHEN** the user types "[[plan" and picks "Home/Plan"
 - **THEN** the input holds `[[Home/Plan|Home/Plan]]`
 
 #### Scenario: Tab picks too
+- **GIVEN** "Auto pair brackets" is on and the user typed "[[pla", so the input holds `[[pla]]`
 - **WHEN** the picker is open with "Plan" selected and the user presses Tab
-- **THEN** `[[Projects/Alpha/Plan|Plan]]` is inserted and the focus stays in the input
+- **THEN** the input holds `[[Projects/Alpha/Plan|Plan]]` and the focus stays in the input
 
 #### Scenario: An auto-paired ]] is replaced
 - **GIVEN** the input holds `[[pla]]` with the caret before `]]`
@@ -60,16 +61,16 @@ Picking a note in the note picker with Enter, Tab or a click SHALL replace the t
 - **AND** Up in the empty input brings back "Summarize [[Projects/Alpha/Plan|Plan]]"
 
 #### Scenario: Undo a pick
-- **GIVEN** the user typed "[[pla" and picked "Plan"
+- **GIVEN** "Auto pair brackets" is on, the user typed "[[pla", so the input held "[[pla]]", and picked "Plan"
 - **WHEN** the user presses Undo
-- **THEN** the input holds "[[pla" again
+- **THEN** the input holds "[[pla]]" again with the caret before `]]`
 
 ### Requirement: A heading of the note can be linked
-When the text after `[[` holds a `#`, the note picker SHALL list the headings of the note named before it (that full path, else the note Obsidian resolves the name to, if the vault tools may read it), in order, matched fuzzily on the text after `#`, at most 50. Picking one SHALL insert `[[Folder/Note#Heading|Label > Heading]]`, caret after `]]`. No such note, no headings or `#^` SHALL open no list. Headings holding `[`, `]`, `|`, `#` or `^`, and aliases, SHALL NOT be offered.
+When the text after `[[` holds a `#`, the note picker SHALL list the headings of the note named before it (that full path, else the note Obsidian resolves the name to, if the vault tools may read it), in order, matched fuzzily on the text after `#`, a bounded number of them. Picking one SHALL insert `[[Folder/Note#Heading|Label > Heading]]`, caret after `]]`. No such note, no headings or `#^` SHALL open no list. Headings holding `[`, `]`, `|`, `#` or `^`, and aliases, SHALL NOT be offered.
 
 #### Scenario: Link a heading
-- **GIVEN** `Projects/Alpha/Plan.md` has the headings "Goals" and "Risks"
-- **WHEN** the user types "[[Projects/Alpha/Plan#ri" and presses Enter
+- **GIVEN** `Projects/Alpha/Plan.md` has the headings "Goals" and "Risks", and "Auto pair brackets" is on
+- **WHEN** the user types "[[Projects/Alpha/Plan#ri", so the input holds `[[Projects/Alpha/Plan#ri]]`, and presses Enter
 - **THEN** the input holds `[[Projects/Alpha/Plan#Risks|Plan > Risks]]`
 
 #### Scenario: Headings after an inserted link
@@ -78,7 +79,7 @@ When the text after `[[` holds a `#`, the note picker SHALL list the headings of
 - **THEN** the input holds `[[Projects/Alpha/Plan#Goals|Plan > Goals]]`
 
 #### Scenario: A note without headings
-- **GIVEN** `Inbox.md` has no headings
+- **GIVEN** `Inbox.md` has no headings and "Auto pair brackets" is off
 - **WHEN** the user types "[[Inbox#"
 - **THEN** no list opens, and Enter sends the message as before
 
@@ -86,7 +87,7 @@ When the text after `[[` holds a `#`, the note picker SHALL list the headings of
 While the note picker is open in the chat input, Enter and Tab SHALL pick the selected row, Up and Down SHALL move in the list, and Escape SHALL close it. None of them SHALL send or queue a message, take back the queue, recall a prompt or cancel a running turn. Enter that confirms a composition SHALL NOT pick. While the picker is closed, these keys SHALL behave as before.
 
 #### Scenario: Enter while the note picker is open
-- **GIVEN** the input holds "Read [[Proj" and the note picker is open
+- **GIVEN** "Auto pair brackets" is off, the input holds "Read [[Proj" and the note picker is open
 - **WHEN** the user presses Enter
 - **THEN** the selected note's link is inserted, nothing is sent or queued, and the input keeps the focus
 
@@ -102,7 +103,7 @@ While the note picker is open in the chat input, Enter and Tab SHALL pick the se
 - **THEN** the selection moves in the picker, the input's text does not change, and the message stays queued
 
 #### Scenario: The keys after the picker closed
-- **GIVEN** the user closed the note picker with Escape and the input holds "Read [[Proj"
+- **GIVEN** "Auto pair brackets" is off, the user closed the note picker with Escape and the input holds "Read [[Proj"
 - **WHEN** the user presses Enter
 - **THEN** "Read [[Proj" is sent as before
 
