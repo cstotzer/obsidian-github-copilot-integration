@@ -1547,6 +1547,13 @@
   margin-inline-end: -6px;
 }
 
+/* Line numbers on: other gutters are there, so the column drops its shift and cancels its own 6px,
+   and the text sits where it does with the plugin off. */
+.cm-gutters:not(:has(> .copilot-agent-gutter:only-child)) > .copilot-agent-gutter {
+  transform: none;
+  margin-inline-end: -6px;
+}
+
 .copilot-agent-gutter .cm-gutterElement {
   position: relative;
   padding: 0;
