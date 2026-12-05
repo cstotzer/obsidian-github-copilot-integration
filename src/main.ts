@@ -144,6 +144,8 @@ export default class CopilotPlugin extends Plugin {
   private notePickerInstance?: NotePicker;
   private obsidianActiveNote?: ObsidianActiveNote;
   availableModels: CatalogModel[] = [];
+  /** The catalog load in flight, if any (see `fetchModels`). */
+  private catalogLoading?: Promise<void>;
   private editorActionsInstance?: EditorActions;
   private chatViewsInstance?: ChatViews;
   private diagnosticsConsole?: ConsoleSink;
@@ -520,7 +522,19 @@ export default class CopilotPlugin extends Plugin {
     }
   }
 
-  async fetchModels(): Promise<void> {
+  /**
+   * Loads the model catalog. A load already running is joined, not repeated:
+   * the load after Copilot became ready and the settings tab's own load (after
+   * Reconnect) share one `listModels` call.
+   */
+  fetchModels(): Promise<void> {
+    this.catalogLoading ??= this.loadModels().finally(() => {
+      this.catalogLoading = undefined;
+    });
+    return this.catalogLoading;
+  }
+
+  private async loadModels(): Promise<void> {
     const runtime = this.runtime;
     if (!runtime) {
       throw new Error('Copilot client is not connected');
