@@ -3017,6 +3017,27 @@ test('switch: after a switch during a reply the new conversation\'s button reads
   await second;
 });
 
+// gap-cleanup-2 task 3.7: a second switch while the first switch's turn is still ending.
+test('switch: a second switch while the first conversation\'s turn is still ending closes the idle conversation\'s session at once, the first only after its turn ends', async () => {
+  const { chat, calls } = chatWithHistory();
+  chat.settings.threads.push({
+    id: 'c1', model: 'gpt', created: 1, updated: 3,
+    messages: [{ id: 'c', role: 'user', content: 'Third', timestamp: 1 }],
+  });
+  const pending = chat.send('one');
+  await flush();
+  chat.conversations.switchTo('w1');
+  chat.conversations.switchTo('c1');
+  await flush();
+  assert.ok(calls.includes('close w1 left'), 'the idle conversation closes at once');
+  assert.ok(!calls.includes('close t1 left'), 'the first conversation stays open until its turn has ended');
+  chat.turns[0].finish({ status: 'cancelled', text: '', cancelConfirmed: true });
+  await pending;
+  await flush();
+  assert.ok(calls.includes('close t1 left'), 'closed after its turn ended');
+  assert.equal(chat.run.currentThreadId, 'c1');
+});
+
 test('switch: scenario "Switch with queued messages": they go into the input with the trigger "switch", and none is sent', async () => {
   logged.length = 0;
   const { chat } = chatWithHistory();

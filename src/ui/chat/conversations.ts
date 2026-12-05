@@ -157,7 +157,9 @@ export class Conversations {
     if (previous && !this.deps.shownElsewhere(previous.id)) this.deps.acceptReviews(previous.id, trigger);
     if (!previous) return Promise.resolve();
     this.deps.sessions().denyOpenPermissions(previous.id, 'left');
-    const turnEnded = this.deps.turnEnded();
+    // Only a turn of the conversation being left holds its close: a turn still ending in another
+    // conversation (a second switch) does not (gap-cleanup-2, task 3.7).
+    const turnEnded = this.run.turnThreadId === previous.id ? this.deps.turnEnded() : null;
     this.deps.abort();
     // The session closes once the turn has ended (at once with no turn): closing it right after the
     // abort stops the CLI from confirming the cancel, so the turn would end only after 10 s and the
