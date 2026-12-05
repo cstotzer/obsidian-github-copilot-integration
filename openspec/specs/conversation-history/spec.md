@@ -205,12 +205,32 @@ When the saved current conversation cannot be found among the readable conversat
 - **THEN** the chat shows a new, empty conversation and a message can be sent
 
 ### Requirement: A conversation has a title
-Every conversation SHALL have a title: the name the user gave it, or else the first line of its first message, cut to about 60 characters with an ellipsis when longer. A conversation without messages SHALL be titled "New conversation". Conversations saved before titles existed SHALL get a derived title without being changed. The given name SHALL be saved with the conversation and SHALL survive a restart.
+Every conversation SHALL have a title: the name the user gave it, or else the first line of its first message with each wikilink shown as its label, or as its note's name without a label, cut to about 60 characters with an ellipsis when longer. A conversation without messages SHALL be titled "New conversation". Conversations saved before titles existed SHALL get a derived title without being changed. The given name SHALL be saved with the conversation and SHALL survive a restart.
 
 #### Scenario: Title from the first message
 - **GIVEN** a conversation whose first message is "Summarise the meeting notes from Monday" followed by a second line
 - **WHEN** the user looks at the conversation's title
 - **THEN** the title is "Summarise the meeting notes from Monday"
+
+#### Scenario: A first message with picked links
+- **GIVEN** a conversation whose first message is "[[Projects/Plan|Plan]] compare with [[Archive/Old Plan]]"
+- **WHEN** the user looks at the conversation's title
+- **THEN** the title is "Plan compare with Old Plan"
+
+#### Scenario: A link to a heading
+- **GIVEN** a conversation whose first message is "Check [[Projects/Plan#Goals]]"
+- **WHEN** the user looks at the conversation's title
+- **THEN** the title is "Check Plan > Goals"
+
+#### Scenario: Brackets that are not a link
+- **GIVEN** a conversation whose first message is "Why does [[Plan stay open"
+- **WHEN** the user looks at the conversation's title
+- **THEN** the title is "Why does [[Plan stay open"
+
+#### Scenario: A given name keeps its links
+- **GIVEN** the user renamed a conversation to "About [[Plan]]"
+- **WHEN** the user looks at the conversation's title
+- **THEN** the title is "About [[Plan]]"
 
 #### Scenario: A long first line is cut
 - **GIVEN** a conversation whose first message is one line of 200 characters
@@ -225,7 +245,7 @@ Every conversation SHALL have a title: the name the user gave it, or else the fi
 #### Scenario: A conversation saved by an earlier version
 - **GIVEN** a conversation was saved before titles existed
 - **WHEN** Obsidian restarts and the user opens the history
-- **THEN** the conversation is listed with the first line of its first message as its title
+- **THEN** the conversation is listed with the first line of its first message as its title, its links shown as their labels
 
 ### Requirement: The user finds an earlier conversation in the history
 The chat SHALL offer a History button in its toolbar and the command "Open conversation history". Both SHALL open a list of the saved conversations that have messages, most recent activity first. Each entry SHALL show the title, when the conversation was last active, its number of messages and its model, and SHALL mark the conversation shown in this chat view. Typing SHALL keep only the conversations whose title contains every typed word, ignoring case.
