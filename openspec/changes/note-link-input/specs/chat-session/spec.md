@@ -137,7 +137,7 @@ While Obsidian's "Auto pair brackets" is on, typing `[`, `(`, `{` or a backtick 
 - **THEN** the input is empty
 
 ### Requirement: The note picker is logged without note names
-The plugin SHALL log from `chat-session` at debug when a link is inserted from the note picker, with its kind (`note` or `heading`) only. It SHALL log at warn when the notes for the picker cannot be listed (the picker then shows nothing), at most once until the vault changes, and when "Auto pair brackets" cannot be read, at most once per chat view. No line SHALL contain the input's text, a note's name, path or label, or a heading. Typing in the picker SHALL NOT log.
+The plugin SHALL log from `chat-session` at debug when a link is inserted from the note picker, with its kind (`note` or `heading`) only. It SHALL log at warn when the notes for the picker cannot be listed (the picker then shows nothing), at most once until the vault or "Allowed folders" change, and when "Auto pair brackets" cannot be read, at most once per chat view. No line SHALL contain the input's text, a note's name, path or label, or a heading. Typing in the picker SHALL NOT log.
 
 #### Scenario: A pick at level debug
 - **GIVEN** "Log level" is debug

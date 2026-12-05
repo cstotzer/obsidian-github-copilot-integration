@@ -28,7 +28,7 @@ None.
 ## Settings and log output
 
 - No settings are added or changed (plugin-settings untouched); no migration. The change reads Obsidian's own "Auto pair brackets" (`vault.getConfig('autoPairBrackets')`, not in the public typings) and never writes it.
-- Log output (diagnostics-logging), all from source `chat-session`: one debug line when a link is inserted from the picker (its kind, `note` or `heading`, no name, path or label); one warn line when the note list could not be read (the picker shows nothing) and one when "Auto pair brackets" could not be read (pairing stays on), each at most once per chat view. Nothing per keystroke; the input's text is never logged (design.md, Log points).
+- Log output (diagnostics-logging), all from source `chat-session`: one debug line when a link is inserted from the picker (its kind, `note` or `heading`, no name, path or label); one warn line when the note list could not be read (the picker shows nothing), at most once until the vault or "Allowed folders" change, and one when "Auto pair brackets" could not be read (pairing stays on), at most once per chat view. Nothing per keystroke; the input's text is never logged (design.md, Log points).
 
 ## Out of scope
 
