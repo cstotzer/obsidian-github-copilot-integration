@@ -441,6 +441,89 @@ test('the command: a note the agent created and nothing typed is moved to the tr
   await plugin.runtime.shutdown();
 });
 
+// ── change-highlights 4.1: the command saves the note's open editors first ──
+
+async function saveWorld() {
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const { plugin, registered, gate } = createPlugin();
+  useRecordingLogger(plugin);
+  const entries = [];
+  const vault = fakeVault({ notes: { 'VT/New.md': 'agent text', 'VT/Plan.md': L('top', 'agent', 'bottom') } });
+  Object.defineProperty(plugin, 'vaultPort', { value: vault });
+  plugin.app.vault.getFileByPath = (path) => (vault.stat(path) ? { path } : null);
+  const order = [];
+  const leaves = [];
+  plugin.app.workspace.getLeavesOfType = (type) => (type === 'markdown' ? leaves : []);
+  /** A markdown leaf for `path` whose save writes `typed` to the vault, or rejects. */
+  const leaf = (path, { typed, fail } = {}) => leaves.push({ view: { file: { path }, save: async () => {
+    order.push('save');
+    if (fail) throw new Error('disk full');
+    if (typed !== undefined) vault.setText(path, typed);
+  } } });
+  await plugin.onload();
+  // onload gives the logger the diagnostics service's file sink; record again.
+  plugin.logger.setFileSink({ write: (r) => entries.push({ level: r.level, source: r.source, text: r.line.split('] ').slice(1).join('] ') }), flush: async () => {}, close: async () => {} });
+  plugin.chatViewsInstance = { shownConversationId: () => 'conv-1' };
+  plugin.conversations = { data: { threads: [{ id: 'conv-1', model: 'auto', messages: [], created: 0, updated: 0 }] } };
+  const { reviews, journal } = plugin.vaultTools;
+  const record = (id, entry) => { reviews.bind(id, 'conv-1', id); journal.record({ id, tool: 'vault_edit_note', ...entry }); };
+  for (const name of ['transform', 'trashIfUnchanged']) {
+    const original = vault[name].bind(vault);
+    vault[name] = (...args) => { order.push(name); return original(...args); };
+  }
+  const command = registered.commandObjects.find((c) => c.id === 'undo-last-agent-edit');
+  const run = async (path) => { registered.activeFile = { path, extension: 'md' }; notices.length = 0; command.callback(); await settle(); return notices.slice(); };
+  const finish = async () => { gate.resolve(); await settle(); await plugin.runtime.shutdown(); };
+  return { plugin, vault, reviews, record, leaf, order, entries, run, finish };
+}
+const L = (...lines) => lines.join('\n');
+
+test('the command: save runs before the vault is read; a created note with a word typed and not yet saved is refused and keeps the word', async () => {
+  const w = await saveWorld();
+  w.record('a', { tool: 'vault_create_note', path: 'VT/New.md', before: null, after: 'agent text' });
+  w.leaf('VT/New.md', { typed: 'agent text word' });
+  const shown = await w.run('VT/New.md');
+  assert.deepEqual(w.order.slice(0, 2), ['save', 'trashIfUnchanged']);
+  assert.equal(w.vault.textOf('VT/New.md'), 'agent text word');
+  assert.equal(w.reviews.reviewsOf('VT/New.md').length, 1, 'refused: the review stays open');
+  assert.equal(shown.length, 1);
+  await w.finish();
+});
+
+test('the command: an edited note with a typed line keeps it after the decline', async () => {
+  const w = await saveWorld();
+  w.record('b', { tool: 'vault_edit_note', path: 'VT/Plan.md', before: L('top', 'original', 'bottom'), after: L('top', 'agent', 'bottom') });
+  w.leaf('VT/Plan.md', { typed: L('top', 'agent', 'bottom', 'mine') });
+  await w.run('VT/Plan.md');
+  assert.equal(w.order[0], 'save');
+  assert.ok(w.order.includes('transform'));
+  assert.equal(w.vault.textOf('VT/Plan.md'), L('top', 'original', 'bottom', 'mine'));
+  assert.equal(w.reviews.reviewsOf('VT/Plan.md').length, 0);
+  await w.finish();
+});
+
+test('the command: a rejecting save logs the error, shows the notice, declines nothing and leaves the review open', async () => {
+  const w = await saveWorld();
+  w.record('c', { tool: 'vault_edit_note', path: 'VT/Plan.md', before: L('top', 'original', 'bottom'), after: L('top', 'agent', 'bottom') });
+  w.leaf('VT/Plan.md', { fail: true });
+  await w.run('VT/Plan.md');
+  assert.deepEqual(w.order, ['save']);
+  assert.equal(w.vault.textOf('VT/Plan.md'), L('top', 'agent', 'bottom'));
+  assert.equal(w.reviews.reviewsOf('VT/Plan.md').length, 1);
+  assert.ok(w.entries.some((e) => e.level === 'error' && e.source === 'vault-tools' && e.text.startsWith('Save before decline failed: VT/Plan.md')));
+  assert.ok(notices.includes('Could not save Plan before declining. Nothing was declined.'));
+  await w.finish();
+});
+
+test('the command: no leaf for the note declines as before, without a save', async () => {
+  const w = await saveWorld();
+  w.record('d', { tool: 'vault_edit_note', path: 'VT/Plan.md', before: L('top', 'original', 'bottom'), after: L('top', 'agent', 'bottom') });
+  await w.run('VT/Plan.md');
+  assert.ok(!w.order.includes('save'));
+  assert.equal(w.vault.textOf('VT/Plan.md'), L('top', 'original', 'bottom'));
+  await w.finish();
+});
+
 test('reviews: the vault\'s rename and delete events reach the review set', async () => {
   const { plugin, registered, gate } = createPlugin();
   await plugin.onload();

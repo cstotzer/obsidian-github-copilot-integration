@@ -1,4 +1,4 @@
-import { Editor, FileSystemAdapter, Plugin, Notice, type TAbstractFile } from 'obsidian';
+import { Editor, FileSystemAdapter, Plugin, Notice, type MarkdownView, type TAbstractFile } from 'obsidian';
 import type { CopilotSession } from './core/ports/copilot-session';
 import { existsSync } from 'fs';
 import { homedir } from 'os';
@@ -17,7 +17,7 @@ import { actionsSection, type ActionSettings } from './core/actions/settings';
 import { chatSection } from './core/chat/settings';
 import { chatSessionSection, type ChatSessionSettings } from './core/chat-session/settings';
 import { vaultToolsSection, type VaultToolsSettings } from './core/vault-tools/settings';
-import { NO_ACTIVE_NOTE_NOTICE, declineNoticeParts, noReviewNoticeParts, restartNotice } from './core/vault-tools/review-notices';
+import { NO_ACTIVE_NOTE_NOTICE, declineNoticeParts, noReviewNoticeParts, restartNotice, saveFailedNoticeParts } from './core/vault-tools/review-notices';
 import { ObsidianReviewCount } from './adapters/obsidian/review-count';
 import { noteNoticeDeps, showNoteNotice } from './ui/chat/note-notice';
 import { NoteNameIndex } from './core/notes/note-identity';
@@ -710,8 +710,32 @@ export default class CopilotPlugin extends Plugin {
     }
     const shown = this.chatViews.shownConversationId();
     const pick = open.find((review) => review.conversationId === shown) ?? open.reduce((newest, review) => (review.at > newest.at ? review : newest));
+    if (!(await this.saveBeforeDecline(file.path, deps))) return;
     const outcome = await reviews.decline(pick.conversationId, file.path, 'command');
     if (outcome) showNoteNotice(declineNoticeParts(outcome), deps);
+  }
+
+  /** Saves the note's open editors; false (with the error line and the notice) when that fails, so nothing is declined. */
+  async saveBeforeDecline(path: string, deps: ReturnType<typeof noteNoticeDeps> = noteNoticeDeps(this.app, this.noteNames, this.logger.forSource('vault-tools'))): Promise<boolean> {
+    try {
+      await this.saveOpenEditors(path);
+      return true;
+    } catch (error) {
+      this.logger.forSource('vault-tools').error(`Save before decline failed: ${path}`, error);
+      showNoteNotice(saveFailedNoticeParts(path), deps);
+      return false;
+    }
+  }
+
+  /** Saves every open Markdown editor of the note, so a decline reads what the user typed (change-highlights, Decision 6). Rejects with the first error. */
+  async saveOpenEditors(path: string): Promise<void> {
+    const views = this.app.workspace
+      .getLeavesOfType('markdown')
+      .map((leaf) => leaf.view as MarkdownView)
+      .filter((view) => view.file?.path === path);
+    const results = await Promise.allSettled(views.map((view) => view.save()));
+    const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) throw failed.reason;
   }
 
   /** The vault tools on the settings store; their read rules go into toolRules (vault-tools, ADR 0022). */
