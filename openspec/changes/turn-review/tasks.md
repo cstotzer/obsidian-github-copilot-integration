@@ -145,7 +145,7 @@ Every task group ends with `npm test` and `npm run build:release` passing. No ve
   Add to `AGENTS.md` Pitfalls that `tests-integration/note-links.test.cjs` also covers the per-turn block, and that `node-diff3` is ESM-only (tests rely on `require(esm)`). Link ADR 0036 from design.md (done) and from architecture.md.
 
   Verify: each new module is named once in architecture.md; `npm test` and `npm run build:release` pass.
-- [ ] 5.2 Manual checks, run in VERIFY. Use the dev Obsidian and the `obsidian-ui` MCP (AGENTS.md "Manual checks in Obsidian"), with "Agents can change notes" on, and scratch notes in the dev vault that are deleted afterwards. Take screenshots as `.ui-checks/turn-review-<step>.png`. Record the steps and results here:
+- [x] 5.2 Manual checks, run in VERIFY. Use the dev Obsidian and the `obsidian-ui` MCP (AGENTS.md "Manual checks in Obsidian"), with "Agents can change notes" on, and scratch notes in the dev vault that are deleted afterwards. Take screenshots as `.ui-checks/turn-review-<step>.png`. Record the steps and results here:
   - (a) two turns that edit the same note: one entry in the block;
   - (b) Accept: the entry goes, the note stays; the row's Accept and Decline show the check and x icons with their tooltips;
   - (c) Decline after the user edited another line: the agent's change goes, the user's edit stays, and the notice says so;
@@ -162,3 +162,25 @@ Every task group ends with `npm test` and `npm run build:release` passing. No ve
   - (n) typing during a decline: in an open note with an open review, type a line and click Decline within a second; the typed line stays. If it is lost, stop and report: the plan comes back through UPDATE (design.md, Risks).
 
   Restarting Obsidian itself is "(human)" if the dev instance cannot do it.
+
+  Done 2026-12-05 in VERIFY-1 with the dev Obsidian (1.15.1, `npm run dev:obsidian -- start`), the `obsidian-ui` MCP and Copilot CLI 1.0.117 (Claude Haiku 5.5), "Agents can change notes" on, scratch notes in `UI-check-turn-review/` (Plan, Sloths, Long with 150 filler lines, and the created Ideas, Ideas2) and a scratch conversation; both deleted afterwards. Agent writes were made by prompts naming the exact edits, each card allowed once. Screenshots in `.ui-checks/`:
+  - (a) two turns edited Plan: one row, the review held two parts with the two `user.message` ids as turn keys (`turn-review-a-block.png`, unstyled, see 6.1; `turn-review-a-block-styled.png` after the fix).
+  - (b) Accept on Sloths: the row went, the note kept "Beta: 2". Hovering the row's buttons shows Obsidian's tooltip with the aria-label ("Accept the agent's changes in Long"); icons `check` and `x` (`turn-review-b-tooltip.png`).
+  - (c) and (n) Plan open, "Reviewer: Kim" typed on a new line and Decline clicked about 0.6 s later (the line not yet saved): the note holds "Status: draft" and "Reviewer: Kim", in the editor and on disk; notice "Declined the agent's changes in UI-check-turn-review/Plan." (`turn-review-c-n-decline-keeps-typing.png`).
+  - (d) Long: the agent's line edited to "Marker: after (checked)", Decline: the line stays, notice "…; kept 1 change you had edited." (`turn-review-d-kept.png`).
+  - (e) Ideas: Decline moved it to `.trash/` (the vault's "Deleted files" is local), notice "Moved Ideas to the trash." with an unresolved link. Ideas2 edited in the editor, then Decline: refused, notice "Ideas2 was created by the agent and you edited it; not moved to the trash.", row stays, warn line in the log (`turn-review-e-created-edited-refused.png`).
+  - (f) Decline all with three rows (Ideas2 refused): the dialog says 3 notes; Cancel changed nothing; confirm reverted Sloths and Plan (Plan kept "Reviewer: Kim"), notice "Declined the agent's changes in 2 notes. 1 note was not declined; see Changed notes."; Accept all then closed Ideas2 and the block hid (`turn-review-f-decline-all-dialog.png`, `turn-review-f-accept-all-hidden.png`).
+  - (g) Long (not open) clicked in the block: it opened with the cursor on line 152 ("Marker: after") and lines 138 to 153 in view (`turn-review-g-open-at-change.png`).
+  - (h) A second chat view on the same conversation: Accept in one view updated both; "New conversation" in the second view kept the review open (no notice); "New conversation" in the first view accepted it with "Accepted the agent's changes in UI-check-turn-review/Plan." (`turn-review-h-leave-accepts.png`).
+  - (i) After declining Plan, Long (1 kept) and Ideas, the next message ("did I decline any of your changes?", no tools) got a reply naming all three correctly, with the kept change and the trash; the transcript and the saved conversation hold no "plugin note" text (`turn-review-i-agent-told.png`).
+  - (j) The command (name "Copilot Agents: Decline agent changes in this note", no hotkey) on Sloths with a review declined it; on Ideas2 (created, edited) it showed the refusal; on Sloths without a review: "UI-check-turn-review/Sloths has no agent changes to decline." (`turn-review-j-command.png`).
+  - (k) `npm run dev:obsidian -- reload` with 1 open review, then with 2: notices "…in 1 note…" and "…in 2 notes from the last session were kept…", no review open after it (`turn-review-k-restart-1.png`, `turn-review-k-restart-2.png`).
+  - (l) The write cards show "Allowed once: vault_edit_note <note>" with no Undo and no "Undone" (in every screenshot above).
+  - (m) `browser_console_messages` level error over the whole session: 0 errors (warnings only from other plugins and the plugin's own warn lines).
+  - Light and dark theme of the block, with the hover on Decline (`turn-review-theme-light-hover.png`, `turn-review-theme-dark.png`; dark by swapping the body class, no setting changed).
+  - Restarting Obsidian itself: (human), not done; the plugin reload covers the same start path.
+
+## 6. VERIFY fixes
+
+- [x] 6.1 The Changed notes block had no styles: the header ran together ("Changed notes1"), each icon button sat on its own line, and `is-hidden` did not hide the block (found in 5.2 (a)). Add the block's rules to `styles.css` (header, rows in a line with the label cut by ellipsis, icon buttons at `--icon-xs`, Decline's `x` in the error colour without a filled background, also on hover, footer right-aligned, `is-hidden` → `display: none`) and a case in `tests/chat-styles.test.cjs` (fails without the rules). Verify: screenshots in 5.2, `npm test`, `npm run lint`, `npm run build`.
+- [x] 6.2 `docs/architecture.md` still named the undo host and the undo notes in two places (the chat view's entry and `service.ts`): replace them with the review set, `turnNotes` and `declinedNotes`. Verify: `grep -n "undoNotes\|undo-host\|RenderContext.undo" docs/architecture.md` finds only "which replaced `undo-host.ts`".
