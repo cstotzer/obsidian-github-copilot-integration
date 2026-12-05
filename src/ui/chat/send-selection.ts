@@ -30,7 +30,7 @@ export function sendSelectionMenu(
 ): (menu: Menu, editor: Editor, view: MarkdownView) => void {
   return (menu, editor, view) => {
     const selection = editor.getSelection();
-    if (selection) {
+    if (selection.trim() !== '') {
       menu.addItem((item) => {
         item
           .setTitle('Send to Copilot Chat')
