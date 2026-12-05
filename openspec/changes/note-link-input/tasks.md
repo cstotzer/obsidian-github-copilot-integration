@@ -28,7 +28,7 @@ Every group ends with `npm test` and `npm run build:release` passing. Run each c
 
 ## 4. Docs and checks
 
-- [ ] 4.1 `docs/architecture.md`: `src/core/notes/note-picker.ts` (entry: `linkQueryAt`, `NotePicker`, its deps, the cache and its invalidation), `NoteNameIndex.notes()`, `VaultPort.prepareFuzzy`, `src/ui/chat/note-link-completion.ts` and the extension order in the `chat-input.ts` entry, `@codemirror/autocomplete` in the build/externals paragraph. Verify: `npm run lint`; links resolve.
+- [x] 4.1 `docs/architecture.md`: `src/core/notes/note-picker.ts` (entry: `linkQueryAt`, `NotePicker`, its deps, the cache and its invalidation), `NoteNameIndex.notes()`, `VaultPort.prepareFuzzy`, `src/ui/chat/note-link-completion.ts` and the extension order in the `chat-input.ts` entry, `@codemirror/autocomplete` in the build/externals paragraph. Verify: `npm run lint`; links resolve.
 - [ ] 4.2 Manual checks in the dev Obsidian (AGENTS.md "Manual checks in Obsidian", UI loop; screenshots `.ui-checks/note-link-input-<step>.png`). Note the dev vault's "Allowed folders" and "Auto pair brackets" first and restore them at the end; change settings only by hand in the settings UI, never through `eval`.
   1. Type `[[` in the chat input: the picker opens; rows show label and dimmed folder, never `.md`; type part of a name; Enter inserts `[[Folder/Note|Label]]`, caret after `]]`; again with Tab; Escape closes the picker, nothing is sent.
   2. Two notes with the same name (create two scratch notes `Scratch A/Twin.md`, `Scratch B/Twin.md`): rows and inserted labels differ by folder.
