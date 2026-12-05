@@ -44,7 +44,6 @@ const mocks = {
   ...diag.mocks,
   ...activeNoteMocks,
   // The write diff's CodeMirror view (vault-write-tools); renderer tests load the real one.
-  './diff-view': { mountDiffView: () => ({ destroy() {} }) },
   obsidian: {
     Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, SuggestModal: class {}, ItemView: class {}, Notice, FileSystemAdapter: class {},
   },
@@ -56,6 +55,7 @@ const mocks = {
     },
   },
   './ui/editor/spinner-plugin': {},
+  './ui/editor/change-highlights': { changeHighlights: () => ({ extension: {}, refresh() {} }) },
   './ui/editor/request-position-tracker': {
     trackSelectionRange: () => null,
     getTrackedRange: () => null,
@@ -69,6 +69,7 @@ const mocks = {
 };
 // editor-actions.ts imports the editor modules by their own paths and main.ts by ui/editor/...; loadSource matches the specifier as written, so one stub sits under each.
 mocks['./spinner-plugin'] = mocks['./ui/editor/spinner-plugin'];
+mocks['./change-highlights'] = mocks['./ui/editor/change-highlights'];
 mocks['./request-position-tracker'] = mocks['./ui/editor/request-position-tracker'];
 mocks['./inline-diff-view'] = mocks['./ui/editor/inline-diff-view'];
 mocks['../../core/turn/run-turn'] = mocks['./core/turn/run-turn'];

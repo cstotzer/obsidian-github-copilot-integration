@@ -94,9 +94,9 @@ const patchDependencies = {
 
 /**
  * Packages Obsidian provides at runtime: not bundled, so the plugin shares
- * Obsidian's one instance of each. The CodeMirror and Lezer packages are what
- * @codemirror/merge needs besides style-mod, which is bundled
- * (vault-write-tools design.md, Decision 10).
+ * Obsidian's one instance of each. style-mod is not listed: it is bundled when
+ * something imports it (vault-write-tools design.md, Decision 10; the merge
+ * view went in change-highlights).
  */
 const EXTERNALS = [
   'obsidian',

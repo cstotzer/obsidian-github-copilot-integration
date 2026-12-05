@@ -20,14 +20,16 @@ const FINAL = L('# Plan', 'Status: final', 'Goal', '');
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((resolve) => setImmediate(resolve)); };
 const text = (parts) => parts.map((p) => (typeof p === 'string' ? p : p.note)).join('');
 
-function setup({ notes = { 'VT/Plan.md': FINAL, 'VT/Other.md': FINAL }, confirm = true } = {}) {
+function setup({ notes = { 'VT/Plan.md': FINAL, 'VT/Other.md': FINAL }, confirm = true, save = async () => {} } = {}) {
   const vault = fakeVault({ notes });
   const { logger } = recordingLogger();
   const reviews = new ReviewSet({ port: vault, log: logger.forSource('vault-tools'), onDeclined: () => {} });
   const notices = [];
   const confirms = [];
   const opened = [];
+  const saves = [];
   const host = reviewHostFor(reviews, {
+    save: async (path) => { saves.push(path); await save(path); },
     notify: (parts) => notices.push(text(parts)),
     confirm: async (options) => { confirms.push(options); return confirm; },
     openAt: (path, line, newTab) => opened.push([path, line, newTab]),
@@ -53,7 +55,7 @@ function setup({ notes = { 'VT/Plan.md': FINAL, 'VT/Other.md': FINAL }, confirm 
     reviews.add({ id: call, tool: before === null ? 'vault_create_note' : 'vault_edit_note', path, before, after, at: n });
   };
   const rows = () => view.el.findAll('copilot-changed-notes-row');
-  return { vault, reviews, view, host, notices, confirms, opened, errors, icons, write, rows, conversation, ctx };
+  return { vault, reviews, view, host, saves, notices, confirms, opened, errors, icons, write, rows, conversation, ctx };
 }
 
 test('hidden and empty without a review; a row per note with its label as a link', () => {
@@ -208,9 +210,45 @@ test('an action that throws goes to onError and not to the page', async () => {
   t.write('VT/Plan.md');
   t.vault.failWrite = new Error('x');
   t.reviews.decline = () => Promise.reject(new Error('boom'));
-  const host = reviewHostFor(t.reviews, { notify() {}, confirm: async () => true, openAt() {}, exists: () => true, label: (p) => p });
+  const host = reviewHostFor(t.reviews, { save: async () => {}, notify() {}, confirm: async () => true, openAt() {}, exists: () => true, label: (p) => p });
   const view = new ChangedNotesView(new FakeElement('div'), t.ctx, host, () => 'c1');
   view.el.findAll('copilot-changed-notes-row')[0].findAll('clickable-icon')[1].click();
   await settle();
   assert.equal(t.errors.length, 1);
+});
+
+// ── change-highlights 4.2: a decline saves the note's editors first ──
+
+test('Decline saves the note first; a failing save shows the notice, declines nothing and keeps the row', async () => {
+  const order = [];
+  const t = setup({ save: async (path) => { order.push(['save', path, t.vault.textOf(path) === FINAL]); } });
+  t.write('VT/Plan.md');
+  t.rows()[0].findAll('clickable-icon')[1].click();
+  await settle();
+  assert.deepEqual(order, [['save', 'VT/Plan.md', true]], 'saved while the note still held the agent\'s text');
+  assert.equal(t.vault.textOf('VT/Plan.md'), DRAFT);
+
+  const failing = setup({ save: async () => { throw new Error('disk full'); } });
+  failing.write('VT/Plan.md');
+  failing.rows()[0].findAll('clickable-icon')[1].click();
+  await settle();
+  assert.equal(failing.vault.textOf('VT/Plan.md'), FINAL);
+  assert.equal(failing.rows().length, 1);
+  assert.deepEqual(failing.notices, ['Could not save VT/Plan.md before declining. Nothing was declined.']);
+});
+
+test('Decline all saves each note just before its own decline; a note that cannot be saved is skipped', async () => {
+  const events = [];
+  const t = setup({ save: async (path) => { events.push(`save ${path}`); if (path === 'VT/Other.md') throw new Error('no'); } });
+  const original = t.vault.transform.bind(t.vault);
+  t.vault.transform = (path, fn) => { events.push(`transform ${path}`); return original(path, fn); };
+  t.write('VT/Plan.md');
+  t.write('VT/Other.md');
+  t.view.el.find('copilot-changed-notes-footer').children[1].click();
+  await settle();
+  assert.deepEqual(events, ['save VT/Plan.md', 'transform VT/Plan.md', 'save VT/Other.md']);
+  assert.equal(t.vault.textOf('VT/Plan.md'), DRAFT);
+  assert.equal(t.vault.textOf('VT/Other.md'), FINAL);
+  assert.equal(t.rows().length, 1);
+  assert.deepEqual(t.notices, ['Could not save VT/Other.md before declining. Nothing was declined.', "Declined the agent's changes in 1 note. 1 note was not declined; see Changed notes."]);
 });

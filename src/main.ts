@@ -1,4 +1,4 @@
-import { Editor, FileSystemAdapter, Plugin, Notice, type TAbstractFile } from 'obsidian';
+import { Editor, FileSystemAdapter, Plugin, Notice, type MarkdownView, type TAbstractFile } from 'obsidian';
 import type { CopilotSession } from './core/ports/copilot-session';
 import { existsSync } from 'fs';
 import { homedir } from 'os';
@@ -17,7 +17,7 @@ import { actionsSection, type ActionSettings } from './core/actions/settings';
 import { chatSection } from './core/chat/settings';
 import { chatSessionSection, type ChatSessionSettings } from './core/chat-session/settings';
 import { vaultToolsSection, type VaultToolsSettings } from './core/vault-tools/settings';
-import { NO_ACTIVE_NOTE_NOTICE, declineNoticeParts, noReviewNoticeParts, restartNotice } from './core/vault-tools/review-notices';
+import { NO_ACTIVE_NOTE_NOTICE, declineNoticeParts, noReviewNoticeParts, restartNotice, saveFailedNoticeParts } from './core/vault-tools/review-notices';
 import { ObsidianReviewCount } from './adapters/obsidian/review-count';
 import { noteNoticeDeps, showNoteNotice } from './ui/chat/note-notice';
 import { NoteNameIndex } from './core/notes/note-identity';
@@ -48,6 +48,8 @@ import { chatSettingsSection } from './ui/settings/chat-section';
 import { conversationsSettingsSection } from './ui/settings/conversations-section';
 import { actionsSettingsSection } from './ui/settings/actions-section';
 import { inlineDiffField } from './ui/editor/inline-diff-view';
+import { changeHighlights } from './ui/editor/change-highlights';
+import { NO_HIGHLIGHTS } from './core/vault-tools/highlights';
 import { ConsoleSink } from './core/diagnostics/console-sink';
 import { Logger, type Log } from './core/diagnostics/logger';
 import { DiagnosticsService } from './core/diagnostics/service';
@@ -232,6 +234,7 @@ export default class CopilotPlugin extends Plugin {
       canReadNote: (path) => this.canReadNote(path),
       noteInScope: (path) => this.vaultTools?.canReadNote(path) ?? null,
       noteNames: () => this.noteNames,
+      saveOpenEditors: (path) => this.saveOpenEditors(path),
       notePicker: () => this.notePicker,
       deleteConversation: (id) => this.deleteConversation(id),
       conversationShownElsewhere: (id, view) => this.chatViews.shownElsewhere(id, view as CopilotChatView),
@@ -269,6 +272,13 @@ export default class CopilotPlugin extends Plugin {
     this.registerEditorExtension(spinnerPlugin);
     this.registerEditorExtension(requestPositionTracker);
     this.registerEditorExtension(inlineDiffField);
+    // The agent's lines of an open review, in every editor of the note (change-highlights).
+    const highlights = changeHighlights({
+      highlightsOf: (path, text) => this.vaultTools?.reviews.highlightsOf(path, text) ?? NO_HIGHLIGHTS,
+      log: this.logger.forSource('vault-tools'),
+    });
+    this.registerEditorExtension(highlights.extension);
+    this.vaultTools?.reviews.subscribe(() => highlights.refresh());
 
     // Register chat view
     this.registerView(
@@ -710,8 +720,34 @@ export default class CopilotPlugin extends Plugin {
     }
     const shown = this.chatViews.shownConversationId();
     const pick = open.find((review) => review.conversationId === shown) ?? open.reduce((newest, review) => (review.at > newest.at ? review : newest));
+    if (!(await this.saveBeforeDecline(file.path, deps))) return;
     const outcome = await reviews.decline(pick.conversationId, file.path, 'command');
     if (outcome) showNoteNotice(declineNoticeParts(outcome), deps);
+  }
+
+  /** Saves the note's open editors; false (with the notice) when that fails, so nothing is declined. */
+  async saveBeforeDecline(path: string, deps: ReturnType<typeof noteNoticeDeps> = noteNoticeDeps(this.app, this.noteNames, this.logger.forSource('vault-tools'))): Promise<boolean> {
+    try {
+      await this.saveOpenEditors(path);
+      return true;
+    } catch {
+      showNoteNotice(saveFailedNoticeParts(path), deps); // saveOpenEditors logged it.
+      return false;
+    }
+  }
+
+  /** Saves every open Markdown editor of the note, so a decline reads what the user typed (change-highlights, Decision 6). Logs and rejects with the first error. */
+  async saveOpenEditors(path: string): Promise<void> {
+    const views = this.app.workspace
+      .getLeavesOfType('markdown')
+      .map((leaf) => leaf.view as MarkdownView)
+      .filter((view) => view.file?.path === path);
+    const results = await Promise.allSettled(views.map((view) => view.save()));
+    const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) {
+      this.logger.forSource('vault-tools').error(`Save before decline failed: ${path}`, failed.reason);
+      throw failed.reason;
+    }
   }
 
   /** The vault tools on the settings store; their read rules go into toolRules (vault-tools, ADR 0022). */

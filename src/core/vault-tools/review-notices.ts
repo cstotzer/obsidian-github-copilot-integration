@@ -63,3 +63,5 @@ export function restartNotice(count: number): string {
 export const NO_ACTIVE_NOTE_NOTICE: NoticePart[] = ["Open a note to decline the agent's changes in it."];
 
 export const noReviewNoticeParts = (path: string): NoticePart[] => [{ note: path }, ' has no agent changes to decline.'];
+
+export const saveFailedNoticeParts = (path: string): NoticePart[] => ['Could not save ', { note: path }, ' before declining. Nothing was declined.'];

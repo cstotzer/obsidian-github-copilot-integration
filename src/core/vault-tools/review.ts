@@ -12,6 +12,7 @@ import type { ReviewCountStore } from '../ports/review-count';
 import type { VaultPort } from '../ports/vault';
 import type { UndoEntry } from './journal';
 import type { WriteToolName } from './plan';
+import { highlightLines, NO_HIGHLIGHTS, type Highlights } from './highlights';
 import { changeCount, firstChangeLine, revertWrite } from './three-way';
 
 /** How many tool call → conversation bindings are kept; the oldest is dropped beyond. */
@@ -150,6 +151,31 @@ export class ReviewSet {
     return [...this.reviews.values()]
       .filter((r) => r.path === path)
       .map((r) => ({ conversationId: r.conversationId, at: r.parts[r.parts.length - 1].at }));
+  }
+
+  /**
+   * The lines the agent added or changed in `current`, over every conversation's open review of the note, and the
+   * lines above which it removed lines (change-highlights, Decision 2). A created note has none. Never throws.
+   */
+  highlightsOf(path: string, current: string): Highlights {
+    const open = [...this.reviews.values()].filter((r) => r.path === path && !r.created);
+    if (open.length === 0) return NO_HIGHLIGHTS;
+    const started = Date.now();
+    try {
+      const marked = new Set<number>();
+      const removals = new Set<number>();
+      for (const review of open) {
+        const result = highlightLines(review.parts, current);
+        result.lines.forEach((n) => marked.add(n));
+        result.removals.forEach((n) => removals.add(n));
+      }
+      const result = { lines: [...marked].sort((x, y) => x - y), removals: [...removals].sort((x, y) => x - y) };
+      this.options.log.debug(`Review highlights computed: ${path} (${result.lines.length} lines, ${result.removals.length} removals, ${Date.now() - started} ms)`);
+      return result;
+    } catch (error) {
+      this.options.log.error(`Editor highlights failed: ${path}`, error);
+      return NO_HIGHLIGHTS;
+    }
   }
 
   /** The 0-based line of the review's first change in the note now; null for a created note, a note without a change, or a note that cannot be read. */

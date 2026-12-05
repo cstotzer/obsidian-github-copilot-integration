@@ -317,3 +317,48 @@ test('firstChange reads the note fresh and finds the line; a created note gives 
   assert.equal(await reviews.firstChange('c1', 'VT/New.md'), null);
   assert.equal(await reviews.firstChange('c1', 'VT/None.md'), null);
 });
+
+test('firstChange with two parts and a user line added between them (change-highlights 1.1)', async () => {
+  const { reviews, write, vault } = setup();
+  const A = L('l0', 'l1', 'l2', 'l3', 'l4', 'l5', '');
+  const B = L('l0', 'L1', 'l2', 'l3', 'l4', 'l5', '');
+  const C = L('l0', 'L1', 'l2', 'l3', 'l4', 'L5', '');
+  write('VT/Plan.md', { before: A, after: B, turn: 't1' });
+  write('VT/Plan.md', { before: B, after: C, turn: 't2' });
+  vault.setText('VT/Plan.md', L('l0', 'L1', 'mine', 'l2', 'l3', 'l4', 'L5', ''));
+  assert.equal(await reviews.firstChange('c1', 'VT/Plan.md'), 1);
+  vault.setText('VT/Plan.md', L('top', 'mine', 'l0', 'L1', 'l2', 'l3', 'l4', 'L5', ''));
+  assert.equal(await reviews.firstChange('c1', 'VT/Plan.md'), 3);
+});
+
+// ── change-highlights: highlightsOf ──
+
+test('highlightsOf merges every conversation\'s open review of the note and logs path and counts only', () => {
+  const { reviews, write, lines } = setup();
+  const A = L('l0', 'l1', 'l2', 'l3', '');
+  write('VT/Plan.md', { before: A, after: L('L0', 'l1', 'l2', 'l3', ''), conversation: 'c1' });
+  write('VT/Plan.md', { before: L('L0', 'l1', 'l2', 'l3', ''), after: L('L0', 'l1', 'l2', 'L3', ''), conversation: 'c2' });
+  const result = reviews.highlightsOf('VT/Plan.md', L('L0', 'l1', 'l2', 'L3', ''));
+  assert.deepEqual(result, { lines: [0, 3], removals: [] });
+  const debug = lines('debug').filter((l) => l.startsWith('Review highlights computed'));
+  assert.equal(debug.length, 1);
+  assert.match(debug[0], /^Review highlights computed: VT\/Plan\.md \(2 lines, 0 removals, \d+ ms\)$/);
+  assert.ok(!debug[0].includes('L3'));
+});
+
+test('highlightsOf: a created note and a note without a review give nothing and no log line', () => {
+  const { reviews, write, lines } = setup();
+  write('VT/New.md', { before: null, after: 'x', tool: 'vault_create_note' });
+  write('VT/New.md', { before: 'x', after: 'y' });
+  assert.deepEqual(reviews.highlightsOf('VT/New.md', 'y'), { lines: [], removals: [] });
+  assert.deepEqual(reviews.highlightsOf('VT/None.md', 'y'), { lines: [], removals: [] });
+  assert.deepEqual(lines('debug').filter((l) => l.startsWith('Review highlights')), []);
+});
+
+test('highlightsOf never throws: a failure logs the error line and returns none', () => {
+  const { reviews, write, entries } = setup();
+  write();
+  const res = reviews.highlightsOf('VT/Plan.md', null);
+  assert.deepEqual(res, { lines: [], removals: [] });
+  assert.ok(entries.some((e) => e.level === 'error' && e.text.startsWith('Editor highlights failed: VT/Plan.md')));
+});
