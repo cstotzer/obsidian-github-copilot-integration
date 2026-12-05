@@ -31,7 +31,7 @@ const editArgs = { path: 'VT/Plan.md', old_text: 'Status: draft', new_text: 'Sta
 const edit = (t, args = editArgs, id = 'c1') => t.tool('vault_edit_note').handler(args, { toolCallId: id });
 const create = (t, args, id = 'c1') => t.tool('vault_create_note').handler(args, { toolCallId: id });
 
-test('the write tools are offered with the read tools; their rules are write rules that only describe a call', () => {
+test('the write tools are offered with the read tools; their rules are write rules that carry no card details', () => {
   const { tools, rules } = setup();
   const names = tools.tools().map((t) => t.name);
   assert.deepEqual(names.slice(-2), ['vault_create_note', 'vault_edit_note']);
@@ -40,7 +40,8 @@ test('the write tools are offered with the read tools; their rules are write rul
     assert.equal(rule.access, 'write');
     assert.equal('prepare' in rule, false);
     assert.equal('release' in rule, false);
-    assert.deepEqual(rule.describe({ path: 'VT/Plan.md', content: 'secret' }), { mainArg: 'VT/Plan.md', mainArgNote: 'VT/Plan.md' });
+    assert.equal('describe' in rule, false, 'no card shows for a write, so nothing describes it');
+    assert.deepEqual(rules.describe(name, { path: 'VT/Plan.md', content: 'secret' }), {});
     assert.equal(tools.tools().find((t) => t.name === name).access, 'write');
   }
 });
@@ -394,21 +395,6 @@ test('edit by link: the other note is left out of the clause when it is outside 
   assert.equal(result.text, 'Edited [[VT/Plan]]: replaced 1 passage (21 → 21 characters).');
 });
 
-test('edit: describe gives the resolved path of a link, the raw argument when nothing resolves, and never the path of a note outside the scope', () => {
-  const notes = { 'VT/Plan.md': PLAN, 'Journal/Diary.md': 'x' };
-  const { rules } = setup({ notes, folders: ['VT'] });
-  const describe = (path) => rules.describe('vault_edit_note', { path });
-  assert.deepEqual(describe('[[Plan]]'), { mainArg: 'VT/Plan.md', mainArgNote: 'VT/Plan.md' });
-  assert.deepEqual(describe('VT/Plan.md'), { mainArg: 'VT/Plan.md', mainArgNote: 'VT/Plan.md' });
-  assert.deepEqual(describe('[[Missing]]'), { mainArg: '[[Missing]]' });
-  assert.deepEqual(describe('[[Diary]]'), { mainArg: '[[Diary]]' });
-  assert.deepEqual(rules.describe('vault_edit_note', {}), {});
-  assert.deepEqual(rules.describe('vault_create_note', { path: '[[Plan]]', content: 'x' }), { mainArg: '[[Plan]]' }, 'create: a link that names a note gives no note');
-  assert.deepEqual(rules.describe('vault_create_note', { path: 'VT/New.md', content: 'x' }), { mainArg: 'VT/New.md', mainArgNote: 'VT/New.md' }, 'create: its path, a new note');
-  assert.deepEqual(rules.describe('vault_create_note', { path: 'Journal/New.md', content: 'x' }), { mainArg: 'Journal/New.md' }, 'create outside the scope: no note');
-  assert.deepEqual(rules.describe('vault_edit_note', { path: 'Journal/Diary.md' }), { mainArg: 'Journal/Diary.md' }, 'a path outside the scope: no note');
-});
-
 test('the edit tool description and path parameter give the note as a full-folder link, with no .md example', () => {
   const { tool } = setup();
   const edit = tool('vault_edit_note');
@@ -433,17 +419,6 @@ test('the create description and path parameter give a full-folder link, say whe
   assert.equal(path.description, 'The new note: its link, e.g. `[[Projects/Ideas]]`, or its vault path.');
   assert.ok(!/\.md/.test(create.description), create.description);
   assert.ok(!/\.md/.test(path.description));
-});
-
-test('create: describe places a link, gives the card its path, and never a path outside the scope', () => {
-  const { rules } = setup({ notes: { 'VT/Plan.md': PLAN, 'Projects/Ideas.md': 'x' }, newFolder: 'Inbox', folders: ['Inbox', 'VT', 'Projects'] });
-  const describe = (path) => rules.describe('vault_create_note', { path, content: 'x' });
-  assert.deepEqual(describe('[[Scratch]]'), { mainArg: '[[Scratch]]', mainArgNote: 'Inbox/Scratch.md' });
-  assert.deepEqual(describe('[[Some/Scratch]]'), { mainArg: '[[Some/Scratch]]' }, 'outside the allowed folders: no note');
-  assert.deepEqual(describe('[[VT/Scratch]]'), { mainArg: '[[VT/Scratch]]', mainArgNote: 'VT/Scratch.md' });
-  assert.deepEqual(describe('[[Ideas]]'), { mainArg: '[[Ideas]]' }, 'a link that names a note');
-  assert.deepEqual(describe('[[Scratch#Goals]]'), { mainArg: '[[Scratch#Goals]]' }, 'a heading');
-  assert.deepEqual(rules.describe('vault_create_note', {}), {});
 });
 
 test('create by link: the handler creates the note in the new-note folder; the result and the info line name where', async () => {

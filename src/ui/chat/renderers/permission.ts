@@ -10,30 +10,12 @@ import type { PermissionAnswer } from '../../../core/permissions/types';
 import type { RenderContext } from '../context';
 import { RENDER_ERROR_TEXT, type EntryView } from '../keyed-list';
 import { STATUS_ICONS } from './blocks';
-import { noteIdentityLinkEl } from '../note-links';
 
 const displayName = (item: PermissionItem): string => item.toolTitle ?? item.toolName;
 
-/** A note's file name without `.md`: what a card shows where no link can be built. */
-const noteFileName = (path: string): string => path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, '');
-
-/**
- * The note's link for a card (note-link-display, Decision 4): its label, linking to its full path, unresolved
- * when the note does not exist. Without a resolver, the file name without `.md` as text.
- */
-function noteLink(parent: HTMLElement, ctx: RenderContext, path: string): void {
-  const notes = ctx.notes;
-  if (!notes) {
-    parent.appendText(noteFileName(path));
-    return;
-  }
-  parent.appendChild(noteIdentityLinkEl(notes.noteIdentity(path), path, notes.noteExists(path)));
-}
-
-/** A vault tool's main argument as a card shows it when it names no note the card can link: a trailing `.md` removed (Decision 4). */
+/** The main argument as the card shows it: as the CLI sent it. */
 function mainArgText(item: PermissionItem): string {
-  const arg = item.mainArg ?? '';
-  return item.toolName.startsWith('vault_') ? arg.replace(/\.md$/i, '') : arg;
+  return item.mainArg ?? '';
 }
 
 /** `· from sub-agent <label>` for a card a sub-agent's call raised; empty otherwise. */
@@ -57,7 +39,7 @@ function baseOutcomeText(item: PermissionItem): string {
   const scope = item.sessionScopeLabel ? ` (${item.sessionScopeLabel})` : '';
   switch (item.state) {
     case 'allowed-once':
-      return `${label}: ${name}${argText(item) ? ` ${argText(item)}` : ''}`;
+      return `${label}: ${name}${mainArgText(item) ? ` ${mainArgText(item)}` : ''}`;
     case 'allowed-session':
     case 'allowed-by-session':
       return `${label}${scope}: ${name}`;
@@ -75,11 +57,6 @@ function baseOutcomeText(item: PermissionItem): string {
       // A state from a newer version.
       return `Answered: ${name}`;
   }
-}
-
-/** The main argument in the answered line: the note's file name when the card had one, else the argument. */
-function argText(item: PermissionItem): string {
-  return item.mainArgNote ? noteFileName(item.mainArgNote) : mainArgText(item);
 }
 
 function marker(item: PermissionItem): { cls: string; icon: string } {
@@ -134,16 +111,7 @@ export class PermissionView implements EntryView<PermissionItem> {
     this.el.removeClass('is-open');
     const line = this.el.createDiv({ cls: 'copilot-permission-outcome' });
     this.dot(line);
-    const item = this.item;
-    const notes = this.ctx.notes;
-    if (item.state === 'allowed-once' && item.mainArgNote && notes) {
-      // The note as a link at the end of the line, in the words baseOutcomeText gives (note-link-display, Decision 4).
-      const text = line.createSpan({ text: `${cardLineLabel(item.state)}: ${displayName(item)} ` });
-      noteLink(text, this.ctx, item.mainArgNote);
-      if (fromSubagent(item)) text.appendText(` ${fromSubagent(item)}`);
-    } else {
-      line.createSpan({ text: outcomeText(item) });
-    }
+    line.createSpan({ text: outcomeText(this.item) });
   }
 
   private renderCard(opening: boolean): void {
@@ -160,8 +128,7 @@ export class PermissionView implements EntryView<PermissionItem> {
     if (item.readOnlyHint) header.createSpan({ cls: 'copilot-transcript-tag copilot-permission-readonly', text: 'read-only (server says)' });
     if (item.subagentLabel) header.createSpan({ cls: 'copilot-permission-subagent', text: fromSubagent(item) });
 
-    if (item.mainArgNote) noteLink(card.createEl('pre', { cls: 'copilot-permission-main' }), this.ctx, item.mainArgNote);
-    else if (item.mainArg) card.createEl('pre', { cls: 'copilot-permission-main', text: mainArgText(item) });
+    if (item.mainArg) card.createEl('pre', { cls: 'copilot-permission-main', text: mainArgText(item) });
     if (item.reason) card.createDiv({ cls: 'copilot-permission-reason', text: item.reason });
 
     if (item.argsText) {

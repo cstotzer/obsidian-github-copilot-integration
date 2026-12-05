@@ -10,11 +10,10 @@
 import { noteLink } from '../notes/note-identity';
 import type { ToolRule } from '../permissions/types';
 import type { PluginTool, PluginToolCall, PluginToolResult } from '../ports/copilot-runtime';
-import { refuseWriteWhenOff, scopeOf, type VaultToolContext } from './context';
+import { refuseWriteWhenOff, type VaultToolContext } from './context';
 import type { UndoJournal } from './journal';
-import { ambiguityClause, noteForDisplay, placeNewNote } from './note-ref';
+import { ambiguityClause } from './note-ref';
 import type { NoteWriteQueue } from './note-queue';
-import { checkPath } from './scope';
 import {
   CONTENT_MAX_CHARS, CREATE_NOTE, EDIT_NOTE, NEW_TEXT_MAX_CHARS, OLD_TEXT_MAX_CHARS,
   checkCreate, checkEdit, editRefusal, failureOf, noteExists, noteMissing, replaceOnce, type Replaced,
@@ -39,34 +38,9 @@ const EDIT_DESCRIPTION =
 
 const fmt = (n: number) => n.toLocaleString('en-US');
 
-const pathOf = (args: unknown): string | undefined => {
-  const path = typeof args === 'object' && args !== null ? (args as { path?: unknown }).path : undefined;
-  return typeof path === 'string' ? path : undefined;
-};
-
-/** The rules of the write tools: path as the main argument for the card of a future plugin tool that asks (design.md Decision 8). */
-export function writeRules(ctx: VaultToolContext): ToolRule[] {
-  const rule = (name: typeof CREATE_NOTE | typeof EDIT_NOTE): ToolRule => ({
-    name,
-    access: 'write',
-    // Both rules show the resolved path of a link (never one outside the scope); create places a link as the check does, without a log line.
-    describe: (args) => {
-      const path = pathOf(args);
-      if (path === undefined) return {};
-      if (name === EDIT_NOTE) return noteForDisplay(ctx.port, scopeOf(ctx), path);
-      const scope = scopeOf(ctx);
-      let placed;
-      try {
-        placed = placeNewNote(ctx.port, scope, path);
-      } catch {
-        return { mainArg: path };
-      }
-      if (!placed.ok) return { mainArg: path };
-      const checked = checkPath(placed.raw, 'note', scope);
-      return checked.ok ? { mainArg: path, mainArgNote: checked.path } : { mainArg: path };
-    },
-  });
-  return [rule(CREATE_NOTE), rule(EDIT_NOTE)];
+/** The rules of the write tools: write access and nothing else. No card shows for a write, so no rule describes a call (write-without-card, Decision 8). */
+export function writeRules(): ToolRule[] {
+  return [{ name: CREATE_NOTE, access: 'write' }, { name: EDIT_NOTE, access: 'write' }];
 }
 
 export function createNoteTool(ctx: VaultToolContext, queue: NoteWriteQueue, journal: UndoJournal): PluginTool {
