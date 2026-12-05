@@ -43,6 +43,30 @@ export function linkQueryAt(line: string, caret: number): LinkQuery | null {
   return { from: open, to, note, heading };
 }
 
+/** What a `#` typed at `caret` replaces when it accepts a note (note-link-hash-accept, Decision 3). */
+export interface HashAccept {
+  /** Offset of the `[[` in the line. */
+  from: number;
+  /** The caret: text after it (`]]`, `|Label]]`) stays. */
+  to: number;
+  /** The note text typed after `[[`. */
+  note: string;
+}
+
+/**
+ * Whether a `#` typed at `caret` may accept a note: the caret ends the target of
+ * an open link in note mode (no `#` yet, not in the label), the note text is not
+ * blank, and nothing but `]]`, `|` or the line end follows. Null otherwise (the
+ * `#` is typed as text: heading mode, label, `[[#`, mid-query).
+ */
+export function hashAcceptAt(line: string, caret: number): HashAccept | null {
+  const query = linkQueryAt(line, caret);
+  if (!query || query.heading !== null || query.note.trim() === '') return null;
+  const rest = line.slice(caret);
+  if (rest !== '' && !rest.startsWith(']]') && !rest.startsWith('|')) return null;
+  return { from: query.from, to: caret, note: query.note };
+}
+
 // ── The notes and headings the picker offers ──
 
 /** At most this many note rows (Decision 3). */
@@ -175,6 +199,21 @@ export class NotePicker {
   /** The text a pick writes: the canonical labeled link (R1). */
   insertText(option: Pick<NoteOption | HeadingOption, 'link' | 'label'>): string {
     return `[[${option.link}|${option.label}]]`;
+  }
+
+  /** The text a `#` accept writes: the note's link target and the `#`, `[[Folder/Note#`. */
+  hashText(option: Pick<NoteOption, 'link'>): string {
+    return `[[${option.link}#`;
+  }
+
+  /**
+   * The note a `#` accepts for the typed `note` text: the shown row when it was
+   * built for the same text, else the first ranked note; null when none (the `#`
+   * is typed as text).
+   */
+  hashChoice(note: string, shown: { query: string; option: NoteOption } | null): NoteOption | null {
+    if (shown && shown.query === note) return shown.option;
+    return this.notes(note)[0] ?? null;
   }
 
   /** The note a link text names, as the tools resolve it: an exact path first, then Obsidian's pick. */
