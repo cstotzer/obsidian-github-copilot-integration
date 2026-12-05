@@ -1,0 +1,323 @@
+// The review set (src/core/vault-tools/review.ts): turn-review design.md
+// Decisions 2 to 6, against the fake VaultPort.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+const { fakeVault } = require('./helpers/fake-vault.cjs');
+const { recordingLogger } = require('./helpers/recording-log.cjs');
+
+const { ReviewSet } = loadSource('core/vault-tools/review.ts');
+const { declineNoticeParts, declineAllNoticeParts, leaveNoticeParts } = loadSource('core/vault-tools/review-notices.ts');
+
+const L = (...lines) => lines.join('\n');
+const DRAFT = L('# Plan', 'Status: draft', 'Goal', '');
+const FINAL = L('# Plan', 'Status: final', 'Goal', '');
+const text = (parts) => parts.map((p) => (typeof p === 'string' ? p : p.note)).join('');
+
+function setup({ notes = { 'VT/Plan.md': FINAL } } = {}) {
+  const vault = fakeVault({ notes });
+  const { logger, entries } = recordingLogger();
+  const declined = [];
+  const counts = [];
+  let now = 0;
+  const reviews = new ReviewSet({
+    port: vault,
+    log: logger.forSource('vault-tools'),
+    now: () => ++now,
+    onDeclined: (conversationId, outcome) => declined.push([conversationId, outcome]),
+    count: { read: () => 0, write: (n) => counts.push(n) },
+  });
+  const events = [];
+  reviews.subscribe((id) => events.push(id));
+  let n = 0;
+  /** An applied edit of `path` in `conversation` and `turn`, bound first. */
+  const write = (path = 'VT/Plan.md', { before = DRAFT, after = FINAL, conversation = 'c1', turn = 't1', tool = 'vault_edit_note' } = {}) => {
+    const id = `call${++n}`;
+    reviews.bind(id, conversation, turn);
+    reviews.add({ id, tool, path, before, after, at: ++now });
+    return id;
+  };
+  return { vault, reviews, entries, declined, counts, events, write, lines: (level) => entries.filter((e) => !level || e.level === level).map((e) => e.text) };
+}
+
+test('two turns give one review with two parts keyed by turn', () => {
+  const { reviews, write, vault, lines } = setup();
+  write('VT/Plan.md', { turn: 't1' });
+  write('VT/Plan.md', { before: FINAL, after: L('# Plan', 'Status: final', 'Goal', 'More', ''), turn: 't2' });
+  const rows = reviews.list('c1');
+  assert.equal(rows.length, 1);
+  assert.deepEqual([rows[0].path, rows[0].created, rows[0].changes], ['VT/Plan.md', false, 2]);
+  assert.equal(reviews.openCount, 1);
+  assert.deepEqual(lines('debug').filter((l) => l.startsWith('Review ')).filter((l) => !l.startsWith('Review changes')), ['Review opened: VT/Plan.md', 'Review part added: VT/Plan.md (2 parts)']);
+  void vault;
+});
+
+test('two conversations give two reviews of one note', () => {
+  const { reviews, write } = setup();
+  write('VT/Plan.md', { conversation: 'c1' });
+  write('VT/Plan.md', { conversation: 'c2' });
+  assert.equal(reviews.openCount, 2);
+  assert.equal(reviews.list('c1').length, 1);
+  assert.equal(reviews.list('c2').length, 1);
+  assert.deepEqual(reviews.reviewsOf('VT/Plan.md').map((r) => r.conversationId).sort(), ['c1', 'c2']);
+});
+
+test('a write after a decline opens a new review with the new baseline', async () => {
+  const { reviews, write, vault } = setup();
+  write();
+  await reviews.decline('c1', 'VT/Plan.md', 'button');
+  assert.equal(reviews.list('c1').length, 0);
+  assert.equal(vault.textOf('VT/Plan.md'), DRAFT);
+  write('VT/Plan.md', { before: DRAFT, after: FINAL });
+  assert.equal(reviews.list('c1').length, 1);
+  const outcome = await reviews.decline('c1', 'VT/Plan.md', 'button');
+  assert.equal(outcome.type, 'declined');
+  assert.equal(vault.textOf('VT/Plan.md'), DRAFT);
+});
+
+test('an entry recorded before its bind waits and is attached by the bind', () => {
+  const { reviews } = setup();
+  reviews.add({ id: 'late', tool: 'vault_edit_note', path: 'VT/Plan.md', before: DRAFT, after: FINAL, at: 1 });
+  assert.equal(reviews.openCount, 0);
+  reviews.bind('late', 'c1', 't1');
+  assert.equal(reviews.list('c1').length, 1);
+});
+
+test('an entry that never gets a bind is dropped beyond 20, with a debug line', () => {
+  const { reviews, lines } = setup();
+  for (let i = 0; i < 21; i++) reviews.add({ id: `u${i}`, tool: 'vault_edit_note', path: `VT/N${i}.md`, before: DRAFT, after: FINAL, at: i });
+  assert.ok(lines('debug').some((l) => l.startsWith('Review part dropped, no conversation: VT/N0.md')));
+  reviews.bind('u0', 'c1', 't1');
+  assert.equal(reviews.openCount, 0, 'the dropped one stays dropped');
+  reviews.bind('u1', 'c1', 't1');
+  assert.equal(reviews.openCount, 1);
+});
+
+test('rename moves a note and a folder prefix; delete closes without a notice line', () => {
+  const { reviews, write, lines } = setup();
+  write('VT/Plan.md');
+  write('VT/Sub/A.md');
+  reviews.renamed('VT/Plan.md', 'VT/Roadmap.md');
+  assert.deepEqual(reviews.list('c1').map((r) => r.path).sort(), ['VT/Roadmap.md', 'VT/Sub/A.md']);
+  reviews.renamed('VT/Sub', 'VT/Moved');
+  assert.deepEqual(reviews.list('c1').map((r) => r.path).sort(), ['VT/Moved/A.md', 'VT/Roadmap.md']);
+  reviews.deleted('VT/Roadmap.md');
+  assert.deepEqual(reviews.list('c1').map((r) => r.path), ['VT/Moved/A.md']);
+  assert.ok(lines('info').includes('Review closed: note deleted: VT/Roadmap.md'));
+});
+
+test('events: one per open, part, close and rename, with the conversation id', async () => {
+  const { reviews, write, events } = setup();
+  write();
+  write('VT/Plan.md', { before: FINAL, after: FINAL + 'x' });
+  reviews.renamed('VT/Plan.md', 'VT/R.md');
+  reviews.accept('c1', 'VT/R.md', 'button');
+  assert.deepEqual(events, ['c1', 'c1', 'c1', 'c1']);
+});
+
+test('the count is written when it changes and not when it stays', () => {
+  const { reviews, write, counts } = setup();
+  write('VT/Plan.md');
+  write('VT/Plan.md', { before: FINAL, after: FINAL + 'x' });
+  write('VT/Other.md', { before: null, after: 'x', tool: 'vault_create_note' });
+  reviews.acceptAll('c1', 'switch');
+  assert.deepEqual(counts, [1, 2, 1, 0]);
+});
+
+test('accept closes the review, leaves the note, and logs path and changes', () => {
+  const { reviews, write, vault, lines } = setup();
+  write();
+  assert.deepEqual(reviews.accept('c1', 'VT/Plan.md', 'button'), { path: 'VT/Plan.md', changes: 1 });
+  assert.equal(vault.textOf('VT/Plan.md'), FINAL);
+  assert.equal(reviews.accept('c1', 'VT/Plan.md', 'button'), null);
+  assert.deepEqual(lines('info'), ['Review accepted by button: VT/Plan.md (1 changes)']);
+  assert.deepEqual(vault.writes, []);
+});
+
+// ── Decline ──
+
+test('a decline that keeps the user\'s edit elsewhere: reverted, queued for the agent, a notice', async () => {
+  const { reviews, write, vault, declined, lines } = setup();
+  write();
+  vault.setText('VT/Plan.md', L('# Plan', 'Status: final', 'Goal', 'Owner: Kim', ''));
+  const outcome = await reviews.decline('c1', 'VT/Plan.md', 'button');
+  assert.deepEqual(outcome, { type: 'declined', path: 'VT/Plan.md', how: 'reverted', reverted: 1, kept: 0 });
+  assert.equal(vault.textOf('VT/Plan.md'), L('# Plan', 'Status: draft', 'Goal', 'Owner: Kim', ''));
+  assert.equal(reviews.list('c1').length, 0);
+  assert.deepEqual(declined, [['c1', outcome]]);
+  assert.equal(text(declineNoticeParts(outcome)), "Declined the agent's changes in VT/Plan.md.");
+  assert.deepEqual(lines('info'), ['Review declined by button: VT/Plan.md (1 changes reverted)']);
+});
+
+test('a decline that keeps 2 user-edited changes: notice and info line', async () => {
+  const before = L('a', 'b', 'c', 'd', 'e', '');
+  const after = L('A', 'b', 'c', 'd', 'E', '');
+  const { reviews, write, vault, lines } = setup({ notes: { 'VT/Plan.md': after } });
+  write('VT/Plan.md', { before, after });
+  vault.setText('VT/Plan.md', L('A!', 'b', 'c', 'd', 'E!', ''));
+  const outcome = await reviews.decline('c1', 'VT/Plan.md', 'button');
+  assert.deepEqual([outcome.type, outcome.reverted, outcome.kept], ['declined', 0, 2]);
+  assert.equal(vault.textOf('VT/Plan.md'), L('A!', 'b', 'c', 'd', 'E!', ''));
+  assert.equal(text(declineNoticeParts(outcome)), "Declined the agent's changes in VT/Plan.md; kept 2 changes you had edited.");
+  assert.deepEqual(lines('info'), ['Review declined by button: VT/Plan.md (0 changes reverted)', 'Decline kept user-edited changes: VT/Plan.md (2)']);
+});
+
+test('two writes in two turns are declined together, newest first, with a user edit between kept', async () => {
+  const t0 = L('one', 'two', 'three', 'four', '');
+  const t1 = L('one', 'TWO', 'three', 'four', '');
+  const t2 = L('one', 'TWO', 'three', 'user', 'four', '');
+  const t3 = L('one', 'TWO', 'THREE', 'user', 'four', '');
+  const { reviews, write, vault } = setup({ notes: { 'VT/N.md': t3 } });
+  write('VT/N.md', { before: t0, after: t1, turn: 't1' });
+  write('VT/N.md', { before: t2, after: t3, turn: 't2' });
+  await reviews.decline('c1', 'VT/N.md', 'button');
+  assert.equal(vault.textOf('VT/N.md'), L('one', 'two', 'three', 'user', 'four', ''));
+});
+
+test('a created note is trashed', async () => {
+  const { reviews, write, vault, declined, lines } = setup({ notes: { 'VT/New.md': 'hello' } });
+  write('VT/New.md', { before: null, after: 'hello', tool: 'vault_create_note' });
+  const outcome = await reviews.decline('c1', 'VT/New.md', 'button');
+  assert.equal(outcome.how, 'trashed');
+  assert.equal(vault.stat('VT/New.md'), null);
+  assert.equal(declined.length, 1);
+  assert.deepEqual(lines('info'), ['Review declined by button: VT/New.md (moved to trash)']);
+  assert.equal(text(declineNoticeParts(outcome)), 'Moved VT/New.md to the trash.');
+});
+
+test('a created note the user edited is refused, with a warn line, and the review stays open', async () => {
+  const { reviews, write, vault, declined, lines } = setup({ notes: { 'VT/New.md': 'hello' } });
+  write('VT/New.md', { before: null, after: 'hello', tool: 'vault_create_note' });
+  vault.setText('VT/New.md', 'hello, typed');
+  const outcome = await reviews.decline('c1', 'VT/New.md', 'button');
+  assert.deepEqual(outcome, { type: 'refused', path: 'VT/New.md', reason: 'note-edited' });
+  assert.equal(vault.textOf('VT/New.md'), 'hello, typed');
+  assert.equal(reviews.list('c1').length, 1);
+  assert.deepEqual(declined, []);
+  assert.deepEqual(lines('warn'), ['Decline refused by button (note edited): VT/New.md']);
+  assert.equal(text(declineNoticeParts(outcome)), 'VT/New.md was created by the agent and you edited it; not moved to the trash.');
+});
+
+test('a created note edited between two agent writes is refused', async () => {
+  const { reviews, write, vault } = setup({ notes: { 'VT/New.md': 'hello world' } });
+  write('VT/New.md', { before: null, after: 'hello', tool: 'vault_create_note' });
+  write('VT/New.md', { before: 'hello (typed)', after: 'hello world' });
+  const outcome = await reviews.decline('c1', 'VT/New.md', 'button');
+  assert.equal(outcome.reason, 'note-edited');
+  assert.equal(vault.textOf('VT/New.md'), 'hello world');
+  assert.equal(reviews.list('c1').length, 1);
+});
+
+test('a missing note: refused, the review closes, no line for the agent', async () => {
+  const { reviews, write, vault, declined, lines } = setup();
+  write();
+  vault.remove('VT/Plan.md');
+  const outcome = await reviews.decline('c1', 'VT/Plan.md', 'command');
+  assert.deepEqual(outcome, { type: 'refused', path: 'VT/Plan.md', reason: 'note-missing' });
+  assert.equal(reviews.list('c1').length, 0);
+  assert.deepEqual(declined, []);
+  assert.deepEqual(lines('warn'), ['Decline refused by command (note missing): VT/Plan.md']);
+  assert.equal(text(declineNoticeParts(outcome)), 'VT/Plan.md no longer exists; its review is closed.');
+});
+
+test('a throwing vault: failed, an error line with the error, the review stays open', async () => {
+  const { reviews, write, vault, lines } = setup();
+  write();
+  vault.failWrite = new Error('disk full');
+  const outcome = await reviews.decline('c1', 'VT/Plan.md', 'button');
+  assert.deepEqual(outcome, { type: 'failed', path: 'VT/Plan.md' });
+  assert.equal(reviews.list('c1').length, 1);
+  const [error] = lines('error');
+  assert.match(error, /^Decline of VT\/Plan\.md by button failed/);
+  assert.match(error, /disk full/);
+  assert.equal(text(declineNoticeParts(outcome)), "Could not decline the agent's changes in VT/Plan.md. See the log.");
+});
+
+test('two calls while a decline runs share one promise; the vault is written once', async () => {
+  const { reviews, write, vault } = setup();
+  write();
+  const [a, b] = await Promise.all([reviews.decline('c1', 'VT/Plan.md', 'button'), reviews.decline('c1', 'VT/Plan.md', 'button')]);
+  assert.equal(a, b);
+  assert.deepEqual(vault.writes, [['replace', 'VT/Plan.md']]);
+});
+
+test('decline without a review gives null', () => {
+  const { reviews } = setup();
+  assert.equal(reviews.decline('c1', 'VT/Plan.md', 'button'), null);
+});
+
+test('a key typed while the decline runs is in the text it merges (one transform)', async () => {
+  const { reviews, write, vault } = setup();
+  write();
+  vault.beforeTransform = (path) => vault.setText(path, L('# Plan', 'Status: final', 'Goal', 'typed just now', ''));
+  await reviews.decline('c1', 'VT/Plan.md', 'button');
+  assert.equal(vault.textOf('VT/Plan.md'), L('# Plan', 'Status: draft', 'Goal', 'typed just now', ''));
+});
+
+test('decline all runs the reviews oldest first and sums the notices', async () => {
+  const { reviews, write, vault } = setup({ notes: { 'VT/A.md': FINAL, 'VT/B.md': FINAL, 'VT/New.md': 'hi' } });
+  write('VT/A.md');
+  write('VT/B.md');
+  write('VT/New.md', { before: null, after: 'hi', tool: 'vault_create_note' });
+  vault.setText('VT/New.md', 'hi typed');
+  const outcomes = await reviews.declineAll('c1', 'all');
+  assert.deepEqual(outcomes.map((o) => [o.path, o.type]), [['VT/A.md', 'declined'], ['VT/B.md', 'declined'], ['VT/New.md', 'refused']]);
+  assert.equal(text(declineAllNoticeParts(outcomes)), "Declined the agent's changes in 2 notes. 1 note was not declined; see Changed notes.");
+  assert.equal(reviews.list('c1').length, 1);
+});
+
+test('accept all and the leave notices', () => {
+  const { reviews, write } = setup();
+  write('VT/A.md');
+  write('VT/B.md');
+  const accepted = reviews.acceptAll('c1', 'switch');
+  assert.deepEqual(accepted.map((a) => a.path), ['VT/A.md', 'VT/B.md']);
+  assert.equal(text(leaveNoticeParts(accepted.map((a) => a.path))), "Accepted the agent's changes in 2 notes.");
+  assert.equal(text(leaveNoticeParts(['VT/A.md'])), "Accepted the agent's changes in VT/A.md.");
+});
+
+test('decline does not depend on "Allowed folders" or "Agents can change notes" (Decision 3)', async () => {
+  const { VaultTools } = loadSource('core/vault-tools/service.ts');
+  const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
+  const vault = fakeVault({ notes: { 'VT/Plan.md': DRAFT } });
+  const { logger } = recordingLogger();
+  const settings = { vaultWriteToolsEnabled: true, vaultToolsFolders: [] };
+  const tools = new VaultTools({ port: vault, log: logger.forSource('vault-tools'), settings: () => settings, now: () => 0, yieldNow: async () => {} });
+  const rules = new ToolRuleRegistry();
+  tools.registerRules(rules);
+  tools.reviews.bind('c1', 'conv', 't1');
+  const args = { path: 'VT/Plan.md', old_text: 'Status: draft', new_text: 'Status: final' };
+  await rules.lookup('vault_edit_note').prepare(args, { toolCallId: 'c1' });
+  await tools.tools().find((t) => t.name === 'vault_edit_note').handler(args, { toolCallId: 'c1' });
+  assert.equal(tools.reviews.list('conv').length, 1);
+  settings.vaultToolsFolders = ['Journal'];
+  settings.vaultWriteToolsEnabled = false;
+  const outcome = await tools.reviews.decline('conv', 'VT/Plan.md', 'button');
+  assert.equal(outcome.type, 'declined');
+  assert.equal(vault.textOf('VT/Plan.md'), DRAFT);
+  assert.ok(tools.declinedNotes.take('conv').includes('[[VT/Plan]]'), 'the agent is told');
+});
+
+test('no note text in any log line', async () => {
+  const { reviews, write, vault, lines } = setup({ notes: { 'VT/Plan.md': 'secret alpha', 'VT/New.md': 'gamma words' } });
+  write('VT/Plan.md', { before: 'hidden beta', after: 'secret alpha' });
+  write('VT/New.md', { before: null, after: 'gamma words', tool: 'vault_create_note' });
+  await reviews.decline('c1', 'VT/New.md', 'button');
+  vault.setText('VT/Plan.md', 'delta typed');
+  await reviews.decline('c1', 'VT/Plan.md', 'button');
+  vault.failWrite = new Error('x');
+  write('VT/Plan.md', { before: 'hidden beta', after: 'secret alpha' });
+  await reviews.decline('c1', 'VT/Plan.md', 'button');
+  const all = lines().join('\n');
+  for (const secret of ['secret', 'alpha', 'hidden', 'beta', 'gamma', 'delta']) assert.ok(!all.includes(secret), secret);
+});
+
+test('firstChange reads the note fresh and finds the line; a created note gives null', async () => {
+  const { reviews, write, vault } = setup();
+  write();
+  vault.setText('VT/Plan.md', L('new', ...FINAL.split('\n')));
+  assert.equal(await reviews.firstChange('c1', 'VT/Plan.md'), 2);
+  write('VT/New.md', { before: null, after: 'x', tool: 'vault_create_note' });
+  assert.equal(await reviews.firstChange('c1', 'VT/New.md'), null);
+  assert.equal(await reviews.firstChange('c1', 'VT/None.md'), null);
+});

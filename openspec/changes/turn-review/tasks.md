@@ -35,7 +35,7 @@ Every task group ends with `npm test` and `npm run build:release` passing. No ve
     - the first change line found in the current text after the user inserted lines above it.
   - Confirm `require('node-diff3')` loads under the test harness (`require(esm)`); if not, stop and report (Decision 1).
   - Measure `dist/main.js` with `npm run build:release` and record the size here; it must add under 20 KB to 723,078 bytes.
-- [ ] 2.2 Add `src/core/vault-tools/review.ts` `ReviewSet` (Decision 2): `bind(toolCallId, conversationId, turn)` with the 1,000 cap; `add(entry)` through the journal's new `onRecorded`, waiting for an unbound call (at most 20); one review per `(conversation, path)` spanning turns; a new review after a close; `accept`, `acceptAll`; `renamed` (a file and a folder prefix); `deleted`; `subscribe`; `openCount`; the debug and info lines of the Log points.
+- [x] 2.2 Add `src/core/vault-tools/review.ts` `ReviewSet` (Decision 2): `bind(toolCallId, conversationId, turn)` with the 1,000 cap; `add(entry)` through the journal's new `onRecorded`, waiting for an unbound call (at most 20); one review per `(conversation, path)` spanning turns; a new review after a close; `accept`, `acceptAll`; `renamed` (a file and a folder prefix); `deleted`; `subscribe`; `openCount`; the debug and info lines of the Log points.
   - Tests in `tests/review-set.test.cjs` with `tests/helpers/recording-log.cjs`:
     - two turns give one review with two parts keyed by turn;
     - two conversations give two reviews;
@@ -44,7 +44,7 @@ Every task group ends with `npm test` and `npm run build:release` passing. No ve
     - an unbound entry attached by a later `bind`;
     - event per change;
     - no note text in any log line.
-- [ ] 2.3 Add `VaultPort.transform` (port, `src/adapters/obsidian/vault.ts` with `vault.process`, `tests/helpers/fake-vault.cjs`) and `ReviewSet.decline` / `declineAll` (Decisions 3 and 4), and `src/core/vault-tools/review-notices.ts` with every notice of the Texts table (`NoticePart[]`; `NoticePart` moves here from `journal.ts`).
+- [x] 2.3 Add `VaultPort.transform` (port, `src/adapters/obsidian/vault.ts` with `vault.process`, `tests/helpers/fake-vault.cjs`) and `ReviewSet.decline` / `declineAll` (Decisions 3 and 4), and `src/core/vault-tools/review-notices.ts` with every notice of the Texts table (`NoticePart[]`; `NoticePart` moves here from `journal.ts`).
   - Tests:
     - a decline that keeps the user's edit;
     - a decline that keeps 2 user-edited changes, with notice and info line;
@@ -56,7 +56,7 @@ Every task group ends with `npm test` and `npm run build:release` passing. No ve
     - two calls share one promise;
     - Decline independent of "Allowed folders" and "Agents can change notes";
     - a `tests/obsidian-vault-write.test.cjs` case for `transform` (written, unchanged, missing).
-- [ ] 2.4 Add `src/core/vault-tools/declined-notes.ts` `DeclinedNotes` (Decision 7, the block of the Texts section) and wire it and the `ReviewSet` in `service.ts` (`vaultTools.reviews`, `vaultTools.declinedNotes`). Remove `undo-notes.ts` and the journal's `undo`, `undoLast`, `onUndone` and `undoNoticeParts`.
+- [x] 2.4 Add `src/core/vault-tools/declined-notes.ts` `DeclinedNotes` (Decision 7, the block of the Texts section) and wire it and the `ReviewSet` in `service.ts` (`vaultTools.reviews`, `vaultTools.declinedNotes`). Remove `undo-notes.ts` and the journal's `undo`, `undoLast`, `onUndone` and `undoNoticeParts`.
   - Replace `tests/vault-undo-notes.test.cjs` and `tests/vault-undo-journal.test.cjs` with `tests/declined-notes.test.cjs` and the journal cases that stay (record, cap, events). The declined-notes cases:
     - one line per declined note, in order, once;
     - the three line forms with `[[link]]` and no `.md`;

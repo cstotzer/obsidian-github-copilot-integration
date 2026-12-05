@@ -166,6 +166,19 @@ function fakeVault({ notes = {}, files = [], folders = [], tags = {}, configDir 
       vault.writes.push(['replace', path]);
       return 'written';
     },
+    /** Test hook: runs before the transform reads the text (a key typed meanwhile). */
+    beforeTransform: null,
+    async transform(path, fn) {
+      if (vault.failWrite) throw vault.failWrite;
+      if (entries.get(path) !== 'note') return 'missing';
+      vault.beforeTransform?.(path);
+      const text = texts.get(path);
+      const next = fn(text);
+      if (next === null || next === text) return 'unchanged';
+      texts.set(path, next);
+      vault.writes.push(['replace', path]);
+      return 'written';
+    },
     async createIfAbsent(path, text) {
       if (vault.failWrite) throw vault.failWrite;
       if (entries.has(path) || vault.findIgnoringCase(path) !== null) return 'exists';
