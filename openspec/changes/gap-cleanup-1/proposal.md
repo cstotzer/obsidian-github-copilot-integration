@@ -19,7 +19,7 @@ None.
 
 ### Modified Capabilities
 
-- `chat-session`: MODIFIED "A tool call's path to a note that does not exist shows the note's label" (the card's note goes; the scenarios describe a row whose note does not exist yet and then does). MODIFIED "A conversation whose model is not offered falls back to the first model" (a notice).
+- `chat-session`: REMOVED "A tool call's path to a note that does not exist shows the note's label" and ADDED "A tool call's note that does not exist yet shows its label" (the card's note goes; the scenarios describe a row whose note does not exist yet and then does; same path behaviour under a new name, because strict validation refuses the MODIFIED form). REMOVED "Paths to missing notes in a reply show as unresolved links" and ADDED "A path to a missing note in a reply shows as an unresolved link" (unchanged, except that the scenario "A missing note on a card still is not created" becomes "A missing note in an undo notice still is not created"; F2). MODIFIED "A conversation whose model is not offered falls back to the first model" (a notice).
 - `editor-actions`: ADDED "An empty reply from an editor action changes nothing and says so".
 - `conversation-history`: MODIFIED "A conversation has a title" (links show as their labels).
 - `tool-permissions`: no delta. No requirement there still names the card's note label (`write-without-card` removed the last two).
@@ -45,6 +45,7 @@ From the PM register (`known-gaps.md`):
 - **Fixes (chat-session):** "When the conversation's model is not in the catalog, the picker switches to the first model and starts a new session without telling the user." Status after merge: fixed.
 - **Fixes (editor-actions):** "A completed reply that is empty after trimming changes nothing and shows no notice." Status after merge: fixed.
 - **Fixes (conversation-history):** "A conversation's title is made from the first message as typed, so a message that starts with a picked link gives a title with the raw `[[Folder/Note\|Label]]`." Status after merge: fixed.
+- **Found and fixed (chat-session, F2 at gate P):** the scenario "A missing note on a card still is not created" of "Paths to missing notes in a reply show as unresolved links" is about an undo notice, not a card. Renamed in this change (spec wording only). Status after merge: fixed.
 - **Found:** `docs/architecture.md` still describes `mainArgNote` on the tool row and the card, and `describe()` in `note-ref.ts` (updated in this change, task 2.4).
 
 ## Impact

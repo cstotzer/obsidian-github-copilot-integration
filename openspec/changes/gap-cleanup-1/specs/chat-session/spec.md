@@ -12,7 +12,7 @@ When the catalog does not contain the current conversation's model, the picker S
 #### Scenario: The user is told about the fallback
 - **GIVEN** the conversation on screen has messages and uses model "gpt-old", which the catalog no longer offers, and the catalog's first model is "Auto"
 - **WHEN** the catalog loads
-- **THEN** a notice says "gpt-old is no longer offered. This conversation now uses Auto."
+- **THEN** a notice names gpt-old as no longer offered and Auto as the model the conversation now uses
 - **AND** when the same catalog loads again, no second notice shows
 
 #### Scenario: A conversation without messages falls back silently
@@ -30,6 +30,10 @@ When the catalog does not contain the current conversation's model, the picker S
 ### Requirement: A tool call's path to a note that does not exist shows the note's label
 **Reason**: Its card scenarios and the sentence on the note a card names describe code that can no longer run: since write-without-card no plugin tool opens an approval card. The path behaviour that still runs moves, unchanged, to "A tool call's note that does not exist yet shows its label".
 **Migration**: None for users. A conversation saved with the card's note on a tool row still loads; the row shows the argument's own note as the new requirement says.
+
+### Requirement: Paths to missing notes in a reply show as unresolved links
+**Reason**: One scenario's name said "card" though it is about an undo notice. Strict validation refuses a scenario rename inside a MODIFIED block, so the requirement moves, unchanged apart from that scenario's name, to "A path to a missing note in a reply shows as an unresolved link".
+**Migration**: None.
 
 ## ADDED Requirements
 
@@ -68,3 +72,27 @@ When a tool call's main argument is a path inside the vault folder to a note (`.
 - **GIVEN** the vault has no note named "Ideas"
 - **WHEN** the agent creates `[[Ideas#Goals]]` and the call is refused
 - **THEN** the row shows "Ideas" as text, not a link, without brackets
+
+### Requirement: A path to a missing note in a reply shows as an unresolved link
+In a reply, its expanded reasoning and the todo list, the chat SHALL show a `.md` path inside the vault to a note that does not exist as an unresolved link named by its shortest unique label, without `.md`, when the path is a code span's only content or stands in prose without spaces. A click on such a link SHALL create the note and open it, as a click on an unresolved link in a reply does, in the reply, the reasoning and the todo list alike.
+
+#### Scenario: A path to a note that does not exist
+- **GIVEN** the vault has no `Ideas/New.md` and no `Ideas/Other idea.md`
+- **WHEN** a reply says "see Ideas/New.md" and "see `Ideas/Other idea.md`"
+- **THEN** the reply shows "New" and "Other idea" as unresolved links, without `.md`
+- **AND** each looks and acts as an unresolved note link the agent wrote
+
+#### Scenario: A path to a missing note in reasoning or a todo item
+- **GIVEN** the vault has no `Ideas/New.md`
+- **WHEN** a todo item is "Write `Ideas/New.md`" and the user clicks "New"
+- **THEN** "New" shows as an unresolved link, and the click creates `Ideas/New.md` and opens it, as the same link in a reply would
+
+#### Scenario: The note was created after the todo item was shown
+- **GIVEN** a todo item shows "New" as an unresolved link to `Ideas/New`
+- **WHEN** `Ideas/New.md` is created and the user then clicks "New"
+- **THEN** the existing note opens and no second note is created
+
+#### Scenario: A missing note in an undo notice still is not created
+- **GIVEN** an undo notice names "Ideas", which no longer exists
+- **WHEN** the user clicks "Ideas"
+- **THEN** a notice says that the note was not found, and no note is created

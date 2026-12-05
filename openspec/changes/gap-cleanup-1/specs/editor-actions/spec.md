@@ -1,13 +1,13 @@
 ## ADDED Requirements
 
 ### Requirement: An empty reply from an editor action changes nothing and says so
-When an action or inline edit completes and its reply is empty after trimming whitespace, the plugin SHALL NOT change the note and SHALL NOT offer a diff, and SHALL show the notice "Copilot's reply was empty. Nothing changed." A failed, timed-out or cancelled run SHALL keep its own behaviour and SHALL NOT show this notice.
+When an action or inline edit completes and its reply is empty after trimming whitespace, the plugin SHALL NOT change the note and SHALL NOT offer a diff, and SHALL show a notice that the reply was empty and nothing changed. A failed, timed-out or cancelled run SHALL keep its own behaviour and SHALL NOT show this notice.
 
 #### Scenario: An append action returns only whitespace
 - **GIVEN** the user ran an append-mode action on a selected paragraph
 - **WHEN** the action completes with a reply of only spaces and line breaks
 - **THEN** the note is unchanged
-- **AND** a notice says "Copilot's reply was empty. Nothing changed."
+- **AND** a notice says that the reply was empty and nothing changed
 
 #### Scenario: A replace action returns nothing
 - **GIVEN** the user ran a replace-mode action on a selected sentence

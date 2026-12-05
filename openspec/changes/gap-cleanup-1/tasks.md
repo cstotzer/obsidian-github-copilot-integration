@@ -8,6 +8,7 @@ From the PM register (`known-gaps.md`); the register is updated after the merge.
 - **Fixes (chat-session):** "When the conversation's model is not in the catalog, the picker switches to the first model and starts a new session without telling the user." Status after merge: fixed (group 3).
 - **Fixes (editor-actions):** "A completed reply that is empty after trimming changes nothing and shows no notice." Status after merge: fixed (group 3).
 - **Fixes (conversation-history):** "A conversation's title is made from the first message as typed, so a message that starts with a picked link gives a title with the raw `[[Folder/Note\|Label]]`." Status after merge: fixed (group 4).
+- **Found and fixed (chat-session, F2 at gate P):** the scenario "A missing note on a card still is not created" is about an undo notice; renamed in the spec delta. No task: spec wording only.
 - **Found:** `docs/architecture.md` still describes `mainArgNote` and `describe()` (fixed in task 2.4).
 
 Every task group ends with `npm test` and `npm run build:release` passing. Run each command on its own, from the repo root; no `cd … &&` chains.

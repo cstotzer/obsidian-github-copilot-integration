@@ -19,15 +19,16 @@ See proposal.md for why. Four independent fixes, read at `release/1.5` `638cd50`
 
 ### Decision 0 (Accepted). What Christoph accepted
 
-Christoph accepted the brief's picks 1 to 5 on 2026-12-05 in the BRIEF thread at 21:23Z ("all as recommended"):
+Christoph accepted the brief's picks 1 to 5 on 2026-12-05 in the BRIEF thread at 21:23Z ("all as recommended"), and at gate P (2026-12-05, 21:39Z) the deviation from pick 2, Decisions 1 to 7, Q6 and fixing F2 in this change:
 
 1. **Split (Accepted).** This change holds (a) to (d); the embeds-scroll and cut-off-reply gaps go to `gap-cleanup-2`.
-2. **Change the requirement, don't remove its behaviour (Accepted).** The path-based behaviour stays; the sentence on a create given a link showing the note its card names goes, and the card scenarios become scenarios about a row whose note does not exist yet and then does. *Deviation, Proposed:* `openspec validate --strict` refuses a MODIFIED block that drops scenarios by name, and the old scenario names all say "card". The delta therefore REMOVES the old requirement and ADDS "A tool call's note that does not exist yet shows its label" with the same path behaviour. The effect on the main spec is the same as a modification; only the requirement's name changes.
+2. **Change the requirement, don't remove its behaviour (Accepted).** The path-based behaviour stays; the sentence on a create given a link showing the note its card names goes, and the card scenarios become scenarios about a row whose note does not exist yet and then does. *Deviation, accepted by Christoph on 2026-12-05 (gate P):* `openspec validate --strict` (OpenSpec 2.2.0) refuses a MODIFIED block that drops scenarios by name, and RENAMED + MODIFIED too; the old scenario names all say "card". The delta therefore REMOVES the old requirement and ADDS "A tool call's note that does not exist yet shows its label" with the same path behaviour. The effect is the same behaviour under a new name; the requirement moves to the end of the chat-session spec at archive.
 3. **Notice when a model falls back (Accepted).** Text below; once per fallback; only for a conversation open in a chat view; the fallback itself unchanged.
 4. **Notice when an editor action's reply is empty (Accepted).** Text below; completed replies only. Added as a new requirement in editor-actions.
 5. **Titles show link labels (Accepted).** Every link becomes its label, or its note's name without one; no migration; a given name stays.
+6. **F2: a scenario named "card" that is about an undo notice is renamed (accepted by Christoph on 2026-12-05, gate P).** In chat-session, "Paths to missing notes in a reply show as unresolved links" has the scenario "A missing note on a card still is not created", which is about an undo notice. Christoph asked that it be fixed here rather than registered as a new known gap. Strict refuses a scenario rename inside MODIFIED and REMOVED + ADDED under the same requirement name, so the delta REMOVES the requirement and ADDS it as "A path to a missing note in a reply shows as an unresolved link", with the text and the other three scenarios unchanged and the scenario renamed "A missing note in an undo notice still is not created". Spec wording only: no code, test or task changes, and the requirement moves to the end of the chat-session spec at archive.
 
-### Decision 1 (Q1, Proposed). `describe` goes entirely
+### Decision 1 (Q1, accepted by Christoph on 2026-12-05 (gate P)). `describe` goes entirely
 
 **Pick:** remove `ToolRule.describe`, `ToolRuleRegistry.describe`, `RuleDescriber`, the `describe` callbacks in `VaultTools.registerRules`, `describeSearch`, `noteForDisplay` and `notePathForDisplay`.
 
@@ -56,7 +57,7 @@ Christoph accepted the brief's picks 1 to 5 on 2026-12-05 in the BRIEF thread at
 
 APPLY re-runs the grep before each removal and keeps anything that turns out to have another caller, noting it in tasks.md.
 
-### Decision 2 (Q2, Proposed). The stale field is dropped when a saved reply is read
+### Decision 2 (Q2, accepted by Christoph on 2026-12-05 (gate P)). The stale field is dropped when a saved reply is read
 
 **Pick:** `readSavedItems()` (`src/core/chat/transcript/saved.ts:154-167`), the place that already normalises stored items (`readEnding`, the permission's `subagentLabel`, an open card's state), drops `mainArgNote` from tool and permission items with the existing `omit()`. Old files are not rewritten; the field disappears from a file the next time its conversation is saved.
 
@@ -64,7 +65,7 @@ APPLY re-runs the grep before each removal and keeps anything that turns out to 
 
 **Alternative:** leave the field and let the renderer ignore it. Rejected: an undeclared field rides along through saves forever.
 
-### Decision 3 (Q3, Proposed). The fallback notice is raised in `chat-view.ts`, where the model is set
+### Decision 3 (Q3, accepted by Christoph on 2026-12-05 (gate P)). The fallback notice is raised in `chat-view.ts`, where the model is set
 
 **Pick:** in `updateModelSelectValue()`, in the branch that changes `currentThread.model` (`chat-view.ts:443-447`): when the conversation has at least one message, show `new Notice(text)` and log the info line. No helper in `chat-views.ts`.
 
@@ -72,19 +73,19 @@ APPLY re-runs the grep before each removal and keeps anything that turns out to 
 
 **"Only when open in a chat view":** the fallback only ever runs in a chat view for that view's current conversation, so there is no background fallback to silence today. A conversation that is not shown keeps its stored model until it is shown.
 
-**New, Proposed (Q6):** a conversation **without messages** falls back silently. A new conversation takes the chat default model; when that default is not offered, every new conversation would otherwise announce a model the user never used in it. The spec's scenario "A conversation without messages falls back silently" says so.
+**Q6, accepted by Christoph on 2026-12-05 (gate P):** a conversation **without messages** falls back silently. A new conversation takes the chat default model; when that default is not offered, every new conversation would otherwise announce a model the user never used in it. The spec's scenario "A conversation without messages falls back silently" says so.
 
 **Names:** the old model is by definition not in the catalog, so it shows as its id; the new model shows as its catalog name (`modelName()`, `chat-view.ts:566-568`), else its id.
 
-### Decision 4 (Proposed). The empty-reply notice is raised in `editor-actions.ts`; the check is a pure helper in core
+### Decision 4 (accepted by Christoph on 2026-12-05 (gate P)). The empty-reply notice is raised in `editor-actions.ts`; the check is a pure helper in core
 
 **Pick:** a pure `completedReplyText(result)` in `src/core/actions/run.ts` returns the trimmed text of a completed reply, `''` for a completed empty one, and `null` for any other status. `EditorActions` (`editor-actions.ts:250-252`) inserts on a non-empty string, shows the notice and logs on `''`, and does nothing new on `null`. The `Notice` stays in `src/ui/`.
 
-### Decision 5 (Q4, Proposed). Heading links in titles read "Note > Heading"
+### Decision 5 (Q4, accepted by Christoph on 2026-12-05 (gate P)). Heading links in titles read "Note > Heading"
 
 **Pick:** `[[Folder/Note#Heading]]` becomes "Note > Heading", the note's name, then Obsidian's display of the subpath. It matches Obsidian's own link text and the plugin's `NoteIdentity.label` for a subpath (`note-identity.ts:12`), and keeps which note the heading belongs to. "Heading" alone was rejected: two conversations about different notes' "Goals" would read alike.
 
-### Decision 6 (Proposed). The title function stays pure in core and reuses `findWikilinks`
+### Decision 6 (accepted by Christoph on 2026-12-05 (gate P)). The title function stays pure in core and reuses `findWikilinks`
 
 `conversationTitle()` maps the first non-blank line through `titleText(line)` before collapsing spaces and cutting, so the 60 characters count what the user sees. `titleText` uses `findWikilinks()` from `src/core/chat/note-links.ts` (pure, already used for the user's message) and joins the segments back:
 
@@ -102,7 +103,7 @@ APPLY re-runs the grep before each removal and keeps anything that turns out to 
 
 `findWikilinks`' own `display` gives the full link text (`Folder/A > H`), so `titleText` computes the name from `linktext` itself; it does not change `findWikilinks`. A given name (`thread.title`) is returned as typed. No new export in `src/core/notes/`.
 
-### Decision 7 (Q5, Proposed). No ADR
+### Decision 7 (Q5, accepted by Christoph on 2026-12-05 (gate P)). No ADR
 
 Each fix stays inside one capability and follows existing ADRs: removals follow ADR 0037's end of cards for plugin tools; the loader follows ADR 0025 and ADR 0019's "optional field of a later version" rule; notices follow the UI's existing `Notice` use. Nothing constrains a future change.
 
@@ -131,6 +132,7 @@ None needed. Reused: `findWikilinks()` (`src/core/chat/note-links.ts`) for (d), 
 | Requirement | Today | Planned | Test |
 | --- | --- | --- | --- |
 | chat-session: a missing in-scope path shows unresolved, links once the note exists (stays) | `blocks.ts:205-206, 229-232` | same lines, minus `199-201` | `transcript-view.test.cjs:672` (create row, running/denied/failed), `:683` (resolved after the note exists); task 1.1 adds a saved-item variant |
+| chat-session: a path to a missing note in a reply, reasoning or todo item shows unresolved; an undo notice's missing note is not created (renamed requirement, F2) | unchanged | unchanged | existing tests unchanged; no task |
 | chat-session: a create of a link shows its note part as text | `blocks.ts:207-209` | unchanged | `transcript-view.test.cjs:748`; `:716`, `:731`, `:738`, `:759` are rewritten (task 2.3) |
 | chat-session: fallback to the first model, saved, session closed | `chat-view.ts:431-449` | `chat-view.ts` same method, plus notice and log | none today; task 1.1 adds it to `chat-turns.test.cjs` |
 | conversation-history: derived title of a message without links | `titles.ts:26-32` | `titles.ts` `conversationTitle` + `titleText` | `conversation-titles.test.cjs:12, 17, 27`; `:61` ("wikilinks stay as typed") is replaced in task 4.1 |
@@ -157,4 +159,4 @@ No settings migration; no stored-format change. Rollback is reverting the PR; fi
 
 ## Open Questions
 
-None that change the specs or tasks. Q1 to Q6 above are Proposed for gate P.
+None. Q1 to Q6, Decisions 1 to 7, the deviation from pick 2 and F2 were accepted by Christoph on 2026-12-05 (gate P).
