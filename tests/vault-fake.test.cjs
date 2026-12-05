@@ -47,17 +47,6 @@ test('fake vault: readFresh reads the current text and is counted apart from cac
   await assert.rejects(vault.readFresh('a.md'), /disk/);
 });
 
-test('fake vault: replaceIfUnchanged writes only over the expected text', async () => {
-  const vault = fakeVault({ notes: { 'a.md': 'old' }, folders: ['F'] });
-  assert.equal(await vault.replaceIfUnchanged('a.md', 'other', 'new'), 'changed');
-  assert.equal(vault.textOf('a.md'), 'old');
-  assert.equal(await vault.replaceIfUnchanged('a.md', 'old', 'new'), 'written');
-  assert.equal(vault.textOf('a.md'), 'new');
-  assert.equal(await vault.replaceIfUnchanged('b.md', 'x', 'y'), 'missing');
-  assert.equal(await vault.replaceIfUnchanged('F', 'x', 'y'), 'missing');
-  assert.deepEqual(vault.writes, [['replace', 'a.md']]);
-});
-
 test('fake vault: createIfAbsent creates parent folders; exists for a path that exists in any case', async () => {
   const vault = fakeVault({ notes: { 'VT/Plan.md': 'x' } });
   assert.equal(await vault.createIfAbsent('VT/Plan.md', 'y'), 'exists');
@@ -73,7 +62,7 @@ test('fake vault: failWrite makes both writes throw; setText edits a note in bet
   vault.setText('a.md', 'typed');
   assert.equal(vault.textOf('a.md'), 'typed');
   vault.failWrite = new Error('disk full');
-  await assert.rejects(vault.replaceIfUnchanged('a.md', 'typed', 'x'), /disk full/);
+  await assert.rejects(vault.transform('a.md', () => 'x'), /disk full/);
   await assert.rejects(vault.createIfAbsent('b.md', 'x'), /disk full/);
   assert.equal(vault.textOf('a.md'), 'typed');
 });

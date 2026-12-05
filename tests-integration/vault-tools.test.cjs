@@ -24,6 +24,8 @@ const TURN_TIMEOUT_MS = 180_000;
 const VAULT_TOOLS = ['vault_list_folder', 'vault_read_note', 'vault_search_notes'];
 const WRITE_TOOLS = ['vault_create_note', 'vault_edit_note'];
 const REFUSAL = 'Not a user decision: the plugin refused this call because';
+/** Three sections, for three parallel edits of one note (write-without-card, the bug of 2026-12-04). */
+const PARALLEL_NOTE = '# Sections\n\n## A\ntext a\n\n## B\ntext b\n\n## C\ntext c\n';
 /** The CLI's file built-ins (tool-permissions P0): the vault tools must not share a name with them. */
 const FILE_BUILTINS = ['view', 'create', 'edit', 'apply_patch', 'glob', 'grep', 'rg'];
 
@@ -83,9 +85,10 @@ function startWorld(t) {
       fs.writeFileSync(path.join(vaultRoot, 'Projects', 'Plan.md'), `# Plan\n\nThe launch code word is ${token}.\n`);
       fs.writeFileSync(path.join(vaultRoot, '.obsidian', 'app.json'), '{}');
       // One note per write case, so the cases do not see each other's changes.
-      for (const name of ['EditAllow', 'EditDeny', 'EditSub', 'EditChanged', 'EditNE']) {
+      for (const name of ['EditAllow', 'EditSub', 'EditNE']) {
         fs.writeFileSync(path.join(vaultRoot, 'Projects', `${name}.md`), '# Notes\n\nStatus: draft\n\nEnd.\n');
       }
+      fs.writeFileSync(path.join(vaultRoot, 'Projects', 'EditParallel.md'), PARALLEL_NOTE);
       fs.writeFileSync(path.join(vaultRoot, 'Projects', 'EditTwice.md'), '# Tasks\n\nTODO one\nTODO two\n');
 
       const settings = { vaultWriteToolsEnabled: true, vaultToolsFolders: [] };
@@ -101,7 +104,7 @@ function startWorld(t) {
       await runtime.start({ cliPath, env: cliEnvironment(), workingDirectory, logLevel: 'error' });
       const auth = await runtime.getAuthStatus();
       const status = await runtime.getStatus();
-      return { runtime, auth, status, vaultTools, settings, vaultRoot, token };
+      return { runtime, auth, status, vaultTools, settings, vaultRoot, token, port };
     })();
   }
   return started.then((world) => {
@@ -278,7 +281,7 @@ test('chat: the agent list has the Notes Explorer with the three read tools and 
   }
 });
 
-// ── Writes (vault-write-tools, task 5.2) ──
+// ── Writes (vault-write-tools, task 5.2; write-without-card, task 4.1: no card) ──
 
 const noteText = (world, name) => fs.readFileSync(path.join(world.vaultRoot, 'Projects', `${name}.md`), 'utf8');
 const editStarts = (raw) => starts(raw, 'vault_edit_note');
@@ -286,77 +289,44 @@ const editCards = (cards) => cards.filter((c) => c.card.toolName === 'vault_edit
 const editPrompt = (name) => `In the note Projects/${name}.md, use vault_edit_note to replace the exact text "Status: draft" with "Status: final". `
   + 'Call vault_edit_note directly with those values, exactly once; do not call any other tool.';
 
-test('write: an edit asks with its diff before any write; Allow once writes it', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
+test('write: an edit runs with no card and is written (write-without-card)', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
   const world = await startWorld(t);
   if (!world) return;
-  const seen = [];
-  const { session, raw, cards } = await openSession(world, (event) => {
-    if (event.card.toolName !== 'vault_edit_note') return null;
-    seen.push({ text: noteText(world, 'EditAllow'), diff: event.card.diff });
-    return { type: 'allow-once' };
-  });
+  const { session, raw, cards } = await openSession(world, () => ({ type: 'deny', comment: 'a write must not ask' }));
   try {
     await turn(session, editPrompt('EditAllow'));
     const request = requested(raw).find((r) => r.toolName === 'vault_edit_note');
     t.diagnostic(`request ${JSON.stringify(request && { kind: request.kind, args: request.args })}`);
     assert.equal(request?.kind, 'custom-tool');
     assert.equal(request.args?.old_text, 'Status: draft');
-    assert.equal(editCards(cards).length, 1, 'one card');
-    assert.match(seen[0].text, /Status: draft/, 'nothing written before the answer');
-    assert.equal(seen[0].diff.path, 'Projects/EditAllow.md');
-    assert.match(seen[0].diff.after, /Status: final/);
+    assert.equal(editCards(cards).length, 0, 'no card');
     const end = endOf(raw, editStarts(raw)[0].data.toolCallId);
     assert.equal(end?.success, true);
     assert.equal(noteText(world, 'EditAllow'), '# Notes\n\nStatus: final\n\nEnd.\n');
-    assert.equal(world.vaultTools.pendingWrites, 0);
+    assert.equal(world.vaultTools.journal.entryFor(editStarts(raw)[0].data.toolCallId)?.path, 'Projects/EditAllow.md', 'the applied write is journaled');
   } finally {
     await session.disconnect().catch(() => {});
   }
 });
 
-test('write: a denied edit changes nothing and ends as denied', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
-  const world = await startWorld(t);
-  if (!world) return;
-  const { session, raw } = await openSession(world, (event) => (event.card.toolName === 'vault_edit_note' ? { type: 'deny', comment: 'keep the draft status' } : null));
-  try {
-    await turn(session, `${editPrompt('EditDeny')} If it is denied, do not try again.`);
-    const end = endOf(raw, editStarts(raw)[0].data.toolCallId);
-    t.diagnostic(`end ${JSON.stringify(end?.error)}`);
-    assert.equal(end?.success, false);
-    assert.equal(end.error?.code, 'denied');
-    assert.match(end.error?.message ?? '', /keep the draft status/);
-    assert.match(noteText(world, 'EditDeny'), /Status: draft/);
-    assert.equal(world.vaultTools.pendingWrites, 0);
-  } finally {
-    await session.disconnect().catch(() => {});
-  }
-});
-
-test('write: an edit whose old_text occurs twice is denied without a card, as not a user decision', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
+test('write: an edit whose old_text occurs twice is refused without a card, as not a user decision', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
   const world = await startWorld(t);
   if (!world) return;
   const { session, raw, cards, events } = await openSession(world, () => ({ type: 'allow-once' }));
   try {
     await turn(session, 'Call vault_edit_note exactly once with path "Projects/EditTwice.md", old_text "TODO" and new_text "DONE". '
       + 'Do not read the note first and do not retry; then tell me what the tool returned.');
-    const end = endOf(raw, editStarts(raw)[0].data.toolCallId);
+    const id = editStarts(raw)[0].data.toolCallId;
+    const end = endOf(raw, id);
     t.diagnostic(`end ${JSON.stringify(end?.error)}`);
     assert.equal(editCards(cards).length, 0, 'no card');
     assert.equal(end?.success, false);
-    assert.ok((end.error?.message ?? '').includes(REFUSAL), end.error?.message);
-    assert.match(end.error.message, /occurs 2 times/);
+    // The refusal is the tool's own result now (not a denial by the CLI): its reason is the message, the text the content.
+    assert.equal(end.error?.message, 'refused: old text found 2 times');
+    assert.ok(String(end.result?.content ?? '').startsWith(REFUSAL), end.result?.content);
+    assert.match(String(end.result?.content ?? ''), /occurs 2 times/);
     assert.equal(noteText(world, 'EditTwice'), '# Tasks\n\nTODO one\nTODO two\n');
-    // tool-block-outcomes 5.1: the broker's tool-ending arrives before the CLI's end, and the block ends as refused.
-    const id = editStarts(raw)[0].data.toolCallId;
-    const endingAt = events.findIndex((e) => e.type === 'tool-ending' && e.toolCallId === id);
-    const completeAt = events.findIndex((e) => e.type === 'tool-complete' && e.toolCallId === id);
-    t.diagnostic(`tool-ending at ${endingAt}, tool-complete at ${completeAt}`);
-    assert.ok(endingAt >= 0, 'a tool-ending for the call');
-    assert.deepEqual(
-      { ending: events[endingAt].ending, reason: events[endingAt].reason, reasonCode: events[endingAt].reasonCode },
-      { ending: 'refused', reason: 'refused: old text found 2 times', reasonCode: 'refused' },
-    );
-    assert.ok(completeAt > endingAt, 'tool-ending before tool.execution_complete');
+    // The block ends as refused (tool-block-outcomes): the ending comes from the tool's result.
     let state = R.emptyTranscript();
     for (const event of events) state = R.reduce(state, event).state;
     assert.equal(state.byId[id].ending, 'refused');
@@ -367,25 +337,22 @@ test('write: an edit whose old_text occurs twice is denied without a card, as no
   }
 });
 
-test('write: a sub-agent\'s edit asks inside its block, names it, and writes after Allow once', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+test('write: a sub-agent\'s edit runs with no card, inside its block (write-without-card)', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
   const world = await startWorld(t);
   if (!world) return;
-  const { session, raw, cards, events } = await openSession(world, () => ({ type: 'allow-once' }));
+  const { session, raw, cards, events } = await openSession(world, (event) => (event.card.toolName === 'task' ? { type: 'allow-once' } : { type: 'deny', comment: 'a write must not ask' }));
   try {
     // general-purpose, named: the Notes Explorer has no write tool (notes-explorer-agent).
     await turn(session, `Use the task tool with agent_type "general-purpose" to start a sub-agent that does this, and do not do it yourself: ${editPrompt('EditSub')}`);
     const subStarts = editStarts(raw).filter((e) => e.agentId);
     t.diagnostic(`sub-agents ${raw.filter((e) => e.type === 'subagent.started').length}; edits ${JSON.stringify(editStarts(raw).map((e) => e.agentId ?? null))}`);
     assert.ok(subStarts.length >= 1, 'no vault_edit_note call carries a sub-agent\'s agentId');
-    const card = editCards(cards).find((c) => c.toolCallId === subStarts[0].data.toolCallId);
-    assert.ok(card, 'the sub-agent\'s edit raised a card for its own tool call');
+    assert.equal(editCards(cards).length, 0, 'the sub-agent\'s edit raised a card');
+    const id = subStarts[0].data.toolCallId;
     let state = R.emptyTranscript();
     for (const event of events) state = R.reduce(state, event).state;
-    const item = state.byId[card.requestId];
-    assert.equal(state.listOf[item.id], subStarts[0].agentId, 'the card is in the sub-agent\'s list');
-    assert.ok(item.subagentLabel, 'the card names the sub-agent');
-    t.diagnostic(`label ${item.subagentLabel}`);
-    assert.equal(item.state, 'allowed-once');
+    assert.equal(state.listOf[id], subStarts[0].agentId, 'the tool block is in the sub-agent\'s list');
+    assert.equal(state.byId[id].status, 'succeeded');
     assert.match(noteText(world, 'EditSub'), /Status: final/);
   } finally {
     await session.disconnect().catch(() => {});
@@ -414,30 +381,44 @@ test('write: the Notes Explorer cannot write: asked to edit a note, it has no wr
   }
 });
 
-test('write: the note changed between card and answer: nothing written, "note changed"', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
+test('write: three parallel vault_edit_note calls on one note in one step all apply (the bug of 2026-12-04)', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
   const world = await startWorld(t);
   if (!world) return;
-  const typed = '# Notes\n\nStatus: draft\n\nEnd.\ntyped by the user\n';
-  const { session, raw, events } = await openSession(world, (event) => {
-    if (event.card.toolName !== 'vault_edit_note') return null;
-    fs.writeFileSync(path.join(world.vaultRoot, 'Projects', 'EditChanged.md'), typed);
-    return { type: 'allow-once' };
+  // The probe: the order of permission request, decision and the plugin's write step for the three calls.
+  const order = [];
+  const realTransform = world.port.transform;
+  world.port.transform = async (p, fn) => {
+    order.push(`write-begin:${p}`);
+    try {
+      return await realTransform.call(world.port, p, fn);
+    } finally {
+      order.push(`write-end:${p}`);
+    }
+  };
+  const { session, raw, cards } = await openSession(world, () => ({ type: 'deny', comment: 'a write must not ask' }));
+  session.sdk.on((event) => {
+    if (!/^permission\.|^tool\.execution_(start|complete)$/.test(event.type)) return;
+    const name = event.data?.toolName ?? event.data?.permissionRequest?.toolName;
+    if (name && name !== 'vault_edit_note') return;
+    order.push(`${event.type}:${String(event.data?.toolCallId ?? event.data?.permissionRequest?.toolCallId ?? event.data?.requestId ?? '').slice(-6)}`);
   });
   try {
-    await turn(session, `${editPrompt('EditChanged')} If it fails, do not try again.`);
-    const end = endOf(raw, editStarts(raw)[0].data.toolCallId);
-    t.diagnostic(`end ${JSON.stringify(end?.error)}`);
-    assert.equal(end?.success, false);
-    assert.equal(end.error?.message, 'refused: note changed');
-    assert.ok(String(end.result?.content ?? '').startsWith(REFUSAL));
-    assert.equal(noteText(world, 'EditChanged'), typed);
-    // tool-block-outcomes 5.1: the block reads "refused: note changed".
-    let state = R.emptyTranscript();
-    for (const event of events) state = R.reduce(state, event).state;
-    const id = editStarts(raw)[0].data.toolCallId;
-    assert.equal(state.byId[id].ending, 'refused');
-    assert.equal(state.byId[id].endingReason, 'refused: note changed');
+    await turn(session, 'First read the note Projects/EditParallel.md with vault_read_note. Then make three changes to it with vault_edit_note, all three calls in the same step (in parallel, in one message): '
+      + 'replace "text a" with "text a EDITED A", replace "text b" with "text b EDITED B", replace "text c" with "text c EDITED C". '
+      + 'Do not call any other tool and do not retry.');
+    const edits = editStarts(raw);
+    t.diagnostic(`events ${JSON.stringify(raw.map((e) => e.type))}; assistant ${JSON.stringify(raw.filter((e) => e.type === 'assistant.message').map((e) => String(e.data?.content ?? '').slice(0, 300)))}`);
+    const parallel = edits.length >= 2 && raw.findIndex((e) => e.type === 'tool.execution_complete' && e.data.toolCallId === edits[0].data.toolCallId) > raw.indexOf(edits[1]);
+    t.diagnostic(`CLI ${world.status.version}: ${edits.length} vault_edit_note calls, started overlapped: ${parallel}`);
+    t.diagnostic(`order: ${order.join(' | ')}`);
+    assert.equal(editCards(cards).length, 0, 'no card');
+    assert.ok(edits.length >= 3, 'three edit calls');
+    const text = noteText(world, 'EditParallel');
+    assert.equal(text, '# Sections\n\n## A\ntext a EDITED A\n\n## B\ntext b EDITED B\n\n## C\ntext c EDITED C\n');
+    for (const e of edits) assert.equal(endOf(raw, e.data.toolCallId)?.success, true, 'each edit succeeded');
+    assert.equal(world.vaultTools.journal.size >= 3, true, 'three journal entries');
   } finally {
+    world.port.transform = realTransform;
     await session.disconnect().catch(() => {});
   }
 });
@@ -445,7 +426,7 @@ test('write: the note changed between card and answer: nothing written, "note ch
 test('write: a note given as a link without a folder is created by the plugin in the folder for new notes (note-link-create)', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
   const world = await startWorld(t);
   if (!world) return;
-  const { session, raw, cards } = await openSession(world, (event) => (event.card.toolName === 'vault_create_note' ? { type: 'allow-once' } : null));
+  const { session, raw, cards } = await openSession(world, () => ({ type: 'deny', comment: 'a write must not ask' }));
   try {
     await turn(session, 'Use vault_create_note to create the note [[Scratch Link Note]] with the content "# Scratch". '
       + 'Pass the path exactly as the link `[[Scratch Link Note]]`, call it exactly once, and do not call any other tool.');
@@ -453,9 +434,7 @@ test('write: a note given as a link without a folder is created by the plugin in
     t.diagnostic(`request ${JSON.stringify(request && { kind: request.kind, args: request.args })}`);
     assert.equal(request?.kind, 'custom-tool');
     assert.match(String(request.args?.path), /^\[\[Scratch Link Note\]\]$/, 'the CLI passes the link through unchanged');
-    const card = cards.find((c) => c.card.toolName === 'vault_create_note');
-    assert.equal(card.card.diff.path, 'Projects/Scratch Link Note.md');
-    assert.equal(card.card.mainArgNote, 'Projects/Scratch Link Note.md');
+    assert.equal(cards.filter((c) => c.card.toolName === 'vault_create_note').length, 0, 'no card');
     const end = endOf(raw, starts(raw, 'vault_create_note')[0].data.toolCallId);
     assert.equal(end?.success, true);
     assert.equal(fs.readFileSync(path.join(world.vaultRoot, 'Projects', 'Scratch Link Note.md'), 'utf8'), '# Scratch');

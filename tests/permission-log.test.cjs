@@ -13,6 +13,7 @@ function setup(options = {}) {
   let now = 0;
   const rules = new ToolRuleRegistry();
   rules.register({ name: 'read_note', access: 'read' });
+  rules.register({ name: 'write_note', access: 'write' });
   const broker = new PermissionBroker({
     kind: 'chat', rules, log: logger.forSource('tool-permissions'), now: () => now, ...options,
   });
@@ -188,4 +189,16 @@ test('error for a throwing policy, with the error as a detail', async () => {
   assert.match(errors[0], /url web_fetch/);
   assert.match(errors[0], /policy exploded/);
   assert.deepEqual(decisions(entries), ['Decision: url web_fetch → denied by plugin (error) after 0 ms']);
+});
+
+test('a plugin write is logged as allowed by rule, without its arguments (write-without-card)', async () => {
+  const { broker, entries } = setup();
+  const result = await broker.handle({
+    requestId: 'w1', kind: 'custom-tool', rawKind: 'custom-tool', toolName: 'write_note',
+    args: { path: 'VT/Plan.md', old_text: 'secret alpha', new_text: 'hidden beta' },
+  });
+  assert.deepEqual(result, { type: 'allow', by: 'rule' });
+  assert.deepEqual(decisions(entries), ['Decision: custom-tool write_note → allowed by rule after 0 ms']);
+  const text = entries.map((e) => e.text).join('\n');
+  for (const secret of ['secret', 'alpha', 'hidden', 'beta']) assert.ok(!text.includes(secret), secret);
 });

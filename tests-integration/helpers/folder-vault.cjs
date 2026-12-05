@@ -46,8 +46,8 @@ function folderVault(root) {
     async readFresh(p) {
       return fs.promises.readFile(full(p), 'utf8');
     },
-    // Not atomic like Obsidian's vault.process; enough for a test double.
-    async replaceIfUnchanged(p, expected, next) {
+    // Reads and writes in one synchronous step, so unlike vault.process it never interleaves (a test double).
+    async transform(p, fn) {
       let text;
       try {
         if (!fs.statSync(full(p)).isFile()) return 'missing';
@@ -55,7 +55,8 @@ function folderVault(root) {
       } catch {
         return 'missing';
       }
-      if (text !== expected) return 'changed';
+      const next = fn(text);
+      if (next === null || next === text) return 'unchanged';
       fs.writeFileSync(full(p), next);
       return 'written';
     },

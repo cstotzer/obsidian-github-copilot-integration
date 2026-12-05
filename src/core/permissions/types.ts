@@ -32,22 +32,7 @@ export interface PermissionAsk {
   /** The agent's stated reason, or the tool's description. */
   reason?: string;
   url?: string;
-  /** A plugin write's planned change, set by the broker after the rule's prepare (vault-write-tools). */
-  preview?: WritePreview;
 }
-
-/** A plugin write's change as the card shows it: `before` is null for a new note. */
-export interface WritePreview {
-  path: string;
-  before: string | null;
-  after: string;
-}
-
-/** What a write rule's prepare gives: the change to show, or a refusal without a card. */
-export type PrepareResult =
-  | { type: 'planned'; preview: WritePreview }
-  /** `feedback`: for the model, starting "Not a user decision: …"; `reason`: short, for the rule's own log. */
-  | { type: 'refused'; feedback: string; reason: string };
 
 /** The user's answer on an approval card, or the renderer's on a render failure. */
 export type PermissionAnswer =
@@ -56,13 +41,13 @@ export type PermissionAnswer =
   | { type: 'deny'; comment?: string }
   | { type: 'deny'; reason: 'render-failed' };
 
-/** What "Allow for this session" covers. Writes never have one. */
+/** What "Allow for this session" covers. Plugin tools never have one. */
 export type SessionScope =
   | { type: 'url'; host: string }
   | { type: 'mcp'; server: string; tool: string }
   | { type: 'subagent' };
 
-export type DenyRuleReason = 'excluded' | 'unknown' | 'action-session' | 'refused';
+export type DenyRuleReason = 'excluded' | 'unknown' | 'action-session';
 
 /** The policy's verdict for one request. */
 export type PolicyOutcome =
@@ -76,13 +61,6 @@ export interface ToolRule {
   access: 'read' | 'write';
   /** Display details for the card. */
   describe?(args: unknown): { mainArg?: string; mainArgNote?: string };
-  /**
-   * Write rules: plans the change before the card (ADR 0022). The broker
-   * awaits it; a refusal is denied without a card, a throw fails closed.
-   */
-  prepare?(args: unknown, ctx: { toolCallId: string }): Promise<PrepareResult>;
-  /** Drops the call's plan if it is still kept; a no-op otherwise. */
-  release?(toolCallId: string): void;
 }
 
 /** Why the plugin denies open requests on the user's behalf. */

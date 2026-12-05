@@ -49,10 +49,16 @@ test('a custom tool with a read rule is allowed by rule', () => {
   assert.deepEqual(decide(ask('custom-tool', { toolName: 'read_note' }), context()), { type: 'allow', by: 'rule' });
 });
 
-test('a custom tool with a write rule asks without a session scope', () => {
+test('a custom tool with a write rule is allowed by rule in a chat, like a read tool (ADR 0037), with no session scope', () => {
   const outcome = decide(ask('custom-tool', { toolName: 'write_note' }), context());
-  assert.deepEqual(outcome, { type: 'ask' });
+  assert.deepEqual(outcome, { type: 'allow', by: 'rule' });
   assert.equal('sessionScope' in outcome, false);
+});
+
+test('a custom tool with a write rule is denied in an action session', () => {
+  assert.deepEqual(decide(ask('custom-tool', { toolName: 'write_note' }), context('action')), {
+    type: 'deny', by: 'rule', reason: 'action-session', feedback: TOOL_DENIED_FEEDBACK,
+  });
 });
 
 test('a custom tool without a rule is denied as unknown', () => {
@@ -102,11 +108,11 @@ test('a request a session approval does not cover asks', () => {
   assert.equal(decide(task, ctx).type, 'ask');
 });
 
-test('a session approval never covers a write', () => {
+test('a session approval never covers a write: it is allowed by rule', () => {
   const ctx = context();
   ctx.approvals.add({ type: 'subagent' });
   ctx.approvals.add({ type: 'url', host: 'example.com' });
-  assert.deepEqual(decide(ask('custom-tool', { toolName: 'write_note', url: 'https://example.com' }), ctx), { type: 'ask' });
+  assert.deepEqual(decide(ask('custom-tool', { toolName: 'write_note', url: 'https://example.com' }), ctx), { type: 'allow', by: 'rule' });
 });
 
 test('an action session denies every kind with the old feedback', () => {

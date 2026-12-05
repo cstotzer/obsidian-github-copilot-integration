@@ -170,14 +170,6 @@ test('focus: the card is focusable and takes the focus, unless the chat input is
   assert.equal(FakeElement.focused, null);
 });
 
-test('the detail section exists and is empty', () => {
-  const { el } = mount(item());
-  const detail = el.find('copilot-permission-detail');
-  assert.ok(detail);
-  assert.equal(detail.children.length, 0);
-  assert.equal(detail.textContent, '');
-});
-
 test('one line after the answer, with the outcome and the tool, in the words of its block (tool-block-outcomes)', () => {
   const cases = [
     [{ state: 'allowed-once' }, 'Allowed once: web_fetch https://example.com', 'is-succeeded'],

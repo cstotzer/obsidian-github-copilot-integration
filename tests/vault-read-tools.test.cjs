@@ -227,8 +227,6 @@ test('every result built with refusal() carries refused: true and a reason start
   const refusals = [
     ...['config', 'trash', 'outside', 'allowed', 'invalid'].map((rule) => results.scopeRefused(rule, 'x')),
     results.NOTE_CHANGES_OFF,
-    results.NO_APPROVED_CHANGE,
-    results.noteChanged('VT/Plan.md'),
     results.refused('anything', 'y'),
   ];
   for (const r of refusals) {
@@ -236,8 +234,9 @@ test('every result built with refusal() carries refused: true and a reason start
     assert.equal(r.refused, true, r.reason);
     assert.match(r.reason, /^refused: /);
   }
-  assert.deepEqual([results.NOTE_CHANGES_OFF.reason, results.NO_APPROVED_CHANGE.reason, results.noteChanged('a').reason],
-    ['refused: note changes off', 'refused: no approved change', 'refused: note changed']);
+  assert.equal(results.NOTE_CHANGES_OFF.reason, 'refused: note changes off');
+  assert.equal('NO_APPROVED_CHANGE' in results, false);
+  assert.equal('noteChanged' in results, false);
   assert.equal(results.NOTE_CHANGES_OFF.forModel, 'Not a user decision: the plugin refused this call because changing notes is turned off in the plugin settings.');
   assert.equal('TURNED_OFF' in results, false);
   const plain = [results.noteNotFound('a'), results.folderNotFound('a'), results.isAFolder('a'), results.isANote('a'),

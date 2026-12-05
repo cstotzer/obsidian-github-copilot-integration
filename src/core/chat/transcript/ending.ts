@@ -5,7 +5,7 @@
 // the item's status, its short reason for the row and the detail for the
 // expanded body, and the card line its words.
 
-import type { DenyOpenReason, DenyRuleReason, PermissionOutcome } from '../../permissions/types';
+import type { DenyRuleReason, PermissionOutcome } from '../../permissions/types';
 import type { PluginToolResult } from '../../ports/copilot-runtime';
 import type { ItemStatus, PermissionState } from './items';
 
@@ -76,7 +76,7 @@ export const TURN_ENDED_WHILE_RUNNING: EndingInfo = CANCELLED.turnEnded;
 /** A sub-agent the CLI ended as cancelled. */
 export const SUBAGENT_CANCELLED: EndingInfo = CANCELLED.subagent;
 
-const POLICY_REASON: Readonly<Record<Exclude<DenyRuleReason, 'refused'>, string>> = {
+const POLICY_REASON: Readonly<Record<DenyRuleReason, string>> = {
   excluded: 'not allowed: excluded tool',
   unknown: 'not allowed: unknown request',
   'action-session': 'not allowed: editor action',
@@ -99,24 +99,12 @@ export function endingFromCard(outcome: PermissionOutcome | PermissionState, com
   }
 }
 
-/** The ending of a request the plugin denied on the user's behalf while it had no card yet (prepare). */
-export function endingFromDenyOpen(reason: DenyOpenReason): EndingInfo {
-  switch (reason) {
-    case 'cancelled': return CANCELLED.stopped;
-    case 'turn-ended': return CANCELLED.turnEnded;
-    case 'closed': return CANCELLED.closed;
-    case 'left': return CANCELLED.left;
-    case 'render-failed': return { ending: 'failed', reason: REASON_CARD_NOT_SHOWN, detail: DETAIL_CARD_NOT_SHOWN };
-  }
-}
-
-/** A policy rule's denial without a card. `refuseReason`: the rule's short reason, for `refused`. */
-export function endingFromRule(reason: DenyRuleReason, feedback: string, refuseReason?: string): EndingInfo {
-  if (reason === 'refused') return { ending: 'refused', reason: refusedReason(refuseReason ?? 'not allowed'), detail: feedback };
+/** A policy rule's denial without a card. */
+export function endingFromRule(reason: DenyRuleReason, feedback: string): EndingInfo {
   return { ending: 'denied-policy', reason: POLICY_REASON[reason], detail: feedback };
 }
 
-/** The plugin denied the call by failing (deciding threw, prepare threw, the hook threw). */
+/** The plugin denied the call by failing (deciding threw, the hook threw). */
 export function pluginFailure(detail?: string): EndingInfo {
   return { ending: 'failed', reason: REASON_FAILED_INSIDE, ...(detail !== undefined ? { detail } : {}) };
 }

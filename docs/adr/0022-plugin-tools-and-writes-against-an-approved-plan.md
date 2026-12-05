@@ -1,6 +1,6 @@
 # 0022. Plugin tools are core definitions passed per session, and a write runs only against the plan the user approved
 
-- Status: Accepted (2026-12-01, with `vault-read-tools`; `vault-write-tools` reviews the write part again)
+- Status: Accepted (2026-12-01, with `vault-read-tools`; `vault-write-tools` reviews the write part again); superseded in part by [0037](0037-agent-note-writes-apply-without-a-card-while-note-changes-are-on.md)
 - Date: 2026-12-01
 - Capabilities: vault-tools, tool-permissions, chat-session; later semantic-context and the rest of vault-tools (M3)
 

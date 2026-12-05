@@ -27,8 +27,8 @@ Decisions that span more than one capability or constrain future changes. Per-ch
 | [0018](0018-end-only-processes-the-plugin-can-prove-it-started.md) | The plugin ends only processes it can prove it started | Accepted |
 | [0019](0019-chat-transcript-as-a-timeline-of-typed-items.md) | The chat transcript is a timeline of typed items, built in core from core turn events | Accepted |
 | [0020](0020-the-chat-transcript-is-one-column-on-a-line-of-markers.md) | The chat transcript is one column on a line of markers | Accepted |
-| [0021](0021-tool-permission-policy-filter-and-approval-card.md) | Tool requests go through a policy in core, a tool filter per session kind and an approval card | Accepted |
-| [0022](0022-plugin-tools-and-writes-against-an-approved-plan.md) | Plugin tools are core definitions passed per session, and a write runs only against the plan the user approved | Accepted |
+| [0021](0021-tool-permission-policy-filter-and-approval-card.md) | Tool requests go through a policy in core, a tool filter per session kind and an approval card | Accepted; superseded in part by 0037 |
+| [0022](0022-plugin-tools-and-writes-against-an-approved-plan.md) | Plugin tools are core definitions passed per session, and a write runs only against the plan the user approved | Accepted; superseded in part by 0037 |
 | [0023](0023-a-tool-block-ending-is-set-where-it-is-known.md) | A tool block's ending is set where it is known, not inferred from the CLI's error code | Accepted |
 | [0024](0024-agents-skills-and-instructions-reach-the-cli-as-data.md) | Agents, skills and instructions reach the CLI as data, never as vault paths | Accepted |
 | [0025](0025-conversations-are-stored-outside-the-plugin-data-file.md) | Conversations are stored outside the plugin data file | Accepted |
@@ -42,4 +42,5 @@ Decisions that span more than one capability or constrain future changes. Per-ch
 | [0033](0033-replies-show-vault-paths-as-note-links.md) | Replies show vault paths as note links | Accepted |
 | [0034](0034-the-agent-sees-notes-only-as-full-folder-links.md) | The agent sees notes only as full-folder links | Accepted |
 | [0035](0035-the-create-tool-takes-a-note-link-and-places-it-as-obsidian-does.md) | The create tool takes a note link and places it as Obsidian does | Accepted |
-| [0036](0036-agent-note-writes-are-reviewed-per-note-after-they-are-written.md) | Agent note writes are reviewed per note, after they are written | Proposed |
+| [0036](0036-agent-note-writes-are-reviewed-per-note-after-they-are-written.md) | Agent note writes are reviewed per note, after they are written | Accepted |
+| [0037](0037-agent-note-writes-apply-without-a-card-while-note-changes-are-on.md) | Agent note writes apply without a card while note changes are on | Accepted |

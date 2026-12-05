@@ -11,9 +11,6 @@ import type { PreparedSearch, VaultEntryType, VaultPort } from '../../core/ports
 
 const isNote = (file: TFile) => file.extension.toLowerCase() === 'md';
 
-/** Thrown inside vault.process when the note is not as expected; never leaves the adapter. */
-const CHANGED = Symbol('note changed');
-
 /** Obsidian's error for a path that exists (create, createFolder). */
 const isAlreadyExists = (error: unknown) => error instanceof Error && /already exists/i.test(error.message);
 
@@ -118,22 +115,6 @@ export class ObsidianVault implements VaultPort {
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile) || !isNote(file)) throw new Error(`Not a note: ${path}`);
     return this.app.vault.read(file);
-  }
-
-  async replaceIfUnchanged(path: string, expected: string, next: string): Promise<'written' | 'changed' | 'missing'> {
-    const file = this.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof TFile) || !isNote(file)) return 'missing';
-    try {
-      // process reads and writes in one step, so no edit slips in between the check and the write.
-      await this.app.vault.process(file, (data) => {
-        if (data !== expected) throw CHANGED;
-        return next;
-      });
-      return 'written';
-    } catch (error) {
-      if (error === CHANGED) return 'changed';
-      throw error;
-    }
   }
 
   async transform(path: string, fn: (text: string) => string | null): Promise<'written' | 'unchanged' | 'missing'> {

@@ -436,8 +436,10 @@ test('system message: on names the write tools and says the user approves every 
   for (const name of ['vault_create_note', 'vault_edit_note']) assert.ok(on.includes(name), name);
   assert.match(on, /read, list and search the user's Markdown notes with the vault tools/);
   assert.match(on, /You may change notes only with vault_create_note and vault_edit_note\./);
-  assert.match(on, /The user sees each change as a diff and approves or denies it/);
-  assert.match(on, /never claim a change was made unless the tool reported success/);
+  assert.match(on, /Each change applies at once; the user reviews the changed notes afterwards and may decline them\./);
+  assert.ok(!/approves or denies|sees each change as a diff/.test(on), 'the user does not approve each change');
+  assert.match(on, /If a change is refused, do not repeat it unchanged: read the note again, or tell the user what happened\./);
+  assert.match(on, /Never claim a change was made unless the tool reported success/);
   assert.match(on, /Do not create, modify or save files any other way\./);
   assert.ok(!/only provide the content or suggestions/.test(on), 'the read-only wording is gone');
   assert.equal(created[1].systemMessage, CHAT_SYSTEM_MESSAGE_READ_ONLY);
@@ -450,16 +452,16 @@ test('system message: on names the write tools and says the user approves every 
 const { CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION: MD, CHAT_NOTE_LINKS_INSTRUCTION: LINKS, CHAT_NOTE_LINKS_REMINDER, systemMessageKind } = loadSource('core/chat-session/session-manager.ts');
 
 const TODAYS_READ_WRITE_MESSAGE = 'You are a helpful AI assistant integrated into Obsidian. You can read, list and search the user\'s Markdown notes with the vault tools. '
-  + 'You may change notes only with vault_create_note and vault_edit_note. The user sees each change as a diff and approves or denies it; '
-  + 'never claim a change was made unless the tool reported success. Do not create, modify or save files any other way. '
-  + 'Read a note before you edit it and copy old_text exactly from it. If a change is denied or refused, do not repeat it unchanged; '
-  + 'tell the user what happened. When the user wants content rather than a change to a note, give it in your reply. '
+  + 'You may change notes only with vault_create_note and vault_edit_note. Each change applies at once; the user reviews the changed notes afterwards and may decline them. '
+  + 'Never claim a change was made unless the tool reported success. Do not create, modify or save files any other way. '
+  + 'Read a note before you edit it and copy old_text exactly from it. If a change is refused, do not repeat it unchanged: '
+  + 'read the note again, or tell the user what happened. When the user wants content rather than a change to a note, give it in your reply. '
   + MD + ' ' + LINKS;
 
 const READ_ONLY_MESSAGE = 'You are a helpful AI assistant integrated into Obsidian. You can read, list and search the user\'s Markdown notes with the vault tools (vault_read_note, vault_list_folder, vault_search_notes); use them to find and read the notes the user refers to. When helping users with their documents, provide suggestions, explanations, and content they can use. Never attempt to create, modify, or save files yourself - only provide the content or suggestions. If the user asks you to make changes to their document, provide the modified content that they can review and apply. '
   + MD + ' ' + LINKS;
 
-test('chatSystemMessage(true) is the read-write message, its text unchanged', () => {
+test('chatSystemMessage(true) is the read-write message, with the write-without-card wording', () => {
   assert.equal(chatSystemMessage(true), CHAT_SYSTEM_MESSAGE_READ_WRITE);
   assert.equal(CHAT_SYSTEM_MESSAGE_READ_WRITE, TODAYS_READ_WRITE_MESSAGE);
 });
@@ -541,51 +543,6 @@ test('log: task and write_agent arguments keep their labels; the prompt, the des
   assert.deepEqual(started('write_agent'), { agent_id: 'agent-7', message: '[sub-agent prompt: 33 characters]', priority: 2 });
   assert.deepEqual(started('read_agent'), { agent_id: 'agent-7' }, 'read_agent sends no text; its arguments stay');
   assert.ok(!entries.some((e) => /salary|Salary/.test(e.text)), 'no prompt or description text');
-});
-
-// ── Pending write plans end with the conversation and the view (vault-write-tools, task 3.2) ──
-
-test('a new conversation (left) and closing the view (closed) leave no pending write plan', async () => {
-  const { PermissionBroker } = loadSource('core/permissions/broker.ts');
-  const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
-  const { VaultTools } = loadSource('core/vault-tools/service.ts');
-  const { fakeVault } = require('./helpers/fake-vault.cjs');
-  const { logger } = recordingLogger();
-  const vaultTools = new VaultTools({
-    port: fakeVault({ notes: { 'VT/Plan.md': 'Status: draft\n' } }),
-    log: logger.forSource('vault-tools'),
-    settings: () => ({ vaultWriteToolsEnabled: true, vaultToolsFolders: [] }),
-  });
-  const rules = new ToolRuleRegistry();
-  vaultTools.registerRules(rules);
-
-  const { manager, sessions } = setup();
-  const brokers = [];
-  const prepareIn = async (threadId, callId) => {
-    await manager.getOrCreateSession(thread(threadId));
-    const session = sessions[sessions.length - 1];
-    if (!session.broker) {
-      session.broker = new PermissionBroker({ kind: 'chat', rules, log: logger.forSource('tool-permissions'), now: () => 0 });
-      session.denyOpenPermissions = (reason) => session.broker.denyOpen(reason);
-      brokers.push(session.broker);
-    }
-    session.broker.handle({
-      requestId: `r-${callId}`, kind: 'custom-tool', rawKind: 'custom-tool', toolName: 'vault_edit_note', toolCallId: callId,
-      args: { path: 'VT/Plan.md', old_text: 'Status: draft', new_text: 'Status: final' },
-    });
-    await flush();
-  };
-
-  await prepareIn('a', 'c1');
-  assert.equal(vaultTools.pendingWrites, 1);
-  await manager.closeSession('a', 'left');
-  assert.equal(vaultTools.pendingWrites, 0, 'left');
-
-  await prepareIn('b', 'c2');
-  await prepareIn('c', 'c3');
-  assert.equal(vaultTools.pendingWrites, 2);
-  await manager.closeAll();
-  assert.equal(vaultTools.pendingWrites, 0, 'closed');
 });
 
 test('system message: with vault tools on or off, it ends with the wikilink sentence (note-links merged into vault-tools)', async () => {

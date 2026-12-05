@@ -4,7 +4,7 @@
 // formatting and the UI never sees a PermissionAsk.
 
 import type { PermissionOpened } from './broker';
-import type { PermissionKind, WritePreview } from './types';
+import type { PermissionKind } from './types';
 
 /** The request kinds a card can show; the others are denied before a card opens. */
 export type CardRequestKind = 'url' | 'mcp' | 'custom-tool' | 'hook' | 'other';
@@ -23,8 +23,6 @@ export interface PermissionCardData {
   argsText?: string;
   /** The agent's stated reason, or the tool's description. */
   reason?: string;
-  /** A plugin write's change, shown as a diff while the card is open (vault-write-tools); never saved. */
-  diff?: WritePreview;
 }
 
 const CARD_KINDS: ReadonlySet<PermissionKind> = new Set<PermissionKind>(['url', 'mcp', 'custom-tool', 'hook']);
@@ -43,7 +41,6 @@ export function toCardData(opened: PermissionOpened): PermissionCardData {
   const argsText = formatArgs(ask.args);
   if (argsText !== undefined) card.argsText = argsText;
   if (ask.reason !== undefined) card.reason = ask.reason;
-  if (ask.preview !== undefined) card.diff = { path: ask.preview.path, before: ask.preview.before, after: ask.preview.after };
   return card;
 }
 

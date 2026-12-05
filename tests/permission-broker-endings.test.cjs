@@ -9,27 +9,11 @@ const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
 const feedback = loadSource('core/permissions/feedback.ts');
 
 const quietLog = { error() {}, warn() {}, info() {}, debug() {} };
-const flush = () => new Promise((resolve) => setImmediate(resolve));
-const PREFIX = feedback.REFUSAL_PREFIX;
 
-function writeRule(next) {
-  return {
-    name: 'vault_edit_note',
-    access: 'write',
-    next,
-    async prepare() {
-      if (this.next instanceof Error) throw this.next;
-      if (typeof this.next === 'function') return this.next();
-      return this.next;
-    },
-    release() {},
-  };
-}
-
-function makeBroker({ kind = 'chat', rule, decide } = {}) {
+function makeBroker({ kind = 'chat', decide } = {}) {
   const rules = new ToolRuleRegistry();
-  if (rule) rules.register(rule);
   rules.register({ name: 'vault_read_note', access: 'read' });
+  rules.register({ name: 'vault_edit_note', access: 'write' });
   const broker = new PermissionBroker({ kind, rules, log: quietLog, now: () => 0, ...(decide ? { decide } : {}) });
   const ended = [];
   const other = [];
@@ -54,57 +38,17 @@ test('a policy rule: excluded, unknown and an editor action are denied by policy
   }
 });
 
-test('a refused write: refused, "refused: <reason>", the prefix added when missing and not doubled', async () => {
-  for (const [reason, expected] of [['old text found 2 times', 'refused: old text found 2 times'], ['refused: config', 'refused: config']]) {
-    const { broker, ended, other } = makeBroker({ rule: writeRule({ type: 'refused', feedback: 'old_text occurs 2 times.', reason }) });
-    await broker.handle(writeAsk());
-    assert.deepEqual(ended, [{
-      requestId: 'r1', toolCallId: 'c1', kind: 'custom-tool', ending: 'refused', reasonCode: 'refused', reason: expected,
-      detail: `${PREFIX}old_text occurs 2 times.`,
-    }]);
-    assert.deepEqual(other, [], 'no card');
-  }
-});
-
-test('plugin failures: deciding threw, prepare threw, no tool call id: failed inside the plugin', async () => {
+test('plugin failures: deciding threw: failed inside the plugin', async () => {
   const threw = makeBroker({ decide: () => { throw new Error('boom'); } });
   await threw.broker.handle(ask('url', 'web_fetch'));
   assert.deepEqual(threw.ended, [{ requestId: 'r1', toolCallId: 'c1', kind: 'url', ending: 'failed', reasonCode: 'plugin-error', reason: 'failed inside the plugin', detail: feedback.TOOL_NOT_AVAILABLE_FEEDBACK }]);
-
-  const prepare = makeBroker({ rule: writeRule(new Error('disk')) });
-  await prepare.broker.handle(writeAsk());
-  assert.deepEqual(prepare.ended.map((e) => [e.ending, e.reasonCode, e.reason, e.detail]), [['failed', 'plugin-error', 'failed inside the plugin', feedback.PREPARE_FAILED_FEEDBACK]]);
-
-  const noId = makeBroker({ rule: writeRule({ type: 'planned', preview: { path: 'a', before: 'x', after: 'y' } }) });
-  const { toolCallId, ...withoutId } = writeAsk();
-  void toolCallId;
-  await noId.broker.handle(withoutId);
-  assert.equal(noId.ended.length, 1);
-  assert.equal(noId.ended[0].ending, 'failed');
-  assert.equal('toolCallId' in noId.ended[0], false);
 });
 
-test('a denyOpen while the write is prepared: cancelled, with the reason of that denyOpen', async () => {
-  const cases = [
-    ['cancelled', 'cancelled: turn stopped'],
-    ['turn-ended', 'cancelled: turn stopped'],
-    ['closed', 'cancelled: chat closed'],
-    ['left', 'cancelled: conversation switched'],
-  ];
-  for (const [denyReason, reason] of cases) {
-    let release;
-    const gate = new Promise((r) => { release = r; });
-    const { broker, ended, other } = makeBroker({ rule: writeRule(async () => { await gate; return { type: 'planned', preview: { path: 'a', before: 'x', after: 'y' } }; }) });
-    const pending = broker.handle(writeAsk());
-    await flush();
-    broker.denyOpen(denyReason);
-    release();
-    await pending;
-    assert.equal(ended.length, 1, denyReason);
-    assert.deepEqual([ended[0].ending, ended[0].reasonCode, ended[0].reason], ['cancelled', denyReason, reason]);
-    assert.ok(ended[0].detail);
-    assert.deepEqual(other, [], 'no card');
-  }
+test('a plugin write is allowed by rule: no ended event and no card (ADR 0037)', async () => {
+  const { broker, ended, other } = makeBroker();
+  assert.deepEqual(await broker.handle(writeAsk()), { type: 'allow', by: 'rule' });
+  assert.deepEqual(ended, []);
+  assert.deepEqual(other, []);
 });
 
 test('the hook\'s denial (the hook threw): failed inside the plugin, hook-error, with the tool call id; an allow emits nothing', () => {
