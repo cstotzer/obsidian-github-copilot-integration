@@ -11,7 +11,7 @@ Three gaps from the known-gaps register each leave the user with a wrong or conf
 ## What Changes
 
 - **(a) Replies follow late growth.** The chat watches every shown message for growth, replies as well as user messages, with the rule user messages already have: while the chat shows the end, growth keeps it at the end; a user who scrolled up is not pulled back down. A message drawn again stops being watched under its old element.
-- **(b) Closing a chat view cancels its turn the way Stop does, and the reply is saved as cancelled.** The closing view denies its open approval cards, cancels its running turn, waits for the turn to end (2 seconds at most), then closes its sessions. The reply keeps its text, is marked as cancelled, and its running tool blocks read "cancelled: chat closed". Only the closing view is touched; other chat views keep running. When the plugin unloads, each view runs the same sequence (design.md Decision 11), so the reply is saved as cancelled there too, or loads as interrupted if Obsidian quits before the turn has ended; it is never saved as completed.
+- **(b) Closing a chat view cancels its turn the way Stop does, and the reply is saved as cancelled.** The closing view denies its open approval cards, cancels its running turn, waits for the turn to end (2 seconds at most), then closes its sessions. The reply keeps its text, is marked as cancelled, and its running tool blocks read "cancelled: chat closed". Only the closing view is touched; other chat views keep running. When the plugin unloads, each view runs the same sequence (design.md Decision 11), so the reply is saved as cancelled there too, or loads as interrupted if Obsidian quits before the turn has ended; it is never saved as completed. A Reconnect runs the same order but ends the turn the way Stop does: the view stays open, running blocks read "cancelled: turn stopped" and the "Request aborted" notice shows, as today.
 - **(b, found) Leaving a conversation closes its session after its turn has ended.** A switch or a new conversation today closes the session right after the cancel. A probe against CLI 1.0.117 shows that the CLI then never confirms the cancel (`session.idle` does not arrive), so the turn ends only after 10 seconds, and a message typed in the new conversation meanwhile is queued and then held. The session is now closed once the turn has ended (design.md Decision 6; Q6, accepted by Christoph at gate P).
 - **(c) An editor action with no response says so in its own words.** The SDK adapter carries `session.error`'s `errorType` and `errorCode` to the core turn result. When an action or inline edit fails because Copilot returned no response, it shows the existing notice "Copilot's reply was empty. Nothing changed." instead of "Copilot error: …". Every other failure keeps "Copilot error: …". The chat is unchanged.
 
@@ -41,7 +41,7 @@ None.
 
 - **plugin-settings:** no setting is added, renamed or removed; no migration. Conversations keep their stored format (a reply's `turn.status` already allows `cancelled`).
 - **diagnostics-logging:** one new info line and one changed info line, no message or note text:
-  - `chat-session` info `Chat closed during a turn` with the conversation id and whether the turn ended within the time limit.
+  - `chat-session` info `Chat closed during a turn` with the conversation id, whether the turn ended within the time limit, and whether a close or an unload caused it. A Reconnect logs no such line.
   - `editor-actions` info `Action reply empty, nothing inserted` now also for the no-response failure, with the action name, the model and the error type. That failure no longer logs the `editor-actions` error line `Copilot SDK error:`.
   - No log point for (a).
 
@@ -58,9 +58,9 @@ From the PM register (`known-gaps.md`); the register is updated after the merge.
 
 ## Impact
 
-- Core: `src/core/turn/` (`events.ts`: `errorType`/`errorCode` on the `error` event; `run-turn.ts`: the fields and `replyEmpty` on `TurnResult`), `src/core/chat/` (`run-state.ts`: the `ChatClosed` abort reason; `turn-messages.ts`: the reply's cancel cause), `src/core/chat/transcript/` (`reducer.ts`, `ending.ts`: running blocks of a closed chat), `src/core/chat-session/session-manager.ts` (deny without closing), `src/core/actions/run.ts` (`isNoResponse`).
+- Core: `src/core/runtime/manager.ts` (tells `beforeStop` whether the plugin unloads or the CLI restarts), `src/core/turn/` (`events.ts`: `errorType`/`errorCode` on the `error` event; `run-turn.ts`: the fields and `replyEmpty` on `TurnResult`), `src/core/chat/` (`run-state.ts`: the `ChatClosed` abort reason; `turn-messages.ts`: the reply's cancel cause), `src/core/chat/transcript/` (`reducer.ts`, `ending.ts`: running blocks of a closed chat), `src/core/chat-session/session-manager.ts` (deny without closing), `src/core/actions/run.ts` (`isNoResponse`).
 - Adapters: `src/adapters/sdk/session.ts` (maps `errorType`, `errorCode`).
-- UI: `src/ui/chat/message-list.ts` (observer), `src/ui/chat/chat-view.ts` (`onClose` and `resetSessions` share one close sequence), `src/ui/chat/send-flow.ts` (the running turn's end as a promise; the save starts before the UI updates), `src/ui/chat/conversations.ts` (`leave`), `src/ui/editor/editor-actions.ts` (notice).
+- UI: `src/ui/chat/message-list.ts` (observer), `src/ui/chat/chat-view.ts` and `chat-views.ts` (`onClose` and `resetSessions` share one close sequence, which knows its cause), `src/main.ts` (passes the cause), `src/ui/chat/send-flow.ts` (the running turn's end as a promise; the save starts before the UI updates), `src/ui/chat/conversations.ts` (`leave`), `src/ui/editor/editor-actions.ts` (notice).
 - Tests: unit tests per group; one new opt-in integration test (`tests-integration/no-response.test.cjs`).
 - Docs: `docs/architecture.md`; `AGENTS.md` (re-run the no-response integration test after every CLI update).
 - No new dependency, no ADR, no SDK or CLI change.

@@ -27,7 +27,7 @@ Christoph accepted the brief's picks 1 to 6 on 2026-12-05 in the BRIEF thread at
 5. **The owed empty-reply check (Accepted).** The case triggers reliably (5 of 5 runs), so VERIFY runs it in the dev Obsidian (task 5.3).
 6. **No new known gaps (Accepted).** Two findings are planned as tasks (Decisions 1 and 6).
 
-At gate P, Christoph accepted the review's picks on 2026-12-05 at 22:44Z: the deviation in pick 2 (Decision 3), Decisions 1 to 10 as proposed (Q1 to Q6), and the review's findings F1 to F4 fixed in this change (Decisions 3 and 11, the Texts table, the editor-actions delta). Each decision below marked Accepted is accepted by Christoph on 2026-12-05 (gate P), including the order F2 asked for in Decision 3. Decision 11 (unload, and the save after a destroyed view) designs the fixes of F1 and F3 that Christoph asked for; its own choices are Proposed and go to gate P.
+At gate P, Christoph accepted the review's picks on 2026-12-05 at 22:44Z: the deviation in pick 2 (Decision 3), Decisions 1 to 10 as proposed (Q1 to Q6), and the review's findings F1 to F4 fixed in this change (Decisions 3 and 11, the Texts table, the editor-actions delta). Each decision below marked Accepted is accepted by Christoph on 2026-12-05 (gate P), including the order F2 asked for in Decision 3. Decision 11 (unload, and the save after a destroyed view) designs the fixes of F1 and F3 that Christoph asked for. At the gate P re-review, Christoph accepted Decision 11 as written (Q7) with the review's finding F5 applied (a Reconnect keeps Stop's wording; the stop's cause is passed to `beforeStop`), on 2026-12-05 at 22:53Z: Decision 11 is accepted by Christoph on 2026-12-05 (gate P).
 
 ### Decision 1 (Q1, Accepted). Every shown message is observed, for as long as it is shown
 
@@ -45,15 +45,15 @@ No chat-session requirement describes how replies follow new content; "A long me
 
 ### Decision 3 (Q2, Accepted). The close order and its time limit
 
-`onClose` stops what watches the view, then runs the view's shared close sequence `endSessions('close')` (Decision 11; `resetSessions()` on unload runs the same sequence), then destroys the view. In this order (F2, accepted by Christoph on 2026-12-05 (gate P): no await between the deny and the abort, and the safety-net save only after the abort):
+`onClose` stops what watches the view, then runs the view's shared close sequence `endSessions('close')` (Decision 11; `resetSessions(cause)` before an unload or a restart runs the same sequence), then destroys the view. In this order (F2, accepted by Christoph on 2026-12-05 (gate P): no await between the deny and the abort, and the safety-net save only after the abort):
 
 1. `context.stop()`, the reviews unsubscribed, `messageList.detach()` (as today; `onClose` only).
 2. `sessionManager.denyAllOpenPermissions('closed')` (new: today's first half of `closeAll()`, without the disconnect): every open card of the view is denied as closed.
-3. In the same synchronous block: `const ended = this.sendFlow.whenTurnEnded()`, then `run.abortTurn(new ChatClosed())`. `whenTurnEnded()` resolves after `runTurnFor` has finished the reply and saved it (immediately when no turn runs). The abort puts `runTurn` into its `ending` phase synchronously (the signal's listener), so from here a `session.idle` is a confirmed cancel and the reply can only end `cancelled`. The cancel waits on no disk I/O.
-4. Start the safety-net save of the held conversations (`onClose`: always, as today; on unload: only when a turn was running), without awaiting it before step 5. It is called after the abort but before the turn can end (that needs at least a later event), so it is queued before `runTurnFor`'s own save. If Obsidian quits before `runTurnFor`'s save, this save stands and the reply loads as interrupted (conversation-history, Decision 5 below).
+3. In the same synchronous block: `const ended = this.sendFlow.whenTurnEnded()`, then `run.abortTurn(new ChatClosed())` (close and unload; a restart aborts with `sendFlow.abort()` instead, Stop's abort, Decision 11). `whenTurnEnded()` resolves after `runTurnFor` has finished the reply and saved it (immediately when no turn runs). The abort puts `runTurn` into its `ending` phase synchronously (the signal's listener), so from here a `session.idle` is a confirmed cancel and the reply can only end `cancelled`. The cancel waits on no disk I/O.
+4. Start the safety-net save of the held conversations (`onClose`: always, as today; on unload and on a restart: only when a turn was running), without awaiting it before step 5. It is called after the abort but before the turn can end (that needs at least a later event), so it is queued before `runTurnFor`'s own save. If Obsidian quits before `runTurnFor`'s save, this save stands and the reply loads as interrupted (conversation-history, Decision 5 below).
 5. Wait for `ended` or `CLOSE_WAIT_MS` (2,000 ms), whichever comes first, together with the safety-net save.
 6. `await sessionManager.closeAll()` (denies again, a no-op, and disconnects).
-7. Log `Chat closed during a turn` when a turn was running (Log points).
+7. Log `Chat closed during a turn` when a turn was running, on a close or an unload only (Log points; a restart logs nothing new).
 8. `onClose` only: destroy the message views, the status line and the input (as today), and set `statusLine` to `null`.
 
 **Why the sessions close after the turn (deviation from the brief's order):** a probe against CLI 1.0.117 (scratch script outside the repo, 3 runs, `claude-sonnet-5.5`) called `session.abort()` and then `session.disconnect()` at once, mid-reply: in all 3 runs the CLI sent `assistant.idle` and `session.shutdown` within 7 ms but **never `session.idle`**, which is what `runTurn` waits for. The turn would end only at `ABORT_CONFIRM_MS` (10 s), unconfirmed. Without the disconnect the CLI confirms a cancel in milliseconds (`tests-integration/turn-lifecycle.test.cjs`, run 2026-12-05: "confirm time 6 ms").
@@ -116,11 +116,23 @@ No `errorCode` in any run; `session.idle` follows the error. The message is the 
 
 Carrying `errorType`/`errorCode` is a mapping in the adapter under ADR 0019; the close order and the observer stay inside chat-session and follow ADR 0011's layers. Nothing constrains another capability. The AGENTS.md pitfall (task 4.4) records the one CLI dependency: re-run the no-response integration test after every CLI update.
 
-### Decision 11 (F1 and F3, Proposed). Unload runs the same close sequence, and the turn's save survives a destroyed view
+### Decision 11 (F1, F3 and F5, Accepted). Unload and restart run the same close sequence, and the turn's save survives a destroyed view
 
-**Unload today:** `RuntimeManager.shutdown()` runs `beforeStop` → `ChatViews.resetSessions()` → `CopilotChatView.resetSessions()` for every view still in the workspace (`src/main.ts:426`, `src/ui/chat/chat-views.ts:142-144`, `src/ui/chat/chat-view.ts:462-466`, `src/core/runtime/manager.ts:369-399`). It calls `sessionManager.closeAll()` first and `sendFlow.abort()` after it: the order (b) fixes, plus Stop's "Request aborted" notice. Obsidian closes the plugin's views on unload as well, so `onClose` can run before, after or alongside it; `ChatViews.list()` reads the workspace leaves, so whether a closing view is still listed depends on Obsidian's unload order. A settings restart runs the same `beforeStop`, but the restart waits for running turns (`beginActivity`), so it normally finds none.
+Accepted by Christoph on 2026-12-05 (gate P), with F5 (the restart cause) applied.
 
-**Pick: one sequence, run once per view at a time.** `CopilotChatView.endSessions(by: 'close' | 'reset')` holds steps 2 to 7 of Decision 3. `onClose` calls `endSessions('close')`; `resetSessions()` calls `endSessions('reset')` and no longer calls `sendFlow.abort()` (no "Request aborted" notice on unload). While a sequence runs, a second call returns the same promise, so the order runs once, the sessions close once and one log line is written. A call after it has settled runs again and finds nothing to do (no card, no turn, an empty session manager). The abort reason is `ChatClosed` on both paths: on unload the view closes too, and its running blocks read "cancelled: chat closed".
+**Unload today:** `RuntimeManager.shutdown()` runs `beforeStop` → `ChatViews.resetSessions()` → `CopilotChatView.resetSessions()` for every view still in the workspace (`src/main.ts:426`, `src/ui/chat/chat-views.ts:142-144`, `src/ui/chat/chat-view.ts:462-466`, `src/core/runtime/manager.ts:369-399`). It calls `sessionManager.closeAll()` first and `sendFlow.abort()` after it: the order (b) fixes, plus Stop's "Request aborted" notice. Obsidian closes the plugin's views on unload as well, so `onClose` can run before, after or alongside it; `ChatViews.list()` reads the workspace leaves, so whether a closing view is still listed depends on Obsidian's unload order. A stop before a restart runs the same `beforeStop` (`RuntimeManager.reconnect()` and `stop()` → `stopStep()` → `runBeforeStop()`). A settings restart waits for running turns (`beginActivity`, `onSettingsSettled`), so it normally finds none; a user-triggered Reconnect does not wait, and runtime-connection "Reconnect restarts the connection with the current settings" cancels the running chat turns (F5).
+
+**Pick: one sequence, run once per view at a time.** `CopilotChatView.endSessions(by: 'close' | 'unload' | 'restart')` holds steps 2 to 7 of Decision 3. `onClose` calls `endSessions('close')`; `resetSessions(cause)` calls `endSessions(cause)` and no longer calls `closeAll()` then `sendFlow.abort()`. While a sequence runs, a second call returns the same promise, so the order runs once, the sessions close once and one log line at most is written. A call after it has settled runs again and finds nothing to do (no card, no turn, an empty session manager).
+
+**The cause (F5).** `RuntimeManagerOptions.beforeStop?: (cause: 'unload' | 'restart') => Promise<void>`: `shutdown()` passes `'unload'`, `stopStep()` (used by `stop()` and `reconnect()`) passes `'restart'`. `main.ts` passes it to `ChatViews.resetSessions(cause)`, which passes it to each view's `resetSessions(cause)`. Each path then words the end of the turn as follows:
+
+| Path | Abort | Running blocks | "Request aborted" notice | Log line `Chat closed during a turn` |
+| --- | --- | --- | --- | --- |
+| Close (`onClose`) | `run.abortTurn(new ChatClosed())` | "cancelled: chat closed" | no | yes, `by: 'close'` |
+| Unload (`'unload'`) | `run.abortTurn(new ChatClosed())`: the view closes too | "cancelled: chat closed" | no | yes, `by: 'unload'` |
+| Restart (`'restart'`: Reconnect, a stop) | `sendFlow.abort()`, as Stop: no `ChatClosed` reason | "cancelled: turn stopped" | yes, as today | no (nothing new logged; runtime-connection already logs the restart) |
+
+All three use the same order: deny the cards, abort, wait up to `CLOSE_WAIT_MS` for the turn, then close the sessions. On a restart this order means the CLI confirms the cancel before the sessions close and before `stopStep()` stops the CLI, so the reply is saved as cancelled; the view stays open. When an unload's `onClose` and `resetSessions('unload')` join one sequence, the first call's cause decides the log line's `by`.
 
 **Unload in either order:**
 
@@ -149,7 +161,7 @@ Carrying `errorType`/`errorCode` is a mapping in the adapter under ADR 0019; the
 
 | Source | Level | Text | Details | Redaction | Test |
 | --- | --- | --- | --- | --- | --- |
-| `chat-session` (the view's `host.log('chat-session')`) | info | `Chat closed during a turn` | `{ conversation: <id>, ended: <boolean, the turn ended within CLOSE_WAIT_MS>, by: 'close' \| 'reset' }` (Decision 11) | ids only; no message text | tasks 3.3, 3.6 |
+| `chat-session` (the view's `host.log('chat-session')`) | info | `Chat closed during a turn` | `{ conversation: <id>, ended: <boolean, the turn ended within CLOSE_WAIT_MS>, by: 'close' \| 'unload' }` (Decision 11; not written on a restart) | ids only; no message text | tasks 3.3, 3.6 |
 | `editor-actions` | info | `Action reply empty, nothing inserted` (existing) | `{ action, model }`, plus `errorType` for the no-response case | no reply, prompt, note or error message text | task 4.3 |
 | `editor-actions` | error | `Copilot SDK error:` (existing) | not logged any more for the no-response case | — | task 4.3 |
 
@@ -166,6 +178,7 @@ None needed. Reused: `ResizeObserver` (already used), `CANCELLED.closed`, `compl
 | chat-session: a growing user message keeps a pinned view at the end; scrolled up, it is not pulled down | `message-list.ts:62-77, 143` | `message-list.ts` `attach`, `show` | `chat-turns.test.cjs:2884, 2895`, `message-list.test.cjs:140`; task 1.1 adds a direct `MessageList` case |
 | chat-session: closing a view denies cards, closes sessions, cancels the turn | `chat-view.ts:268-288` | `chat-view.ts` `onClose` (Decision 3) | `chat-turns.test.cjs:1665` (asserts today's order; rewritten in task 3.3), `:1598`, `:1624` |
 | chat-session: closing the view ends its sessions "including when the plugin unloads" | `chat-view.ts:462-466` `resetSessions` (close, then abort), `chat-views.ts:142`, `main.ts:426` | `chat-view.ts` `endSessions`, shared by `onClose` and `resetSessions` (Decision 11) | none for the turn's saved status on unload; task 3.6 adds it |
+| runtime-connection: Reconnect cancels running chat turns and closes the chat sessions before the old CLI stops | `manager.ts` `reconnect`, `stopStep`, `runBeforeStop`; `main.ts:426`; `chat-view.ts:462-466` | `manager.ts` passes the cause to `beforeStop`; `endSessions('restart')` (Decision 11, F5) | `runtime-manager.test.cjs:130` (order only); task 3.6 adds the cause and the Reconnect-during-a-reply case |
 | chat-session: Stop marks the reply cancelled, running tools stopped | `send-flow.ts` `runTurnFor`, `turn-messages.ts` `finishReply`, `reducer.ts` `finish` | same, with the cause (Decision 4) | `chat-turns.test.cjs:1302` |
 | chat-session: a new conversation or switch cancels the turn, the reply stays cancelled | `conversations.ts:141-156` | `conversations.ts` `leave`, `deleting` (Decision 6) | `chat-turns.test.cjs:1681, 1706, 1765, 2656, 2671, 2999` (`:1681` asserts the close right after the deny; rewritten in task 3.5); task 1.2 checks the cancelled status of the switch case |
 | editor-actions: a failed action shows "Copilot error: …" and changes nothing | `editor-actions.ts:216-218` | same, except no-response | `chat-turns.test.cjs:4179` (notice text not asserted); task 1.3 adds it |
@@ -174,7 +187,7 @@ None needed. Reused: `ResizeObserver` (already used), `CANCELLED.closed`, `compl
 
 ## Architecture (ADR 0011)
 
-- Core: `src/core/turn/` (event and result fields), `src/core/chat/` (`ChatClosed`, the cause), `src/core/chat/transcript/` (`finish`), `src/core/chat-session/session-manager.ts` (`denyAllOpenPermissions`), `src/core/actions/run.ts` (`isNoResponse`). No port changes shape except the optional event fields.
+- Core: `src/core/runtime/manager.ts` (the `beforeStop` cause), `src/core/turn/` (event and result fields), `src/core/chat/` (`ChatClosed`, the cause), `src/core/chat/transcript/` (`finish`), `src/core/chat-session/session-manager.ts` (`denyAllOpenPermissions`), `src/core/actions/run.ts` (`isNoResponse`). No port changes shape except the optional event fields.
 - Adapters: `src/adapters/sdk/session.ts` (mapping).
 - UI: `src/ui/chat/` (observer, close order and `endSessions`, `whenTurnEnded`, the save before the UI updates in `runTurnFor`, `leave`), `src/ui/editor/editor-actions.ts` (notice).
 - Platform: nothing differs between Windows, macOS and Linux; the probe ran on macOS (stdio). The close order does not depend on the transport.
@@ -194,4 +207,4 @@ No settings migration; no stored-format change. Rollback is reverting the PR.
 
 ## Open Questions
 
-- **Q7 (Decision 11, Proposed):** unload and close share one sequence `endSessions`, run once per view at a time; the abort reason on unload is `ChatClosed` ("cancelled: chat closed"), with no "Request aborted" notice; the log line gains `by`; `runTurnFor` starts its save before the UI updates. Pick: as written.
+None. Q7 (Decision 11) was accepted by Christoph on 2026-12-05 (gate P), with F5 applied.
