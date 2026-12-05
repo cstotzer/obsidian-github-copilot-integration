@@ -89,7 +89,9 @@ export class ConversationRetention {
   /**
    * Deletes the conversations due under the current limit. Resolves once they
    * left the list and their sessions are queued; the file writes go on in the
-   * store's queue and a failure is logged. Never rejects (Decision 8).
+   * store's queue. "Old conversations deleted" is logged when those writes
+   * have settled, with the sessions that were newly queued; a failure is
+   * logged as an error. Never rejects (Decision 8).
    */
   async run(trigger: 'load' | 'setting'): Promise<void> {
     const { store, log } = this.deps;
@@ -100,12 +102,11 @@ export class ConversationRetention {
       count = ids.length;
       if (count === 0) return;
       await this.deps.beforeDelete(ids);
-      const doomed = new Set(ids);
-      const sessionIds = new Set(store.data.threads.filter((t) => doomed.has(t.id)).flatMap((t) => t.sessionIds ?? []));
-      // deleteMany splices the list at once; its writes go on in the store's queue.
-      store.deleteMany(ids).catch((error: unknown) => log.error('Could not delete old conversations', { count, days }, error));
-      const sessions = sessionIds.size;
-      log.info('Old conversations deleted', { count, days, sessions, trigger });
+      // deleteMany splices the list and queues the sessions at once; its writes go on in the store's queue.
+      store.deleteMany(ids).then(
+        ({ deleted, sessions }) => log.info('Old conversations deleted', { count: deleted, days, sessions, trigger }),
+        (error: unknown) => log.error('Could not delete old conversations', { count, days }, error),
+      );
       await this.deps.afterDelete();
     } catch (error) {
       log.error('Could not delete old conversations', { count, days }, error);

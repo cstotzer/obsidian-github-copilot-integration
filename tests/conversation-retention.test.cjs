@@ -108,6 +108,8 @@ test('run: deletes the due conversations through the store; beforeDelete sees th
   const t = [stored('keep', ago(5)), stored('old1', ago(200), { sessionIds: ['s1'] }), stored('old2', ago(100), { sessionIds: ['s2', 's3'] })];
   const { retention, store, events, entries } = await setup(t);
   await retention.run('load');
+  await store.whenIdle();
+  await new Promise((r) => setImmediate(r));
   assert.deepEqual(store.data.threads.map((x) => x.id), ['keep']);
   assert.deepEqual(events[0][0], 'before');
   assert.deepEqual(events[0][1], ['old1', 'old2']);
@@ -121,6 +123,37 @@ test('run: deletes the due conversations through the store; beforeDelete sees th
   assert.match(info[0].text, /"days":90/);
   assert.match(info[0].text, /"sessions":3/);
   assert.match(info[0].text, /"trigger":"load"/);
+});
+
+test('run: the line counts only the sessions newly queued, not ones already waiting', async () => {
+  const t = [stored('gone', ago(300), { sessionIds: ['s1'] }), stored('old', ago(200), { sessionIds: ['s1', 's2'] })];
+  const { retention, store, entries } = await setup(t, { protectedIds: [] });
+  await store.deleteMany(['gone']);
+  entries.length = 0;
+  await retention.run('load');
+  await store.whenIdle();
+  await new Promise((r) => setImmediate(r));
+  const info = lines(entries, 'Old conversations deleted');
+  assert.equal(info.length, 1);
+  assert.match(info[0].text, /"count":1/);
+  assert.match(info[0].text, /"sessions":1/, 's1 was already queued by the earlier delete');
+});
+
+test('run: the info line comes when the writes have settled, not when the conversations left the list', async () => {
+  const { logger, entries } = recordingLogger();
+  let settle;
+  const store = { data: { threads: [stored('old', ago(200))] }, isWritable: () => true, deleteMany: () => new Promise((resolve) => { settle = () => resolve({ deleted: 1, sessions: 0 }); }) };
+  const events = [];
+  const retention = new ConversationRetention({
+    store, now: () => NOW, limitDays: () => 90, protectedIds: () => new Set(),
+    beforeDelete: async () => {}, afterDelete: async () => { events.push('after'); }, log: logger.forSource('conversation-history'),
+  });
+  await retention.run('load');
+  assert.deepEqual(events, ['after'], 'the run does not wait for the writes');
+  assert.deepEqual(lines(entries, 'Old conversations deleted'), [], 'nothing is logged while the writes run');
+  settle();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(lines(entries, 'Old conversations deleted').length, 1);
 });
 
 test('run: nothing due logs nothing, calls nothing and writes nothing', async () => {

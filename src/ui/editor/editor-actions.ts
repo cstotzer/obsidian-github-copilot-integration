@@ -11,7 +11,7 @@ import { showInlineDiff } from './inline-diff-view';
 import { InlineEditPopup } from './inline-edit-popup';
 import { CopilotActionModal } from './action-modal';
 import type { CopilotAction } from '../../core/actions/actions';
-import { actionPrompt, appendedText, inlineEditAction, type InlineEditMode } from '../../core/actions/run';
+import { actionModel, actionPrompt, actionStartedDetails, appendedText, inlineEditAction, type InlineEditMode } from '../../core/actions/run';
 import type { ActionSettings } from '../../core/actions/settings';
 import type { Log } from '../../core/diagnostics/logger';
 import type { CatalogModel } from '../../core/ports/copilot-runtime';
@@ -188,9 +188,11 @@ export class EditorActions {
       // A new session for every action; it waits while Copilot is starting
       // (Escape cancels the wait). Streaming, the working directory (ADR 0009)
       // and the action policy (no tools, every request denied) are set by the runtime.
+      const defaultModel = this.host.actionSettings().defaultModel;
+      actionLog.info('Action started', actionStartedDetails(action, defaultModel));
       session = await runtime.createSession({
         kind: 'action',
-        model: action.model || this.host.actionSettings().defaultModel,
+        model: actionModel(action, defaultModel),
         systemMessage: action.system,
       }, abortController.signal);
 

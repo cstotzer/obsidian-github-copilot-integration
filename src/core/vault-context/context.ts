@@ -98,5 +98,7 @@ function logContext(log: Log, items: readonly ContextItem[], budget: ContextBudg
     references: count('reference'),
     unchanged: count('unchanged'),
     leftOut: count('left-out'),
+    budgetChars: budget.budgetChars,
+    itemCapChars: budget.itemCapChars,
   });
 }

@@ -8,11 +8,18 @@ import type { ChatMessage } from './types';
 import type { ReplyOutcome } from './transcript/reducer';
 import type { ReplyTranscript } from './transcript/reply-transcript';
 
-/** The user's message and the reply placeholder a turn adds, with ids `now` and `now + 1`. */
+/** Counts the turns of this process, so two turns in one millisecond never share an id. */
+let turnSequence = 0;
+
+/**
+ * The user's message and the reply placeholder a turn adds, with the ids `<now>-<n>` and
+ * `<now>-<n>-reply`; `n` is a counter of this process, so ids stay unique within a millisecond.
+ */
 export function newTurnMessages(content: string, now: number): { userMessage: ChatMessage; assistantMessage: ChatMessage } {
+  const id = `${now}-${++turnSequence}`;
   return {
-    userMessage: { id: now.toString(), role: 'user', content, timestamp: now },
-    assistantMessage: { id: (now + 1).toString(), role: 'assistant', content: '', timestamp: now, streaming: true },
+    userMessage: { id, role: 'user', content, timestamp: now },
+    assistantMessage: { id: `${id}-reply`, role: 'assistant', content: '', timestamp: now, streaming: true },
   };
 }
 
