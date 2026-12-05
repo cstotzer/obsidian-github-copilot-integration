@@ -185,7 +185,7 @@ Pressing Enter in the chat input, or clicking Send, SHALL send the input's text 
 - **THEN** nothing is queued
 
 ### Requirement: The reply streams into the chat
-While a reply streams, the chat SHALL show the text received so far rendered as Markdown and grow it as more arrives. Finished parts of the text, such as completed paragraphs and code blocks, SHALL keep their rendered form while later text arrives. When the reply completes, the chat SHALL show it rendered as Markdown. A reply that completes without streamed text SHALL show the CLI's final message.
+While a reply streams, the chat SHALL show the text received so far rendered as Markdown and grow it as more arrives. Finished parts of the text SHALL keep their rendered form while later text arrives. A completed reply SHALL show rendered as Markdown; one without streamed text SHALL show the CLI's final message. While the chat shows the end, it SHALL keep showing it as a reply grows, also when its embeds load later; a user who scrolled up SHALL NOT be pulled down.
 
 #### Scenario: Streaming reply
 - **WHEN** the CLI streams a reply in several chunks
@@ -204,6 +204,20 @@ While a reply streams, the chat SHALL show the text received so far rendered as 
 #### Scenario: Reply without streamed chunks
 - **WHEN** the CLI completes a turn with a final message but sent no streamed text
 - **THEN** the reply message shows that final message
+
+#### Scenario: A reply whose embeds load late
+- **GIVEN** the chat shows the end of the conversation
+- **WHEN** a reply with an image embed and a note embed is shown and the embeds load after its text
+- **THEN** once the embeds have loaded, the chat still shows the end of the conversation
+
+#### Scenario: A reopened conversation with embeds in its replies
+- **WHEN** the user reopens a conversation whose last replies embed images
+- **THEN** once the images have loaded, the chat shows the end of the conversation
+
+#### Scenario: A user who scrolled up stays where they are
+- **GIVEN** the user scrolled up to read an earlier message
+- **WHEN** a reply's embeds load and the reply grows
+- **THEN** the chat stays where the user scrolled to
 
 ### Requirement: Each conversation has its own session
 The plugin SHALL give each conversation its own Copilot session, opened when the conversation's next message is sent: a conversation that recorded no session gets a new one, created with the conversation's model; a conversation that recorded sessions resumes its last one. The session SHALL be reused for later messages in that conversation while it stays open. Different conversations SHALL NOT share a session.
@@ -311,17 +325,39 @@ When the session for a conversation cannot be created, the turn SHALL fail: the 
 - **AND** sending is possible again, and the next message tries to create a new session
 
 ### Requirement: Closing the chat view ends its sessions
-When a chat view closes, including when the plugin unloads, the plugin SHALL deny every open approval card of the view, close every session of that view and cancel a turn that is still running.
+When a chat view closes, including when the plugin unloads, the plugin SHALL deny every open approval card of the view, cancel a turn that is still running and close every session of the view once that turn has ended or after 2 seconds. The reply SHALL keep its text, be saved as cancelled and never as completed, and show its running blocks as cancelled because the chat closed. Other chat views SHALL keep running.
 
 #### Scenario: Close the chat while a reply streams
 - **GIVEN** a reply is streaming in a chat view
 - **WHEN** the user closes that chat view
-- **THEN** the view's sessions are closed and the running turn is cancelled
+- **THEN** the turn is cancelled on the CLI and the view's sessions are closed
+- **AND** when the user opens the chat again, the reply shows the text received so far and is marked as cancelled
+
+#### Scenario: Close the chat while a tool runs
+- **GIVEN** a tool call of the reply is running in a chat view
+- **WHEN** the user closes that chat view
+- **THEN** the saved reply shows the tool's block as stopped with "cancelled: chat closed", and is marked as cancelled
 
 #### Scenario: Close the chat while a card is open
 - **GIVEN** an approval card is open in a chat view
 - **WHEN** the user closes that chat view
 - **THEN** the card's call is denied and does not run, and the view's sessions are closed
+
+#### Scenario: The CLI does not confirm the cancel
+- **GIVEN** a reply is streaming in a chat view
+- **WHEN** the user closes that chat view and the CLI does not confirm the cancel
+- **THEN** the view's sessions are closed after 2 seconds, and the reply is saved as cancelled, not as completed
+
+#### Scenario: The plugin unloads while a reply streams
+- **GIVEN** a reply is streaming in a chat view
+- **WHEN** the plugin unloads
+- **THEN** the turn is cancelled and the view's sessions are closed
+- **AND** the reply is never saved as completed
+
+#### Scenario: Another chat view keeps running
+- **GIVEN** two chat views are open and a reply is streaming in each
+- **WHEN** the user closes one of them
+- **THEN** the reply in the other view keeps streaming and completes
 
 ### Requirement: The reply shows the agent's work as a timeline
 A reply SHALL show what the agent does, in the order it happens: its text, its tool calls, its sub-agents, its reasoning when the model sends any, and notes about how the turn went. Each part SHALL appear while the turn runs, as soon as the CLI reports it, and SHALL keep its place when later parts arrive. Text written in separate model steps SHALL show as separate paragraphs, not run together.
@@ -604,7 +640,7 @@ A note link in a chat message, from the user or the agent, SHALL look and act as
 - **THEN** the reply shows "Plan" for the first and "the plan" for the second, each a link that opens `Projects/Plan.md`
 
 ### Requirement: Starting another conversation ends the running turn
-When the user starts a new conversation while a turn of the current conversation runs, with or without an open approval card, the plugin SHALL deny the turn's open approval cards, cancel the turn and close the conversation's session before the new conversation starts. The ended reply SHALL stay with the earlier conversation, marked as cancelled, and SHALL NOT appear in the new one. Queued messages, waiting or held, SHALL move into the input as with Up and SHALL NOT be sent.
+When the user starts a new conversation while a turn of the current conversation runs, with or without an open approval card, the plugin SHALL deny the turn's open approval cards and cancel the turn before the new conversation starts, and close the conversation's session once the turn has ended. The ended reply SHALL stay with the earlier conversation, marked as cancelled, and SHALL NOT appear in the new one. Queued messages SHALL move into the input as with Up and SHALL NOT be sent.
 
 #### Scenario: New conversation while a card waits
 - **GIVEN** an approval card is open in the current conversation
@@ -616,7 +652,7 @@ When the user starts a new conversation while a turn of the current conversation
 - **WHEN** the user starts a new conversation
 - **THEN** the turn is cancelled on the CLI and the new conversation starts empty
 - **AND** the earlier conversation's saved reply keeps the text received so far and is marked as cancelled
-- **AND** once the CLI has confirmed the cancel, the button reads Send
+- **AND** once the CLI has confirmed the cancel, the button reads Send and the earlier conversation's session is closed
 
 #### Scenario: New conversation with queued messages
 - **GIVEN** a reply is streaming and two messages are queued
@@ -980,7 +1016,7 @@ In a turn's end line, a call SHALL count as denied only when its block shows it 
 - **THEN** the turn's end line counts no denied and no refused call
 
 ### Requirement: Switching to an earlier conversation ends the running turn
-When the user switches to an earlier conversation while a turn of the current conversation runs, the plugin SHALL end the turn as it does when the user starts a new conversation: deny the turn's open approval cards, cancel the turn and close the conversation's session before the other conversation is shown. The ended reply SHALL stay with the earlier conversation, marked as cancelled. Queued messages SHALL move into the input and SHALL NOT be sent.
+When the user switches to an earlier conversation while a turn of the current conversation runs, the plugin SHALL end the turn as it does when the user starts a new conversation: deny the turn's open approval cards and cancel the turn before the other conversation is shown, and close the conversation's session once the turn has ended. The ended reply SHALL stay with the earlier conversation, marked as cancelled. Queued messages SHALL move into the input and SHALL NOT be sent.
 
 #### Scenario: Switch while a reply streams
 - **GIVEN** a reply is streaming in "Plan the garden" and "Weekly review" is saved
