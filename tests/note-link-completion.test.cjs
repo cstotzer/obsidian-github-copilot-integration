@@ -248,7 +248,7 @@ test('baseline: applying "Goals" over [[Projects/Alpha/Plan#|Plan]] gives the he
 const autocomplete = require('@codemirror/autocomplete');
 
 /** The picker with real-shaped hash methods over fixed notes; `completionStatus` / `selectedCompletion` / `startCompletion` are mocked. */
-function hashSetup({ notes = [NOTE], headings = [HEADING], status = 'active', doc = '[[pla^^]]', composing = false, selectIndex = null, pairing = true } = {}) {
+function hashSetup({ notes = [NOTE], headings = [HEADING], status = 'active', doc = '[[pla^^]]', composing = false, selectIndex = null } = {}) {
   const rec = recordingLogger();
   const ranked = (q) => (q === 'zzq' ? [] : notes);
   const picker = {
