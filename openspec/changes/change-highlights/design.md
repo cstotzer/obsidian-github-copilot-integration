@@ -51,7 +51,11 @@ Christoph, 2026-12-05, gate P (18:29Z, "go" to the review's recommendations; que
 12. Q5: no ADR (Decision 8).
 13. F3: the gutter column is in every Markdown editor, also of a note without a review, on the condition that the text does not move compared with the plugin off (Decision 5).
 
-Decisions 3, 6 and 8 are Accepted (accepted by Christoph on 2026-12-05, gate P); Decision 5 is Accepted for the column's place and the no-shift condition. The rest of Decisions 1 to 8 is Proposed unless it only restates these.
+Christoph, 2026-12-05 (after VERIFY-1, 19:27Z, "go with a"):
+
+14. V1: keep the own gutter (Q1) and fix the text shift with line numbers off in CSS: a `.cm-gutters` that holds only this column gets `margin-inline-end: -6px` and the column `transform: translateX(-8px)` (Decision 5). Q1's alternative (a line class with a CSS bar) is not taken.
+
+Decisions 3, 6 and 8 are Accepted (accepted by Christoph on 2026-12-05, gate P); Decision 5 is Accepted for the column's place, the no-shift condition and the margin rule (after VERIFY-1). The rest of Decisions 1 to 8 is Proposed unless it only restates these.
 
 ### Decision 1 (Proposed). The marked lines are worked out in core, part by part
 
@@ -86,7 +90,7 @@ New `ReviewSet.highlightsOf(path, current): Highlights` collects every open revi
 
 ### Decision 3 (Accepted; Q1, Q2, Q3). The editor extension
 
-Q1, Q2 and Q3 accepted by Christoph on 2026-12-05 (gate P).
+Q1, Q2 and Q3 accepted by Christoph on 2026-12-05 (gate P); Q1 confirmed by Christoph on 2026-12-05 (after VERIFY-1, option a).
 
 New `src/ui/editor/change-highlights.ts` exports `changeHighlights(host: HighlightHost): { extension: Extension; refresh(): void }`. `main.ts` registers `extension` with `registerEditorExtension` and calls `refresh()` from `reviews.subscribe`. `HighlightHost` is `{ highlightsOf(path, text): Highlights; log: Log }`, so the module does not import `ReviewSet` or `main.ts`.
 
@@ -94,16 +98,18 @@ Parts of the extension:
 
 - **State field** `agentLinesField: StateField<RangeSet<GutterMarker>>`, fed by the effect `setAgentLines` (a fresh set built from `Highlights` against the state's doc). On every transaction it maps the set through `tr.changes`. A bar marker sits at the start of its line; a removal marker at the start of the line below the removal, or at the start of the last line with an `is-end` class when the removal was at the end.
 - **Markers** are two `GutterMarker` subclasses, each a shared instance (`eq` by class). Their `startSide` is positive, so text inserted at a line's start (Enter at the start of an agent line) pushes the marker down with the agent's text and leaves the new empty line unmarked. Pressing Enter inside an agent line leaves the bar on the first half; the second half is a new line without a bar (pick 3).
-- **Gutter (Q1):** its own `gutter({ class: 'copilot-agent-gutter', markers: (view) => view.state.field(agentLinesField) })`. Picked over a line decoration that draws the bar with CSS (`::before` on `.cm-line`), because Live Preview replaces tables, callouts and embeds with block widgets: a line decoration on the replaced lines is not drawn, while a gutter element is drawn beside every block, including a widget. A gutter also stays clear of Live Preview's hidden syntax and of folding (a folded range shows one gutter element). It shows whether Obsidian's line numbers are on or off. Its width is fixed in CSS (Decision 5), so a note shows no shift when the first bar appears. Risk: Obsidian's styling of `.cm-gutters` with "Readable line length" (see Risks).
+- **Gutter (Q1):** its own `gutter({ class: 'copilot-agent-gutter', markers: (view) => view.state.field(agentLinesField) })`. Picked over a line decoration that draws the bar with CSS (`::before` on `.cm-line`), because Live Preview replaces tables, callouts and embeds with block widgets: a line decoration on the replaced lines is not drawn, while the gutter has an element beside every block, including a widget. A gutter also stays clear of Live Preview's hidden syntax and of folding (a folded range shows one gutter element). It shows whether Obsidian's line numbers are on or off. Its width and the margin rule are fixed in CSS (Decision 5), so a note shows no shift, neither when the first bar appears nor compared with the plugin off.
+- **Blocks (found in VERIFY-1, V3; task 7.2):** CodeMirror's gutter shows a marker only at a block's start, and Live Preview draws a whole table, callout or embed as one block, so a mark on a later line of the block (a table row) is not drawn by the markers alone. The gutter's `lineMarker` therefore shows a bar, or else a removal marker, for a line block that holds one of the marks after its first line (the marks at its start are the gutter's own), and its `widgetMarker` does the same for a block widget over the widget's whole range. Obsidian's CodeMirror draws some block widgets as a line and then asks `widgetMarker` for them too; a widget already drawn as a line gets no second marker. One marker per block: a bar wins, and inside a block that has a bar no removal marker is drawn. Risk: Obsidian's styling of `.cm-gutters` with "Readable line length" (see Risks).
 - **Removal marker (Q2):** a gutter marker on the line below the removal, drawn at the top edge of that line's gutter cell; at the end of the note, on the last line, drawn at its bottom edge (`is-end`). Picked over a zero-width widget at the line boundary, which sits in the text, can move the caret and would be hidden by Live Preview's block widgets.
 - **Which file an editor shows:** `state.field(editorInfoField, false)?.file?.path` (Obsidian's documented field). An editor without a file (a canvas card without a note) gets no marks.
 - **Live editors:** a `ViewPlugin` adds its `EditorView` to the module's set on construction and removes it on `destroy`. `refresh()` goes through that set. No `workspace` walk and no `editor.cm` cast.
 - **When the lines are worked out again (Q3):** the plugin computes from `host.highlightsOf(path, view.state.doc.toString())` and dispatches `setAgentLines`:
   1. on `refresh()` (a review opened, got a part, moved or closed; any conversation);
   2. when the editor starts or shows another file (the `ViewPlugin` compares the path with the last one it saw);
-  3. after a transaction that changes the doc and carries no `userEvent` annotation: Obsidian loading the note or putting a vault write into the open editor. This covers either order of the review event and the editor's update after an agent write.
+  3. after a transaction that changes the doc and carries no `userEvent` annotation: Obsidian loading the note;
+  4. on the editor's next doc change after `refresh()`, whatever its `userEvent` (task 7.1). VERIFY-1 found that Obsidian puts a vault write into an open editor with `userEvent: 'set'`, after the review event, so marks worked out on the old text would be mapped through the write and lost; working them out again on that change puts them on the new text.
 
-  Typing, paste, undo and redo carry a `userEvent`; they are only mapped (step "State field"). A recompute never marks a line the user added (Decision 1, step 3), so a recompute after the user typed keeps pick 3, except for the case under Risks. The dispatch from steps 2 and 3 runs in a microtask, because a `ViewPlugin.update` must not dispatch.
+  Typing, paste, undo and redo carry a `userEvent`; outside step 4 they are only mapped (step "State field"). A recompute never marks a line the user added (Decision 1, step 3), so a recompute after the user typed keeps pick 3, except for the case under Risks. The dispatch from steps 2 to 4 runs in a microtask, because a `ViewPlugin.update` must not dispatch.
 - **Rename:** the review set moves the review and emits `changed` (`review.ts:226`); the editor's file path is already the new one, so `refresh()` finds the review.
 - **Reading view** is not a CodeMirror editor: no marks there, nothing to do.
 
@@ -118,15 +124,21 @@ In `styles.css`, with theme variables only:
 | Class | Look |
 | --- | --- |
 | `.copilot-agent-gutter` | The gutter column: `width: 6px`, no padding, no border, transparent background |
+| `.cm-gutters:has(> .copilot-agent-gutter:only-child)` | Line numbers off, where the column is the only gutter: `margin-inline-end: -6px` on `.cm-gutters` (Obsidian gives it 24px), and the column gets `transform: translateX(-8px)`. The text sits where it sits with the plugin off and the bar 2px left of the text (values measured in VERIFY-1; accepted by Christoph on 2026-12-05, after VERIFY-1). The selector (`:has` with `:only-child`) is Proposed: it matches only while no other gutter is there, so with line numbers on nothing changes |
 | `.copilot-agent-line` | The bar: `width: 3px`, the full height of its line's gutter cell, `background-color: var(--color-accent)`, `opacity: 0.7`, no rounding, left-aligned in the column |
 | `.copilot-agent-removed` | The removal marker: a right-pointing triangle, 5px high, `var(--color-accent)` (CSS borders), at the top edge of the cell |
 | `.copilot-agent-removed.is-end` | Same, at the bottom edge |
 
 **Consecutive lines (F4, Christoph's question at 18:28Z).** The bar fills the full height of its line's gutter cell, with no rounding and no gap, so consecutive agent lines show one continuous bar; a wrapped line shows one tall bar.
 
-**Where the column sits (F3, accepted by Christoph on 2026-12-05, gate P).** The column is part of every Markdown editor's gutters, also of a note without a review, so nothing jumps when the first bar appears. It sits right of the line numbers, next to the text. Condition: compared with the plugin off, the text does not move, with "Readable line length" on and off and with line numbers on and off (task 6.1 `modes`). If it moves, the fallback is Q1's alternative (Risks), which is a new UPDATE.
+**Where the column sits (F3, accepted by Christoph on 2026-12-05, gate P; corrected after VERIFY-1, accepted by Christoph on 2026-12-05).** The column is part of every Markdown editor's gutters, also of a note without a review, so nothing jumps when the first bar appears. As VERIFY-1 measured it:
 
-A line with both a bar and a removal marker above it shows both. Nothing is drawn over tables, callouts or embeds beyond the gutter. A mock of this look (bars beside changed lines, a small accent triangle at the line boundary where lines were removed) was shown to Christoph in the BRIEF thread.
+- Line numbers off (Obsidian's default): the column is the only gutter. Without a rule, Obsidian's `margin-inline-end: 24px` on `.cm-gutters` moves the text 30px right; with the margin rule in the table above the text does not move and the bar sits just left of the text.
+- Line numbers on: the column sits left of the line numbers, and the text does not move; no extra rule.
+
+Condition: compared with the plugin off, the text does not move, with "Readable line length" on and off and with line numbers on and off (task 6.1 `modes`).
+
+A line with both a bar and a removal marker above it shows both, except inside a Live Preview block (a table, callout or embed), which shows one marker: the bar (Decision 3, Blocks). Nothing is drawn over tables, callouts or embeds beyond the gutter. A mock of this look (bars beside changed lines, a small accent triangle at the line boundary where lines were removed) was shown to Christoph in the BRIEF thread.
 
 **Tooltip (pick 6):** each marker's element has `aria-label`, which Obsidian shows as a tooltip, and `data-tooltip-position="right"`:
 
@@ -195,7 +207,7 @@ The review set's accept and decline lines (`review.ts:173`, `:288`, `:297`) are 
 | New: A decline first saves text typed in the note | — | `main.ts` `saveOpenEditors`; `ReviewHostDeps.save` in `review-host.ts`, wired in `chat-view.ts` | `tests/plugin-load.test.cjs` (command), `tests/changed-notes.test.cjs` (Decline, Decline all) |
 | New: Highlights are logged without note content | — | `review.ts` debug line; `change-highlights.ts` and `main.ts` error lines | `tests/review-set.test.cjs`, `tests/change-highlights.test.cjs`, `tests/plugin-load.test.cjs` (Log points) |
 
-Covered only by the VERIFY UI checks (task 6.1): Reading view shows no marks; Source mode shows the bars; a table changed by the agent shows a bar beside the rendered table without layout shift; the hover tooltip as Obsidian shows it; two panes of one note; the bars after a rename as shown in the editor; consecutive agent lines show one continuous bar; the gutter column does not move the text compared with the plugin off (Decision 5).
+Covered only by the VERIFY UI checks (task 6.1): Reading view shows no marks; Source mode shows the bars; a table changed by the agent shows a bar beside the rendered table without layout shift; the hover tooltip as Obsidian shows it; two panes of one note; the bars after a rename as shown in the editor; consecutive agent lines show one continuous bar; the gutter column does not move the text compared with the plugin off, line numbers on and off (Decision 5, the margin rule).
 
 ## Architecture
 
@@ -206,8 +218,8 @@ Covered only by the VERIFY UI checks (task 6.1): Reading view shows no marks; So
 
 ## Risks / Trade-offs
 
-- [Obsidian's gutter layout with "Readable line length" or line numbers off differs from plain CodeMirror] → UI checks in VERIFY in both modes and with line numbers on and off; if the gutter sits far from the text or shifts the layout, the fallback is Q1's alternative (a line class with a CSS bar), which is an UPDATE.
-- [Obsidian puts a vault write into the open editor with a `userEvent`, so step 3 of Decision 3 does not fire] → the review event still triggers a recompute; if the editor's update comes after it, the marks would be mapped through a whole-note replace and lost. VERIFY checks "an agent edit to an open note: bars on the changed lines"; a miss is fixed by also recomputing on the next transaction after `refresh()` whose doc differs from what was computed.
+- [Obsidian's gutter layout differs from plain CodeMirror] → VERIFY-1 found it: with line numbers off the column is the only gutter, and Obsidian's `margin-inline-end: 24px` on `.cm-gutters` moved the text 30px right ("Readable line length" on and off). Fixed in CSS with the margin rule of Decision 5 (option a, accepted by Christoph on 2026-12-05, after VERIFY-1). The rule depends on Obsidian's gutter styling; if that changes, the VERIFY UI check (task 6.1 `modes`) is what catches it.
+- [Obsidian puts a vault write into the open editor after the review event] → VERIFY-1 found it does, with `userEvent: 'set'`, so step 3 of Decision 3 did not fire and the marks were mapped through the write and lost. Fixed by step 4 of Decision 3 (task 7.1): after `refresh()`, the editor works the marks out again on its next doc change.
 - [A user line inside an agent chunk, typed between two agent writes, can get a bar at the next recompute when it replaced agent lines one for one] → step 3 of Decision 1 cannot tell an edited line from a new one inside a replaced span; it errs towards the agent's bar only up to the number of agent lines replaced. Rare; accepted.
 - [A note with many parts and many open editors recomputes on every review event of any note] → `refresh()` skips editors whose file has no open review and no marks; a diff of a long note takes milliseconds (the debug line shows it).
 - [A line the agent changed and a later part changed back keeps its bar, while `firstChange` does not count it] → accepted (Decision 1).
