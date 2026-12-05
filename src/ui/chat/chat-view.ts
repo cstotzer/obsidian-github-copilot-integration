@@ -222,6 +222,7 @@ export class CopilotChatView extends ItemView {
               .openLinkText(path, '', newTab, line === null ? undefined : { eState: { line } })
               .catch((error: unknown) => this.log.error('Could not open note', { linktext: path }, error));
           },
+          save: (path) => this.host.saveOpenEditors(path),
           exists: (path) => this.app.vault.getFileByPath(path) !== null,
           label: (path) => names.identity(path).label,
         }),

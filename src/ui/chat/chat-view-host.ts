@@ -33,6 +33,8 @@ export interface ChatViewHost {
   noteInScope(path: string): boolean | null;
   /** The index of note names: a note's canonical link and shortest unique label (note-link-display). */
   noteNames(): Pick<NoteNameIndex, 'identity' | 'has' | 'pathsIgnoringCase'>;
+  /** Saves the note's open editors before a decline; rejects when saving fails (change-highlights, Decision 6). */
+  saveOpenEditors(path: string): Promise<void>;
   /** The note picker of the chat input's `[[` completion (note-link-input); one shared instance. */
   notePicker(): Pick<NotePicker, 'notes' | 'headings' | 'insertText' | 'hashText' | 'hashChoice'>;
   deleteConversation(id: string): Promise<boolean>;

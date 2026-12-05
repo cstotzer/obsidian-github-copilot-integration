@@ -232,6 +232,7 @@ export default class CopilotPlugin extends Plugin {
       canReadNote: (path) => this.canReadNote(path),
       noteInScope: (path) => this.vaultTools?.canReadNote(path) ?? null,
       noteNames: () => this.noteNames,
+      saveOpenEditors: (path) => this.saveOpenEditors(path),
       notePicker: () => this.notePicker,
       deleteConversation: (id) => this.deleteConversation(id),
       conversationShownElsewhere: (id, view) => this.chatViews.shownElsewhere(id, view as CopilotChatView),
@@ -715,19 +716,18 @@ export default class CopilotPlugin extends Plugin {
     if (outcome) showNoteNotice(declineNoticeParts(outcome), deps);
   }
 
-  /** Saves the note's open editors; false (with the error line and the notice) when that fails, so nothing is declined. */
+  /** Saves the note's open editors; false (with the notice) when that fails, so nothing is declined. */
   async saveBeforeDecline(path: string, deps: ReturnType<typeof noteNoticeDeps> = noteNoticeDeps(this.app, this.noteNames, this.logger.forSource('vault-tools'))): Promise<boolean> {
     try {
       await this.saveOpenEditors(path);
       return true;
-    } catch (error) {
-      this.logger.forSource('vault-tools').error(`Save before decline failed: ${path}`, error);
-      showNoteNotice(saveFailedNoticeParts(path), deps);
+    } catch {
+      showNoteNotice(saveFailedNoticeParts(path), deps); // saveOpenEditors logged it.
       return false;
     }
   }
 
-  /** Saves every open Markdown editor of the note, so a decline reads what the user typed (change-highlights, Decision 6). Rejects with the first error. */
+  /** Saves every open Markdown editor of the note, so a decline reads what the user typed (change-highlights, Decision 6). Logs and rejects with the first error. */
   async saveOpenEditors(path: string): Promise<void> {
     const views = this.app.workspace
       .getLeavesOfType('markdown')
@@ -735,7 +735,10 @@ export default class CopilotPlugin extends Plugin {
       .filter((view) => view.file?.path === path);
     const results = await Promise.allSettled(views.map((view) => view.save()));
     const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-    if (failed) throw failed.reason;
+    if (failed) {
+      this.logger.forSource('vault-tools').error(`Save before decline failed: ${path}`, failed.reason);
+      throw failed.reason;
+    }
   }
 
   /** The vault tools on the settings store; their read rules go into toolRules (vault-tools, ADR 0022). */

@@ -2,8 +2,8 @@
 // set's methods for the Changed notes block, with the notices, the Decline all
 // dialog and the open-at-first-change call. It replaces the undo host.
 
-import type { ReviewRow, ReviewSet } from '../../core/vault-tools/review';
-import { declineAllNoticeParts, declineNoticeParts, leaveNoticeParts, type NoticePart } from '../../core/vault-tools/review-notices';
+import type { DeclineOutcome, ReviewRow, ReviewSet } from '../../core/vault-tools/review';
+import { declineAllNoticeParts, declineNoticeParts, leaveNoticeParts, saveFailedNoticeParts, type NoticePart } from '../../core/vault-tools/review-notices';
 import type { ConfirmOptions } from '../settings/context';
 
 export interface ReviewHost {
@@ -29,18 +29,32 @@ export interface ReviewHostDeps {
   confirm(options: ConfirmOptions): Promise<boolean>;
   /** Opens the note at the 0-based line (none: the top); a new tab when asked. */
   openAt(path: string, line: number | null, newTab: boolean): void;
+  /** Saves the note's open editors before it is declined; rejects when that fails (the failure is logged by the implementation). */
+  save(path: string): Promise<void>;
   /** Whether a note is at the vault path now. */
   exists(path: string): boolean;
   /** The note's label, for "Note not found". */
   label(path: string): string;
 }
 
-export function reviewHostFor(reviews: Pick<ReviewSet, 'list' | 'accept' | 'acceptAll' | 'decline' | 'declineAll' | 'firstChange' | 'subscribe'>, deps: ReviewHostDeps): ReviewHost {
+export function reviewHostFor(reviews: Pick<ReviewSet, 'list' | 'accept' | 'acceptAll' | 'decline' | 'firstChange' | 'subscribe'>, deps: ReviewHostDeps): ReviewHost {
+  /** Saves the note's editors; on a failure shows the notice and says so. */
+  const saved = async (path: string): Promise<boolean> => {
+    try {
+      await deps.save(path);
+      return true;
+    } catch {
+      deps.notify(saveFailedNoticeParts(path));
+      return false;
+    }
+  };
   return {
     list: (id) => reviews.list(id),
     accept: (id, path) => { reviews.accept(id, path, 'button'); },
     acceptAll: (id) => { reviews.acceptAll(id, 'all'); },
     async decline(id, path) {
+      if (!reviews.list(id).some((r) => r.path === path)) return;
+      if (!(await saved(path))) return;
       const running = reviews.decline(id, path, 'button');
       if (!running) return;
       deps.notify(declineNoticeParts(await running));
@@ -54,7 +68,17 @@ export function reviewHostFor(reviews: Pick<ReviewSet, 'list' | 'accept' | 'acce
         confirmText: 'Decline all',
       });
       if (!confirmed) return;
-      deps.notify(declineAllNoticeParts(await reviews.declineAll(id, 'all')));
+      const outcomes: DeclineOutcome[] = [];
+      for (const row of reviews.list(id)) {
+        // Each note is saved just before its own decline; one that cannot be saved is skipped and counts as not declined.
+        if (!(await saved(row.path))) {
+          outcomes.push({ type: 'failed', path: row.path });
+          continue;
+        }
+        const outcome = await reviews.decline(id, row.path, 'all');
+        if (outcome) outcomes.push(outcome);
+      }
+      deps.notify(declineAllNoticeParts(outcomes));
     },
     async open(id, path, newTab) {
       // Checked now, not when the row was drawn: a note deleted since decides (Decision 8).
