@@ -89,7 +89,9 @@ function startWorld(t) {
       fs.writeFileSync(path.join(vaultRoot, 'Projects', 'EditTwice.md'), '# Tasks\n\nTODO one\nTODO two\n');
 
       const settings = { vaultWriteToolsEnabled: true, vaultToolsFolders: [] };
-      const vaultTools = new VaultTools({ port: folderVault(vaultRoot), log: quietLog, settings: () => settings });
+      const port = folderVault(vaultRoot);
+      port.newFolder = 'Projects'; // "Default location for new notes" for a link without a folder (note-link-create)
+      const vaultTools = new VaultTools({ port, log: quietLog, settings: () => settings });
       const toolRules = new ToolRuleRegistry();
       vaultTools.registerRules(toolRules);
 
@@ -435,6 +437,29 @@ test('write: the note changed between card and answer: nothing written, "note ch
     const id = editStarts(raw)[0].data.toolCallId;
     assert.equal(state.byId[id].ending, 'refused');
     assert.equal(state.byId[id].endingReason, 'refused: note changed');
+  } finally {
+    await session.disconnect().catch(() => {});
+  }
+});
+
+test('write: a note given as a link without a folder is created by the plugin in the folder for new notes (note-link-create)', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
+  const world = await startWorld(t);
+  if (!world) return;
+  const { session, raw, cards } = await openSession(world, (event) => (event.card.toolName === 'vault_create_note' ? { type: 'allow-once' } : null));
+  try {
+    await turn(session, 'Use vault_create_note to create the note [[Scratch Link Note]] with the content "# Scratch". '
+      + 'Pass the path exactly as the link `[[Scratch Link Note]]`, call it exactly once, and do not call any other tool.');
+    const request = requested(raw).find((r) => r.toolName === 'vault_create_note');
+    t.diagnostic(`request ${JSON.stringify(request && { kind: request.kind, args: request.args })}`);
+    assert.equal(request?.kind, 'custom-tool');
+    assert.match(String(request.args?.path), /^\[\[Scratch Link Note\]\]$/, 'the CLI passes the link through unchanged');
+    const card = cards.find((c) => c.card.toolName === 'vault_create_note');
+    assert.equal(card.card.diff.path, 'Projects/Scratch Link Note.md');
+    assert.equal(card.card.mainArgNote, 'Projects/Scratch Link Note.md');
+    const end = endOf(raw, starts(raw, 'vault_create_note')[0].data.toolCallId);
+    assert.equal(end?.success, true);
+    assert.equal(fs.readFileSync(path.join(world.vaultRoot, 'Projects', 'Scratch Link Note.md'), 'utf8'), '# Scratch');
+    assert.match(String(end.result?.content ?? ''), /Created \[\[Projects\/Scratch Link Note\]\]/);
   } finally {
     await session.disconnect().catch(() => {});
   }
