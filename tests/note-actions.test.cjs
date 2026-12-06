@@ -127,6 +127,12 @@ test('note-path link: an existing note opens by its vault path; Cmd/Ctrl opens a
   assert.deepEqual(opened, [['Projects/Plan.md', '', false], ['Projects/Plan.md', '', 'tab']]);
 });
 
+test('note-path link: today the #Heading of data-href is dropped (pins the behaviour task 4.2 changes)', () => {
+  const { notes, opened } = setup(['Projects/Alpha/Plan.md']);
+  notes.open(click(noteLink('Projects/Alpha/Plan.md', 'Projects/Alpha/Plan#Goals')));
+  assert.deepEqual(opened, [['Projects/Alpha/Plan.md', '', false]]);
+});
+
 test('note-path link: a missing note never reaches openLinkText; the notice names its label; the debug line is the same', () => {
   notices.length = 0;
   const { notes, opened, entries } = setup(['A/Twin.md', 'B/Twin.md']);

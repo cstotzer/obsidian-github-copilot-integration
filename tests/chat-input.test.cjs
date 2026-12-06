@@ -52,6 +52,11 @@ test('caretOfState: first, middle and last line, and a selection', () => {
   assert.deepEqual(caretOfState(chatInputState('', options())), { onFirstLine: true, onLastLine: true, hasSelection: false });
 });
 
+test('caretOfState: a one-line text holding a link, caret after it, is on the first and last line', () => {
+  const text = 'Read [[Projects/Alpha/Plan|Plan]]';
+  assert.deepEqual(caretOfState(target(text, text.length).state), { onFirstLine: true, onLastLine: true, hasSelection: false });
+});
+
 test('history: typing is undone and redone', () => {
   let s = chatInputState('', options());
   s = type(s, 'hello');
