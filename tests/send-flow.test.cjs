@@ -235,3 +235,18 @@ test('send flow: a failed turn logs at error and a runtime loss at warn, with th
   const warn = lost.entries.find((e) => e.text.startsWith('Reply ended:'));
   assert.deepEqual([warn.level, warn.source], ['warn', 'chat-session']);
 });
+
+// ── slash-menu 1.1: a leading slash is text today ──
+
+test('send flow: "/x" and " /x" are sent as text prompts (pins what slash-menu changes for "/x")', async () => {
+  for (const [typed, sent] of [['/x', '/x'], [' /x', '/x']]) {
+    const { flow, input, thread, turns } = setup();
+    input.setText(typed);
+    const pending = flow.sendInput();
+    await flush();
+    assert.equal(turns[0].prompt, sent);
+    assert.equal(thread.messages[0].content, sent);
+    turns[0].finish({ status: 'completed', text: 'ok' });
+    await pending;
+  }
+});

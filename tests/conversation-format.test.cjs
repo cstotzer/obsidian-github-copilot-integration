@@ -261,3 +261,18 @@ test('context labels: unknown keys inside a label are not kept, the known ones a
   const read = readLabels([{ ...label(), content: 'SECRET NOTE TEXT', extra: 1 }]);
   assert.deepEqual(read.context, [label()]);
 });
+
+// ── slash-menu 1.1: a system message with an item kind this version does not know ──
+
+test('a system message whose item has an unknown kind round-trips unchanged', () => {
+  const block = { kind: 'future-kind', id: 'b1', anything: [1, 2], markdown: 7 };
+  const t = thread('1800', {
+    messages: [
+      message('m1', 'user', 'hi'),
+      message('s1', 'system', 'text', { items: [block] }),
+      message('m2', 'assistant', 'yo'),
+    ],
+  });
+  const result = parseConversation('1800', serializeConversation(t));
+  assert.deepEqual(result, { thread: t });
+});

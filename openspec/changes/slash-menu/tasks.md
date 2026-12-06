@@ -6,7 +6,7 @@ Every group ends with `npm test` and `npm run build:release` passing.
 
 ## 1. Tests first for the touched baseline
 
-- [ ] 1.1 Against today's code, add the missing tests of the evidence table (design.md): `/x` and ` /x` are sent as text (`tests/send-flow.test.cjs`); a saved `system` message is not recalled by `PromptHistory.fromThreads` (`tests/prompt-history.test.cjs`); a conversation file with a `system` message holding an unknown item kind round-trips through `parseConversation`/`serializeConversation` unchanged (`tests/conversation-format.test.cjs`); a trailing `system` message takes Regenerate away (`tests/message-regenerate.test.cjs`, pins what 3.3 changes); one `autocompletion()` with `noteLinkSource` passes the `[[` keys, `#` accept and auto-pair cases already listed. Verify: `npm test` and `npm run build:release` pass, with the existing tests named in the evidence table unchanged.
+- [x] 1.1 Against today's code, add the missing tests of the evidence table (design.md): `/x` and ` /x` are sent as text (`tests/send-flow.test.cjs`); a saved `system` message is not recalled by `PromptHistory.fromThreads` (`tests/prompt-history.test.cjs`); a conversation file with a `system` message holding an unknown item kind round-trips through `parseConversation`/`serializeConversation` unchanged (`tests/conversation-format.test.cjs`); a trailing `system` message takes Regenerate away (`tests/message-regenerate.test.cjs`, pins what 3.3 changes); one `autocompletion()` with `noteLinkSource` passes the `[[` keys, `#` accept and auto-pair cases already listed. Verify: `npm test` and `npm run build:release` pass, with the existing tests named in the evidence table unchanged.
 
 ## 2. Core: the command registry
 

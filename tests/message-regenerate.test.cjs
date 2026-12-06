@@ -258,3 +258,11 @@ test('regenerateReply: log lines hold no message text', async () => {
   await regenerateReply(r.deps, r.thread, 'a3');
   for (const e of [...ok.entries, ...r.entries]) assert.doesNotMatch(e.text, /Prompt|reply a/);
 });
+
+// ── slash-menu 1.1: a trailing system message (pins what slash-menu 3.3 changes) ──
+
+test('regenerableReplyId: a system message after the reply takes Regenerate away (today)', () => {
+  const t = threeTurns();
+  t.messages.push({ id: 'sys', role: 'system', content: 'block', timestamp: 2 });
+  assert.equal(regenerableReplyId(t), null);
+});
