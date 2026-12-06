@@ -71,3 +71,13 @@ test('help: groups by source and leaves out a command that cannot run now', () =
   assert.ok(text.includes('/compact'));
   assert.ok(!text.includes('/later'));
 });
+
+test('help: while a turn runs, a command that waits for the reply is left out (slash-menu verify 6.4)', () => {
+  const { registry } = setup();
+  registry.register({
+    id: 'cli',
+    commands: () => [{ name: 'compact', aliases: [], description: 'Compact', input: 'none', source: 'cli', whileBusy: 'queue', available: () => ({ ok: true }), run: async () => ({ kind: 'none' }) }],
+  });
+  assert.ok(!helpMarkdown(registry, { ...state, busy: true }).includes('/compact'));
+  assert.ok(helpMarkdown(registry, { ...state, busy: true }).includes('/new'));
+});

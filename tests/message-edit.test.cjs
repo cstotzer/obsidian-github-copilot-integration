@@ -224,3 +224,10 @@ test('planEdit and dropFrom: a command block after the edited message goes with 
   t2.messages.splice(2, 0, { id: 'sys', role: 'system', content: 'block', timestamp: 1 });
   assert.equal(planEdit(t2, 'u2').removed, 4);
 });
+
+test('editDialogText: a command block after the edited message is not counted in "N messages after it" (slash-menu verify 6.3)', () => {
+  const t = threeTurns();
+  t.messages.splice(4, 0, { id: 'sys', role: 'system', content: 'block', timestamp: 1 });
+  const text = editDialogText(planEdit(t, 'u2'), { draft: false });
+  assert.match(text.body, /^Edit this message\? It and the 3 messages after it are removed/);
+});

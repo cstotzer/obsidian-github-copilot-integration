@@ -1480,3 +1480,20 @@ test('sent notes: when the CLI stops unexpectedly the records are forgotten', as
   const resumed = await runTurn(manager, sessions, { ...t, sessionIds: [session.id] }, planBuilder('plan text'), { index: 1 });
   assert.ok(sentOf(resumed).includes('plan text'));
 });
+
+test('newSessionNext: a command block is not an earlier turn: a reset with only a /help block before the turn has no divider; with an earlier turn it has one (slash-menu verify 6.3)', async () => {
+  const block = { id: 'sys', role: 'system', content: 'help', timestamp: 0 };
+  const helpOnly = withMessages({ ...recorded('a', ['s-old']), newSessionNext: true }, 2);
+  helpOnly.messages.unshift(block);
+  const alone = setup();
+  const aloneEvents = [];
+  await sendAndIdle(alone.manager, alone.sessions, helpOnly, 'one', aloneEvents);
+  assert.equal(aloneEvents.some((e) => e.type === 'session-not-resumed'), false, 'a block is not an earlier turn');
+
+  const withEarlier = withMessages({ ...recorded('a', ['s-old']), newSessionNext: true }, 4);
+  withEarlier.messages.splice(2, 0, block);
+  const earlier = setup();
+  const events = [];
+  await sendAndIdle(earlier.manager, earlier.sessions, withEarlier, 'one', events);
+  assert.equal(events.filter((e) => e.type === 'session-not-resumed').length, 1);
+});

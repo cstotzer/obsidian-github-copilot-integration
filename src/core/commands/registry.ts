@@ -48,6 +48,19 @@ export interface Command {
   run(input: string, ctx: CommandContext): Promise<CommandResult>;
 }
 
+/** The reason a command that waits for, or cannot run during, a turn gives while one runs. */
+export const AFTER_THE_REPLY = 'after the reply';
+
+/**
+ * Whether `command` can run now: none whose `whileBusy` is not 'run' while a turn runs
+ * (queueing is not built yet, Decision 7), else the source's own answer. The menu, the
+ * send path and /help all read this, so a dimmed row and the notice always agree.
+ */
+export function commandAvailability(command: Command, state: CommandState): Availability {
+  if (state.busy && command.whileBusy !== 'run') return { ok: false, reason: AFTER_THE_REPLY };
+  return command.available(state);
+}
+
 export interface CommandSource {
   id: CommandSourceId;
   commands(): readonly Command[];

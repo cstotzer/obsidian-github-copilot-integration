@@ -3,7 +3,7 @@
 // Obsidian command does, through the actions the chat view gives. Pure core.
 
 import type { Command, CommandRegistry, CommandSource, CommandSourceId, CommandState } from './registry';
-import { SOURCE_ORDER } from './registry';
+import { SOURCE_ORDER, commandAvailability } from './registry';
 
 /** What the plugin's commands need from the chat view (implemented in src/ui/chat/). */
 export interface PluginCommandActions {
@@ -56,7 +56,7 @@ export function helpMarkdown(registry: CommandRegistry, state: CommandState): st
   const parts: string[] = [];
   for (const id of SOURCE_ORDER) {
     const lines = registry.list()
-      .filter((command) => command.source === id && command.available(state).ok)
+      .filter((command) => command.source === id && commandAvailability(command, state).ok)
       .map((command) => `- \`/${command.name}${command.inputHint ? ` ${command.inputHint}` : ''}\`: ${command.description}`);
     if (lines.length > 0) parts.push(`### ${SOURCE_HEADINGS[id]}\n\n${lines.join('\n')}`);
   }

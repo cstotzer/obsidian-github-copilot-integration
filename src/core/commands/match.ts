@@ -2,7 +2,7 @@
 // design.md Decision 1). A plain matcher: prefix of a name or alias first, then
 // names, aliases or descriptions that contain the text. Pure.
 
-import { SOURCE_ORDER, type Availability, type Command, type CommandState } from './registry';
+import { SOURCE_ORDER, commandAvailability, type Availability, type Command, type CommandState } from './registry';
 
 /** The most rows the menu shows. */
 export const MENU_LIMIT = 10;
@@ -23,5 +23,5 @@ export function matchCommands(list: readonly Command[], typed: string, state: Co
     && (names(command).some((n) => n.includes(text)) || command.description.toLowerCase().includes(text)));
   return [...prefix.sort(bySourceThenName), ...rest.sort(bySourceThenName)]
     .slice(0, limit)
-    .map((command) => ({ command, availability: command.available(state) }));
+    .map((command) => ({ command, availability: commandAvailability(command, state) }));
 }

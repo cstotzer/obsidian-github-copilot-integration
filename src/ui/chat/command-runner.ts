@@ -7,7 +7,7 @@
 import type { ChatMessage, ChatThread } from '../../core/chat/types';
 import type { CommandItem } from '../../core/chat/transcript/items';
 import type { ParsedCommand } from '../../core/commands/parse';
-import type { Command, CommandRegistry, CommandState } from '../../core/commands/registry';
+import { commandAvailability, type Command, type CommandRegistry, type CommandState } from '../../core/commands/registry';
 import type { Log } from '../../core/diagnostics/logger';
 import type { ChatInput } from './chat-input';
 
@@ -16,9 +16,6 @@ export const unknownCommandNotice = (name: string): string =>
   `Unknown command /${name}. Type / to see the commands; start with a space to send it as text.`;
 export const cannotRunNotice = (name: string, reason: string): string => `/${name} can't run now: ${reason}.`;
 export const failedNotice = (name: string): string => `/${name} failed. See the log.`;
-
-/** The reason a command that waits for or cannot run during a turn gives while one runs. */
-const AFTER_THE_REPLY = 'after the reply';
 
 export interface CommandRunnerDeps {
   registry: CommandRegistry;
@@ -47,12 +44,6 @@ export class CommandRunner {
 
   constructor(private readonly deps: CommandRunnerDeps) {}
 
-  /** Whether the command can run now: the source's own answer, and none that waits for a turn (not built yet) while one runs. */
-  private availability(command: Command, state: CommandState): ReturnType<Command['available']> {
-    if (state.busy && command.whileBusy !== 'run') return { ok: false, reason: AFTER_THE_REPLY };
-    return command.available(state);
-  }
-
   /**
    * Runs `parsed`, read from the input text `raw`. An unknown command and one that cannot run
    * now give a notice and leave the text; any other clears the input, ends the prompt walk,
@@ -67,7 +58,7 @@ export class CommandRunner {
       deps.notice(unknownCommandNotice(name));
       return;
     }
-    const availability = this.availability(command, deps.state());
+    const availability = commandAvailability(command, deps.state());
     if (!availability.ok) {
       deps.log.info('Command run', { name: command.name, source: command.source, result: 'unavailable', durationMs: 0 });
       deps.notice(cannotRunNotice(name, availability.reason));

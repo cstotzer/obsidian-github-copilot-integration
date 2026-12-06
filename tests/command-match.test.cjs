@@ -44,3 +44,10 @@ test('match: an unavailable row carries its reason', () => {
   assert.deepEqual(matchCommands(list, 'la', { busy: true, hasConversation: true })[0].availability, { ok: false, reason: 'after the reply' });
   assert.deepEqual(matchCommands(list, 'la', state)[0].availability, { ok: true });
 });
+
+test('match: a command that waits for the reply is dimmed "after the reply" while a turn runs and available when idle (slash-menu verify 6.4)', () => {
+  const list = [command('compact', 'cli', { whileBusy: 'queue' }), command('new')];
+  const busy = matchCommands(list, '', { busy: true, hasConversation: true });
+  assert.deepEqual(busy.map((m) => [m.command.name, m.availability]), [['new', { ok: true }], ['compact', { ok: false, reason: 'after the reply' }]]);
+  assert.deepEqual(matchCommands(list, 'com', state)[0].availability, { ok: true });
+});
