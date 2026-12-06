@@ -4,7 +4,7 @@ Known gaps: **fixes** "The chat input shows the inserted link as raw text, `[[Fo
 
 ## 1. Tests first for the touched baseline
 
-- [ ] 1.1 Against today's code, add the missing tests of the evidence table (design.md): `caretOfState` on `Read [[Projects/Alpha/Plan|Plan]]` with the caret after the link gives first and last line (`tests/chat-input.test.cjs`); a pick leaves the caret right after `]]` (extend `tests/note-link-completion.test.cjs:74`); a `data-note-path` link with `data-href` `Projects/Alpha/Plan#Goals` opens `Projects/Alpha/Plan.md` without the heading today (`tests/note-actions.test.cjs`, pins the behaviour task 4.2 changes). Verify: `npm test` and `npm run build:release` pass, with the existing tests named in the evidence table unchanged.
+- [x] 1.1 Against today's code, add the missing tests of the evidence table (design.md): `caretOfState` on `Read [[Projects/Alpha/Plan|Plan]]` with the caret after the link gives first and last line (`tests/chat-input.test.cjs`); a pick leaves the caret right after `]]` (extend `tests/note-link-completion.test.cjs:74`); a `data-note-path` link with `data-href` `Projects/Alpha/Plan#Goals` opens `Projects/Alpha/Plan.md` without the heading today (`tests/note-actions.test.cjs`, pins the behaviour task 4.2 changes). Verify: `npm test` and `npm run build:release` pass, with the existing tests named in the evidence table unchanged.
 
 ## 2. Core: the input's links
 
