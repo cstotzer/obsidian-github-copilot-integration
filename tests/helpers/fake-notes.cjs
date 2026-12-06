@@ -46,6 +46,7 @@ function fakeNotes(paths, { basePath = '/vault', platform = 'other', inScope = (
     // A test may change `files` after the resolver was made: no stale index.
     noteIdentity: (path, subpath) => { names.invalidate(); return names.identity(path, subpath); },
     noteExists: (path) => { names.invalidate(); return names.has(path); },
+    noteInScope: (path) => inScope(path),
   };
   return notes;
 }

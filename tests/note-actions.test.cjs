@@ -174,6 +174,12 @@ test('note-path link: the hover preview still gets the canonical link', () => {
   assert.equal(triggered[0][1].linktext, 'Projects/Plan');
 });
 
+test('the resolver: noteInScope asks the host; no vault tools service gives null', () => {
+  assert.equal(setup(['Plan.md'], { inScope: (p) => p === 'Plan.md' }).notes.resolver().noteInScope('Plan.md'), true);
+  assert.equal(setup(['Plan.md'], { inScope: () => false }).notes.resolver().noteInScope('Plan.md'), false);
+  assert.equal(setup(['Plan.md'], { inScope: () => null }).notes.resolver().noteInScope('Plan.md'), null);
+});
+
 test('the resolver: noteIdentity and noteExists follow the vault\'s note names', () => {
   const { notes } = setup(['A/Twin.md', 'B/Twin.md', 'Plan.md']);
   const resolver = notes.resolver();

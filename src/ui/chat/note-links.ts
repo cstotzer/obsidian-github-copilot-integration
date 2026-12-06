@@ -15,6 +15,17 @@ export const UNRESOLVED_CLASS = 'is-unresolved';
 export const CREATE_MARK = 'data-note-create';
 
 /**
+ * Whether a link looks unresolved (note-link-input-pills, Decisions 3 and 14): its note does not exist, or it is
+ * a Markdown note the vault tools' scope refuses (the agent cannot read it). Without a vault tools service the
+ * scope is not checked; a non-Markdown file never is.
+ */
+export function linkLooksUnresolved(notes: NoteResolver, linktext: string): boolean {
+  const path = notes.resolveNote(linktext);
+  if (!path) return true;
+  return isNotePath(path) && notes.noteInScope(path) === false;
+}
+
+/**
  * A link to a note as `MarkdownRenderer` draws one (design.md, finding 1):
  * `a.internal-link` with the link text in `data-href` and `href`, opened by
  * the chat view's handler.

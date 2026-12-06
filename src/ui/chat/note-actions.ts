@@ -68,6 +68,7 @@ export class NoteActions {
       },
       noteIdentity: (path, subpath) => this.host.noteNames().identity(path, subpath),
       noteExists: (path) => this.host.noteNames().has(path),
+      noteInScope: (path) => this.host.noteInScope(path),
     };
   }
 
