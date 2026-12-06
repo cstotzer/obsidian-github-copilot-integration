@@ -139,10 +139,20 @@ export function readMessage(stored: ChatMessage): ChatMessage {
   return message;
 }
 
+/**
+ * A system message (a command block) whose items were all malformed: dropped, the
+ * other messages stay (chat-commands, "A block that cannot be read"). One that
+ * never had items is kept as stored.
+ */
+function leftEmpty(stored: ChatMessage): boolean {
+  if (stored.role !== 'system' || !Array.isArray(stored.items) || stored.items.length === 0) return false;
+  return readSavedItems(stored.items).length === 0;
+}
+
 /** A stored conversation (a file, or a legacy one from data.json) as a valid ChatThread, or null. */
 export function readThread(value: unknown): ChatThread | null {
   if (!isChatThread(value)) return null;
-  const thread: ChatThread = { ...value, messages: value.messages.filter(isChatMessage).map(readMessage) };
+  const thread: ChatThread = { ...value, messages: value.messages.filter(isChatMessage).filter((stored) => !leftEmpty(stored)).map(readMessage) };
   if ('sessionIds' in thread) {
     if (Array.isArray(thread.sessionIds)) {
       thread.sessionIds = thread.sessionIds.filter((id): id is string => typeof id === 'string' && id !== '');

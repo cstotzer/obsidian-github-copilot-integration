@@ -5,7 +5,7 @@
 // its ending, with the detail cut (tool-block-outcomes, Decision 6).
 
 import { isToolEnding } from './ending';
-import { ITEM_KINDS, type PermissionItem, type SavedItem, type SubagentItem, type ToolItem, type TranscriptItem } from './items';
+import { ITEM_KINDS, type CommandItem, type PermissionItem, type SavedItem, type SubagentItem, type ToolItem, type TranscriptItem } from './items';
 import { omit } from './omit';
 
 export const SAVED_OUTPUT_MAX = 2_000;
@@ -77,6 +77,12 @@ function savedPermission(item: PermissionItem): PermissionItem {
   return saved;
 }
 
+/** A command block with its result cut at SAVED_OUTPUT_MAX characters; `truncated` holds the dropped count (chat-commands). */
+function savedCommand(item: CommandItem): CommandItem {
+  const markdown = cut(item.markdown, SAVED_OUTPUT_MAX);
+  return { ...omit(item, ['truncated']), markdown: markdown.text ?? '', ...(markdown.dropped + (item.truncated ?? 0) > 0 ? { truncated: markdown.dropped + (item.truncated ?? 0) } : {}) };
+}
+
 /** The compact form of a reply's items (the tree from transcriptTree, or saved items). */
 export function toSavedItems(items: readonly TranscriptItem[]): SavedItem[] {
   let budget = SAVED_MAX_ITEMS;
@@ -95,6 +101,8 @@ export function toSavedItems(items: readonly TranscriptItem[]): SavedItem[] {
         out.push(savedTool(item));
       } else if (item.kind === 'permission') {
         out.push(savedPermission(item));
+      } else if (item.kind === 'command') {
+        out.push(savedCommand(item));
       } else if (item.kind === 'subagent') {
         if (depth >= SAVED_MAX_DEPTH) {
           const dropped = countItems(item.items) + (item.droppedItems ?? 0);
@@ -143,6 +151,8 @@ export function isSavedItem(value: unknown): value is SavedItem {
       return typeof value.text === 'string';
     case 'permission':
       return typeof value.state === 'string' && typeof value.requestKind === 'string' && typeof value.toolName === 'string';
+    case 'command':
+      return typeof value.name === 'string' && typeof value.markdown === 'string';
     case 'reasoning':
       return false;
     default:

@@ -276,3 +276,31 @@ test('a system message whose item has an unknown kind round-trips unchanged', ()
   const result = parseConversation('1800', serializeConversation(t));
   assert.deepEqual(result, { thread: t });
 });
+
+// ── slash-menu 3.1: command blocks in a conversation file ──
+
+const block = (id, extra = {}) => ({ kind: 'command', id, name: 'help', source: 'plugin', typed: '/help', markdown: '- /new', at: 1, ...extra });
+
+test('a /help block round-trips', () => {
+  const t = thread('1900', {
+    messages: [message('m1', 'user', 'hi'), message('m2', 'assistant', 'yo'), message('s1', 'system', '- /new', { items: [block('b1')] })],
+  });
+  assert.deepEqual(parseConversation('1900', serializeConversation(t)), { thread: t });
+});
+
+test('a block whose result is not text is dropped with its message; the other messages stay in order', () => {
+  const t = thread('1901', {
+    messages: [
+      message('m1', 'user', 'hi'),
+      message('s1', 'system', 'x', { items: [block('b1', { markdown: 42 })] }),
+      message('m2', 'assistant', 'yo'),
+    ],
+  });
+  const result = parseConversation('1901', serializeConversation(t));
+  assert.deepEqual(result.thread.messages.map((m) => m.id), ['m1', 'm2']);
+});
+
+test('a system message without items is kept as stored', () => {
+  const t = thread('1902', { messages: [message('s1', 'system', 'plain'), message('m1', 'user', 'hi')] });
+  assert.deepEqual(parseConversation('1902', serializeConversation(t)), { thread: t });
+});

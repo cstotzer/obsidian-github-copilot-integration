@@ -200,3 +200,20 @@ test('baseline (note-link-replies): a reply holding a vault path is saved as the
   assert.equal(saved[0].markdown, md);
   assert.equal(S.readSavedItems(JSON.parse(JSON.stringify(saved)))[0].markdown, md);
 });
+
+// ── slash-menu 3.1: the command item ──
+
+const commandItem = (extra = {}) => ({ kind: 'command', id: 'c1', name: 'help', source: 'plugin', typed: '/help', markdown: '### Plugin', at: 5, ...extra });
+
+test('saved: a command block keeps its fields; a long result is cut with the dropped count', () => {
+  const [short] = S.toSavedItems([commandItem()]);
+  assert.deepEqual(short, commandItem());
+  const [long] = S.toSavedItems([commandItem({ markdown: 'x'.repeat(S.SAVED_OUTPUT_MAX + 30) })]);
+  assert.equal(long.markdown.length, S.SAVED_OUTPUT_MAX);
+  assert.equal(long.truncated, 30);
+});
+
+test('saved: readSavedItems keeps a well-formed command block and drops one whose markdown is not text', () => {
+  const items = S.readSavedItems([commandItem(), commandItem({ id: 'c2', markdown: 7 })]);
+  assert.deepEqual(items.map((i) => i.id), ['c1']);
+});
