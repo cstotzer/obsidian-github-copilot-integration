@@ -76,7 +76,7 @@ function buildPlainWithLinks(el: HTMLElement, text: string, notes: NoteResolver)
     if (seg.kind === 'link') {
       // The user's text stays plain: an embed is a link, not embedded content.
       const a = noteLinkEl(seg.linktext, seg.display);
-      if (!notes.resolveNote(seg.linktext)) a.addClass(UNRESOLVED_CLASS);
+      if (linkLooksUnresolved(notes, seg.linktext)) a.addClass(UNRESOLVED_CLASS);
       el.appendChild(a);
     } else {
       // Text, and code spans with their backticks, as typed.
@@ -145,13 +145,13 @@ export function appendPlainWithNoteLinks(
  * their content are left alone. Resolves all links first, so a resolver that
  * throws leaves the DOM unchanged.
  */
-function markLinks(el: HTMLElement, notes: NoteResolver): void {
+function markLinks(el: HTMLElement, notes: NoteResolver, scope: boolean): void {
   const marks: [Element, boolean][] = [];
   for (const a of Array.from(el.querySelectorAll('a.internal-link'))) {
     if (a.closest('.internal-embed')) continue;
     const linktext = a.getAttribute('data-href') ?? a.getAttribute('href');
     if (!linktext || isExternalHref(linktext)) continue;
-    marks.push([a, !notes.resolveNote(linktext)]);
+    marks.push([a, scope ? linkLooksUnresolved(notes, linktext) : !notes.resolveNote(linktext)]);
   }
   for (const [a, missing] of marks) a.toggleClass(UNRESOLVED_CLASS, missing);
 }
@@ -162,10 +162,15 @@ function markLinks(el: HTMLElement, notes: NoteResolver): void {
  * nothing changes; when the resolver fails (logged) the block keeps
  * Obsidian's render.
  */
-export function markUnresolved(el: HTMLElement, ctx: Pick<RenderContext, 'notes' | 'log'>, messageId: string): void {
+export function markUnresolved(
+  el: HTMLElement,
+  ctx: Pick<RenderContext, 'notes' | 'log'>,
+  messageId: string,
+  options: { scope?: boolean } = {},
+): void {
   if (!ctx.notes) return;
   try {
-    markLinks(el, ctx.notes);
+    markLinks(el, ctx.notes, options.scope === true);
   } catch (error) {
     ctx.log.error('Unresolved links could not be marked', { message: messageId }, error);
   }

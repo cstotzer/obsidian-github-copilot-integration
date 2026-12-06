@@ -209,3 +209,13 @@ test('linkLooksUnresolved: missing is true; in scope false; out of scope Markdow
   assert.equal(linkLooksUnresolved(scoped, 'Private/pic.png'), false);
   assert.equal(linkLooksUnresolved(fakeNotes(files, { inScope: () => null }), 'Private/Plan'), false);
 });
+
+test('markUnresolved: a reply block does not apply the scope; with { scope: true } it does', () => {
+  const notes = fakeNotes(['Private/Plan.md'], { inScope: () => false });
+  const reply = rendered((p) => internal(p, 'Private/Plan', 'Plan'));
+  markUnresolved(reply, context(notes).ctx, 'r1');
+  assert.deepEqual(unresolved(reply), []);
+  const user = rendered((p) => internal(p, 'Private/Plan', 'Plan'));
+  markUnresolved(user, context(notes).ctx, 'u1', { scope: true });
+  assert.deepEqual(unresolved(user), ['Plan']);
+});

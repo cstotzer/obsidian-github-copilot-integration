@@ -17,5 +17,6 @@ export async function renderUserMessage(el: HTMLElement, text: string, ctx: Rend
     ctx.log.warn('User message could not be rendered as Markdown, showing plain text', { message: messageId }, error);
     return;
   }
-  markUnresolved(el, ctx, messageId);
+  // The same look as in the input: a note the agent may not read looks unresolved too (note-link-input-pills, Decision 14).
+  markUnresolved(el, ctx, messageId, { scope: true });
 }

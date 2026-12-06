@@ -74,3 +74,25 @@ test('user markdown: a failed render falls back to plain text with wikilinks and
   assert.match(entries[0].text, /render boom/);
   assert.doesNotMatch(entries[0].text, /secret/);
 });
+
+// ── note-link-input-pills 4.5: the sent message looks as the input did (Decision 14) ──
+
+const SCOPED = ['Projects/Plan.md', 'Private/Plan.md'];
+const projectsOnly = (path) => path.startsWith('Projects/');
+
+test('user markdown: a note outside the allowed folders looks unresolved, in range it does not', async () => {
+  const el = createDiv();
+  const { ctx, entries } = context({ notes: fakeNotes(SCOPED, { inScope: projectsOnly }) });
+  await renderUserMessage(el, 'Read [[Private/Plan|Plan]] and [[Projects/Plan]]', ctx, 'u1');
+  const [outside, inside] = el.querySelectorAll('a.internal-link');
+  assert.equal(outside.hasClass('is-unresolved'), true);
+  assert.equal(inside.hasClass('is-unresolved'), false);
+  assert.equal(entries.length, 0);
+});
+
+test('user markdown: the plain fallback gives the same look', async () => {
+  const el = createDiv();
+  const { ctx } = context({ fail: true, notes: fakeNotes(SCOPED, { inScope: projectsOnly }) });
+  await renderUserMessage(el, 'Read [[Private/Plan|Plan]]', ctx, 'u1');
+  assert.equal(el.querySelector('a.internal-link').hasClass('is-unresolved'), true);
+});

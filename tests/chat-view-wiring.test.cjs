@@ -335,3 +335,55 @@ test('wiring: switching conversations accepts the reviews with one notice; a sec
   await ui.view.conversations.deleting('b');
   assert.equal(world.reviews.openCount, 0);
 });
+
+// ── note-link-input-pills 4.3: links in the input ──
+
+test('wiring: the input is mounted with the note resolver for its links', async () => {
+  const ui = await openView();
+  assert.equal(typeof ui.input.options.links.notes.resolveNote, 'function');
+  assert.equal(typeof ui.input.options.links.notes.noteInScope, 'function');
+});
+
+test('wiring: a click on a link in the input row opens it, Cmd-click or a middle click a new tab, a right click nothing', async () => {
+  const ui = await openView();
+  const row = ui.content.find('copilot-chat-input-row');
+  const link = new FakeElement('a', { cls: 'internal-link copilot-input-note-link', attr: { 'data-href': 'Projects/Plan', 'data-note-path': 'Projects/Plan.md' } });
+  row.appendChild(link);
+  let prevented = 0;
+  row.dispatch('click', { target: link, preventDefault() { prevented++; } });
+  assert.equal(prevented, 1);
+  assert.deepEqual(ui.opened, [['Projects/Plan.md', '', false]]);
+  row.dispatch('click', { target: link, metaKey: true, preventDefault() {} });
+  row.dispatch('auxclick', { target: link, button: 1, preventDefault() {} });
+  assert.equal(ui.opened.length, 3);
+  row.dispatch('auxclick', { target: link, button: 2, preventDefault() {} });
+  assert.equal(ui.opened.length, 3, 'a right click opens nothing');
+});
+
+test('wiring: a click beside a link is not prevented; the hover over a link triggers the preview', async () => {
+  const ui = await openView();
+  const row = ui.content.find('copilot-chat-input-row');
+  const other = row.createDiv({ cls: 'cm-line' });
+  let prevented = 0;
+  row.dispatch('click', { target: other, preventDefault() { prevented++; } });
+  assert.equal(prevented, 0);
+  assert.deepEqual(ui.opened, []);
+  const triggered = [];
+  ui.view.app.workspace.trigger = (...args) => triggered.push(args);
+  const link = row.createEl('a', { cls: 'internal-link copilot-input-note-link', attr: { 'data-href': 'Plan' } });
+  row.dispatch('mouseover', { target: link });
+  assert.equal(triggered.length, 1);
+  assert.equal(triggered[0][1].linktext, 'Plan');
+});
+
+test('wiring: a press on a link in the input is prevented for the left and middle button, not elsewhere', async () => {
+  const ui = await openView();
+  const row = ui.content.find('copilot-chat-input-row');
+  const link = row.createEl('a', { cls: 'internal-link copilot-input-note-link', attr: { 'data-href': 'Plan' } });
+  const other = row.createDiv({ cls: 'cm-line' });
+  const count = (target, button) => { let n = 0; row.dispatch('mousedown', { target, button, preventDefault() { n++; } }); return n; };
+  assert.equal(count(link, 0), 1);
+  assert.equal(count(link, 1), 1);
+  assert.equal(count(link, 2), 0);
+  assert.equal(count(other, 0), 0);
+});

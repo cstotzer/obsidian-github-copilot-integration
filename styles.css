@@ -811,6 +811,25 @@
   caret-color: var(--text-normal);
 }
 
+/* A link drawn in the input (note-link-input-pills): Obsidian's link colour and unresolved look,
+   a pointer, and no change of height next to the caret. */
+.copilot-chat-input a.copilot-input-note-link {
+  color: var(--link-color);
+  text-decoration: var(--link-decoration);
+  cursor: pointer;
+}
+
+.copilot-chat-input a.copilot-input-note-link:hover {
+  color: var(--link-color-hover);
+  text-decoration: var(--link-decoration-hover);
+}
+
+.copilot-chat-input a.copilot-input-note-link.is-unresolved {
+  color: var(--link-unresolved-color);
+  opacity: var(--link-unresolved-opacity);
+  text-decoration-color: var(--link-unresolved-decoration-color);
+}
+
 .copilot-chat-input .cm-placeholder {
   color: var(--text-faint);
 }
