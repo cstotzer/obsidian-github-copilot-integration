@@ -32,7 +32,7 @@ All quoted from the draft `drafts/slash-menu.md`, section 4, "decided 2026-12-07
 - **S6, Accepted.** A command's result is a transcript block, saved, not sent to the model.
 - **S7, Accepted.** Editor actions in the menu later.
 
-### Decision 1 (Q1, Proposed). Core holds the registry, parsing and matching; UI holds the menu, keys and the block
+### Decision 1 (Q1, accepted by Christoph on 2026-12-06 (gate P)). Core holds the registry, parsing and matching; UI holds the menu, keys and the block
 
 `src/core/commands/` (new folder; the `src/core/**/*.ts` lint block in `eslint.config.mjs:70` covers it, confirmed):
 
@@ -73,7 +73,7 @@ Wiring in `main.ts` and `chat-view.ts`: one `CommandRegistry` per chat view (sou
 
 Alternative considered: a registry on the plugin, shared by all views. Rejected because the CLI source's list depends on the session of the conversation a view shows.
 
-### Decision 2 (Q2, Proposed). One completion, two sources, one keymap
+### Decision 2 (Q2, accepted by Christoph on 2026-12-06 (gate P)). One completion, two sources, one keymap
 
 `inputCompletion({ notes?, commands? })` in `src/ui/chat/input-completion.ts` returns:
 
@@ -99,18 +99,18 @@ Prec.highest(hashAccept(notes)),                                 // only with `n
 
 Alternative considered: two `autocompletion()` extensions in separate compartments. Rejected: the facet merges across compartments too, so it conflicts the same way.
 
-### Decision 3 (Q3, Proposed). The send path checks for a command first
+### Decision 3 (Q3, accepted by Christoph on 2026-12-06 (gate P)). The send path checks for a command first
 
 - **Where.** `SendFlow.sendInput()` reads `input.text` raw and calls `parseCommandLine(raw)` **before** the trim and before the "no active conversation" check and the queue. A parsed command goes to `CommandRunner.run(parsed)`; `null` continues to today's path unchanged.
 - **The rules of `parseCommandLine`.** Skip leading lines that are empty or whitespace only. If the first other line starts with `/` at column 0, its first word (up to whitespace or the end) is the command word; the rest of the text after one separating space (later lines included) is the input, with surrounding whitespace removed. The word is a command form only if it matches `/[A-Za-z][A-Za-z0-9_-]*`. A first line that starts with a space or tab is not a command (the escape S3 promises). A word holding a further `/` or other characters (`/Users/me`, `/2026`, `//`) is not a command form and is sent as text (Decision 8). A command form whose name `find()` does not know is **unknown**.
-- **Unknown.** Notice "Unknown command /x. Type / to see the commands; start with a space to send it as text." (the draft's text). The text stays; nothing else happens. Debug log with the name (Decision 9).
-- **Known, not available now.** Notice "/name can't run now: <reason>." The text stays.
+- **Unknown.** The "unknown" notice (Texts, below; the draft's text). The text stays; nothing else happens. Debug log with the name (Decision 9).
+- **Known, not available now.** The "can't run now" notice (Texts). The text stays.
 - **Known and available.** The input is cleared, the prompt walk ends, the raw text (trimmed) is recorded for recall with `PromptInput.record()`, the command runs. **The selection chip and the context chips are not taken**: they stay for the next message (a command is not a message; the chip would otherwise vanish without being sent anywhere). `/new` then leaves the conversation as the button does, which handles the chip as today.
-- **A run that throws** (or returns a result this change cannot handle): error log (Decision 9) and the notice "/name failed. See the log."; the input stays cleared.
+- **A run that throws** (or returns a result this change cannot handle): error log (Decision 9) and the "failed" notice (Texts); the input stays cleared.
 - **While a turn runs.** `whileBusy: 'run'` runs at once (every built-in). `'unavailable'` is the not-available case above. `'queue'` is declared for change 2 (Decision 7).
 - **Recall.** `record()` keeps a command for this Obsidian session, as for any sent prompt. After a restart `fromThreads()` reads only user messages, so commands are gone, and a command block (role `system`) is never a prompt. This keeps the conversation file free of the command text for `/rename` and `/history` (they leave no block) and needs no change to the recall requirement.
 
-### Decision 4 (Q4, Proposed). A command block is a `system` message holding one `command` item
+### Decision 4 (Q4, accepted by Christoph on 2026-12-06 (gate P); extended by gate-P finding F4). A command block is a `system` message holding one `command` item
 
 - **Transcript item (ADR 0019).** A new kind in `TranscriptItem`: `CommandItem { kind: 'command'; id; name; source; typed: string; markdown: string; at; truncated?: number }`. ADR 0019's consequence "every capability that adds to a reply adds a kind" and its context line "chat-commands: command results" are followed; a renderer `renderers/command-block.ts` draws it.
 - **Message.** The block lives in `thread.messages` as `{ role: 'system', id, content: markdown, timestamp, items: [commandItem] }`, appended at the end of the conversation when the command finishes (after a streaming reply too, if one runs). `content` holds the result's Markdown so a version without the kind still shows something readable.
@@ -119,19 +119,20 @@ Alternative considered: two `autocompletion()` extensions in separate compartmen
 - **Format version stays 1.** An older plugin (1.5.0-dev.x) reads the file: `ROLES` already accepts `system`; `isSavedItem` keeps the unknown kind `command` (shown as nothing); `MessageView` shows the `system` message like a user prompt with its `content`, without Edit; `regenerableReplyId` then offers no Regenerate on a reply followed by a block; recall and title ignore it. It saves the message back unchanged (unknown keys kept). Nothing is lost or misread, so raising `CONVERSATION_FORMAT` (which would make every conversation with a `/help` read-only in older versions, "A conversation saved by a newer version is not overwritten") is not worth it.
 - **Never sent, no rewind point (ADR 0028).** Nothing replays messages into a prompt (Context), so the block never reaches the model. It has no `cli` record, so it is never a rewind target; `planEdit` only plans for `user` messages.
 - **Edit and Regenerate step over it.** Edit removes the edited message and everything after it, blocks included (`dropFrom`, unchanged). `regenerableReplyId` looks at the last message **that is not `system`**: a reply followed only by blocks still offers Regenerate, and regenerating drops from its user message on, blocks included (same rule as Edit).
-- **Conversation's own messages.** A helper `ownMessages(thread)` (user and assistant only) in `src/core/chat/types.ts` is used where "messages" means the conversation's content: `Conversations.createNew()` ("is the current one empty"), the store's empty-at-load removal (`store.ts:183`), `lastActivity()` (retention: a block is not activity; `thread.updated` is not changed by a block either), and the "earlier turns" divider count (`session-manager.ts:217`). Title (`titles.ts:30`) and recall already read only `user`. Delete and `messageCount` in the index keep counting every message (a help-only conversation can still be deleted; the count is informational).
+- **Conversation's own messages.** A helper `ownMessages(thread)` (user and assistant only) in `src/core/chat/types.ts` is used where "messages" means the conversation's content: `Conversations.createNew()` ("is the current one empty"), the store's empty-at-load removal (`store.ts:183`), `lastActivity()` (retention: a block is not activity; `thread.updated` is not changed by a block either), the "earlier turns" divider count (`session-manager.ts:217`), and `ConversationStore.summaries()` (`src/core/conversation-history/store.ts:332`), which feeds the history list (`src/ui/chat/conversations.ts:208`, `history-modal.ts:45`) and the conversation shown after a delete (`conversations.ts:108`): a help-only conversation is not listed in the history and is never "the other conversation that has messages" (gate-P finding F4). Title (`titles.ts:30`) and recall already read only `user`. Delete keeps working on every conversation (a help-only conversation that is current can still be deleted from its toolbar).
+- **Message count (gate-P finding F4, the review's pick, accepted by Christoph on 2026-12-06 (gate P)).** The history's message count counts only the conversation's own messages: `summarize()` (`src/core/conversation-history/titles.ts:71`) and the index's `messageCount` (`serializeIndex`, `src/core/conversation-history/format.ts:199`) use `ownMessages(thread).length`, so the number matches what "messages" means everywhere else. The index is rebuilt from the conversations whenever it is written, so no migration is needed; an older plugin reading the index only shows the number.
 
-### Decision 5 (Q5, Proposed). Only `/help` leaves a block
+### Decision 5 (Q5, accepted by Christoph on 2026-12-06 (gate P)). Only `/help` leaves a block
 
 `/new`, `/history` and `/rename` change something the user sees at once (a new empty conversation, the picker, the toolbar title); a block saying so would be noise, and in `/new`'s case would land in the conversation just left. `/help`'s result is information with nowhere else to go. Change 2's `text` results also become blocks.
 
-### Decision 6 (Q6 and Q7, Proposed). Dimmed rows, keyboard, input methods and screen readers
+### Decision 6 (Q6 and Q7, accepted by Christoph on 2026-12-06 (gate P)). Dimmed rows, keyboard, input methods and screen readers
 
 - **Dimmed row.** `optionClass` adds `is-unavailable`: the name and description at `--text-faint`, and the reason in place of the description, in italics ("after the reply"). It stays selectable (so the user can read it with the keyboard). Enter or Tab on it only inserts `/name ` (never runs, even for a no-input command); sending it then shows the "can't run now" notice. Rationale: a notice from the menu itself would fire on every Enter while the user only meant to pick.
 - **Input methods.** Every accept key declines while `view.composing` (as the `[[` keys do today), and the chat's Enter does too (`chat-input.ts:58`), so the Enter that confirms a composition neither accepts a row nor runs a command. A (human) check with a real IME joins the existing ones (proposal, Known gaps).
 - **Screen readers.** CodeMirror's list is a `listbox` of `option`s with `aria-selected`; the option's accessible name is its text: "/rename Rename this conversation [title]" (plus "Skill" or "Copilot CLI" later, plus the reason on a dimmed row). The tag is text, not an icon. The command block's header is a `button` with `aria-expanded`.
 
-### Decision 7 (Proposed). How later sources plug in
+### Decision 7 (accepted by Christoph on 2026-12-06 (gate P)). How later sources plug in
 
 - **CLI (change 2).** A `CommandSource` with `id: 'cli'` built over the `CopilotSession` port; each allowlisted command maps `allowDuringAgentExecution: false` to `whileBusy: 'queue'`, `availableAtSessionStart: false` to `available: { ok: false, reason: 'needs a conversation' }` before the first message; `run` returns `block` for `text` (ANSI stripped with the existing `stripAnsi`, `src/core/chat/transcript/ansi.ts`) and `turn` for `agent-prompt`. It reports `commands.changed` through `onChange`.
 - **Queueing (`whileBusy: 'queue'`).** Change 2 adds it: `sendInput` queues the raw text as today's queue does, and the queue's dequeue path (`SendFlow.sendText`) calls the same `parseCommandLine` + runner before running a turn. This change's runner treats `'queue'` as not available ("after the reply"), so nothing can queue a command by accident.
@@ -139,17 +140,33 @@ Alternative considered: two `autocompletion()` extensions in separate compartmen
 - **Skills (change 3).** A source with `id: 'skills'`, rows tagged "Skill", `run` returning `turn`.
 - The registry's types above do not change for either.
 
-### Decision 8 (new, Proposed). A first word with a further `/` is text
+### Decision 8 (Q8, accepted by Christoph on 2026-12-06 (gate P)). A first word that cannot be a command name is text
 
-S3 blocks an unknown `/x`. Without this rule a message that starts with a path (`/Users/me/notes is empty`, `/2026 plan`) would be blocked as an unknown command, though no command can have that name. Command names are `[A-Za-z][A-Za-z0-9_-]*` (the CLI's names fit: `compact`, `list-dirs`); a first word outside that shape is sent as text. The leading-space escape still works for everything else.
+S3 blocks an unknown `/x`. Without this rule a message that starts with a path or a number (`/Users/me/notes is empty`, `/2026 plan`) would be blocked as an unknown command, though no command can have that name. A command name starts with a letter and holds only letters, digits, `-` and `_` (`[A-Za-z][A-Za-z0-9_-]*`; the CLI's names fit: `compact`, `list-dirs`). A first word outside that shape (`/Users/me`, `/2026`, `//`, `/help?`) is sent as text; only a first word in that shape that no command registers is unknown. The leading-space escape still works for everything else. The chat-commands requirement "An unknown command is not sent" states this as behaviour (gate-P finding F2).
 
-### Decision 9 (Proposed). Logging, and dotted sub-sources
+### Decision 9 (Q9, accepted by Christoph on 2026-12-06 (gate P)). Logging, and dotted sub-sources
 
 Source `chat-commands` (ADR 0015). **ADR 0015's naming rule does not allow a dotted sub-source as written**: a source is "the capability name from `openspec/config.yaml` … or the module name for code without one", and no source today has a dot. Pick: changes 2 and 3 log under `chat-commands` too and say which source in a detail (`{ source: 'cli' }`), as every line here already does. That keeps ADR 0015 unchanged and needs no decision in those changes. (Alternative: amend ADR 0015 to allow `<capability>.<part>`; only worth it if the log level ever becomes per source.)
 
+### Texts
+
+The exact strings the specs describe (gate-P finding F3: specs describe them, this table holds them). The `/rename` description and hint, the source tags and the three notices come from the plan as reviewed; the descriptions of `/new`, `/help` and `/history` are new in UPDATE-1 (worded after the toolbar buttons and Obsidian commands) and stay **Proposed** until gate P.
+
+| Where | Text |
+| --- | --- |
+| `/new` description | Start a new conversation |
+| `/help` description | Show the commands |
+| `/history` description | Open the conversation history |
+| `/rename` description, hint | Rename this conversation · `[title]` |
+| `/help` block heading for the plugin's commands | Plugin |
+| Source tags (changes 2 and 3) | Skill · Copilot CLI |
+| Notice, unknown command (Decision 3, the draft's text) | Unknown command /x. Type / to see the commands; start with a space to send it as text. |
+| Notice, cannot run now (Decision 3) | /name can't run now: <reason>. |
+| Notice, failed (Decision 3) | /name failed. See the log. |
+
 ### ADR
 
-[ADR 0039](../../../docs/adr/0039-the-plugin-owns-the-slash-menu-and-sources-register-commands.md) (Proposed): the plugin interprets every `/`; nothing passes to the CLI by default; a CLI command is reachable only through an allowlisted source; sources register into one core registry in a fixed order. It records option B's boundary for changes 2 and 3 and every later source.
+[ADR 0039](../../../docs/adr/0039-the-plugin-owns-the-slash-menu-and-sources-register-commands.md) (Accepted by Christoph on 2026-12-06, gate P): the plugin interprets every `/`; nothing passes to the CLI by default; a CLI command is reachable only through an allowlisted source; sources register into one core registry in a fixed order. It records option B's boundary for changes 2 and 3 and every later source.
 
 ### Architecture (ADR 0011)
 
@@ -203,8 +220,10 @@ Each gets a test with the recording `Log` fake (tasks.md).
 | The user starts a new conversation (conversation-history) | `conversations.ts:69` | `ownMessages` | `tests/conversations.test.cjs` |
 | Empty conversations are removed at load | `store.ts:183` | `ownMessages` | `tests/conversation-store.test.cjs` |
 | Retention last activity | `retention.ts:34` | `ownMessages` | `tests/conversation-retention.test.cjs` |
+| The user finds an earlier conversation in the history (conversation-history) | `store.ts:332` (`summaries`), `titles.ts:71` (`summarize`), `format.ts:199` (index count) | `ownMessages` for the filter and the count | `tests/conversation-store.test.cjs`, `tests/conversation-titles.test.cjs` |
+| Deleting the conversation on screen shows another (conversation-history) | `conversations.ts:108` | unchanged (reads `summaries()`) | `tests/conversations.test.cjs` |
 | The last reply offers Regenerate (chat-controls) | `message-regenerate.ts:13` | skips trailing `system` | `tests/message-regenerate.test.cjs`; new 1.1: today a trailing `system` message takes Regenerate away (pins what 3.x changes) |
-| Edit removes the message and the ones after it (chat-controls) | `message-edit.ts:28`, `:74` | unchanged | `tests/message-edit.test.cjs` |
+| Edit removes the message and the ones after it (chat-controls) | `src/core/chat-session/message-edit.ts:29` (`planEdit`), `:74` | unchanged | `tests/message-edit.test.cjs` |
 | Enter that confirms a composition does not send (chat-session) | `chat-input.ts:58` | unchanged | `tests/chat-input.test.cjs:107`, `:333` |
 
 Tests run on the real CodeMirror libraries where the chat input tests already do (`@codemirror/state`, `view`, `commands`, `autocomplete` from `node_modules`).
@@ -223,4 +242,4 @@ No settings, no settings version, no conversation format change. Rollback: a dow
 
 ## Open Questions
 
-None that change the specs or tasks. The Proposed decisions above go to gate P.
+None. Decisions 1 to 9 and ADR 0039 were accepted by Christoph on 2026-12-06 (gate P), with findings F1 to F5 folded in by UPDATE-1.

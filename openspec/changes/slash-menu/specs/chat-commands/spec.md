@@ -39,7 +39,7 @@ Each row SHALL show the command's `/name`, its description, its input hint when 
 
 #### Scenario: A row's parts
 - **WHEN** the menu lists /rename
-- **THEN** the row reads "/rename", "Rename this conversation" and the hint "[title]", with no source tag
+- **THEN** the row shows "/rename", the command's description and its input hint, with no source tag
 
 #### Scenario: Prefix matches first
 - **GIVEN** commands "rename" and "unread" are registered
@@ -49,7 +49,7 @@ Each row SHALL show the command's `/name`, its description, its input hint when 
 #### Scenario: Sources in order
 - **GIVEN** a plugin command "sum" and a skill "summary" both start with the typed text
 - **WHEN** the user types `/su`
-- **THEN** /sum is listed before /summary, and /summary carries the tag "Skill"
+- **THEN** /sum is listed before /summary, and /summary carries the skills source tag
 
 #### Scenario: At most ten rows
 - **GIVEN** 14 registered commands match the typed text
@@ -136,11 +136,11 @@ When the user sends text whose first line, ignoring leading blank lines, starts 
 - **THEN** a notice says it cannot run now, with that reason, and the input keeps the text
 
 ### Requirement: An unknown command is not sent
-When the user sends text that starts with `/` followed by a word that no command registers as name or alias, the plugin SHALL NOT send it or run anything; a notice SHALL say that the command is unknown, that typing `/` shows the commands, and that starting with a space sends the text as a message. The text SHALL stay in the input. Text that starts with a space, or whose first word holds a further `/`, SHALL be sent as a message.
+A command name starts with a letter and holds only letters, digits, `-` and `_`. When the user sends `/` and a name that no command registers, the plugin SHALL NOT send or run anything; a notice SHALL say the command is unknown, that `/` shows the commands and that a leading space sends it as text. The text SHALL stay. Text that starts with a space, or whose first word after the `/` cannot be a command name, SHALL be sent as a message.
 
 #### Scenario: /nope
 - **WHEN** the user sends `/nope`
-- **THEN** a notice reads "Unknown command /nope. Type / to see the commands; start with a space to send it as text."
+- **THEN** a notice says that /nope is an unknown command, that typing `/` shows the commands, and that starting with a space sends it as text
 - **AND** the input still holds `/nope` and no message appears
 
 #### Scenario: A leading space sends the text
@@ -149,6 +149,10 @@ When the user sends text that starts with `/` followed by a word that no command
 
 #### Scenario: A path
 - **WHEN** the user sends `/Users/me/notes is empty`
+- **THEN** it is sent as a message
+
+#### Scenario: A number after the slash
+- **WHEN** the user sends `/2026 plan`
 - **THEN** it is sent as a message
 
 ### Requirement: The plugin offers New, Help, History and Rename as commands

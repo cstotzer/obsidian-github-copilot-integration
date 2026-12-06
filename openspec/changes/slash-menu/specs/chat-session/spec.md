@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: The user sends a message from the chat input
-Pressing Enter in the chat input, or clicking Send, SHALL send the input's text with surrounding whitespace removed, clear the input, and show the user's message followed by a reply placeholder. While a turn runs, Enter SHALL queue the text instead of sending it, and the button SHALL keep acting as Stop. Shift+Enter SHALL add a new line instead. An input that is empty or only whitespace SHALL send or queue nothing. Text starting with `/` SHALL run as a command (chat-commands), not be sent.
+Pressing Enter in the chat input, or clicking Send, SHALL send the input's text with surrounding whitespace removed, clear the input, and show the user's message followed by a reply placeholder. While a turn runs, Enter SHALL queue the text instead of sending it, and the button SHALL keep acting as Stop. Shift+Enter SHALL add a new line instead. An input that is empty or only whitespace SHALL send or queue nothing. Text that chat-commands handles as a command SHALL NOT be sent.
 
 #### Scenario: Send with Enter
 - **WHEN** the user types "Summarize this note" and presses Enter

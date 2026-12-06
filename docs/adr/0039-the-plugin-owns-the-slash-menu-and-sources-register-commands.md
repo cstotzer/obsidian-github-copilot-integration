@@ -1,6 +1,6 @@
 # 0039. The plugin owns the `/` menu; sources register commands
 
-- Status: Proposed
+- Status: Accepted (Christoph, 2026-12-06, gate P of slash-menu)
 - Date: 2026-12-07
 - Capabilities: chat-commands, chat-session; constrains `slash-cli-commands`, `vault-skills` and every later source of `/` commands (editor actions, agents, MCP prompts)
 
