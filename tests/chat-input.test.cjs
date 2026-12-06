@@ -370,3 +370,41 @@ test('picker keys: Escape closes, Ctrl-Space starts, Up and Down move; Tab decli
   const closed = viewFor(loadSource('ui/chat/chat-input.ts'), k);
   assert.equal(press(closed, 'Tab'), false);
 });
+
+// ── note-link-input-pills 4.1: links in the input ──
+
+const { fakeNotes } = require('./helpers/fake-notes.cjs');
+const withLinks = () => options({ links: { notes: fakeNotes(['Projects/Alpha/Plan.md']) } });
+
+test('links: the keymap layers are the chat\'s, then the Prec.high link keys, then history and standard', () => {
+  const s = chatInputState('', { ...withLinks(), completion: pickerDeps() });
+  const layers = s.facet(view.keymap);
+  assert.ok(layers[0].some((b) => b.key === 'Tab'), 'the picker\'s keymap first');
+  assert.ok(layers[1].some((b) => b.key === 'Shift-Enter'), 'the chat\'s keys next');
+  assert.deepEqual(layers[2].map((b) => b.key), ['Backspace', 'Delete'], 'the link keys after them');
+});
+
+test('links: without the option nothing is drawn and no key is added', () => {
+  const s = chatInputState('Read [[Projects/Alpha/Plan|Plan]]', options());
+  assert.equal(s.facet(view.keymap).some((layer) => layer.some((b) => b.key === 'Delete' && b.run.toString().includes('composing'))), false);
+  assert.equal(s.facet(view.EditorView.atomicRanges).length, 0);
+});
+
+test('links: a text set at once draws its links (recall, take-back, Edit); a select-all slice is the raw text', () => {
+  const text = 'Read [[Projects/Alpha/Plan|Plan]] now';
+  const s = chatInputState(text, withLinks());
+  assert.equal(s.facet(view.EditorView.atomicRanges).length, 1);
+  assert.equal(s.sliceDoc(0, s.doc.length), text);
+  const set = s.facet(view.EditorView.atomicRanges)[0]({ state: s });
+  assert.equal(set.size, 1);
+});
+
+test('links: Backspace after a link removes it, one undo restores it', () => {
+  const t = target('', 0);
+  t.state = chatInputState('Read [[Projects/Alpha/Plan|Plan]]', withLinks());
+  const press = (key) => { for (const layer of t.state.facet(view.keymap)) for (const b of layer) if (b.key === key && b.run?.(t)) return true; return false; };
+  assert.equal(press('Backspace'), true);
+  assert.equal(t.state.doc.toString(), 'Read ');
+  assert.equal(commands.undo(t), true);
+  assert.equal(t.state.doc.toString(), 'Read [[Projects/Alpha/Plan|Plan]]');
+});
