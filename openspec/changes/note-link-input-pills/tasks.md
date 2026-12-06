@@ -26,7 +26,7 @@ Known gaps: **fixes** "The chat input shows the inserted link as raw text, `[[Fo
 
 ## 5. Docs and checks
 
-- [ ] 5.1 `docs/architecture.md`: the `note-links.ts` entry (`inputNoteLinks`, `inputLabel`), the new `input-note-links.ts` next to the note picker entry, the `chat-input.ts` extension order, `NoteResolver.noteInScope`, `linkLooksUnresolved` and the user message's scope-aware look, and `NoteActions.open` keeping the subpath. ADR 0038 is already Accepted (gate P, 2026-12-06). Verify: each new name appears once; `npm test`, `npm run lint`, `npm run typecheck` and `npm run build:release` pass.
+- [x] 5.1 `docs/architecture.md`: the `note-links.ts` entry (`inputNoteLinks`, `inputLabel`), the new `input-note-links.ts` next to the note picker entry, the `chat-input.ts` extension order, `NoteResolver.noteInScope`, `linkLooksUnresolved` and the user message's scope-aware look, and `NoteActions.open` keeping the subpath. ADR 0038 is already Accepted (gate P, 2026-12-06). Verify: each new name appears once; `npm test`, `npm run lint`, `npm run typecheck` and `npm run build:release` pass.
 
 ## 6. Manual checks (run in VERIFY)
 
