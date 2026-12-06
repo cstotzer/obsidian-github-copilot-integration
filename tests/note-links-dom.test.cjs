@@ -11,7 +11,7 @@ const { recordingLogger } = require('./helpers/recording-log.cjs');
 globalThis.createDiv = createDiv;
 globalThis.createEl = createEl;
 globalThis.createSpan = createSpan;
-const { markUnresolved, noteLookupOf } = loadSource('ui/chat/note-links.ts');
+const { markUnresolved, noteLookupOf, linkLooksUnresolved } = loadSource('ui/chat/note-links.ts');
 
 function context(notes = fakeNotes(['Plan.md', 'Projects/Plan.md', 'Folder/My Note.md'])) {
   const rec = recordingLogger();
@@ -196,4 +196,26 @@ test('appendPlainWithNoteLinks: open leaves a path that may still grow at the en
   assert.equal(el.querySelectorAll('a').length, 0);
   appendPlainWithNoteLinks(el, 'read Projects/Plan.md', ctx, 'r1');
   assert.equal(el.querySelectorAll('a').length, 1);
+});
+
+// ── note-link-input-pills 3.1: linkLooksUnresolved (Decisions 3 and 14) ──
+
+test('linkLooksUnresolved: missing is true; in scope false; out of scope Markdown true; no service false; out-of-scope non-Markdown false', () => {
+  const files = ['Projects/Plan.md', 'Private/Plan.md', 'Projects/pic.png', 'Private/pic.png'];
+  const scoped = fakeNotes(files, { inScope: (p) => p.startsWith('Projects/') });
+  assert.equal(linkLooksUnresolved(scoped, 'Nope'), true);
+  assert.equal(linkLooksUnresolved(scoped, 'Projects/Plan'), false);
+  assert.equal(linkLooksUnresolved(scoped, 'Private/Plan'), true);
+  assert.equal(linkLooksUnresolved(scoped, 'Private/pic.png'), false);
+  assert.equal(linkLooksUnresolved(fakeNotes(files, { inScope: () => null }), 'Private/Plan'), false);
+});
+
+test('markUnresolved: a reply block does not apply the scope; with { scope: true } it does', () => {
+  const notes = fakeNotes(['Private/Plan.md'], { inScope: () => false });
+  const reply = rendered((p) => internal(p, 'Private/Plan', 'Plan'));
+  markUnresolved(reply, context(notes).ctx, 'r1');
+  assert.deepEqual(unresolved(reply), []);
+  const user = rendered((p) => internal(p, 'Private/Plan', 'Plan'));
+  markUnresolved(user, context(notes).ctx, 'u1', { scope: true });
+  assert.deepEqual(unresolved(user), ['Plan']);
 });

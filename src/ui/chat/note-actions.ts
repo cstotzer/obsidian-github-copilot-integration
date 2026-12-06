@@ -68,6 +68,7 @@ export class NoteActions {
       },
       noteIdentity: (path, subpath) => this.host.noteNames().identity(path, subpath),
       noteExists: (path) => this.host.noteNames().has(path),
+      noteInScope: (path) => this.host.noteInScope(path),
     };
   }
 
@@ -122,7 +123,9 @@ export class NoteActions {
           return;
         }
       } else {
-        linktext = path;
+        // The #heading or ^block of the link text, as the chat input's links carry it (note-link-input-pills, Decision 11).
+        const subpath = link.linktext.includes('#') ? link.linktext.slice(link.linktext.indexOf('#')) : '';
+        linktext = path + subpath;
       }
     } else if (link.kind === 'tool-path') {
       const path = this.resolver().vaultPathOf(link.linktext);

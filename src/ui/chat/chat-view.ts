@@ -436,6 +436,17 @@ export class CopilotChatView extends ItemView {
     // Input row (editor + send button side by side)
     const inputRow = inputContainer.createDiv({ cls: 'copilot-chat-input-row' });
 
+    // The links drawn in the input (note-link-input-pills): the same open, new tab and preview handlers; a press on a link
+    // never moves the caret, starts a drag or pastes the primary selection (Decision 11).
+    this.registerDomEvent(inputRow, 'click', (event) => this.notes.open(event));
+    this.registerDomEvent(inputRow, 'auxclick', (event) => {
+      if (event.button === 1) this.notes.open(event);
+    });
+    this.registerDomEvent(inputRow, 'mouseover', (event) => this.notes.preview(event));
+    this.registerDomEvent(inputRow, 'mousedown', (event) => {
+      if (event.button <= 1 && (event.target as HTMLElement | null)?.closest?.('.copilot-input-note-link')) event.preventDefault();
+    });
+
     // Input field: Enter sends (or queues), Shift+Enter adds a line, Escape cancels, Up takes back the queue,
     // Up and Down recall; an edit ends a prompt walk (codemirror-input Decision 8)
     this.input = mountChatInput(inputRow, {
@@ -451,6 +462,7 @@ export class CopilotChatView extends ItemView {
       // `[[` opens the note picker; brackets pair as Obsidian's "Auto pair brackets" says (note-link-input)
       completion: { picker: this.host.notePicker(), log: this.log },
       autoPair: readAutoPairBrackets(this.app, this.log),
+      links: { notes: this.notes.resolver() },
     });
 
     // Send button

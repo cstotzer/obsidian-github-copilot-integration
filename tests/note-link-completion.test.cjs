@@ -78,6 +78,7 @@ test('apply a note: the labeled link, the caret after ]], one undo returns [[pla
   result.options[0].apply(t, result.options[0], result.from, result.to);
   assert.equal(t.state.doc.toString(), '[[Projects/Alpha/Plan|Plan]]');
   assert.equal(t.state.selection.main.head, 28);
+  assert.equal(t.state.selection.main.empty, true);
   assert.equal(undo({ state: t.state, dispatch: t.dispatch }), true);
   assert.equal(t.state.doc.toString(), '[[pla');
   assert.equal(redo({ state: t.state, dispatch: t.dispatch }), true);

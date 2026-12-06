@@ -1126,7 +1126,7 @@ A divider SHALL run across the transcript as a thin straight line on both sides 
 - **THEN** both dividers take their text, border and warning colours from the theme and stay readable
 
 ### Requirement: The user's message is rendered as Markdown
-The user's message SHALL be rendered as Obsidian Markdown with the same look as a reply's text: formatting, lists, code, tables, callouts, tags, note links and embeds. It SHALL be rendered once when shown, live and reopened. Links to notes that do not exist SHALL show as unresolved, as in a reply. When the message cannot be rendered, it SHALL show its text as typed, with its wikilinks as note links, and the chat SHALL keep working.
+The user's message SHALL be rendered as Obsidian Markdown with the same look as a reply's text: formatting, lists, code, tables, callouts, tags, note links and embeds. It SHALL be rendered once when shown, live and reopened. Links to missing notes, and to notes outside "Allowed folders", SHALL show as unresolved, as in the chat input. When the message cannot be rendered, it SHALL show its text as typed, with its wikilinks as note links, and the chat SHALL keep working.
 
 #### Scenario: Formatting in the user's message
 - **WHEN** the user sends "Compare **this** with:" followed by a list of two items
@@ -1153,6 +1153,12 @@ The user's message SHALL be rendered as Obsidian Markdown with the same look as 
 - **GIVEN** the vault has no note "Ideas"
 - **WHEN** the user sends "Maybe [[Ideas]]"
 - **THEN** "Ideas" shows as an unresolved link, as in a reply
+
+#### Scenario: A link to a note outside Allowed folders in the user's message
+- **GIVEN** "Allowed folders" is `Projects` and the vault has `Private/Plan.md`
+- **WHEN** the user sends "Read [[Private/Plan|Plan]]"
+- **THEN** "Plan" shows as an unresolved link, as it did in the chat input
+- **AND** clicking it opens `Private/Plan.md` and creates no note
 
 #### Scenario: A wikilink in backticks
 - **WHEN** the user sends "Type `[[Plan]]` to link"
@@ -1528,22 +1534,23 @@ Typing `[[` in the chat input SHALL open a bounded note picker of the Markdown n
 - **THEN** no picker opens
 
 #### Scenario: Editing the label does not open the picker
-- **GIVEN** the input holds `[[Projects/Alpha/Plan|Plan]]`
-- **WHEN** the user types after the `|`
+- **GIVEN** "Auto pair brackets" is on and the user is still typing a link: they typed `[[Projects/Alpha/Plan|`, so the input holds `[[Projects/Alpha/Plan|]]` with the caret before `]]`
+- **WHEN** the user types "Plan" after the `|`
 - **THEN** no picker opens
 
 ### Requirement: Picking a note inserts its canonical link
-Picking a note in the note picker with Enter, Tab or a click SHALL replace the typed link, including a `]]` already after the caret, with `[[Folder/Note|Label]]`: the note's full path without `.md` and its shortest unique label, caret after `]]`. The input SHALL show this text as is, and the message SHALL be sent with it as typed. One Undo SHALL revert a pick.
+Picking a note in the note picker with Enter, Tab or a click SHALL replace the typed link, including a `]]` already after the caret, with `[[Folder/Note|Label]]`: the note's full path without `.md` and its shortest unique label, caret after `]]`. The input SHALL show the inserted link by its label as a note link, and the message SHALL be sent with the text as typed. One Undo SHALL revert a pick.
 
 #### Scenario: Pick a note
 - **GIVEN** the vault has `Projects/Alpha/Plan.md` and no other note named "Plan", and "Auto pair brackets" is on
 - **WHEN** the user types "Read [[pla", so the input holds "Read [[pla]]", and presses Enter
 - **THEN** the input holds "Read [[Projects/Alpha/Plan|Plan]]" with the caret after `]]`, no extra `]]`, and nothing is sent
+- **AND** the input shows "Read Plan" with "Plan" as a link; the folder, `[[`, `|` and `]]` are not visible
 
 #### Scenario: Pick one of two notes with the same name
 - **GIVEN** the vault has `Work/Plan.md` and `Home/Plan.md`, and "Auto pair brackets" is off
 - **WHEN** the user types "[[plan" and picks "Home/Plan"
-- **THEN** the input holds `[[Home/Plan|Home/Plan]]`
+- **THEN** the input holds `[[Home/Plan|Home/Plan]]` and shows the link "Home/Plan"
 
 #### Scenario: Tab picks too
 - **GIVEN** "Auto pair brackets" is on and the user typed "[[pla", so the input holds `[[pla]]`
@@ -1556,15 +1563,16 @@ Picking a note in the note picker with Enter, Tab or a click SHALL replace the t
 - **THEN** the input holds `[[Projects/Alpha/Plan|Plan]]` with the caret at the end, and no extra `]]`
 
 #### Scenario: The link is sent as typed
-- **GIVEN** the input holds "Summarize [[Projects/Alpha/Plan|Plan]]" from a pick
+- **GIVEN** the input shows "Summarize Plan" and holds "Summarize [[Projects/Alpha/Plan|Plan]]" from a pick
 - **WHEN** the user presses Enter
-- **THEN** the sent message shows "Summarize Plan" with "Plan" as a link to `Projects/Alpha/Plan`
-- **AND** Up in the empty input brings back "Summarize [[Projects/Alpha/Plan|Plan]]"
+- **THEN** the message is sent with the text "Summarize [[Projects/Alpha/Plan|Plan]]"
+- **AND** the sent message shows "Summarize Plan" with "Plan" as a link to `Projects/Alpha/Plan`
+- **AND** Up in the empty input brings back "Summarize [[Projects/Alpha/Plan|Plan]]", shown as "Summarize Plan" with "Plan" as a link
 
 #### Scenario: Undo a pick
 - **GIVEN** "Auto pair brackets" is on, the user typed "[[pla", so the input held "[[pla]]", and picked "Plan"
 - **WHEN** the user presses Undo
-- **THEN** the input holds "[[pla]]" again with the caret before `]]`
+- **THEN** the input holds "[[pla]]" again with the caret before `]]`, shown as text
 
 ### Requirement: A heading of the note can be linked
 When the text after `[[` holds a `#`, the note picker SHALL list, bounded and fuzzily matched, the headings of the note named before it, in order, if the vault tools may read it. A `#` typed at the name's end while notes are listed, or about to be, SHALL first make it the highlighted note's full path. A pick SHALL insert `[[Folder/Note#Heading|Label > Heading]]`, caret after `]]`. No note, no headings or `#^` SHALL open no list. Headings holding `[ ] | # ^`, and aliases, SHALL NOT be offered.
@@ -1575,9 +1583,9 @@ When the text after `[[` holds a `#`, the note picker SHALL list, bounded and fu
 - **THEN** the input holds `[[Projects/Alpha/Plan#Risks|Plan > Risks]]`
 
 #### Scenario: Headings after an inserted link
-- **GIVEN** the input holds `[[Projects/Alpha/Plan|Plan]]`
-- **WHEN** the user puts the caret after "Plan" before `|`, types "#" and picks "Goals"
-- **THEN** the input holds `[[Projects/Alpha/Plan#Goals|Plan > Goals]]`
+- **GIVEN** "Auto pair brackets" is on and the input shows the picked link "Plan", holding `[[Projects/Alpha/Plan|Plan]]`
+- **WHEN** the user presses Backspace, types "[[pla", then "#", and picks "Goals"
+- **THEN** the input holds `[[Projects/Alpha/Plan#Goals|Plan > Goals]]` and shows "Plan > Goals" as a link
 
 #### Scenario: A note without headings
 - **GIVEN** `Inbox.md` has no headings and "Auto pair brackets" is off
@@ -1616,10 +1624,10 @@ When the text after `[[` holds a `#`, the note picker SHALL list, bounded and fu
 - **THEN** the input holds `[[#` and no note is chosen
 
 #### Scenario: # in the middle of the name or in the label is typed
-- **GIVEN** the input holds `[[plan]]`
-- **WHEN** the user puts the caret between "pl" and "an" and types "#"
+- **GIVEN** the user is still typing a link: the input holds `[[plan]]` with the caret between "pl" and "an"
+- **WHEN** the user types "#"
 - **THEN** the input holds `[[pl#an]]`
-- **AND** with the input holding `[[Projects/Alpha/Plan|Plan]]` and the caret after the label's "Pl", typing "#" gives `[[Projects/Alpha/Plan|Pl#an]]`
+- **AND** while the user is still typing a link, with the input holding `[[Projects/Alpha/Plan|Plan]]` and the caret after the label's "Pl", typing "#" gives `[[Projects/Alpha/Plan|Pl#an]]`
 
 #### Scenario: Undo the # accept
 - **GIVEN** "Auto pair brackets" is on and the user typed "[[pla" and then "#", so the input holds `[[Projects/Alpha/Plan#]]`
@@ -1757,3 +1765,117 @@ In a reply, its expanded reasoning and the todo list, the chat SHALL show a `.md
 - **GIVEN** an undo notice names "Ideas", which no longer exists
 - **WHEN** the user clicks "Ideas"
 - **THEN** a notice says that the note was not found, and no note is created
+
+### Requirement: The chat input shows note links by their label
+Each complete wikilink in the chat input, wherever its text came from, SHALL be shown as a note link that reads only its label: the text after `|`; else the note's name without its folder; with a heading, "Name > Heading"; never `.md`. A link SHALL NOT form while the caret is inside it. A link in a code span and an embed SHALL stay text. The text SHALL stay as typed for send, queue, Copy and Cut. Links SHALL open, open in a new tab and preview as other chat note links.
+
+#### Scenario: A picked link shows its label
+- **GIVEN** the vault has `Projects/Alpha/Plan.md` and no other note named "Plan"
+- **WHEN** the user picks "Plan" in the note picker
+- **THEN** the input shows the link "Plan" while its text holds `[[Projects/Alpha/Plan|Plan]]`
+
+#### Scenario: A hand-typed link shows once it is complete
+- **GIVEN** "Auto pair brackets" is on and the vault has `Inbox.md`
+- **WHEN** the user types "[[Inbox", so the input holds `[[Inbox]]` with the caret before `]]`
+- **THEN** the input shows `[[Inbox]]` as text, and the note picker is open
+- **AND** when the user types "]]", which steps over the paired brackets, the input shows the link "Inbox"
+
+#### Scenario: A hand-typed link without pairing
+- **GIVEN** "Auto pair brackets" is off and the vault has `Inbox.md`
+- **WHEN** the user types "[[Inbox]]"
+- **THEN** the input shows the link "Inbox" after the last `]`
+
+#### Scenario: A link without a label shows the note's name
+- **WHEN** the input holds `see [[Projects/Alpha/Plan]]` with the caret at the end
+- **THEN** the input shows "see Plan" with "Plan" as a link
+
+#### Scenario: A heading link
+- **WHEN** the user picks the heading "Goals" of `Projects/Alpha/Plan.md`
+- **THEN** the input holds `[[Projects/Alpha/Plan#Goals|Plan > Goals]]` and shows the link "Plan > Goals"
+
+#### Scenario: A link to a missing note
+- **GIVEN** the vault has no note "Ideas"
+- **WHEN** the input holds `[[Ideas]]` with the caret at the end
+- **THEN** the input shows the link "Ideas" in the unresolved look
+
+#### Scenario: A link to a note outside Allowed folders
+- **GIVEN** "Allowed folders" is `Projects` and the vault has `Private/Plan.md`
+- **WHEN** the input holds `[[Private/Plan|Plan]]` with the caret at the end
+- **THEN** the input shows the link "Plan" in the unresolved look
+
+#### Scenario: A link in inline code stays text
+- **WHEN** the input holds "use `[[Plan]]` literally" with the caret at the end
+- **THEN** the input shows "use `[[Plan]]` literally" as text, without a link
+
+#### Scenario: An embed stays text
+- **WHEN** the input holds `![[Plan]]` with the caret at the end
+- **THEN** the input shows `![[Plan]]` as text
+
+#### Scenario: A recalled prompt shows its links
+- **GIVEN** the user sent "Summarize [[Projects/Alpha/Plan|Plan]]"
+- **WHEN** the user presses Up in the empty input
+- **THEN** the input shows "Summarize Plan" with "Plan" as a link
+- **AND** the same holds for a message taken back from the queue with Up or Edit, and for a sent message put back by Edit
+
+#### Scenario: Copy and Cut give the text as typed
+- **GIVEN** the input shows "Read Plan" and holds "Read [[Projects/Alpha/Plan|Plan]]"
+- **WHEN** the user selects all, copies, and pastes into a note
+- **THEN** the note receives "Read [[Projects/Alpha/Plan|Plan]]"
+- **AND** Cut gives the same text and leaves the input empty
+
+#### Scenario: Click a link in the input
+- **GIVEN** the input shows the link "Plan" to `Projects/Alpha/Plan.md`
+- **WHEN** the user clicks it
+- **THEN** `Projects/Alpha/Plan.md` opens in the current tab and the input keeps its text
+- **AND** a click with Cmd/Ctrl held, or with the middle mouse button, opens it in a new tab
+
+#### Scenario: Preview a link in the input
+- **GIVEN** page preview is on and the input shows the link "Plan"
+- **WHEN** the user hovers it with Cmd/Ctrl held
+- **THEN** the note's preview is shown
+
+#### Scenario: Click a link to a missing note in the input
+- **GIVEN** the input shows the unresolved link "Ideas" for `[[Ideas]]`
+- **WHEN** the user clicks it
+- **THEN** a notice says the note was not found and no note is created
+
+### Requirement: A note link in the chat input is edited as one unit
+A note link shown in the chat input SHALL behave as one character while editing: the arrow keys, with or without Shift or word modifiers, SHALL move over it in one step, and neither the caret nor either end of a selection SHALL stop inside it. Backspace right after it and Delete right before it SHALL remove the whole link, and one Undo SHALL bring it back. Its text SHALL never be shown raw while it stays a link.
+
+#### Scenario: The caret skips the link
+- **GIVEN** the input shows "Read Plan now" holding "Read [[Projects/Alpha/Plan|Plan]] now", with the caret after "Read "
+- **WHEN** the user presses Right
+- **THEN** the caret is after the link, before " now"
+- **AND** Left brings it back before the link
+
+#### Scenario: Backspace removes the whole link
+- **GIVEN** the input holds "Read [[Projects/Alpha/Plan|Plan]]" with the caret at the end
+- **WHEN** the user presses Backspace
+- **THEN** the input holds "Read "
+- **AND** one Undo brings back "Read [[Projects/Alpha/Plan|Plan]]", shown as "Read Plan"
+
+#### Scenario: Delete removes the whole link
+- **GIVEN** the input holds "[[Inbox]] first" with the caret at the start
+- **WHEN** the user presses Delete
+- **THEN** the input holds " first"
+
+#### Scenario: Two links side by side
+- **GIVEN** the input holds `[[A]][[B]]` with the caret at the end
+- **WHEN** the user presses Backspace
+- **THEN** the input holds `[[A]]` and shows the link "A"
+
+#### Scenario: A selection covers whole links
+- **GIVEN** the input holds "Read [[Projects/Alpha/Plan|Plan]] now"
+- **WHEN** the user extends a selection with Shift+Left from the end, or drags the mouse across part of the link
+- **THEN** the selection ends before or after the link, never inside it
+- **AND** typing over the selection replaces the whole link
+
+#### Scenario: Up and Down still decide on text lines
+- **GIVEN** the input holds "Read [[Projects/Alpha/Plan|Plan]]" on one line and earlier prompts exist
+- **WHEN** the user presses Up with the caret after the link
+- **THEN** the previous prompt is recalled, as on any first line
+
+#### Scenario: A composition next to a link
+- **GIVEN** the input shows the link "Plan" with the caret right after it
+- **WHEN** the user composes "日本" with an input method
+- **THEN** the input holds `[[Projects/Alpha/Plan|Plan]]日本`, the link still shows as "Plan", and the caret is after the composed text

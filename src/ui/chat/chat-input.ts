@@ -10,6 +10,8 @@ import { EditorSelection, EditorState, Prec, type Extension } from '@codemirror/
 import { EditorView, keymap, placeholder, type KeyBinding } from '@codemirror/view';
 import { caretOf, type InputCaret } from '../../core/chat/input-keys';
 import type { Log } from '../../core/diagnostics/logger';
+import type { NoteResolver } from './context';
+import { inputNoteLinkExtensions } from './input-note-links';
 import { autoPairing, noteLinkCompletion, syncAutoPair, type NoteLinkCompletionDeps } from './note-link-completion';
 
 export interface ChatInputKeys {
@@ -32,6 +34,8 @@ export interface ChatInputOptions {
   completion?: NoteLinkCompletionDeps;
   /** Obsidian's "Auto pair brackets", read at each state creation and on focus. Absent: no pairing. */
   autoPair?: () => boolean;
+  /** Complete wikilinks drawn as note links (note-link-input-pills). Absent: the text is shown as typed. */
+  links?: { notes: NoteResolver };
 }
 
 export interface ChatInput {
@@ -78,6 +82,7 @@ export function chatInputExtensions(options: ChatInputOptions): Extension[] {
     // The picker's keys run before the chat's (same precedence, earlier first).
     ...(options.completion ? noteLinkCompletion(options.completion) : []),
     Prec.highest(keymap.of(chatInputBindings(options.keys))),
+    ...(options.links ? inputNoteLinkExtensions(options.links) : []),
     ...(options.autoPair ? pairingExtensions(options.autoPair) : []),
     keymap.of([...historyKeymap, ...standardKeymap]),
     placeholder(options.placeholder),

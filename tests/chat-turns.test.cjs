@@ -1560,6 +1560,24 @@ test('chat view: openLinkText rejecting logs "Could not open note" at error with
   assert.match(errors[0].text, /nope/);
 });
 
+test('chat view: the plain fallback gives a note outside the allowed folders the unresolved look (note-link-input-pills 4.5)', () => {
+  const fakeDom = require('./helpers/fake-dom.cjs');
+  const saved = { createEl: globalThis.createEl };
+  globalThis.createEl = fakeDom.createEl;
+  try {
+    const { appendPlainWithLinks } = loadSource('ui/chat/note-links.ts');
+    const { fakeNotes } = require('./helpers/fake-notes.cjs');
+    const prompt = new fakeDom.FakeElement('div');
+    const notes = fakeNotes(['Projects/Plan.md', 'Private/Plan.md'], { inScope: (p) => p.startsWith('Projects/') });
+    appendPlainWithLinks(prompt, 'Read [[Private/Plan|Plan]] and [[Projects/Plan]]', { notes, log: chatLog }, 'u1');
+    const [outside, inside] = prompt.querySelectorAll('a.internal-link');
+    assert.equal(outside.hasClass('is-unresolved'), true);
+    assert.equal(inside.hasClass('is-unresolved'), false);
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});
+
 test('chat view: a link in the user\'s message is found as a reply link is: same element, link text, hover parent and target', () => {
   const fakeDom = require('./helpers/fake-dom.cjs');
   const saved = { createEl: globalThis.createEl, createSpan: globalThis.createSpan };

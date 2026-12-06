@@ -127,6 +127,12 @@ test('note-path link: an existing note opens by its vault path; Cmd/Ctrl opens a
   assert.deepEqual(opened, [['Projects/Plan.md', '', false], ['Projects/Plan.md', '', 'tab']]);
 });
 
+test('note-path link: a #Heading of data-href is kept: the note opens at its heading (note-link-input-pills 4.2)', () => {
+  const { notes, opened } = setup(['Projects/Alpha/Plan.md']);
+  notes.open(click(noteLink('Projects/Alpha/Plan.md', 'Projects/Alpha/Plan#Goals')));
+  assert.deepEqual(opened, [['Projects/Alpha/Plan.md#Goals', '', false]]);
+});
+
 test('note-path link: a missing note never reaches openLinkText; the notice names its label; the debug line is the same', () => {
   notices.length = 0;
   const { notes, opened, entries } = setup(['A/Twin.md', 'B/Twin.md']);
@@ -166,6 +172,12 @@ test('note-path link: the hover preview still gets the canonical link', () => {
   const { notes, triggered } = setup(['Projects/Plan.md']);
   notes.preview(click(noteLink('Projects/Plan.md')));
   assert.equal(triggered[0][1].linktext, 'Projects/Plan');
+});
+
+test('the resolver: noteInScope asks the host; no vault tools service gives null', () => {
+  assert.equal(setup(['Plan.md'], { inScope: (p) => p === 'Plan.md' }).notes.resolver().noteInScope('Plan.md'), true);
+  assert.equal(setup(['Plan.md'], { inScope: () => false }).notes.resolver().noteInScope('Plan.md'), false);
+  assert.equal(setup(['Plan.md'], { inScope: () => null }).notes.resolver().noteInScope('Plan.md'), null);
 });
 
 test('the resolver: noteIdentity and noteExists follow the vault\'s note names', () => {

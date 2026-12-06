@@ -15,6 +15,17 @@ export const UNRESOLVED_CLASS = 'is-unresolved';
 export const CREATE_MARK = 'data-note-create';
 
 /**
+ * Whether a link looks unresolved (note-link-input-pills, Decisions 3 and 14): its note does not exist, or it is
+ * a Markdown note the vault tools' scope refuses (the agent cannot read it). Without a vault tools service the
+ * scope is not checked; a non-Markdown file never is.
+ */
+export function linkLooksUnresolved(notes: NoteResolver, linktext: string): boolean {
+  const path = notes.resolveNote(linktext);
+  if (!path) return true;
+  return isNotePath(path) && notes.noteInScope(path) === false;
+}
+
+/**
  * A link to a note as `MarkdownRenderer` draws one (design.md, finding 1):
  * `a.internal-link` with the link text in `data-href` and `href`, opened by
  * the chat view's handler.
@@ -65,7 +76,7 @@ function buildPlainWithLinks(el: HTMLElement, text: string, notes: NoteResolver)
     if (seg.kind === 'link') {
       // The user's text stays plain: an embed is a link, not embedded content.
       const a = noteLinkEl(seg.linktext, seg.display);
-      if (!notes.resolveNote(seg.linktext)) a.addClass(UNRESOLVED_CLASS);
+      if (linkLooksUnresolved(notes, seg.linktext)) a.addClass(UNRESOLVED_CLASS);
       el.appendChild(a);
     } else {
       // Text, and code spans with their backticks, as typed.
@@ -134,13 +145,13 @@ export function appendPlainWithNoteLinks(
  * their content are left alone. Resolves all links first, so a resolver that
  * throws leaves the DOM unchanged.
  */
-function markLinks(el: HTMLElement, notes: NoteResolver): void {
+function markLinks(el: HTMLElement, notes: NoteResolver, scope: boolean): void {
   const marks: [Element, boolean][] = [];
   for (const a of Array.from(el.querySelectorAll('a.internal-link'))) {
     if (a.closest('.internal-embed')) continue;
     const linktext = a.getAttribute('data-href') ?? a.getAttribute('href');
     if (!linktext || isExternalHref(linktext)) continue;
-    marks.push([a, !notes.resolveNote(linktext)]);
+    marks.push([a, scope ? linkLooksUnresolved(notes, linktext) : !notes.resolveNote(linktext)]);
   }
   for (const [a, missing] of marks) a.toggleClass(UNRESOLVED_CLASS, missing);
 }
@@ -151,10 +162,15 @@ function markLinks(el: HTMLElement, notes: NoteResolver): void {
  * nothing changes; when the resolver fails (logged) the block keeps
  * Obsidian's render.
  */
-export function markUnresolved(el: HTMLElement, ctx: Pick<RenderContext, 'notes' | 'log'>, messageId: string): void {
+export function markUnresolved(
+  el: HTMLElement,
+  ctx: Pick<RenderContext, 'notes' | 'log'>,
+  messageId: string,
+  options: { scope?: boolean } = {},
+): void {
   if (!ctx.notes) return;
   try {
-    markLinks(el, ctx.notes);
+    markLinks(el, ctx.notes, options.scope === true);
   } catch (error) {
     ctx.log.error('Unresolved links could not be marked', { message: messageId }, error);
   }
