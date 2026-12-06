@@ -210,3 +210,12 @@ test('dueCount and run use the same set', async () => {
   await retention.run('setting');
   assert.deepEqual(store.data.threads.map((t) => t.id), ['a', 'p']);
 });
+
+// ── slash-menu 3.2: a command block is not activity ──
+
+test('lastActivity: a /help block 10 days ago does not keep a 40-day-old conversation at a 30-day limit', () => {
+  const block = { id: 'b', role: 'system', content: 'x', timestamp: ago(10) };
+  const t = thr('old', { updated: ago(40), messages: [msg(ago(40)), block] });
+  assert.equal(lastActivity(t), ago(40));
+  assert.deepEqual(dueConversations([t], { now: NOW, days: 30, protectedIds: new Set(), isWritable: () => true }), ['old']);
+});

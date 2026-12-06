@@ -4,7 +4,7 @@
 // keys are kept at every level, and a reply saved while it ran is shown as
 // interrupted (chat-transcript design.md Decision 7).
 
-import type { ChatMessage, ChatThread, ConversationData } from '../chat/types';
+import { ownMessages, type ChatMessage, type ChatThread, type ConversationData } from '../chat/types';
 import type { ContextLabel } from '../vault-context/items';
 import { isRecord } from '../settings/section';
 import type { SavedItem } from '../chat/transcript/items';
@@ -206,7 +206,7 @@ export function serializeIndex(data: ConversationData, sessionsToDelete: readonl
       model: thread.model,
       created: thread.created,
       updated: thread.updated,
-      messageCount: thread.messages.length,
+      messageCount: ownMessages(thread).length,
     })),
     // Only when some are waiting: older versions ignore the field (ADR 0027).
     ...(sessionsToDelete.length > 0 ? { sessionsToDelete: sessionsToDelete.map(({ id, attempts }) => ({ id, attempts })) } : {}),

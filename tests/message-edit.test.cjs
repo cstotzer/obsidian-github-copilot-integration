@@ -210,3 +210,17 @@ test('forgetFrom: not-resumable continues as a reset with that reason', async ()
   assert.deepEqual(calls, [['rewind', 'e3', 6], ['reset', 't'], ['save', 't']]);
   assert.equal(t.newSessionNext, true);
 });
+
+// ── slash-menu 3.3: command blocks ──
+
+test('planEdit and dropFrom: a command block after the edited message goes with the messages after it and is not counted', () => {
+  const t = threeTurns();
+  t.messages.splice(2, 0, { id: 'sys', role: 'system', content: 'block', timestamp: 1 });
+  const plan = planEdit(t, 'u1');
+  assert.equal(plan.removed, 6);
+  assert.equal(dropFrom(t, plan.index), 7);
+  assert.deepEqual(t.messages, []);
+  const t2 = threeTurns();
+  t2.messages.splice(2, 0, { id: 'sys', role: 'system', content: 'block', timestamp: 1 });
+  assert.equal(planEdit(t2, 'u2').removed, 4);
+});

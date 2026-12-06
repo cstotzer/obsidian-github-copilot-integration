@@ -47,6 +47,15 @@ export interface ChatThread {
   newSessionNext?: true;
 }
 
+/**
+ * The messages that are the conversation's own: the user's and the replies. A
+ * system message (a command block, chat-commands) is not one: it is not activity,
+ * does not make a conversation non-empty and is not counted.
+ */
+export function ownMessages(thread: Pick<ChatThread, 'messages'>): ChatMessage[] {
+  return thread.messages.filter((message) => message.role !== 'system');
+}
+
 /** The conversations (conversation-history): the live value of the conversation store. */
 export interface ConversationData {
   threads: ChatThread[];

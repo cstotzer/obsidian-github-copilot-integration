@@ -2,7 +2,7 @@
 // (conversation-list, design.md Decisions 2, 4 and 5). Pure: no Obsidian.
 
 import { findWikilinks } from '../chat/note-links';
-import type { ChatThread } from '../chat/types';
+import { ownMessages, type ChatThread } from '../chat/types';
 
 /** The title of a conversation without a name and without a prompt. */
 export const NEW_CONVERSATION_TITLE = 'New conversation';
@@ -68,7 +68,7 @@ export function summarize(thread: ChatThread): ConversationSummary {
     title: conversationTitle(thread),
     created: thread.created,
     updated: thread.updated,
-    messageCount: thread.messages.length,
+    messageCount: ownMessages(thread).length,
     model: thread.model,
   };
 }

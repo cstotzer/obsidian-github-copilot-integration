@@ -5,7 +5,7 @@
 // messages reach the rest of the view through its deps.
 import { Notice, type App } from 'obsidian';
 import type { ChatViewHost } from './chat-view-host';
-import type { ChatData, ChatThread } from '../../core/chat/types';
+import { ownMessages, type ChatData, type ChatThread } from '../../core/chat/types';
 import type { ChatRunState } from '../../core/chat/run-state';
 import type { ChatSessionManager } from '../../core/chat-session/session-manager';
 import type { Log } from '../../core/diagnostics/logger';
@@ -69,7 +69,7 @@ export class Conversations {
   createNew(): void {
     // A current conversation without messages is the new one (conversation-delete, Decision 6).
     const current = this.current();
-    if (current && current.messages.length === 0) {
+    if (current && ownMessages(current).length === 0) {
       this.show(current);
       new Notice('New conversation started');
       return;
