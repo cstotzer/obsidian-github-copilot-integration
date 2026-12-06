@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 
-const { findWikilinks, vaultPathCandidates, isExternalHref } = loadSource('core/chat/note-links.ts');
+const { findWikilinks, vaultPathCandidates, isExternalHref, inputLabel, inputNoteLinks } = loadSource('core/chat/note-links.ts');
 
 const text = (t) => ({ kind: 'text', text: t });
 const link = (linktext, display, raw, embed = false) => ({ kind: 'link', embed, linktext, display, raw });
@@ -102,4 +102,45 @@ test('vaultPathCandidates: without a base path an absolute path gives none', () 
 test('isExternalHref: a scheme is external; a vault path or a drive letter is not', () => {
   for (const href of ['https://x', 'http://x', 'obsidian://open', 'mailto:a@b', 'file:///x']) assert.equal(isExternalHref(href), true, href);
   for (const href of ['Folder/Note.md', 'Note', 'C:\\Vault\\a.md', 'C:/Vault/a.md']) assert.equal(isExternalHref(href), false, href);
+});
+
+// ── note-link-input-pills 2.1: the chat input's links ──
+
+test('inputLabel: the alias, else the name without folder and .md, plus > Heading', () => {
+  assert.equal(inputLabel('Projects/Alpha/Plan', 'Plan'), 'Plan');
+  assert.equal(inputLabel('Projects/Alpha/Plan'), 'Plan');
+  assert.equal(inputLabel('Projects/Alpha/Plan#Goals'), 'Plan > Goals');
+  assert.equal(inputLabel('Projects/Alpha/Plan#Goals', 'Plan > Goals'), 'Plan > Goals');
+  assert.equal(inputLabel('Note.md'), 'Note');
+  assert.equal(inputLabel('Plan#A#B'), 'Plan > A > B');
+  assert.equal(inputLabel('#Goals'), 'Goals');
+});
+
+test('inputNoteLinks: labels and offsets', () => {
+  const one = inputNoteLinks('Read [[Projects/Alpha/Plan|Plan]] now');
+  assert.deepEqual(one, [{ from: 5, to: 33, linktext: 'Projects/Alpha/Plan', label: 'Plan' }]);
+  assert.equal(inputNoteLinks('[[Projects/Alpha/Plan]]')[0].label, 'Plan');
+  assert.equal(inputNoteLinks('[[Projects/Alpha/Plan#Goals]]')[0].label, 'Plan > Goals');
+  assert.equal(inputNoteLinks('[[Projects/Alpha/Plan#Goals|Plan > Goals]]')[0].label, 'Plan > Goals');
+  assert.equal(inputNoteLinks('[[Note.md]]')[0].label, 'Note');
+  assert.deepEqual(inputNoteLinks('[[A]][[B]]').map((l) => [l.from, l.to, l.label]), [[0, 5, 'A'], [5, 10, 'B']]);
+});
+
+test('inputNoteLinks: offsets after a multi-line code span and after an unclosed backtick', () => {
+  const t = '`a\nb` [[X]]';
+  assert.deepEqual(inputNoteLinks(t).map((l) => [l.from, l.to]), [[6, 11]]);
+  const u = 'a ` [[Y]]';
+  assert.deepEqual(inputNoteLinks(u).map((l) => [l.from, l.to]), [[4, 9]]);
+});
+
+test('inputNoteLinks: a link in backticks and an embed give none', () => {
+  assert.deepEqual(inputNoteLinks('`[[Plan]]`'), []);
+  assert.deepEqual(inputNoteLinks('![[Plan]]'), []);
+});
+
+test('inputNoteLinks: a cut at an edge keeps the link, a cut inside drops it', () => {
+  assert.equal(inputNoteLinks('[[Plan]]', [0]).length, 1);
+  assert.equal(inputNoteLinks('[[Plan]]', [8]).length, 1);
+  assert.equal(inputNoteLinks('[[Plan]]', [3]).length, 0);
+  assert.equal(inputNoteLinks('[[Plan]]', [0, 8, 5]).length, 0);
 });

@@ -82,6 +82,47 @@ export function findWikilinks(text: string): Segment[] {
   return out;
 }
 
+/** A link of the chat input (note-link-input-pills, Decisions 3 and 7): its offsets in the text, link text and label. */
+export interface InputNoteLink {
+  from: number;
+  to: number;
+  linktext: string;
+  label: string;
+}
+
+/**
+ * What a link reads in the chat input (Decision 3): the text after `|`; else the note's name without its folder
+ * and `.md`, plus ` > Heading` for each `#` part.
+ */
+export function inputLabel(linktext: string, alias?: string): string {
+  const aliased = alias?.trim();
+  if (aliased) return aliased;
+  const [page, ...headings] = linktext.split('#');
+  const name = page.slice(page.lastIndexOf('/') + 1).replace(/\.md$/i, '');
+  return [name, ...headings].filter((part, i) => i > 0 || part !== '').join(' > ');
+}
+
+/**
+ * The complete wikilinks of the chat input's text, with their offsets (Decision 7). Embeds and links in code
+ * spans are left out (`findWikilinks`); so is a link with a cut strictly inside it (Decision 8): the caret or a
+ * selection end is there, so it is still being typed.
+ */
+export function inputNoteLinks(text: string, cuts: readonly number[] = []): InputNoteLink[] {
+  const out: InputNoteLink[] = [];
+  let at = 0;
+  for (const seg of findWikilinks(text)) {
+    const raw = seg.kind === 'text' ? seg.text : seg.raw;
+    const from = at;
+    at += raw.length;
+    if (seg.kind !== 'link' || seg.embed) continue;
+    if (cuts.some((cut) => cut > from && cut < at)) continue;
+    const bar = raw.indexOf('|');
+    const alias = bar < 0 ? undefined : raw.slice(bar + 1, -2);
+    out.push({ from, to: at, linktext: seg.linktext, label: inputLabel(seg.linktext, alias) });
+  }
+  return out;
+}
+
 /** The index of the next run of exactly `n` backticks from `from`, or -1. */
 function closingRun(text: string, from: number, n: number): number {
   let j = from;
