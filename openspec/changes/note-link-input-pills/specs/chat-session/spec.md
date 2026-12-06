@@ -71,7 +71,7 @@ Each complete wikilink in the chat input, wherever its text came from, SHALL be 
 #### Scenario: Click a link to a missing note in the input
 - **GIVEN** the input shows the unresolved link "Ideas" for `[[Ideas]]`
 - **WHEN** the user clicks it
-- **THEN** the chat says "Note not found: Ideas" and no note is created
+- **THEN** a notice says the note was not found and no note is created
 
 ### Requirement: A note link in the chat input is edited as one unit
 A note link shown in the chat input SHALL behave as one character while editing: the arrow keys, with or without Shift or word modifiers, SHALL move over it in one step, and neither the caret nor either end of a selection SHALL stop inside it. Backspace right after it and Delete right before it SHALL remove the whole link, and one Undo SHALL bring it back. Its text SHALL never be shown raw while it stays a link.
@@ -243,8 +243,8 @@ When the text after `[[` holds a `#`, the note picker SHALL list, bounded and fu
 - **THEN** the input holds `[[#` and no note is chosen
 
 #### Scenario: # in the middle of the name or in the label is typed
-- **GIVEN** the input holds `[[plan]]`
-- **WHEN** the user puts the caret between "pl" and "an" and types "#"
+- **GIVEN** the user is still typing a link: the input holds `[[plan]]` with the caret between "pl" and "an"
+- **WHEN** the user types "#"
 - **THEN** the input holds `[[pl#an]]`
 - **AND** while the user is still typing a link, with the input holding `[[Projects/Alpha/Plan|Plan]]` and the caret after the label's "Pl", typing "#" gives `[[Projects/Alpha/Plan|Pl#an]]`
 
@@ -257,3 +257,57 @@ When the text after `[[` holds a `#`, the note picker SHALL list, bounded and fu
 - **GIVEN** the picker lists notes for "[[pla" and the user is composing with an input method
 - **WHEN** the composition produces "#"
 - **THEN** the input holds `[[pla#` as composed and no note is accepted
+
+### Requirement: The user's message is rendered as Markdown
+The user's message SHALL be rendered as Obsidian Markdown with the same look as a reply's text: formatting, lists, code, tables, callouts, tags, note links and embeds. It SHALL be rendered once when shown, live and reopened. Links to missing notes, and to notes outside "Allowed folders", SHALL show as unresolved, as in the chat input. When the message cannot be rendered, it SHALL show its text as typed, with its wikilinks as note links, and the chat SHALL keep working.
+
+#### Scenario: Formatting in the user's message
+- **WHEN** the user sends "Compare **this** with:" followed by a list of two items
+- **THEN** the message shows "this" in bold and the two items as a list, without the asterisks and dashes
+
+#### Scenario: A code block in the user's message
+- **WHEN** the user sends a message with a fenced code block in SQL
+- **THEN** the message shows the code as a code block, highlighted as in a note
+
+#### Scenario: A callout in the user's message
+- **WHEN** the user sends "> [!note] Context" followed by a line of text
+- **THEN** the message shows a note callout titled "Context" holding the text
+
+#### Scenario: A wikilink in the user's message
+- **GIVEN** the vault has the note "Plan"
+- **WHEN** the user sends "See [[Plan]]"
+- **THEN** the message shows "Plan" as a link to the note "Plan"
+
+#### Scenario: An alias in the user's message
+- **WHEN** the user sends "Read [[Projects/Plan|the plan]]" and the vault has "Projects/Plan.md"
+- **THEN** the message shows "the plan" as a link to "Projects/Plan"
+
+#### Scenario: A link to a missing note in the user's message
+- **GIVEN** the vault has no note "Ideas"
+- **WHEN** the user sends "Maybe [[Ideas]]"
+- **THEN** "Ideas" shows as an unresolved link, as in a reply
+
+#### Scenario: A link to a note outside Allowed folders in the user's message
+- **GIVEN** "Allowed folders" is `Projects` and the vault has `Private/Plan.md`
+- **WHEN** the user sends "Read [[Private/Plan|Plan]]"
+- **THEN** "Plan" shows as an unresolved link, as it did in the chat input
+- **AND** clicking it opens `Private/Plan.md` and creates no note
+
+#### Scenario: A wikilink in backticks
+- **WHEN** the user sends "Type `[[Plan]]` to link"
+- **THEN** "[[Plan]]" shows as inline code and is not a link
+
+#### Scenario: An embed in the user's message
+- **GIVEN** the vault has the note "Plan"
+- **WHEN** the user sends "![[Plan]]"
+- **THEN** the message shows the note "Plan" embedded, as a reply would
+
+#### Scenario: A long message with embeds
+- **GIVEN** the chat shows the end of the conversation
+- **WHEN** the user sends a message of 45 lines with an image embed and a note embed
+- **THEN** once the embeds have loaded and the reply is shown, the chat still shows the end of the conversation
+
+#### Scenario: The message cannot be rendered
+- **WHEN** rendering the user's message as Markdown fails
+- **THEN** the message shows its text as typed, with its wikilinks as note links
+- **AND** the log has a `chat-session` warning that names the message but holds none of its text

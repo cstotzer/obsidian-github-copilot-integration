@@ -1,6 +1,6 @@
 # 0038. The chat input holds only its text
 
-- Status: Proposed (note-link-input-pills, PROPOSE 2026-12-06; Christoph decides at gate P)
+- Status: Accepted (Christoph, 2026-12-06, gate P of note-link-input-pills)
 - Date: 2026-12-06
 - Capabilities: chat-session; constrains note-mentions and every later change that draws something in the chat input
 
