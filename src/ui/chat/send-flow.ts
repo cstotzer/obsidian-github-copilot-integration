@@ -21,6 +21,8 @@ import type { QueuedMessagesView } from './queued-messages';
 import type { StatusLine, ContextUse } from './status-line';
 import { editMessage } from './message-edit';
 import { regenerateReply } from './message-regenerate';
+import { parseCommandLine } from '../../core/commands/parse';
+import type { CommandRunner } from './command-runner';
 
 /** Shown in the reply while a message waits for Copilot to start. */
 export const STARTING_TEXT = 'Copilot is starting…';
@@ -59,6 +61,8 @@ export interface SendFlowDeps {
   idleStatus(): [model: string, context: ContextUse | undefined];
   recordContextUse(id: string, use: ContextUse): void;
   confirm(options: { title: string; message: string; confirmText: string }): Promise<boolean>;
+  /** Runs `/name input` instead of sending it (chat-commands); absent: every text is a message. */
+  commandRunner?(): CommandRunner | null;
 }
 
 export class SendFlow {
@@ -89,6 +93,15 @@ export class SendFlow {
   async sendInput(): Promise<void> {
     const input = this.deps.input();
     if (!input || !this.deps.messagesReady()) return;
+
+    // `/name input` runs a command instead of sending a message; read before the trim, the
+    // conversation check and the queue (chat-commands, slash-menu Decision 3).
+    const parsed = parseCommandLine(input.text);
+    const runner = parsed ? this.deps.commandRunner?.() : null;
+    if (parsed && runner) {
+      await runner.run(parsed, input.text);
+      return;
+    }
 
     const content = input.text.trim();
     if (!content) return;

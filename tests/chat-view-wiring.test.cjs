@@ -26,6 +26,8 @@ class Notice {
   constructor(message) { notices.push(message); }
 }
 
+/** The dialogs the commands open (slash-menu 5.3). */
+const dialogs = { history: [], rename: [] };
 const diag = diagnosticsStubs();
 const inputMock = chatInputMock();
 const mocks = {
@@ -45,6 +47,8 @@ const mocks = {
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
   fs: { existsSync: () => false, mkdirSync: () => {} },
   '../settings/confirm-modal': { confirmDialog: async () => true },
+  './history-modal': { HistoryModal: class { constructor(app, options) { this.options = options; } open() { dialogs.history.push(this.options); } } },
+  './rename-modal': { RenameModal: class { constructor(app, title, onSubmit) { this.title = title; this.onSubmit = onSubmit; } open() { dialogs.rename.push(this.title); } } },
 };
 const turnRunner = loadSource('core/turn/run-turn.ts', mocks);
 mocks['../../core/turn/run-turn'] = turnRunner;
@@ -386,4 +390,74 @@ test('wiring: a press on a link in the input is prevented for the left and middl
   assert.equal(count(link, 1), 1);
   assert.equal(count(link, 2), 0);
   assert.equal(count(other, 0), 0);
+});
+
+// ── slash-menu 5.3: the plugin's commands in the view ──
+
+test('wiring: /new while a turn runs cancels it as the button does and the new conversation is empty', async () => {
+  notices.length = 0;
+  const ui = await openView();
+  ui.type('hello');
+  ui.enter();
+  await settle();
+  const before = ui.view.settings.threads.length;
+  assert.equal(ui.sendButton.ownText, 'Stop');
+  ui.type('/new');
+  ui.enter();
+  await settle();
+  assert.ok(notices.includes('New conversation started'));
+  assert.equal(ui.view.settings.threads.length, before + 1);
+  assert.deepEqual(ui.view.conversations.current().messages, []);
+  assert.equal(ui.input.text, '');
+  await ui.finish();
+});
+
+test('wiring: /history opens the conversation picker; /rename opens the dialog with the title', async () => {
+  dialogs.history.length = 0;
+  dialogs.rename.length = 0;
+  const ui = await openView();
+  ui.type('/history');
+  ui.enter();
+  await settle();
+  assert.equal(dialogs.history.length, 1);
+  ui.type('/rename');
+  ui.enter();
+  await settle();
+  assert.deepEqual(dialogs.rename, ['New conversation']);
+});
+
+test('wiring: /rename Q4 plan renames the conversation and tells every view; nothing is sent', async () => {
+  const renames = [];
+  let refreshed = 0;
+  const ui = await openView({ hostValues: {
+    conversations: { save: async () => {}, saveIndex: async () => {}, recordSession: async () => {}, summaries: () => [], rename: async (id, name) => { renames.push([id, name]); return true; } },
+    refreshChatTitles: () => { refreshed++; },
+  } });
+  ui.type('/rename Q4 plan');
+  ui.enter();
+  await settle();
+  assert.deepEqual(renames, [[ui.view.conversations.current().id, 'Q4 plan']]);
+  assert.equal(refreshed, 1);
+  assert.equal(ui.client.sessions.length, 0, 'no message was sent');
+  assert.equal(ui.input.text, '');
+});
+
+test('wiring: /help shows a saved command block, never sent; the input is mounted with the command menu', async () => {
+  const saved = [];
+  const ui = await openView({ hostValues: {
+    conversations: { save: async (id) => { saved.push(id); }, saveIndex: async () => {}, recordSession: async () => {}, summaries: () => [] },
+  } });
+  ui.type('/help');
+  ui.enter();
+  await settle();
+  const block = ui.messages.find('copilot-command-block-header');
+  assert.ok(block);
+  assert.equal(block.find('copilot-transcript-name').textContent, '/help');
+  assert.equal(ui.view.conversations.current().messages.length, 1);
+  assert.equal(ui.view.conversations.current().messages[0].role, 'system');
+  assert.ok(saved.includes(ui.view.conversations.current().id));
+  assert.equal(ui.client.sessions.length, 0);
+  const menu = ui.input.options.commands;
+  assert.deepEqual(menu.registry.list().map((c) => c.name).sort(), ['help', 'history', 'new', 'rename']);
+  assert.deepEqual(menu.state(), { busy: false, hasConversation: true });
 });

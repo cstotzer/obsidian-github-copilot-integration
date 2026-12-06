@@ -920,6 +920,32 @@
   }
 }
 
+/* A command block (chat-commands): the command as typed on a quiet header row, its result below; no actions. */
+.copilot-message.system {
+  color: var(--text-normal);
+}
+
+.copilot-command-block-header {
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.copilot-command-block-chevron {
+  display: flex;
+  margin-left: auto;
+  color: var(--text-faint);
+}
+
+.copilot-command-block-body.is-collapsed {
+  display: none;
+}
+
 /* ── Chat transcript (chat-transcript) ───────────────────────────────────── */
 
 .copilot-transcript,
