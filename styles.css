@@ -841,6 +841,39 @@
   font-size: var(--font-ui-smaller);
 }
 
+/* The command menu's rows (chat-commands): /name bold, then the description, the input hint and the source tag, dimmed. */
+.copilot-chat-view .copilot-chat-input .cm-tooltip-autocomplete li.copilot-command-row .cm-completionLabel {
+  font-weight: var(--font-semibold);
+}
+
+.copilot-command-description,
+.copilot-command-hint,
+.copilot-command-tag {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.copilot-command-hint {
+  font-family: var(--font-monospace);
+}
+
+.copilot-command-tag {
+  margin-left: var(--size-4-2);
+  padding: 0 var(--size-4-1);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+}
+
+/* A command that cannot run now: dimmed, its reason in place of the description in italics. */
+.copilot-chat-view .copilot-chat-input .cm-tooltip-autocomplete li.copilot-command-row.is-unavailable .cm-completionLabel,
+.copilot-command-row.is-unavailable .copilot-command-description {
+  color: var(--text-faint);
+}
+
+.copilot-command-row.is-unavailable .copilot-command-description {
+  font-style: italic;
+}
+
 /* Two-line rows need more room than CodeMirror's default 150 px list (about eight rows). */
 .copilot-chat-view .copilot-chat-input .cm-tooltip.cm-tooltip-autocomplete > ul {
   max-height: min(24em, 50vh);
