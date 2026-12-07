@@ -74,3 +74,14 @@ test('build.js reads COPILOT_CLI_VERSION from the pinned SDK, and throws when it
   assert.equal(sdkCliVersion(), '1.0.117');
   assert.throws(() => sdkCliVersion('const SOMETHING_ELSE = 1;'), /COPILOT_CLI_VERSION/);
 });
+
+test('the patch plugin picks up the patched files with Windows and POSIX paths', () => {
+  const { buildOptions } = require('../build.js');
+  let filter;
+  buildOptions(false).plugins[0].setup({ onStart() {}, onEnd() {}, onLoad: (options) => { filter = options.filter; } });
+  for (const file of ['@microsoft/copilot-sdk/dist/client.js', 'vscode-jsonrpc/lib/node/main.js']) {
+    const posix = `/repo/node_modules/${file}`;
+    assert.match(posix, filter);
+    assert.match(`D:${posix.replace(/\//g, '\\')}`, filter);
+  }
+});

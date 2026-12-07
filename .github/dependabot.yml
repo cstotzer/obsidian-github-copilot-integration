@@ -1,0 +1,60 @@
+# Dependency updates: weekly on Monday, grouped, with a cooldown so freshly published
+# versions wait a few days (supply-chain guard). No auto-merge: the maintainer merges.
+# Dependabot reads this file only from the default branch.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/Zurich
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 5
+      semver-major-days: 14
+    labels: [dependencies]
+    commit-message:
+      prefix: chore(deps)
+      prefix-development: chore(deps-dev)
+    ignore:
+      # Stays on 3.2.x: 4.x needs Node >= 22, newer than older Obsidian installers.
+      - dependency-name: rotating-file-stream
+        update-types: [version-update:semver-major]
+      # Stays below 6.1: typescript-eslint 8 supports typescript <6.1.0, and TypeScript 7 has
+      # no JavaScript API yet. Drop this rule when typescript-eslint supports the next line.
+      - dependency-name: typescript
+        versions: [">=6.1.0"]
+      # No majors: the types are not moved ahead of .nvmrc's Node (24) automatically.
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
+    groups:
+      # The Copilot SDK alone: it is the core runtime, build.js patches it, and its PRs
+      # need the integration tests run locally, a "(human)" check.
+      copilot-sdk:
+        patterns: ["@microsoft/copilot-sdk"]
+      codemirror:
+        patterns: ["@codemirror/*"]
+      dev-minor-patch:
+        dependency-type: development
+        update-types: [minor, patch]
+        exclude-patterns: ["@microsoft/copilot-sdk", "@codemirror/*"]
+      prod-minor-patch:
+        dependency-type: production
+        update-types: [minor, patch]
+        exclude-patterns: ["@microsoft/copilot-sdk", "@codemirror/*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/Zurich
+    cooldown:
+      default-days: 5
+    labels: [dependencies]
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]

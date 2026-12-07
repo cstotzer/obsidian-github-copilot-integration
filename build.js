@@ -57,7 +57,8 @@ const patchDependencies = {
 
     build.onStart(() => applied.clear());
 
-    build.onLoad({ filter: /node_modules\/(@microsoft\/copilot-sdk|vscode-jsonrpc)\/.*\.js$/ }, async (args) => {
+    // esbuild matches the filter against the native path: backslashes on Windows.
+    build.onLoad({ filter: /node_modules[\\/](@microsoft[\\/]copilot-sdk|vscode-jsonrpc)[\\/].*\.js$/ }, async (args) => {
       const filePath = args.path.replace(/\\/g, '/');
       const patches = SOURCE_PATCHES.filter((patch) => patch.file.test(filePath));
       if (patches.length === 0) return undefined;
