@@ -17,9 +17,9 @@ export type TurnEventBody =
   /** Any CLI event the adapter does not map: it only proves the CLI is alive. */
   | { type: 'activity' }
   | { type: 'step-start'; stepId: string }
-  | { type: 'message-start'; messageId: string }
+  /** `phase` here and on `message` is set by phased-output models, e.g. `commentary` or `final_answer`. */
+  | { type: 'message-start'; messageId: string; phase?: string }
   | { type: 'message-delta'; messageId: string; delta: string }
-  /** `phase` is set by phased-output models, e.g. `commentary` or `final_answer`. */
   | { type: 'message'; messageId: string; content: string; outputTokens?: number; phase?: string }
   | { type: 'reasoning-delta'; reasoningId: string; delta: string }
   | { type: 'reasoning'; reasoningId: string; content: string }

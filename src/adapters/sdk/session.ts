@@ -40,7 +40,7 @@ function mapBody(type: string, data: Data, fromSubAgent: boolean): TurnEventBody
     case 'assistant.turn_start':
       return { type: 'step-start', stepId: str(data.turnId) ?? '' };
     case 'assistant.message_start':
-      return { type: 'message-start', messageId: str(data.messageId) ?? '' };
+      return { type: 'message-start', messageId: str(data.messageId) ?? '', ...optional('phase', str(data.phase)) };
     case 'assistant.message_delta':
       return { type: 'message-delta', messageId: str(data.messageId) ?? '', delta: str(data.deltaContent) ?? '' };
     case 'assistant.message': {
