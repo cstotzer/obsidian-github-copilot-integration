@@ -22,7 +22,7 @@ Every group ends with `npm test` and `npm run build:release` passing. Run each c
 
 ## 4. Whole-tree check
 
-- [ ] 4.1 `git grep -n -E "copilot-[a-zA-Z]" -- styles.css src tests docs/architecture.md` lists only: module names and paths (`copilot-runtime`, `copilot-session`, `copilot-sdk`, `copilot-cli`, `copilot-login`), `` copilot-${os}-${arch} `` and its test fixtures and package folders, the test temp prefixes, and in `docs/architecture.md` the tokens 3.1 leaves. Then `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release`. Verify: the list holds nothing else and all four pass; record the counts here.
+- [x] 4.1 `git grep -n -E "copilot-[a-zA-Z]" -- styles.css src tests docs/architecture.md` lists only: module names and paths (`copilot-runtime`, `copilot-session`, `copilot-sdk`, `copilot-cli`, `copilot-login`), `` copilot-${os}-${arch} `` and its test fixtures and package folders, the test temp prefixes, and in `docs/architecture.md` the tokens 3.1 leaves. Then `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release`. Verify: the list holds nothing else and all four pass; record the counts here. Done: nothing else listed (module and SDK names, `copilot-login`, `copilot-cli`, package folders, `copilot-check`/`-probe-`/`-log-test-` temp names, the guard's samples; in `docs/architecture.md` the `copilot-agents` folder and key, an ADR file name and module names); `npm test` 2496/2496, lint, typecheck, `build:release` pass.
 
 ## 5. Checks in Obsidian (run in VERIFY)
 
