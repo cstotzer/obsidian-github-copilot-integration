@@ -6,7 +6,7 @@ Every group ends with `npm test` and `npm run build:release` passing. Run each c
 
 ## 1. Baseline tests (against today's code, before any id changes)
 
-- [ ] 1.1 Check that every row of design.md "Evidence" has a passing test on today's code, and add the one that is missing: a `tests/plugin-load.test.cjs` case that the default log folder (and the CLI pid file beside it) follows `plugin.manifest.id`, using an arbitrary id (`some-plugin`), not the real one. Verify: `npm test` passes with no source change.
+- [x] 1.1 Check that every row of design.md "Evidence" has a passing test on today's code, and add the one that is missing: a `tests/plugin-load.test.cjs` case that the default log folder (and the CLI pid file beside it) follows `plugin.manifest.id`, using an arbitrary id (`some-plugin`), not the real one. Verify: `npm test` passes with no source change.
 
 ## 2. Manifest and package (Decisions 1, 2)
 

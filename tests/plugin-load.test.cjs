@@ -331,6 +331,26 @@ test('without a default log file (no diagnostics yet) no PID file is used', () =
   runtime.shutdown();
 });
 
+// rename-kinetic-runtime 1.1: the real log paths, so the folder follows whatever id the manifest says.
+test('the default log folder, and the CLI PID file beside it, are named after the manifest id', () => {
+  const realPaths = { ...mocks };
+  delete realPaths['./adapters/node/log-paths'];
+  const RealPathsPlugin = loadSource('main.ts', realPaths).default;
+  const plugin = Object.create(RealPathsPlugin.prototype);
+  useRecordingLogger(plugin);
+  plugin.manifest = { id: 'some-plugin' };
+  plugin.app = { vault: { getName: () => 'Vault', adapter: {} }, workspace: { getLeavesOfType: () => [] } };
+  plugin.settingsStore = storeWith({});
+  plugin.startDiagnostics();
+  const runtime = plugin.createRuntime();
+  const parts = (file) => file.split(/[\\/]/);
+  assert.ok(parts(plugin.defaultLogFilePath).includes('some-plugin'), plugin.defaultLogFilePath);
+  const pidFile = runtime.options.launcher.options.pidFile.path;
+  assert.deepEqual(parts(pidFile).slice(0, -1), parts(plugin.defaultLogFilePath).slice(0, -1), 'beside the log file');
+  assert.equal(parts(pidFile).at(-1), 'Vault.cli-pids.json');
+  runtime.shutdown();
+});
+
 // ── vault-tools: the service, its rules and its log are wired (vault-read-tools, task 4.3) ──
 
 test('onload creates the vault tools on the settings store, registers their read and write rules and gives the SDK factory the vault-tools log', async () => {
