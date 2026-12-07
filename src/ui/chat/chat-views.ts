@@ -65,6 +65,8 @@ export class ChatViews {
     }
 
     if (leaf) {
+      // setActiveLeaf alone leaves a collapsed sidebar closed; revealLeaf expands it.
+      await workspace.revealLeaf(leaf);
       workspace.setActiveLeaf(leaf, { focus: true });
     }
   }
