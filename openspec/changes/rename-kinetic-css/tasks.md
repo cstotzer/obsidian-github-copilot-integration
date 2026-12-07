@@ -1,0 +1,35 @@
+# Tasks: rename-kinetic-css
+
+Known gaps: **fixes** none, **partly fixes** none, **finds** none so far (no row of the register is about CSS names, checked 2026-12-07). Decisions 1 to 7 in design.md were accepted by Christoph on 2026-12-07 (CSS picks); Q1 and Q2 are Proposed. ADR 0040 is drafted as Proposed.
+
+Every group ends with `npm test` and `npm run build:release` passing. Run each command on its own, from the repo root. Do not bump versions.
+
+## 1. Name list and dead rules (design.md Decisions 5, 6)
+
+- [ ] 1.1 Build the rename list with a one-off Node script in the session's scratchpad (not committed), per design.md Decision 5: every `copilot-…` token in `styles.css`, `src/` and `tests/`, minus the non-CSS tokens in design.md Context; custom properties listed with their `--`; sorted longest first. Verify: the list has about 173 class names (146 with a rule, 24 set only from TS, 3 test-only), 8 custom properties, 5 keyframes and `copilot-range-`, and contains none of `copilot-runtime`, `copilot-session`, `copilot-sdk`, `copilot-cli`, `copilot-login`, the package folders or the temp prefixes; record the counts here.
+- [ ] 1.2 Re-run the checks of Decision 6 (`git grep -n -e copilot-chat-attach -e copilot-permission-undo -- src` finds nothing; `git log --oneline -S copilot-chat-attach -- . ':!styles.css'` finds no commit), then remove `.copilot-chat-attach` and `.copilot-permission-undo` with its `svg` rule and comment from `styles.css`. Keep the negative assertions in `tests/permission-card.test.cjs:299–300`. Verify: `npm test` and `npm run build:release` pass; commit.
+
+## 2. Guard test and the rename, one commit (Decisions 1, 4, 5; Q1, Q2)
+
+- [ ] 2.1 Write `tests/css-prefix.test.cjs` per design.md Q1: any `copilot-` in `styles.css` fails; in `src/**/*.ts` every `copilot-` token followed by a letter, digit, `$` or `{` fails unless allowed by the commented allow list (`copilot-runtime|session|sdk|cli|login` directly after `/`; `` copilot-${os}-${arch} ``); one line per hit (`path:line: token`); plus the scanner's self-check cases on inline samples listed in Q1. Verify: `node --test tests/css-prefix.test.cjs` fails on today's code only in the two scan cases (self-check cases pass); record the hit count here. Do not commit yet.
+- [ ] 2.2 Run the rename script over `styles.css` and `src/`. Check by hand the template-built names (`context-labels.ts:72`, `message-view.ts:194`, `renderers/permission.ts:163`), `--kinetic-inline-edit-bottom`/`-left` in `inline-edit-popup.ts` and `styles.css`, `kinetic-range-` in `request-position-tracker.ts:83`, the six `animation` declarations against their `@keyframes`, and the doc comments. Verify: `node --test tests/css-prefix.test.cjs` passes; `git grep -n "copilot-" -- styles.css` prints nothing; `git grep -n "copilot-" -- src` lists only allowed tokens; `git diff --stat` touches only `styles.css` and the 32 files under `src/ui/`.
+- [ ] 2.3 Run the rename script over `tests/` (including the three test-only names and `--copilot-divider-label` in `tests/chat-styles.test.cjs`). Verify: `git grep -n -E "copilot-[a-z]" -- tests` lists only CLI package folders, temp prefixes and module names; `npm test`, `npm run lint`, `npm run typecheck` and `npm run build:release` pass; commit 2.1 to 2.3 together; record the test count here.
+
+## 3. Docs and ADR (Decision 3)
+
+- [ ] 3.1 `docs/architecture.md`: `copilot-turn-running` (lines 41, 65), `copilot-command-row` and `copilot-input-note-link` (line 65) by the script, and `copilot-agent-*` (line 145) by hand become `kinetic-`. Leave its other `copilot-` tokens (module names, the `copilot-agents` folder and key, ADR file names: `rename-kinetic-docs`). Verify: `grep -nE "copilot-(turn-running|command-row|input-note-link|agent-)" docs/architecture.md` prints nothing.
+- [ ] 3.2 Add ADR 0040's line to `docs/adr/README.md` (status as in the ADR file) and one AGENTS.md pitfall line: "**CSS names:** every class, custom property and keyframe the plugin owns starts with `kinetic-` ([ADR 0040](docs/adr/0040-the-plugins-css-names-start-with-kinetic.md)); `tests/css-prefix.test.cjs` fails on a `copilot-` name in `styles.css` or `src/`; a non-CSS `copilot-` token in `src/` goes on its allow list with a comment." Verify: both links resolve (`ls` the ADR path); `npm test` and `npm run build:release` pass; commit.
+
+## 4. Whole-tree check
+
+- [ ] 4.1 `git grep -n -E "copilot-[a-zA-Z]" -- styles.css src tests docs/architecture.md` lists only: module names and paths (`copilot-runtime`, `copilot-session`, `copilot-sdk`, `copilot-cli`, `copilot-login`), `` copilot-${os}-${arch} `` and its test fixtures and package folders, the test temp prefixes, and in `docs/architecture.md` the tokens 3.1 leaves. Then `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release`. Verify: the list holds nothing else and all four pass; record the counts here.
+
+## 5. Checks in Obsidian (run in VERIFY)
+
+- [ ] 5.1 Before and after screenshots of the same states (AGENTS.md, UI checks; dev Obsidian, `obsidian-ui` MCP; if another dev instance runs, set `DEV_OBSIDIAN_PORT` and `DEV_OBSIDIAN_USER_DATA`, runbook 3a). **Before:** `git checkout --detach 91fa5a1`, `npm run build`, `npm run dev:obsidian -- reload`, screenshots `.ui-checks/rename-kinetic-css-before-<state>.png`. **After:** `git checkout chore/rename-kinetic-css`, `npm run build`, `npm run dev:obsidian -- reload`, `.ui-checks/rename-kinetic-css-after-<state>.png`. States: (1) the chat with a reply that has a tool row, reasoning and a divider; (2) the streaming dots and spinner while a turn runs; (3) a queued message; (4) the `/` menu; (5) the `[[` picker with a note-link pill in the input; (6) a permission card (a GitHub read); (7) the Changed notes block; (8) change highlights in the editor gutter; (9) the inline edit popup with the mode buttons; (10) the inline diff view with its toolbar; (11) the model selector; (12) the history modal; (13) the settings tab's CLI path inputs. Verify: each pair looks the same (layout, colours, spacing, animation); record each pair's paths and any difference here.
+- [ ] 5.2 On the branch build, with each state of 5.1 open: `browser_evaluate` of `document.querySelectorAll('[class*="copilot-"]').length` is 0 and of `[class*="kinetic-"]` is above 0; `getComputedStyle` of the spinner (state 2) has `animation-name` `kinetic-spin` (or `kinetic-spin10` for the inline loader) and of the inline edit popup (state 9) a `bottom`/`left` from `--kinetic-inline-edit-*`; `browser_console_messages` shows no errors from the plugin. Verify: record the values here. (human): Christoph looks over the after screenshots at gate V.
+
+## Workflow follow-up
+
+- VERIFY runs `openspec-verify-change` and group 5; gate V waits for Christoph's go; ARCHIVE marks ADR 0040 Accepted (its file and README line), syncs nothing (`skip_specs`), and opens the draft PR into `release/1.5`.
+- After merge: `rename-kinetic-docs` (README with the snippet note, AGENTS.md, `docs/`, ADR notes); the user guide's snippet note at the wrap-up.
