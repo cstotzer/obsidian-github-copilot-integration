@@ -6,8 +6,8 @@ Every group ends with `npm test` and `npm run build:release` passing. Run each c
 
 ## 1. Description (Decision 2, Q3)
 
-- [ ] 1.1 Write `tests/manifest.test.cjs` per design.md Q3: `manifest.json` `description` at most 250 characters, ends with `.`, no `\p{Extended_Pictographic}`, does not start with "This plugin" or "A plugin", does not contain "approval for every step"; `package.json` `description` equals it. Verify: `node --test tests/manifest.test.cjs` fails on today's files only in the "approval" and "equals" cases; record which.
-- [ ] 1.2 Set `description` in `manifest.json` and `package.json` to the text of Decision 2, nothing else in either file. Verify: `node --test tests/manifest.test.cjs` passes; `git diff manifest.json package.json` shows only the two `description` lines; `npm test` and `npm run build:release` pass; commit 1.1 and 1.2 together.
+- [x] 1.1 Write `tests/manifest.test.cjs` per design.md Q3: `manifest.json` `description` at most 250 characters, ends with `.`, no `\p{Extended_Pictographic}`, does not start with "This plugin" or "A plugin", does not contain "approval for every step"; `package.json` `description` equals it. Verify: `node --test tests/manifest.test.cjs` fails on today's files only in the "approval" and "equals" cases; record which. Result (2026-12-07): red on the old files in exactly the "approval" and "equals" cases (4 pass, 2 fail).
+- [x] 1.2 Set `description` in `manifest.json` and `package.json` to the text of Decision 2, nothing else in either file. Verify: `node --test tests/manifest.test.cjs` passes; `git diff manifest.json package.json` shows only the two `description` lines; `npm test` and `npm run build:release` pass; commit 1.1 and 1.2 together.
 
 ## 2. README (Decisions 3, 4, 5; Q1, Q2)
 
