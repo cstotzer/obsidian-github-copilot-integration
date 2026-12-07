@@ -18,6 +18,11 @@ export interface TurnResult {
   status: TurnStatus;
   /** The main agent's reply text received so far (the full reply when completed). */
   text: string;
+  /**
+   * For a `completed` turn in which the main agent marked a message as commentary: `text`
+   * without those messages. '' when it sent commentary only.
+   */
+  answer?: string;
   /** Reason for `failed` and `inactive`. */
   error?: string;
   /** For turns that did not complete: whether the CLI confirmed the end with `session.idle`. */
@@ -103,6 +108,10 @@ export function runTurn(session: TurnSession, prompt: string, options: RunTurnOp
     // The main agent's `message` events while the turn ran: how many, and whether one had content.
     let mainMessages = 0;
     let mainMessageWithContent = false;
+    // The streamed text per message, to leave the commentary ones out of the answer.
+    const streamed = new Map<string, string>();
+    const commentary = new Set<string>();
+    let answerMessage = '';
     let inactivityTimer: unknown = null;
     let confirmTimer: unknown = null;
     let unsubscribe: () => void = () => {};
@@ -133,6 +142,12 @@ export function runTurn(session: TurnSession, prompt: string, options: RunTurnOp
       unsubscribe();
       signal?.removeEventListener('abort', onAbort);
       resolve(result);
+    };
+
+    const answerFields = (): Pick<TurnResult, 'answer'> => {
+      if (commentary.size === 0) return {};
+      if (!text) return { answer: answerMessage };
+      return { answer: [...streamed].filter(([id]) => !commentary.has(id)).map(([, part]) => part).join('') };
     };
 
     const endedResult = (cancelConfirmed: boolean): TurnResult => ({
@@ -208,12 +223,15 @@ export function runTurn(session: TurnSession, prompt: string, options: RunTurnOp
         case 'message-delta':
           if (phase === 'running' && mainAgent && event.delta) {
             text += event.delta;
+            streamed.set(event.messageId, (streamed.get(event.messageId) ?? '') + event.delta);
             onDelta?.(event.delta);
           }
           break;
         case 'message':
           if (phase === 'running' && mainAgent) {
             mainMessages++;
+            if (event.phase === 'commentary') commentary.add(event.messageId);
+            else if (event.content) answerMessage = event.content;
             if (event.content) {
               mainMessageWithContent = true;
               finalMessage = event.content;
@@ -229,7 +247,7 @@ export function runTurn(session: TurnSession, prompt: string, options: RunTurnOp
           break;
         case 'idle':
           if (phase === 'running') {
-            finish({ status: 'completed', text: text || finalMessage });
+            finish({ status: 'completed', text: text || finalMessage, ...answerFields() });
           } else {
             finish(endedResult(true));
           }

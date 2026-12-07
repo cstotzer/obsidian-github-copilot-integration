@@ -50,6 +50,7 @@ function mapBody(type: string, data: Data, fromSubAgent: boolean): TurnEventBody
         messageId: str(data.messageId) ?? '',
         content: str(data.content) ?? '',
         ...(outputTokens !== undefined ? { outputTokens } : {}),
+        ...optional('phase', str(data.phase)),
       };
     }
     case 'assistant.reasoning_delta':

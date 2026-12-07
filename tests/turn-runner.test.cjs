@@ -49,6 +49,50 @@ test('a completed turn without deltas uses the final message', async () => {
   assert.deepEqual(await turn, { status: 'completed', text: 'Final answer' });
 });
 
+// An editor action inserts the answer without the commentary of phased-output models.
+const say = (session, messageId, content, phase, agentId) => {
+  const extra = agentId ? { agentId } : {};
+  if (content) session.emit('assistant.message_delta', { messageId, deltaContent: content }, extra);
+  session.emit('assistant.message', { messageId, content, ...(phase ? { phase } : {}) }, extra);
+};
+
+test('commentary messages are left out of the answer, and stay in the text', async () => {
+  const session = fakeSession();
+  const turn = runTurn(session, 'hi', { timers: fakeTimers() });
+  say(session, 'm1', 'I will locate the note. ', 'commentary');
+  say(session, 'm2', '', 'commentary');
+  say(session, 'm3', 'THE ANSWER', 'final_answer');
+  session.emit('session.idle');
+  assert.deepEqual(await turn, { status: 'completed', text: 'I will locate the note. THE ANSWER', answer: 'THE ANSWER' });
+});
+
+test('a turn with only commentary has an empty answer', async () => {
+  const session = fakeSession();
+  const turn = runTurn(session, 'hi', { timers: fakeTimers() });
+  say(session, 'm1', 'Looking into it.', 'commentary');
+  session.emit('session.idle');
+  assert.deepEqual(await turn, { status: 'completed', text: 'Looking into it.', answer: '' });
+});
+
+test('without deltas the answer is the last message that is not commentary', async () => {
+  const session = fakeSession();
+  const turn = runTurn(session, 'hi', { timers: fakeTimers() });
+  session.emit('assistant.message', { messageId: 'm1', content: 'THE ANSWER', phase: 'final_answer' });
+  session.emit('assistant.message', { messageId: 'm2', content: 'Done now.', phase: 'commentary' });
+  session.emit('session.idle');
+  assert.equal((await turn).answer, 'THE ANSWER');
+});
+
+test('without commentary there is no separate answer, whatever the other phases say', async () => {
+  const session = fakeSession();
+  const turn = runTurn(session, 'hi', { timers: fakeTimers() });
+  say(session, 'm1', 'One. ');
+  say(session, 'm2', 'Two.', 'final_answer');
+  say(session, 'm3', 'Sub-agent narration', 'commentary', 'sub-1');
+  session.emit('session.idle');
+  assert.deepEqual(await turn, { status: 'completed', text: 'One. Two.' });
+});
+
 test('5 minutes without events stops the turn on the CLI', async () => {
   const session = fakeSession();
   const timers = fakeTimers();

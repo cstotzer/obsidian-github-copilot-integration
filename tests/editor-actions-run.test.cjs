@@ -98,6 +98,12 @@ test('completedReplyText: the trimmed text of a completed reply, \'\' when it is
   assert.equal(completedReplyText(null), null);
 });
 
+test('completedReplyText: the answer without commentary wins over the full text, also when it is empty', () => {
+  assert.equal(completedReplyText({ status: 'completed', text: 'I will look. Better.', answer: ' Better.' }), 'Better.');
+  assert.equal(completedReplyText({ status: 'completed', text: 'I will look.', answer: '' }), '');
+  assert.equal(completedReplyText({ status: 'cancelled', text: 'partial', answer: 'partial' }), null);
+});
+
 // gap-cleanup-2 task 4.3: isNoResponse matches the CLI's fields, never its text.
 test('isNoResponse: a failed turn with errorType "query", no errorCode and an empty reply', () => {
   const base = { status: 'failed', text: '', errorType: 'query', replyEmpty: true };
