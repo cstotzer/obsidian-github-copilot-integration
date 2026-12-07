@@ -40,6 +40,7 @@ Kinetic will come to the community plugin directory later.
 
 - The Copilot CLI sends your messages to GitHub Copilot. It also sends the note or selection that goes with a message or an editor action, the note text the agent reads, and tool results. It loads the model list and checks your sign-in.
 - MCP servers set up in the CLI, including the CLI's built-in GitHub server, may contact other services. Every MCP tool asks first, unless you allowed it for this session.
+- The agent can also fetch web pages. Each fetch asks first, unless you allowed that site for this session.
 - The plugin itself makes no network request and sends no telemetry.
 
 ### Account
