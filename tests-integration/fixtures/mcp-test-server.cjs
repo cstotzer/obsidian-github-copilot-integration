@@ -44,7 +44,7 @@ function handle(request) {
         result: {
           protocolVersion: params?.protocolVersion ?? '2025-06-18',
           capabilities: { tools: {} },
-          serverInfo: { name: 'copilot-agents-test-server', version: '1.0.0' },
+          serverInfo: { name: 'kinetic-test-server', version: '1.0.0' },
         },
       });
       return;

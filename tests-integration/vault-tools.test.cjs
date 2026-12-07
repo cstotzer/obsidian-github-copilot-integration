@@ -78,7 +78,7 @@ let started = null;
 function startWorld(t) {
   if (!started) {
     started = (async () => {
-      const vaultRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-agents-it-vault-'));
+      const vaultRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kinetic-it-vault-'));
       const token = crypto.randomBytes(6).toString('hex');
       fs.mkdirSync(path.join(vaultRoot, 'Projects'), { recursive: true });
       fs.mkdirSync(path.join(vaultRoot, '.obsidian'), { recursive: true });

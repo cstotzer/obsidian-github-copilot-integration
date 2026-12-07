@@ -1,7 +1,7 @@
 # conversation-retention fixtures
 
 Conversation files for the manual UI checks (tasks.md 5.2). Copy them into the dev vault's
-`.obsidian/plugins/copilot-agents/conversations/` folder, with `cp`, while the dev instance is stopped
+`.obsidian/plugins/kinetic/conversations/` folder, with `cp`, while the dev instance is stopped
 (or before a reload). The file name is the conversation id.
 
 - `retention-fixture-1`, `-2`, `-3`: last activity in March, May and July 2025, so older than every limit
