@@ -41,7 +41,7 @@ function context(overrides = {}) {
 
 const tool = (id, extra = {}) => ({ kind: 'tool', id, name: 'view', status: 'succeeded', summary: 'Viewing file', startedAt: 1000, endedAt: 1400, ...extra });
 const text = (id, markdown, streaming = false) => ({ kind: 'text', id, markdown, streaming, at: 0 });
-const rows = (container) => container.findAll('copilot-transcript-row');
+const rows = (container) => container.findAll('kinetic-transcript-row');
 
 // ── TranscriptView ────────────────────────────────────────────────────────────
 
@@ -58,9 +58,9 @@ test('view: items show in order, one element per id; an update touches only the 
   view.render([a, { ...t, status: 'succeeded', endedAt: 1400 }]);
   assert.equal(container.children[0], before, 'the text element is kept');
   assert.equal(renders.length, rendersBefore, 'the unchanged text is not rendered again');
-  assert.equal(container.find('copilot-transcript-tool').find('copilot-transcript-dot').icon, 'check');
+  assert.equal(container.find('kinetic-transcript-tool').find('kinetic-transcript-dot').icon, 'check');
   view.render([a, { ...t, status: 'succeeded' }, text('b', 'Then')]);
-  assert.deepEqual(container.children.map((c) => c.classes.has('copilot-transcript-text') ? 'text' : 'tool'), ['text', 'tool', 'text']);
+  assert.deepEqual(container.children.map((c) => c.classes.has('kinetic-transcript-text') ? 'text' : 'tool'), ['text', 'tool', 'text']);
 });
 
 test('view: a renderer that throws shows an error line, logs at error, and the other items stay', () => {
@@ -86,20 +86,20 @@ test('tool: a running row with name and title; it expands to IN and OUT and coll
   const running = tool('t', { title: 'Viewing file', status: 'running', endedAt: undefined, mainArg: '/a/b/notes/today.md', argsText: '{"path":"/a/b/notes/today.md"}' });
   view.render([running]);
   const row = rows(container)[0];
-  assert.equal(row.find('copilot-transcript-dot').icon, 'loader-circle');
-  assert.equal(row.find('copilot-transcript-name').textContent, 'view');
-  assert.equal(row.find('copilot-transcript-summary').textContent, 'Viewing file');
-  assert.equal(row.find('copilot-transcript-arg').textContent, '…/notes/today.md');
-  assert.equal(row.find('copilot-transcript-duration').textContent, '');
+  assert.equal(row.find('kinetic-transcript-dot').icon, 'loader-circle');
+  assert.equal(row.find('kinetic-transcript-name').textContent, 'view');
+  assert.equal(row.find('kinetic-transcript-summary').textContent, 'Viewing file');
+  assert.equal(row.find('kinetic-transcript-arg').textContent, '…/notes/today.md');
+  assert.equal(row.find('kinetic-transcript-duration').textContent, '');
   view.render([{ ...running, status: 'succeeded', endedAt: 1400, output: 'line 1' }]);
-  assert.equal(row.find('copilot-transcript-duration').textContent, '0.4 s');
+  assert.equal(row.find('kinetic-transcript-duration').textContent, '0.4 s');
   row.click();
-  const body = container.find('copilot-transcript-body');
-  assert.deepEqual(body.findAll('copilot-transcript-section-label').map((l) => l.textContent), ['IN', 'OUT']);
-  assert.equal(body.findAll('copilot-transcript-code')[0].textContent, '/a/b/notes/today.md');
-  assert.equal(body.findAll('copilot-transcript-code')[1].textContent, 'line 1');
+  const body = container.find('kinetic-transcript-body');
+  assert.deepEqual(body.findAll('kinetic-transcript-section-label').map((l) => l.textContent), ['IN', 'OUT']);
+  assert.equal(body.findAll('kinetic-transcript-code')[0].textContent, '/a/b/notes/today.md');
+  assert.equal(body.findAll('kinetic-transcript-code')[1].textContent, 'line 1');
   row.click();
-  assert.equal(container.find('copilot-transcript-body'), null);
+  assert.equal(container.find('kinetic-transcript-body'), null);
 });
 
 test('tool: long output is cut with "Show all", which shows everything', () => {
@@ -108,11 +108,11 @@ test('tool: long output is cut with "Show all", which shows everything', () => {
   const output = Array.from({ length: 100 }, (_, i) => `line ${i}`).join('\n');
   new TranscriptView(container, ctx).render([tool('t', { output })]);
   rows(container)[0].click();
-  const code = () => container.findAll('copilot-transcript-code').at(-1).textContent;
+  const code = () => container.findAll('kinetic-transcript-code').at(-1).textContent;
   assert.equal(code().split('\n').length, 40);
-  container.find('copilot-transcript-show-all').click();
+  container.find('kinetic-transcript-show-all').click();
   assert.equal(code(), output);
-  assert.equal(container.find('copilot-transcript-show-all'), null);
+  assert.equal(container.find('kinetic-transcript-show-all'), null);
 });
 
 test('tool: the output preview stops at 40 lines or 4,000 characters, whichever comes first', () => {
@@ -126,7 +126,7 @@ test('tool: an MCP tool names its server; a diff shows as diff code', async () =
   const container = new FakeElement();
   const diff = 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new';
   new TranscriptView(container, ctx).render([tool('m', { name: 'search', mcpServer: 'Knowledge base', summary: 'search' }), tool('d', { output: diff })]);
-  assert.equal(rows(container)[0].find('copilot-transcript-tag').textContent, 'Knowledge base');
+  assert.equal(rows(container)[0].find('kinetic-transcript-tag').textContent, 'Knowledge base');
   rows(container)[1].click();
   await flush();
   assert.ok(renders.some((md) => md.startsWith('```diff\n') && md.includes('+new')));
@@ -139,11 +139,11 @@ test('tool: a denied call shows as denied, and expanding it shows the reason', (
   const container = new FakeElement();
   new TranscriptView(container, ctx).render([tool('t', { status: 'denied', error: 'The user rejected this tool call. User feedback: Tools are not available in this Obsidian plugin.' })]);
   const row = rows(container)[0];
-  assert.equal(row.find('copilot-transcript-dot').icon, 'ban');
-  assert.equal(row.find('copilot-transcript-dot').attributes['aria-label'], 'Denied');
+  assert.equal(row.find('kinetic-transcript-dot').icon, 'ban');
+  assert.equal(row.find('kinetic-transcript-dot').attributes['aria-label'], 'Denied');
   row.click();
-  assert.deepEqual(container.findAll('copilot-transcript-section-label').map((l) => l.textContent), ['DENIED']);
-  assert.match(container.find('copilot-transcript-reason').textContent, /Tools are not available in this Obsidian plugin/);
+  assert.deepEqual(container.findAll('kinetic-transcript-section-label').map((l) => l.textContent), ['DENIED']);
+  assert.match(container.find('kinetic-transcript-reason').textContent, /Tools are not available in this Obsidian plugin/);
 });
 
 test('tool: a failed call shows its short reason on the row; expanding it shows the full message (vault-read-tools)', () => {
@@ -154,19 +154,19 @@ test('tool: a failed call shows its short reason on the row; expanding it shows 
   const failed = tool('t', { name: 'vault_read_note', summary: '.obsidian/app.json', mainArg: '.obsidian/app.json', status: 'failed', error: 'refused: config', output: full });
   view.render([failed]);
   const row = rows(container)[0];
-  assert.equal(row.find('copilot-transcript-dot').attributes['aria-label'], 'Failed');
-  assert.equal(row.find('copilot-transcript-error').textContent, 'refused: config');
+  assert.equal(row.find('kinetic-transcript-dot').attributes['aria-label'], 'Failed');
+  assert.equal(row.find('kinetic-transcript-error').textContent, 'refused: config');
   assert.ok(!row.textContent.includes('Not a user decision'), 'the full message is not on the row');
   row.click();
-  const body = container.find('copilot-transcript-body');
-  assert.deepEqual(body.findAll('copilot-transcript-section-label').map((l) => l.textContent), ['IN', 'ERROR']);
-  assert.equal(body.findAll('copilot-transcript-code').at(-1).textContent, full);
+  const body = container.find('kinetic-transcript-body');
+  assert.deepEqual(body.findAll('kinetic-transcript-section-label').map((l) => l.textContent), ['IN', 'ERROR']);
+  assert.equal(body.findAll('kinetic-transcript-code').at(-1).textContent, full);
   // A failed call without a short reason, and calls that did not fail, show none on the row.
   view.render([{ ...failed, error: undefined }]);
-  assert.equal(row.find('copilot-transcript-error').textContent, '');
-  assert.ok(row.find('copilot-transcript-error').classes.has('is-hidden'));
+  assert.equal(row.find('kinetic-transcript-error').textContent, '');
+  assert.ok(row.find('kinetic-transcript-error').classes.has('is-hidden'));
   view.render([{ ...failed, status: 'succeeded', error: undefined, output: 'ok' }]);
-  assert.ok(row.find('copilot-transcript-error').classes.has('is-hidden'));
+  assert.ok(row.find('kinetic-transcript-error').classes.has('is-hidden'));
 });
 
 test('tool: a saved block that was cut says how much was not saved', () => {
@@ -174,7 +174,7 @@ test('tool: a saved block that was cut says how much was not saved', () => {
   const container = new FakeElement();
   new TranscriptView(container, ctx).render([tool('t', { output: 'x', truncated: { output: 500 } })]);
   rows(container)[0].click();
-  assert.equal(container.find('copilot-transcript-truncated').textContent, '500 more characters not saved');
+  assert.equal(container.find('kinetic-transcript-truncated').textContent, '500 more characters not saved');
 });
 
 test('verbose: every argument shows in IN; compact shows the main argument only', () => {
@@ -184,7 +184,7 @@ test('verbose: every argument shows in IN; compact shows the main argument only'
   const item = tool('t', { mainArg: 'ls', argsText: '{\n  "command": "ls",\n  "timeout": 5\n}' });
   view.render([item]);
   rows(container)[0].click();
-  assert.equal(container.findAll('copilot-transcript-code').filter((c) => c.classes.has('is-args')).length, 0);
+  assert.equal(container.findAll('kinetic-transcript-code').filter((c) => c.classes.has('is-args')).length, 0);
   view.setVerbose(true);
   rows(container)[0].click();
   assert.equal(container.find('is-args').textContent, item.argsText);
@@ -199,10 +199,10 @@ test('fold: three calls in a row of the same MCP tool show as one row with the c
   new TranscriptView(container, ctx).render([search('1'), search('2'), search('3')]);
   assert.equal(container.children.length, 1);
   const row = rows(container)[0];
-  assert.equal(row.find('copilot-transcript-name').textContent, 'search');
-  assert.equal(row.find('copilot-transcript-summary').textContent, '× 3');
+  assert.equal(row.find('kinetic-transcript-name').textContent, 'search');
+  assert.equal(row.find('kinetic-transcript-summary').textContent, '× 3');
   row.click();
-  assert.equal(container.findAll('copilot-transcript-tool').length, 3);
+  assert.equal(container.findAll('kinetic-transcript-tool').length, 3);
 });
 
 test('fold: a call in between gives three rows', () => {
@@ -218,17 +218,17 @@ test('sub-agent: open while running with its answer inside; finished, it shows i
   const view = new TranscriptView(container, ctx);
   const sub = { kind: 'subagent', id: 's', agentId: 'c', name: 'prime-lister', description: 'List primes', status: 'running', startedAt: 1000, items: [] };
   view.render([sub]);
-  assert.equal(rows(container)[0].find('copilot-transcript-dot').icon, 'loader-circle');
+  assert.equal(rows(container)[0].find('kinetic-transcript-dot').icon, 'loader-circle');
   view.render([{ ...sub, items: [text('a', '101, 103, 107')] }]);
-  assert.match(container.find('copilot-transcript-nested').textContent, /101, 103, 107/);
+  assert.match(container.find('kinetic-transcript-nested').textContent, /101, 103, 107/);
   view.render([{ ...sub, status: 'succeeded', endedAt: 1658, toolCalls: 0, items: [text('a', '101, 103, 107')] }]);
-  assert.equal(rows(container)[0].find('copilot-transcript-duration').textContent, '0.7 s');
-  assert.ok(container.find('copilot-transcript-nested').classes.has('is-hidden'), 'closed once finished');
+  assert.equal(rows(container)[0].find('kinetic-transcript-duration').textContent, '0.7 s');
+  assert.ok(container.find('kinetic-transcript-nested').classes.has('is-hidden'), 'closed once finished');
   rows(container)[0].click();
-  assert.match(container.find('copilot-transcript-nested').textContent, /101, 103, 107/);
+  assert.match(container.find('kinetic-transcript-nested').textContent, /101, 103, 107/);
   view.render([{ ...sub, status: 'failed', endedAt: 2000, error: 'model unavailable', items: [] }]);
-  assert.equal(rows(container)[0].find('copilot-transcript-dot').icon, 'x');
-  assert.equal(container.find('copilot-transcript-reason').textContent, 'model unavailable');
+  assert.equal(rows(container)[0].find('kinetic-transcript-dot').icon, 'x');
+  assert.equal(container.find('kinetic-transcript-reason').textContent, 'model unavailable');
 });
 
 // ── Reasoning ─────────────────────────────────────────────────────────────────
@@ -239,12 +239,12 @@ test('reasoning: "Thinking…" while it streams, then a collapsed "Thought for N
   const view = new TranscriptView(container, ctx);
   const r = { kind: 'reasoning', id: 'r', text: 'Let me think', firstAt: 1000, lastAt: 1000, done: false };
   view.render([r]);
-  assert.equal(container.find('copilot-transcript-summary').textContent, 'Thinking…');
+  assert.equal(container.find('kinetic-transcript-summary').textContent, 'Thinking…');
   view.render([{ ...r, lastAt: 4000, done: true }]);
-  assert.equal(container.find('copilot-transcript-summary').textContent, 'Thought for 3 s');
-  assert.equal(container.find('copilot-transcript-reasoning-text'), null, 'collapsed');
+  assert.equal(container.find('kinetic-transcript-summary').textContent, 'Thought for 3 s');
+  assert.equal(container.find('kinetic-transcript-reasoning-text'), null, 'collapsed');
   rows(container)[0].click();
-  assert.equal(container.find('copilot-transcript-reasoning-text').textContent, 'Let me think');
+  assert.equal(container.find('kinetic-transcript-reasoning-text').textContent, 'Let me think');
   assert.equal(thoughtLabel({ ...r, lastAt: 1002, done: true }), 'Thought for 1 s');
 });
 
@@ -252,7 +252,7 @@ test('reasoning: verbose shows the text expanded', () => {
   const { ctx } = context({ verbose: true });
   const container = new FakeElement();
   new TranscriptView(container, ctx).render([{ kind: 'reasoning', id: 'r', text: 'Hmm', firstAt: 0, lastAt: 2000, done: true }]);
-  assert.equal(container.find('copilot-transcript-reasoning-text').textContent, 'Hmm');
+  assert.equal(container.find('kinetic-transcript-reasoning-text').textContent, 'Hmm');
 });
 
 // ── Live Markdown ─────────────────────────────────────────────────────────────
@@ -322,14 +322,14 @@ test('status line: while running the intent ("Working" without one), the elapsed
   const el = new FakeElement();
   const line = new StatusLine(el, ctx);
   line.start(0);
-  assert.equal(el.find('copilot-status-activity').textContent, 'Working');
+  assert.equal(el.find('kinetic-status-activity').textContent, 'Working');
   line.setIntent('Reading files');
   setNow(12_000);
   timers.advance(12_000);
-  assert.equal(el.find('copilot-status-elapsed').textContent, '12 s');
-  assert.equal(el.find('copilot-status-hint').textContent, 'Esc to stop');
-  assert.equal(el.find('copilot-status-activity').textContent, 'Reading files');
-  assert.ok(el.find('copilot-status-model').classes.has('is-hidden'));
+  assert.equal(el.find('kinetic-status-elapsed').textContent, '12 s');
+  assert.equal(el.find('kinetic-status-hint').textContent, 'Esc to stop');
+  assert.equal(el.find('kinetic-status-activity').textContent, 'Reading files');
+  assert.ok(el.find('kinetic-status-model').classes.has('is-hidden'));
 });
 
 test('status line: idle shows the model and the context use; without a report, no context use', () => {
@@ -338,12 +338,12 @@ test('status line: idle shows the model and the context use; without a report, n
   const line = new StatusLine(el, ctx);
   line.start(0);
   line.stop('Claude Sonnet 5.5', { currentTokens: 30_000, tokenLimit: 200_000 });
-  assert.equal(el.find('copilot-status-model').textContent, 'Claude Sonnet 5.5');
-  assert.equal(el.find('copilot-status-context').textContent, '15% context used');
-  assert.ok(el.find('copilot-status-hint').classes.has('is-hidden'));
+  assert.equal(el.find('kinetic-status-model').textContent, 'Claude Sonnet 5.5');
+  assert.equal(el.find('kinetic-status-context').textContent, '15% context used');
+  assert.ok(el.find('kinetic-status-hint').classes.has('is-hidden'));
   line.showIdle('Auto', undefined);
-  assert.ok(el.find('copilot-status-context').classes.has('is-hidden'));
-  assert.equal(el.find('copilot-status-model').textContent, 'Auto');
+  assert.ok(el.find('kinetic-status-context').classes.has('is-hidden'));
+  assert.equal(el.find('kinetic-status-model').textContent, 'Auto');
 });
 
 test('todo list: three items unchecked, then checked; hidden when empty or unavailable', () => {
@@ -354,10 +354,10 @@ test('todo list: three items unchecked, then checked; hidden when empty or unava
   const items = ['a', 'b', 'c'].map((id) => ({ id, title: `Step ${id}`, status: 'pending' }));
   list.render(items);
   assert.equal(el.classes.has('is-hidden'), false);
-  assert.deepEqual(el.findAll('copilot-todo-icon').map((i) => i.icon), ['circle', 'circle', 'circle']);
+  assert.deepEqual(el.findAll('kinetic-todo-icon').map((i) => i.icon), ['circle', 'circle', 'circle']);
   list.render(items.map((i) => ({ ...i, status: 'done' })));
-  assert.deepEqual(el.findAll('copilot-todo-icon').map((i) => i.icon), ['circle-check', 'circle-check', 'circle-check']);
-  assert.deepEqual(el.findAll('copilot-todo-title').map((t) => t.textContent), ['Step a', 'Step b', 'Step c']);
+  assert.deepEqual(el.findAll('kinetic-todo-icon').map((i) => i.icon), ['circle-check', 'circle-check', 'circle-check']);
+  assert.deepEqual(el.findAll('kinetic-todo-title').map((t) => t.textContent), ['Step a', 'Step b', 'Step c']);
   list.render(null);
   assert.ok(el.classes.has('is-hidden'));
 });
@@ -380,10 +380,10 @@ test('the denied-tool fixture renders as reasoning, text, the denied block, text
   const container = new FakeElement();
   new TranscriptView(container, ctx).render(R.transcriptTree(state));
   await flush();
-  assert.deepEqual(container.children.map((c) => [...c.classes].find((x) => x !== 'copilot-transcript-entry')), [
-    'copilot-transcript-reasoning', 'copilot-transcript-text', 'copilot-transcript-tool', 'copilot-transcript-text',
+  assert.deepEqual(container.children.map((c) => [...c.classes].find((x) => x !== 'kinetic-transcript-entry')), [
+    'kinetic-transcript-reasoning', 'kinetic-transcript-text', 'kinetic-transcript-tool', 'kinetic-transcript-text',
   ]);
-  assert.ok(container.find('copilot-transcript-tool').classes.has('is-denied'));
+  assert.ok(container.find('kinetic-transcript-tool').classes.has('is-denied'));
 });
 
 test('view: the task call\'s tool block that becomes a sub-agent block (same id) is shown as a sub-agent block', () => {
@@ -391,11 +391,11 @@ test('view: the task call\'s tool block that becomes a sub-agent block (same id)
   const container = new FakeElement();
   const view = new TranscriptView(container, ctx);
   view.render([tool('t1', { name: 'task', status: 'running', endedAt: undefined })]);
-  assert.ok(container.find('copilot-transcript-tool'));
+  assert.ok(container.find('kinetic-transcript-tool'));
   view.render([{ kind: 'subagent', id: 't1', agentId: 'c', name: 'helper', status: 'running', startedAt: 1000, items: [text('a', 'inside')] }]);
-  assert.equal(container.find('copilot-transcript-tool'), null);
-  assert.ok(container.find('copilot-transcript-subagent'));
-  assert.match(container.find('copilot-transcript-nested').textContent, /inside/);
+  assert.equal(container.find('kinetic-transcript-tool'), null);
+  assert.ok(container.find('kinetic-transcript-subagent'));
+  assert.match(container.find('kinetic-transcript-nested').textContent, /inside/);
 });
 
 // ── Markers (chat-transcript-layout, design.md Decision 1) ───────────────────
@@ -405,8 +405,8 @@ function ownDots(entry) {
   const out = [];
   const walk = (el) => {
     for (const c of el.children) {
-      if (c.classes.has('copilot-transcript-nested')) continue;
-      if (c.classes.has('copilot-transcript-dot')) out.push(c);
+      if (c.classes.has('kinetic-transcript-nested')) continue;
+      if (c.classes.has('kinetic-transcript-dot')) out.push(c);
       walk(c);
     }
   };
@@ -447,7 +447,7 @@ test('markers: every kind renders exactly one dot in its row, with the modifier 
     assert.equal(dots[0].icon, icon, `${name}: icon`);
   });
   // The sub-agent's nested text has its own dot on its own line.
-  assert.equal(container.find('copilot-transcript-nested').findAll('copilot-transcript-dot').length, 1);
+  assert.equal(container.find('kinetic-transcript-nested').findAll('kinetic-transcript-dot').length, 1);
 });
 
 test('dividers (subtle-dividers): resumed and not-resumed render as a divider with two lines, a glyph and the label, and no dot', () => {
@@ -461,25 +461,25 @@ test('dividers (subtle-dividers): resumed and not-resumed render as a divider wi
   ]);
   const [resumed, notResumed, cancelled] = container.children;
   for (const [entry, modifier, label, glyph] of [[resumed, 'is-resumed', 'Resumed', '\u21BA'], [notResumed, 'is-not-resumed', 'Copilot no longer has the earlier turns of this conversation', '\u26A0\uFE0E']]) {
-    assert.ok(entry.classes.has('copilot-transcript-divider'), `${modifier}: a divider`);
+    assert.ok(entry.classes.has('kinetic-transcript-divider'), `${modifier}: a divider`);
     assert.ok(entry.classes.has(modifier), modifier);
     assert.equal(ownDots(entry).length, 0, `${modifier}: no dot`);
-    assert.equal(entry.findAll('copilot-transcript-divider-line').length, 2, `${modifier}: two lines`);
-    assert.equal(entry.findAll('copilot-transcript-divider-wave').length, 0, `${modifier}: no wave`);
-    const glyphEl = entry.find('copilot-transcript-divider-glyph');
-    assert.equal(entry.findAll('copilot-transcript-divider-glyph').length, 1, `${modifier}: one glyph`);
+    assert.equal(entry.findAll('kinetic-transcript-divider-line').length, 2, `${modifier}: two lines`);
+    assert.equal(entry.findAll('kinetic-transcript-divider-wave').length, 0, `${modifier}: no wave`);
+    const glyphEl = entry.find('kinetic-transcript-divider-glyph');
+    assert.equal(entry.findAll('kinetic-transcript-divider-glyph').length, 1, `${modifier}: one glyph`);
     assert.equal(glyphEl.textContent, glyph, `${modifier}: glyph`);
     assert.equal(glyphEl.getAttribute('aria-hidden'), 'true', `${modifier}: glyph aria-hidden`);
-    assert.equal(entry.find('copilot-transcript-divider-label').textContent, label);
-    const text = entry.find('copilot-transcript-divider-text');
-    assert.ok(text.find('copilot-transcript-divider-glyph') && text.find('copilot-transcript-divider-label'), `${modifier}: glyph and label in the text span`);
+    assert.equal(entry.find('kinetic-transcript-divider-label').textContent, label);
+    const text = entry.find('kinetic-transcript-divider-text');
+    assert.ok(text.find('kinetic-transcript-divider-glyph') && text.find('kinetic-transcript-divider-label'), `${modifier}: glyph and label in the text span`);
   }
   // Other notices keep their marker row.
-  assert.ok(!cancelled.classes.has('copilot-transcript-divider'));
+  assert.ok(!cancelled.classes.has('kinetic-transcript-divider'));
   assert.equal(ownDots(cancelled).length, 1);
   // A notice that turns into a divider (or back) drops the old row.
   view.render([{ kind: 'notice', id: 'r', notice: 'cancelled', text: 'Cancelled', at: 0 }]);
-  assert.ok(!container.children[0].classes.has('copilot-transcript-divider'));
+  assert.ok(!container.children[0].classes.has('kinetic-transcript-divider'));
   assert.ok(!container.children[0].classes.has('is-resumed'));
   assert.equal(ownDots(container.children[0]).length, 1);
 });
@@ -501,7 +501,7 @@ test('markers: the text body carries markdown-rendered', () => {
   const { ctx } = context();
   const container = new FakeElement();
   new TranscriptView(container, ctx).render([text('a', 'Para')]);
-  assert.ok(container.find('copilot-message-content').classes.has('markdown-rendered'));
+  assert.ok(container.find('kinetic-message-content').classes.has('markdown-rendered'));
 });
 
 test('markers: the render-error line has one is-failed dot', () => {
@@ -509,7 +509,7 @@ test('markers: the render-error line has one is-failed dot', () => {
   const { ctx } = context({ setIcon: (el, icon) => { if (++calls === 1) throw new Error('icon set broken'); setIcon(el, icon); } });
   const container = new FakeElement();
   new TranscriptView(container, ctx).render([tool('t')]);
-  const line = container.find('copilot-transcript-render-error');
+  const line = container.find('kinetic-transcript-render-error');
   assert.ok(line);
   const dots = ownDots(container.children[0]);
   assert.equal(dots.length, 1);
@@ -544,7 +544,7 @@ function toolRow(item, paths = ['notes/today.md']) {
   const { ctx } = context({ notes: fakeNotes(paths, { basePath: '/Users/me/Vault' }) });
   const container = new FakeElement();
   new TranscriptView(container, ctx).render([item]);
-  return { container, block: container.find('copilot-transcript-tool'), row: rows(container)[0] };
+  return { container, block: container.find('kinetic-transcript-tool'), row: rows(container)[0] };
 }
 const toolLinks = (el) => el.querySelectorAll('a.internal-link[data-tool-path]');
 /** The row's link to a note (note-link-display): the label, marked data-note-path. */
@@ -559,15 +559,15 @@ test('tool row: a path to a vault note is a link with the note\'s label, without
   assert.equal(a.textContent, 'notes/today');
   const unique = toolRow(tool('u', { title: undefined, summary: '…/x/today.md', mainArg: '/Users/me/Vault/notes/today.md', mainArgIsPath: true }), ['notes/today.md']);
   assert.equal(noteRowLinks(unique.row)[0].textContent, 'today');
-  assert.ok(a.parentElement.classes.has('copilot-transcript-summary'));
+  assert.ok(a.parentElement.classes.has('kinetic-transcript-summary'));
 });
 
 test('tool row: with a title, the extra span holds the link', () => {
   const { row } = toolRow(tool('t', { title: 'Viewing file', summary: 'Viewing file', mainArg: 'notes/today.md', mainArgIsPath: true }));
   const [a] = noteRowLinks(row);
-  assert.ok(a.parentElement.classes.has('copilot-transcript-arg'));
+  assert.ok(a.parentElement.classes.has('kinetic-transcript-arg'));
   assert.equal(a.textContent, 'today');
-  assert.equal(row.find('copilot-transcript-summary').textContent, 'Viewing file');
+  assert.equal(row.find('kinetic-transcript-summary').textContent, 'Viewing file');
 });
 
 test('tool row: a click on the link does not toggle the row; a click elsewhere still does', () => {
@@ -575,14 +575,14 @@ test('tool row: a click on the link does not toggle the row; a click elsewhere s
   const [a] = noteRowLinks(row);
   row.dispatch('click', { target: a });
   assert.equal(block.classes.has('is-expanded'), false);
-  row.dispatch('click', { target: row.find('copilot-transcript-name') });
+  row.dispatch('click', { target: row.find('kinetic-transcript-name') });
   assert.equal(block.classes.has('is-expanded'), true);
 });
 
 test('tool row: expanded, the IN pre holds the link with the full path', () => {
   const { block, row } = toolRow(tool('t', { summary: '…/notes/today.md', mainArg: '/Users/me/Vault/notes/today.md', mainArgIsPath: true }));
   row.dispatch('click', { target: row });
-  const pre = block.find('copilot-transcript-body').querySelector('pre');
+  const pre = block.find('kinetic-transcript-body').querySelector('pre');
   const [a] = toolLinks(pre);
   assert.equal(a.textContent, '/Users/me/Vault/notes/today.md');
   assert.equal(a.getAttribute('data-href'), 'notes/today.md');
@@ -591,7 +591,7 @@ test('tool row: expanded, the IN pre holds the link with the full path', () => {
 test('tool row: a path outside the vault, and a tool item without the flag, stay text', () => {
   const outside = toolRow(tool('a', { summary: '…/Other/today.md', mainArg: '/Users/me/Other/today.md', mainArgIsPath: true }));
   assert.equal(outside.container.querySelectorAll('a').length, 0);
-  assert.equal(outside.row.find('copilot-transcript-summary').textContent, '…/Other/today.md');
+  assert.equal(outside.row.find('kinetic-transcript-summary').textContent, '…/Other/today.md');
   const old = toolRow(tool('b', { summary: 'notes/today.md', mainArg: 'notes/today.md' }));
   assert.equal(old.container.querySelectorAll('a').length, 0);
   old.row.dispatch('click', { target: old.row });
@@ -616,16 +616,16 @@ test('tool row: a Projects/Plan.md argument and a [[Plan|the plan]] argument bot
 test('tool row: with a title, the extra span holds the note\'s name for a link argument', () => {
   const { row } = toolRow(tool('t', { title: 'Reading', summary: 'Reading', mainArg: '[[Plan|the plan]]', mainArgIsPath: true }), ['Projects/Plan.md']);
   const [a] = noteRowLinks(row);
-  assert.ok(a.parentElement.classes.has('copilot-transcript-arg'));
+  assert.ok(a.parentElement.classes.has('kinetic-transcript-arg'));
   assert.equal(a.textContent, 'Plan');
-  assert.equal(row.find('copilot-transcript-summary').textContent, 'Reading');
+  assert.equal(row.find('kinetic-transcript-summary').textContent, 'Reading');
 });
 
 test('tool row: expanded, the IN section shows each argument as written, linked', () => {
   for (const [mainArg, written] of [['Projects/Plan.md', 'Projects/Plan.md'], ['[[Plan|the plan]]', '[[Plan|the plan]]']]) {
     const { block, row } = toolRow(tool('t', { summary: mainArg, mainArg, mainArgIsPath: true }), ['Projects/Plan.md']);
     row.dispatch('click', { target: row });
-    const pre = block.find('copilot-transcript-body').querySelector('pre');
+    const pre = block.find('kinetic-transcript-body').querySelector('pre');
     const [a] = toolLinks(pre);
     assert.equal(a.textContent, written);
     assert.equal(a.getAttribute('data-href'), 'Projects/Plan.md');
@@ -655,7 +655,7 @@ test('tool row: another vault file keeps its shortened path, linked; a link to n
   assert.equal(a.getAttribute('data-href'), 'assets/photo.png');
   const missing = toolRow(tool('u', { title: undefined, summary: '[[Missing]]', mainArg: '[[Missing]]', mainArgIsPath: true }), ['Projects/Plan.md']);
   assert.equal(toolLinks(missing.row).length, 0);
-  assert.equal(missing.row.find('copilot-transcript-summary').textContent, '[[Missing]]');
+  assert.equal(missing.row.find('kinetic-transcript-summary').textContent, '[[Missing]]');
 });
 
 // ── A note that does not exist (note-link-display 6.3, Decision 5) ────────────
@@ -666,7 +666,7 @@ const createRow = (mainArg, extra = {}, paths = ['Projects/Plan.md'], opts = {})
   const view = new TranscriptView(container, ctx);
   const item = tool('n', { name: 'vault_create_note', title: undefined, summary: mainArg, mainArg, mainArgIsPath: true, ...extra });
   view.render([item]);
-  return { container, block: container.find('copilot-transcript-tool'), row: rows(container)[0], ctx, view, item };
+  return { container, block: container.find('kinetic-transcript-tool'), row: rows(container)[0], ctx, view, item };
 };
 
 test('tool row: a create row for a missing in-scope note shows the unresolved identity link, no .md (running, denied, failed)', () => {
@@ -706,22 +706,22 @@ test('tool row: after the note exists, the next update shows the resolved link',
 test('tool row: a note the scope refuses shows its text without .md, no link', () => {
   const trash = createRow('.trash/Old.md', {}, [], { inScope: () => false });
   assert.equal(trash.container.querySelectorAll('a').length, 0);
-  assert.equal(trash.row.find('copilot-transcript-summary').textContent, '.trash/Old');
+  assert.equal(trash.row.find('kinetic-transcript-summary').textContent, '.trash/Old');
   const deep = createRow('Projects/2025/Archive/Old.md', { summary: '…/2025/Archive/Old.md' }, [], { inScope: () => false });
   assert.equal(deep.container.querySelectorAll('a').length, 0);
-  assert.equal(deep.row.find('copilot-transcript-summary').textContent, '…/2025/Archive/Old');
+  assert.equal(deep.row.find('kinetic-transcript-summary').textContent, '…/2025/Archive/Old');
 });
 
 test('tool row: a path outside the vault and a missing .png stay as today; a read of [[Missing]] too', () => {
   const read = createRow('[[Missing]]', { name: 'vault_read_note' });
   assert.equal(read.container.querySelectorAll('a').length, 0);
-  assert.equal(read.row.find('copilot-transcript-summary').textContent, '[[Missing]]');
+  assert.equal(read.row.find('kinetic-transcript-summary').textContent, '[[Missing]]');
   const outside = createRow('/Users/me/Other/New.md', { summary: '…/Other/New.md' });
   assert.equal(outside.container.querySelectorAll('a').length, 0);
-  assert.equal(outside.row.find('copilot-transcript-summary').textContent, '…/Other/New.md');
+  assert.equal(outside.row.find('kinetic-transcript-summary').textContent, '…/Other/New.md');
   const png = createRow('assets/missing.png', { summary: '…/assets/missing.png' });
   assert.equal(png.container.querySelectorAll('a').length, 0);
-  assert.equal(png.row.find('copilot-transcript-summary').textContent, '…/assets/missing.png');
+  assert.equal(png.row.find('kinetic-transcript-summary').textContent, '…/assets/missing.png');
 });
 
 // ── A create given a link (note-link-create 3.3, Decision 11) ────────────────
@@ -731,7 +731,7 @@ test('tool row: a create of a link whose note does not exist yet shows its note 
     for (const arg of ['[[Ideas]]', '[[Ideas|my ideas]]']) {
       const { container, row } = createRow(arg, { status });
       assert.equal(container.querySelectorAll('a').length, 0, `${status} ${arg}`);
-      assert.equal(row.find('copilot-transcript-summary').textContent, 'Ideas', `${status} ${arg}`);
+      assert.equal(row.find('kinetic-transcript-summary').textContent, 'Ideas', `${status} ${arg}`);
       assert.ok(!/\[\[|\.md/.test(row.textContent), row.textContent);
     }
   }
@@ -758,7 +758,7 @@ test('tool row: a link refused before a card shows its note part as text, withou
   for (const arg of ['[[Ideas#Goals]]', '[[Ideas|text]]', '[[Some Folder/Ideas]]', '[[Ideas.md]]']) {
     const { container, row } = createRow(arg);
     assert.equal(container.querySelectorAll('a').length, 0, arg);
-    assert.equal(row.find('copilot-transcript-summary').textContent, 'Ideas', arg);
+    assert.equal(row.find('kinetic-transcript-summary').textContent, 'Ideas', arg);
   }
   const existing = createRow('[[Plan#Goals]]');
   assert.equal(noteRowLinks(existing.row)[0].getAttribute('data-note-path'), 'Projects/Plan.md');
@@ -767,7 +767,7 @@ test('tool row: a link refused before a card shows its note part as text, withou
 test('tool row: IN shows the argument of a link create as written', () => {
   const { block, row } = createRow('[[Ideas]]');
   row.dispatch('click', { target: row });
-  const pre = block.find('copilot-transcript-body').querySelector('pre');
+  const pre = block.find('kinetic-transcript-body').querySelector('pre');
   assert.equal(pre.textContent, '[[Ideas]]');
   assert.equal(pre.querySelectorAll('a').length, 0);
 });
@@ -775,7 +775,7 @@ test('tool row: IN shows the argument of a link create as written', () => {
 test('tool row: IN shows the missing note\'s argument as written, as text', () => {
   const { block, row } = createRow('Ideas/New.md');
   row.dispatch('click', { target: row });
-  const pre = block.find('copilot-transcript-body').querySelector('pre');
+  const pre = block.find('kinetic-transcript-body').querySelector('pre');
   assert.equal(pre.textContent, 'Ideas/New.md');
   assert.equal(pre.querySelectorAll('a').length, 0);
 });
@@ -785,10 +785,10 @@ test('tool row: without a resolver, or without the vault tools service (missingN
   const container = new FakeElement();
   new TranscriptView(container, ctx).render([tool('n', { name: 'vault_create_note', title: undefined, summary: 'Ideas/New.md', mainArg: 'Ideas/New.md', mainArgIsPath: true })]);
   assert.equal(container.querySelectorAll('a').length, 0);
-  assert.equal(rows(container)[0].find('copilot-transcript-summary').textContent, 'Ideas/New.md');
+  assert.equal(rows(container)[0].find('kinetic-transcript-summary').textContent, 'Ideas/New.md');
   const nul = createRow('Ideas/New.md', {}, [], { inScope: () => null });
   assert.equal(nul.container.querySelectorAll('a').length, 0);
-  assert.equal(nul.row.find('copilot-transcript-summary').textContent, 'Ideas/New.md');
+  assert.equal(nul.row.find('kinetic-transcript-summary').textContent, 'Ideas/New.md');
 });
 
 // ── Baseline for note-link-replies (tasks 1.1): reply paths stay as written ───
@@ -805,12 +805,12 @@ test('baseline (note-link-replies): without a resolver expanded reasoning and a 
   const { ctx } = context({ verbose: true });
   const container = new FakeElement();
   new TranscriptView(container, ctx).render([{ kind: 'reasoning', id: 'r', text: 'read Projects/Plan.md first', firstAt: 0, lastAt: 2000, done: true }]);
-  const body = container.find('copilot-transcript-reasoning-text');
+  const body = container.find('kinetic-transcript-reasoning-text');
   assert.equal(body.textContent, 'read Projects/Plan.md first');
   assert.equal(body.querySelectorAll('a').length, 0);
   const el = new FakeElement();
   new TodoList(el, ctx).render([{ id: 't', title: 'Update `Projects/Plan.md`', status: 'pending' }]);
-  assert.equal(el.find('copilot-todo-title').textContent, 'Update `Projects/Plan.md`');
+  assert.equal(el.find('kinetic-todo-title').textContent, 'Update `Projects/Plan.md`');
   assert.equal(el.querySelectorAll('a').length, 0);
 });
 
@@ -906,7 +906,7 @@ test('reasoning: expanded text shows a path of a note as a link with data-note-p
   const { ctx } = context({ notes: fakeNotes(['Projects/Plan.md']), verbose: true });
   const container = new FakeElement();
   new TranscriptView(container, ctx).render([{ kind: 'reasoning', id: 'r', text: 'read Projects/Plan.md first, then Ideas/New.md', firstAt: 0, lastAt: 2000, done: true }]);
-  const body = container.find('copilot-transcript-reasoning-text');
+  const body = container.find('kinetic-transcript-reasoning-text');
   assert.equal(body.textContent, 'read Plan first, then New');
   assert.deepEqual(body.querySelectorAll('a.internal-link').map((a) => [a.getAttribute('data-note-path'), a.hasClass('is-unresolved')]), [['Projects/Plan.md', false], ['Ideas/New.md', true]]);
 });
@@ -917,19 +917,19 @@ test('reasoning: while it streams a path at the very end waits; a click on a lin
   const view = new TranscriptView(container, ctx);
   const r = { kind: 'reasoning', id: 'r', text: 'read Projects/Plan.md', firstAt: 0, lastAt: 1000, done: false };
   view.render([r]);
-  assert.equal(container.find('copilot-transcript-reasoning-text').querySelectorAll('a').length, 0);
+  assert.equal(container.find('kinetic-transcript-reasoning-text').querySelectorAll('a').length, 0);
   view.render([{ ...r, done: true }]);
-  const [a] = container.find('copilot-transcript-reasoning-text').querySelectorAll('a.internal-link');
+  const [a] = container.find('kinetic-transcript-reasoning-text').querySelectorAll('a.internal-link');
   assert.ok(a);
   a.click();
-  assert.ok(container.find('copilot-transcript-reasoning-text'), 'the body stays open');
+  assert.ok(container.find('kinetic-transcript-reasoning-text'), 'the body stays open');
 });
 
 test('reasoning: without a resolver the text is plain', () => {
   const { ctx } = context({ verbose: true });
   const container = new FakeElement();
   new TranscriptView(container, ctx).render([{ kind: 'reasoning', id: 'r', text: 'read Projects/Plan.md', firstAt: 0, lastAt: 2000, done: true }]);
-  assert.equal(container.find('copilot-transcript-reasoning-text').textContent, 'read Projects/Plan.md');
+  assert.equal(container.find('kinetic-transcript-reasoning-text').textContent, 'read Projects/Plan.md');
 });
 
 test('todo list: a title with a path of a note shows the link, the rest plain; a missing note is unresolved; without a resolver plain (note-link-replies 4.2)', () => {
@@ -941,10 +941,10 @@ test('todo list: a title with a path of a note shows the link, the rest plain; a
     { id: 'b', title: 'Write `Ideas/New.md`', status: 'in_progress' },
     { id: 'c', title: 'Plain step', status: 'done' },
   ]);
-  const titles = el.findAll('copilot-todo-title');
+  const titles = el.findAll('kinetic-todo-title');
   assert.deepEqual(titles.map((t) => t.textContent), ['Update Plan', 'Write New', 'Plain step']);
   assert.deepEqual(el.querySelectorAll('a.internal-link').map((a) => [a.getAttribute('data-note-path'), a.hasClass('is-unresolved')]), [['Projects/Plan.md', false], ['Ideas/New.md', true]]);
   const plain = new FakeElement();
   new TodoList(plain, context().ctx).render([{ id: 'a', title: 'Update `Projects/Plan.md`', status: 'pending' }]);
-  assert.equal(plain.find('copilot-todo-title').textContent, 'Update `Projects/Plan.md`');
+  assert.equal(plain.find('kinetic-todo-title').textContent, 'Update `Projects/Plan.md`');
 });

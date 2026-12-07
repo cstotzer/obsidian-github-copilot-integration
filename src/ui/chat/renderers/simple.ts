@@ -16,13 +16,13 @@ export class TextView implements EntryView<TextItem> {
   private readonly stream: MarkdownStream;
 
   constructor(el: HTMLElement, item: TextItem, ctx: RenderContext) {
-    el.addClass('copilot-transcript-text');
+    el.addClass('kinetic-transcript-text');
     // The neutral marker on the reply's line (chat-transcript-layout, design.md Decision 1).
-    el.createSpan({ cls: 'copilot-transcript-dot is-text' });
+    el.createSpan({ cls: 'kinetic-transcript-dot is-text' });
     // Vault paths of notes show as note links (note-link-replies); the text of the item stays as the agent wrote it.
     const lookup = ctx.notes ? noteLookupOf(ctx.notes) : null;
     const prepare = lookup ? (markdown: string, open: boolean) => linkNotePaths(markdown, lookup, { open }).markdown : undefined;
-    this.stream = new MarkdownStream(el.createDiv({ cls: 'copilot-message-content markdown-rendered' }), ctx, item.id, prepare);
+    this.stream = new MarkdownStream(el.createDiv({ cls: 'kinetic-message-content markdown-rendered' }), ctx, item.id, prepare);
     this.update(item);
   }
 
@@ -53,11 +53,11 @@ export class ReasoningView implements EntryView<ReasoningItem> {
   constructor(private readonly el: HTMLElement, item: ReasoningItem, private readonly ctx: RenderContext) {
     this.item = item;
     this.expanded = ctx.verbose;
-    el.addClass('copilot-transcript-reasoning');
-    this.row = el.createDiv({ cls: 'copilot-transcript-row is-clickable' });
-    ctx.setIcon(this.row.createSpan({ cls: 'copilot-transcript-dot' }), 'brain');
-    this.label = this.row.createSpan({ cls: 'copilot-transcript-summary' });
-    this.time = this.row.createSpan({ cls: 'copilot-transcript-time' });
+    el.addClass('kinetic-transcript-reasoning');
+    this.row = el.createDiv({ cls: 'kinetic-transcript-row is-clickable' });
+    ctx.setIcon(this.row.createSpan({ cls: 'kinetic-transcript-dot' }), 'brain');
+    this.label = this.row.createSpan({ cls: 'kinetic-transcript-summary' });
+    this.time = this.row.createSpan({ cls: 'kinetic-transcript-time' });
     this.row.addEventListener('click', () => {
       this.expanded = !this.expanded;
       this.renderBody();
@@ -79,7 +79,7 @@ export class ReasoningView implements EntryView<ReasoningItem> {
       this.body = null;
       return;
     }
-    if (!this.body) this.body = this.el.createDiv({ cls: 'copilot-transcript-body copilot-transcript-reasoning-text' });
+    if (!this.body) this.body = this.el.createDiv({ cls: 'kinetic-transcript-body kinetic-transcript-reasoning-text' });
     // Plain text with the vault paths of notes as links (note-link-replies, Decision 12).
     appendPlainWithNoteLinks(this.body, this.item.text, this.ctx, this.item.id, { open: !this.item.done });
   }
@@ -94,32 +94,32 @@ function noticeMarker(notice: NoticeItem['notice']): { cls: 'is-failed' | 'is-st
 
 export class NoticeView implements EntryView<NoticeItem> {
   constructor(private readonly el: HTMLElement, item: NoticeItem, private readonly ctx: RenderContext) {
-    el.addClass('copilot-transcript-notice');
+    el.addClass('kinetic-transcript-notice');
     this.update(item);
   }
 
   update(item: NoticeItem): void {
     this.el.empty();
-    for (const cls of ['is-error', 'is-cancelled', 'is-info', 'copilot-transcript-divider', 'is-resumed', 'is-not-resumed']) this.el.removeClass(cls);
+    for (const cls of ['is-error', 'is-cancelled', 'is-info', 'kinetic-transcript-divider', 'is-resumed', 'is-not-resumed']) this.el.removeClass(cls);
     // A resume's outcome is a divider across the column, with no marker (resume-dividers, design.md Decision 2;
     // a straight line, a glyph and the label, subtle-dividers, design.md Decision 2).
     if (item.notice === 'resumed' || item.notice === 'not-resumed') {
       const resumed = item.notice === 'resumed';
-      this.el.addClass('copilot-transcript-divider', resumed ? 'is-resumed' : 'is-not-resumed');
-      this.el.createSpan({ cls: 'copilot-transcript-divider-line' });
-      const text = this.el.createSpan({ cls: 'copilot-transcript-divider-text' });
+      this.el.addClass('kinetic-transcript-divider', resumed ? 'is-resumed' : 'is-not-resumed');
+      this.el.createSpan({ cls: 'kinetic-transcript-divider-line' });
+      const text = this.el.createSpan({ cls: 'kinetic-transcript-divider-text' });
       // U+FE0E asks for the text form of the warning sign, so it is not drawn as a colour emoji.
-      const glyph = text.createSpan({ cls: 'copilot-transcript-divider-glyph', text: resumed ? '\u21BA' : '\u26A0\uFE0E' });
+      const glyph = text.createSpan({ cls: 'kinetic-transcript-divider-glyph', text: resumed ? '\u21BA' : '\u26A0\uFE0E' });
       glyph.setAttribute('aria-hidden', 'true');
-      text.createSpan({ cls: 'copilot-transcript-divider-label', text: item.text });
-      this.el.createSpan({ cls: 'copilot-transcript-divider-line' });
+      text.createSpan({ cls: 'kinetic-transcript-divider-label', text: item.text });
+      this.el.createSpan({ cls: 'kinetic-transcript-divider-line' });
       return;
     }
     this.el.addClass(item.notice === 'error' || item.notice === 'inactive' || item.notice === 'stopped-unexpectedly'
       ? 'is-error'
       : item.notice === 'cancelled' || item.notice === 'interrupted' ? 'is-cancelled' : 'is-info');
     const marker = noticeMarker(item.notice);
-    const dot = this.el.createSpan({ cls: `copilot-transcript-dot ${marker.cls}` });
+    const dot = this.el.createSpan({ cls: `kinetic-transcript-dot ${marker.cls}` });
     if (marker.icon) this.ctx.setIcon(dot, marker.icon);
     this.el.createSpan({ text: item.text });
   }
@@ -127,14 +127,14 @@ export class NoticeView implements EntryView<NoticeItem> {
 
 export class UserView implements EntryView<UserItem> {
   constructor(private readonly el: HTMLElement, item: UserItem, private readonly ctx: RenderContext) {
-    el.addClass('copilot-transcript-user', 'markdown-rendered');
+    el.addClass('kinetic-transcript-user', 'markdown-rendered');
     this.update(item);
   }
 
   /** The prompt as Obsidian Markdown (user-message-markdown, Decision 2). */
   update(item: UserItem): void {
     this.el.empty();
-    this.el.removeClass('copilot-md-plain');
+    this.el.removeClass('kinetic-md-plain');
     void renderUserMessage(this.el, item.text, this.ctx, item.id);
   }
 }
@@ -142,7 +142,7 @@ export class UserView implements EntryView<UserItem> {
 /** Kinds this version does not show (reserved ones, or from a newer version): nothing. */
 export class HiddenView implements EntryView<TranscriptItem> {
   constructor(el: HTMLElement) {
-    el.addClass('copilot-transcript-hidden');
+    el.addClass('kinetic-transcript-hidden');
   }
 
   update(): void {}

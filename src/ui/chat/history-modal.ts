@@ -50,7 +50,7 @@ export class HistoryModal extends SuggestModal<ConversationSummary> {
       { command: '↵', purpose: 'to open' },
       { command: 'esc', purpose: 'to dismiss' },
     ]);
-    this.modalEl.addClass('copilot-history-modal');
+    this.modalEl.addClass('kinetic-history-modal');
   }
 
   getSuggestions(query: string): ConversationSummary[] {
@@ -58,22 +58,22 @@ export class HistoryModal extends SuggestModal<ConversationSummary> {
   }
 
   renderSuggestion(summary: ConversationSummary, el: HTMLElement): void {
-    el.addClass('copilot-history-item');
+    el.addClass('kinetic-history-item');
     const current = summary.id === this.host.currentId;
-    const titleRow = el.createDiv({ cls: 'copilot-history-title' });
+    const titleRow = el.createDiv({ cls: 'kinetic-history-title' });
     titleRow.createSpan({ text: summary.title });
     if (current) {
       el.addClass('is-current');
       el.setAttribute('aria-current', 'true');
-      titleRow.createSpan({ cls: 'copilot-history-current', text: 'Current' });
+      titleRow.createSpan({ cls: 'kinetic-history-current', text: 'Current' });
     }
     const messages = summary.messageCount === 1 ? '1 message' : `${summary.messageCount} messages`;
     el.createDiv({
-      cls: 'copilot-history-meta',
+      cls: 'kinetic-history-meta',
       text: `${lastActivity(summary.updated)} · ${messages} · ${this.host.modelName(summary.model)}`,
     });
     // conversation-delete (design.md Decision 5): shown on hover and on the selected row; never chooses the row.
-    const remove = el.createEl('button', { cls: 'copilot-history-delete clickable-icon', attr: { 'aria-label': 'Delete conversation' } });
+    const remove = el.createEl('button', { cls: 'kinetic-history-delete clickable-icon', attr: { 'aria-label': 'Delete conversation' } });
     setIcon(remove, 'trash-2');
     remove.addEventListener('mousedown', (event) => event.stopPropagation());
     remove.addEventListener('click', (event) => {

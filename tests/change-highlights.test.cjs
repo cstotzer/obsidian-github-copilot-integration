@@ -51,8 +51,8 @@ test('markers carry the tooltip attributes and no click handler', () => {
   assert.equal(removed.getAttribute('aria-label'), 'Lines removed by the agent · review in the chat');
   assert.equal(bar.getAttribute('data-tooltip-position'), 'right');
   assert.equal(removed.getAttribute('data-tooltip-position'), 'right');
-  assert.ok(bar.classes.has('copilot-agent-line'));
-  assert.ok(removed.classes.has('copilot-agent-removed'));
+  assert.ok(bar.classes.has('kinetic-agent-line'));
+  assert.ok(removed.classes.has('kinetic-agent-removed'));
   assert.equal(bar.listeners?.click, undefined);
   assert.ok(agentGutter, 'the gutter extension exists');
 });

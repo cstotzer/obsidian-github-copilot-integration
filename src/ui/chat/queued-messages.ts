@@ -25,7 +25,7 @@ export class QueuedMessagesView {
     private readonly ctx: RenderContext,
     private readonly actions: QueuedMessagesActions,
   ) {
-    el.addClass('copilot-queue');
+    el.addClass('kinetic-queue');
     el.setAttribute('role', 'list');
     el.setAttribute('aria-label', 'Queued messages');
     this.render([], { held: false, turnRunning: false });
@@ -40,25 +40,25 @@ export class QueuedMessagesView {
 
   private renderBlock(item: QueuedMessage, { held, turnRunning }: QueueRenderState): void {
     const block = this.el.createDiv({
-      cls: held ? 'copilot-queued-message is-held' : 'copilot-queued-message',
+      cls: held ? 'kinetic-queued-message is-held' : 'kinetic-queued-message',
       attr: { role: 'listitem' },
     });
-    block.createDiv({ cls: 'copilot-queued-text', text: item.text });
-    if (item.selection) appendSelectionLabel(block.createDiv({ cls: 'copilot-queued-selection' }), item.selection, this.ctx.notes);
+    block.createDiv({ cls: 'kinetic-queued-text', text: item.text });
+    if (item.selection) appendSelectionLabel(block.createDiv({ cls: 'kinetic-queued-selection' }), item.selection, this.ctx.notes);
 
-    const footer = block.createDiv({ cls: 'copilot-queued-footer' });
+    const footer = block.createDiv({ cls: 'kinetic-queued-footer' });
     footer.createSpan(held
-      ? { cls: 'copilot-queued-label', text: 'Held', attr: { 'aria-label': HELD_TOOLTIP } }
-      : { cls: 'copilot-queued-label', text: 'Queued' });
+      ? { cls: 'kinetic-queued-label', text: 'Held', attr: { 'aria-label': HELD_TOOLTIP } }
+      : { cls: 'kinetic-queued-label', text: 'Queued' });
     if (held && !turnRunning) {
-      this.button(footer, 'copilot-queued-play', 'play', 'Send now', () => this.actions.play(item.id));
+      this.button(footer, 'kinetic-queued-play', 'play', 'Send now', () => this.actions.play(item.id));
     }
-    this.button(footer, 'copilot-queued-edit', 'pencil', 'Move to input', () => this.actions.edit(item.id));
+    this.button(footer, 'kinetic-queued-edit', 'pencil', 'Move to input', () => this.actions.edit(item.id));
   }
 
   private button(parent: HTMLElement, cls: string, icon: string, label: string, onClick: () => void): void {
     const button = parent.createEl('button', {
-      cls: `clickable-icon copilot-queued-action ${cls}`,
+      cls: `clickable-icon kinetic-queued-action ${cls}`,
       attr: { 'aria-label': label },
     });
     this.ctx.setIcon(button, icon);

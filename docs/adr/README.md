@@ -46,3 +46,4 @@ Decisions that span more than one capability or constrain future changes. Per-ch
 | [0037](0037-agent-note-writes-apply-without-a-card-while-note-changes-are-on.md) | Agent note writes apply without a card while note changes are on | Accepted |
 | [0038](0038-the-chat-input-holds-only-its-text.md) | The chat input holds only its text | Accepted |
 | [0039](0039-the-plugin-owns-the-slash-menu-and-sources-register-commands.md) | The plugin owns the `/` menu; sources register commands | Accepted |
+| [0040](0040-the-plugins-css-names-start-with-kinetic.md) | The plugin's CSS names start with `kinetic-` | Accepted |

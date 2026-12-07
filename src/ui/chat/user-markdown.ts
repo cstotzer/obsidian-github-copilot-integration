@@ -13,7 +13,7 @@ export async function renderUserMessage(el: HTMLElement, text: string, ctx: Rend
   } catch (error) {
     el.empty();
     appendPlainWithLinks(el, text, ctx, messageId);
-    el.addClass('copilot-md-plain');
+    el.addClass('kinetic-md-plain');
     ctx.log.warn('User message could not be rendered as Markdown, showing plain text', { message: messageId }, error);
     return;
   }

@@ -25,14 +25,14 @@ export class StatusLine {
   private timer: unknown = null;
 
   constructor(private readonly el: HTMLElement, private readonly ctx: RenderContext) {
-    el.addClass('copilot-status-line');
-    this.icon = el.createSpan({ cls: 'copilot-status-spinner' });
+    el.addClass('kinetic-status-line');
+    this.icon = el.createSpan({ cls: 'kinetic-status-spinner' });
     ctx.setIcon(this.icon, 'loader-circle');
-    this.activity = el.createSpan({ cls: 'copilot-status-activity' });
-    this.elapsed = el.createSpan({ cls: 'copilot-status-elapsed' });
-    this.hint = el.createSpan({ cls: 'copilot-status-hint', text: 'Esc to stop' });
-    this.model = el.createSpan({ cls: 'copilot-status-model' });
-    this.context = el.createSpan({ cls: 'copilot-status-context' });
+    this.activity = el.createSpan({ cls: 'kinetic-status-activity' });
+    this.elapsed = el.createSpan({ cls: 'kinetic-status-elapsed' });
+    this.hint = el.createSpan({ cls: 'kinetic-status-hint', text: 'Esc to stop' });
+    this.model = el.createSpan({ cls: 'kinetic-status-model' });
+    this.context = el.createSpan({ cls: 'kinetic-status-context' });
     this.showIdle('', undefined);
   }
 

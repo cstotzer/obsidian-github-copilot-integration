@@ -418,7 +418,7 @@ export class CopilotChatView extends ItemView {
   private buildUI(): void {
     const container = this.containerEl.children[1];
     container.empty();
-    container.addClass('copilot-chat-view');
+    container.addClass('kinetic-chat-view');
 
     // Toolbar: New conversation, History, the title, verbose (conversation-list, Decision 8)
     this.toolbar = new ChatToolbar(container.createDiv(), { setIcon }, {
@@ -430,7 +430,7 @@ export class CopilotChatView extends ItemView {
     this.refreshTitle();
 
     // Messages container
-    this.messagesContainer = container.createDiv({ cls: 'copilot-chat-messages' });
+    this.messagesContainer = container.createDiv({ cls: 'kinetic-chat-messages' });
     // MarkdownRenderer draws [[links]] as a.internal-link; a custom view opens them itself (note-links, design.md Decision 5).
     this.registerDomEvent(this.messagesContainer, 'click', (event) => this.notes.open(event));
     this.registerDomEvent(this.messagesContainer, 'auxclick', (event) => {
@@ -461,7 +461,7 @@ export class CopilotChatView extends ItemView {
     this.buildChangedNotes(container.createDiv());
 
     // Input container
-    const inputContainer = container.createDiv({ cls: 'copilot-chat-input-container' });
+    const inputContainer = container.createDiv({ cls: 'kinetic-chat-input-container' });
 
     // The context chips (vault-context): empty and hidden until there is one.
     this.chipRow = new ContextChipRow(inputContainer.createDiv(), { setIcon, notes: this.notes.resolver() }, {
@@ -478,7 +478,7 @@ export class CopilotChatView extends ItemView {
     this.registerDomEvent(chipEl, 'mouseover', (event) => this.notes.preview(event));
 
     // Input row (editor + send button side by side)
-    const inputRow = inputContainer.createDiv({ cls: 'copilot-chat-input-row' });
+    const inputRow = inputContainer.createDiv({ cls: 'kinetic-chat-input-row' });
 
     // The links drawn in the input (note-link-input-pills): the same open, new tab and preview handlers; a press on a link
     // never moves the caret, starts a drag or pastes the primary selection (Decision 11).
@@ -488,7 +488,7 @@ export class CopilotChatView extends ItemView {
     });
     this.registerDomEvent(inputRow, 'mouseover', (event) => this.notes.preview(event));
     this.registerDomEvent(inputRow, 'mousedown', (event) => {
-      if (event.button <= 1 && (event.target as HTMLElement | null)?.closest?.('.copilot-input-note-link')) event.preventDefault();
+      if (event.button <= 1 && (event.target as HTMLElement | null)?.closest?.('.kinetic-input-note-link')) event.preventDefault();
     });
 
     // Input field: Enter sends (or queues), Shift+Enter adds a line, Escape cancels, Up takes back the queue,
@@ -513,14 +513,14 @@ export class CopilotChatView extends ItemView {
 
     // Send button
     this.sendButton = inputRow.createEl('button', {
-      cls: 'mod-cta copilot-chat-send',
+      cls: 'mod-cta kinetic-chat-send',
       text: 'Send',
     });
     this.sendButton.addEventListener('click', () => this.sendFlow.onSendButton());
 
     // Model selector row (below input)
-    const modelRow = inputContainer.createDiv({ cls: 'copilot-chat-model-row' });
-    this.modelSelect = modelRow.createEl('select', { cls: 'copilot-model-select' });
+    const modelRow = inputContainer.createDiv({ cls: 'kinetic-chat-model-row' });
+    this.modelSelect = modelRow.createEl('select', { cls: 'kinetic-model-select' });
     this.populateModelSelect();
     this.modelSelect.addEventListener('change', () => {
       const currentThread = this.conversations.current();
@@ -652,7 +652,7 @@ export class CopilotChatView extends ItemView {
       if (this.sendButton) this.sendButton.disabled = true;
     }
     if (change === 'current-thread') return;
-    this.messagesContainer?.toggleClass('copilot-turn-running', this.run.running);
+    this.messagesContainer?.toggleClass('kinetic-turn-running', this.run.running);
   }
 
   /**

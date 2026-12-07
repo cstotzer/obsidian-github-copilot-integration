@@ -38,11 +38,11 @@ function view(message, ctx = context(), View = MessageView) {
 }
 
 const reply = (extra = {}) => ({ id: 'r', role: 'assistant', content: 'Hello', timestamp: 0, ...extra });
-const footerChildren = (el) => el.find('copilot-message-footer').children;
+const footerChildren = (el) => el.find('kinetic-message-footer').children;
 
 test('message view: a finished reply has icon buttons Copy and Insert into note, no text, no mod-cta', () => {
   const { el, calls } = view(reply());
-  const buttons = el.findAll('copilot-message-action-btn');
+  const buttons = el.findAll('kinetic-message-action-btn');
   assert.deepEqual(buttons.map((b) => b.icon), ['copy', 'file-input']);
   assert.deepEqual(buttons.map((b) => b.attributes['aria-label']), ['Copy', 'Insert into note']);
   for (const b of buttons) {
@@ -58,16 +58,16 @@ test('message view: a finished reply has icon buttons Copy and Insert into note,
 
 test('message view: a streaming reply has no Copy or Insert; finish() adds them', () => {
   const { v, el } = view(reply({ content: '', streaming: true }));
-  assert.equal(el.findAll('copilot-message-action-btn').length, 0);
+  assert.equal(el.findAll('kinetic-message-action-btn').length, 0);
   v.finish(reply({ content: 'Done' }));
-  assert.equal(el.findAll('copilot-message-action-btn').length, 2);
-  assert.equal(el.classes.has('copilot-message-streaming'), false);
+  assert.equal(el.findAll('kinetic-message-action-btn').length, 2);
+  assert.equal(el.classes.has('kinetic-message-streaming'), false);
 });
 
 test('message view: a reply with only a notice has no Copy or Insert', () => {
   const { el } = view(reply({ content: '', items: [{ kind: 'notice', id: 'n', notice: 'cancelled', text: 'Cancelled', at: 0 }] }));
-  assert.equal(el.findAll('copilot-message-action-btn').length, 0);
-  assert.equal(el.find('copilot-message-actions'), null);
+  assert.equal(el.findAll('kinetic-message-action-btn').length, 0);
+  assert.equal(el.find('kinetic-message-actions'), null);
 });
 
 test('message view: a user message has the rendered prompt, a footer with Copy and the time, and no dot', async () => {
@@ -75,18 +75,18 @@ test('message view: a user message has the rendered prompt, a footer with Copy a
   const ctx = context({ renderMarkdown: async (md, el) => { calls.push(md); el.setText(md); } });
   const { el } = view({ id: 'u', role: 'user', content: 'line 1\nline 2', timestamp: 0 }, ctx);
   await flush();
-  const prompt = el.find('copilot-message-prompt');
-  assert.ok(prompt.classes.has('copilot-message-content'));
+  const prompt = el.find('kinetic-message-prompt');
+  assert.ok(prompt.classes.has('kinetic-message-content'));
   assert.ok(prompt.classes.has('markdown-rendered'));
   assert.deepEqual(calls, ['line 1\nline 2']);
-  const kinds = footerChildren(el).map((c) => ['copilot-message-actions', 'copilot-message-time'].find((k) => c.classes.has(k)));
-  assert.deepEqual(kinds, ['copilot-message-actions', 'copilot-message-time']);
-  assert.equal(el.findAll('copilot-transcript-dot').length, 0);
+  const kinds = footerChildren(el).map((c) => ['kinetic-message-actions', 'kinetic-message-time'].find((k) => c.classes.has(k)));
+  assert.deepEqual(kinds, ['kinetic-message-actions', 'kinetic-message-time']);
+  assert.equal(el.findAll('kinetic-transcript-dot').length, 0);
 });
 
 test('message view: Copy on a user message copies the typed text; there is no Insert', () => {
   const { el, calls } = view({ id: 'u', role: 'user', content: 'Use **bold** here', timestamp: 0 });
-  const buttons = el.findAll('copilot-message-action-btn');
+  const buttons = el.findAll('kinetic-message-action-btn');
   assert.deepEqual(buttons.map((b) => b.attributes['aria-label']), ['Copy', 'Edit']);
   assert.equal(buttons[0].icon, 'copy');
   assert.ok(buttons[0].classes.has('clickable-icon'));
@@ -98,13 +98,13 @@ test('message view: Copy on a user message copies the typed text; there is no In
 test('message view: a user message has an Edit icon (pencil, label "Edit") after Copy; a click edits that message', () => {
   const message = { id: 'u', role: 'user', content: 'My cat is called Miso', timestamp: 0 };
   const { el, calls } = view(message);
-  const buttons = el.findAll('copilot-message-action-btn');
+  const buttons = el.findAll('kinetic-message-action-btn');
   assert.deepEqual(buttons.map((b) => b.attributes['aria-label']), ['Copy', 'Edit']);
   const edit = buttons[1];
   assert.equal(edit.icon, 'pencil');
-  assert.ok(edit.classes.has('copilot-message-edit'));
+  assert.ok(edit.classes.has('kinetic-message-edit'));
   assert.ok(edit.classes.has('clickable-icon'));
-  assert.ok(!buttons[0].classes.has('copilot-message-edit'));
+  assert.ok(!buttons[0].classes.has('kinetic-message-edit'));
   edit.click();
   assert.deepEqual(calls.edit, [message]);
   assert.deepEqual(calls.copy, []);
@@ -112,28 +112,28 @@ test('message view: a user message has an Edit icon (pencil, label "Edit") after
 
 test('message view: a reply has no Edit icon, finished or not', () => {
   const { el } = view(reply());
-  assert.equal(el.findAll('copilot-message-edit').length, 0);
+  assert.equal(el.findAll('kinetic-message-edit').length, 0);
   const { v, el: streaming } = view(reply({ content: '', streaming: true }));
   v.finish(reply());
-  assert.equal(streaming.findAll('copilot-message-edit').length, 0);
+  assert.equal(streaming.findAll('kinetic-message-edit').length, 0);
 });
 
 test('message view: a reply\'s footer holds the actions, the time and the meta, in that order', () => {
   const { el } = view(reply({ turn: { status: 'completed', durationMs: 1200, inputTokens: 23_000, outputTokens: 280 } }));
-  const kinds = footerChildren(el).map((c) => ['copilot-message-actions', 'copilot-message-time', 'copilot-message-meta'].find((k) => c.classes.has(k)));
-  assert.deepEqual(kinds, ['copilot-message-actions', 'copilot-message-time', 'copilot-message-meta']);
-  assert.equal(el.find('copilot-message-meta').textContent, '1.2 s · in 23k · out 280');
-  assert.equal(el.find('copilot-message-timestamp'), null);
+  const kinds = footerChildren(el).map((c) => ['kinetic-message-actions', 'kinetic-message-time', 'kinetic-message-meta'].find((k) => c.classes.has(k)));
+  assert.deepEqual(kinds, ['kinetic-message-actions', 'kinetic-message-time', 'kinetic-message-meta']);
+  assert.equal(el.find('kinetic-message-meta').textContent, '1.2 s · in 23k · out 280');
+  assert.equal(el.find('kinetic-message-timestamp'), null);
 });
 
 test('message view: the meta is empty without a turn, and finish() fills it', () => {
   const { v, el } = view(reply({ content: '', streaming: true }));
-  assert.equal(el.find('copilot-message-meta').textContent, '');
+  assert.equal(el.find('kinetic-message-meta').textContent, '');
   v.finish(reply({ turn: { status: 'completed', durationMs: 500 } }));
-  assert.equal(el.find('copilot-message-meta').textContent, '0.5 s');
+  assert.equal(el.find('kinetic-message-meta').textContent, '0.5 s');
   // finish() again does not duplicate the actions.
   v.finish(reply());
-  assert.equal(el.findAll('copilot-message-actions').length, 1);
+  assert.equal(el.findAll('kinetic-message-actions').length, 1);
 });
 
 // ── The user's message as Markdown (user-message-markdown) ──────────────────
@@ -159,7 +159,7 @@ async function userView(content, { notes = fakeNotes(VAULT), View, fail = false 
   if (!notes) delete ctx.notes;
   const { el } = view({ id: 'u1', role: 'user', content, timestamp: 0 }, ctx, View);
   await flush();
-  return { prompt: el.find('copilot-message-prompt'), entries: rec.entries };
+  return { prompt: el.find('kinetic-message-prompt'), entries: rec.entries };
 }
 const links = (el) => el.querySelectorAll('a.internal-link');
 const linkInfo = (a) => [a.getAttribute('data-href'), a.textContent, a.hasClass('is-unresolved')];
@@ -174,7 +174,7 @@ test('user message: a failed render shows the typed text with wikilinks as links
   const { prompt, entries } = await userView('See [[Plan]] and *this*', { fail: true });
   assert.deepEqual(links(prompt).map(linkInfo), [['Plan', 'Plan', false]]);
   assert.equal(prompt.textContent, 'See Plan and *this*');
-  assert.ok(prompt.classes.has('copilot-md-plain'));
+  assert.ok(prompt.classes.has('kinetic-md-plain'));
   assert.equal(entries.length, 1);
   assert.equal(entries[0].level, 'warn');
 });
@@ -233,13 +233,13 @@ test('user prompt in a transcript (UserView): rendered as Markdown; update() ren
 test('message view: setRegenerate(true) adds Regenerate (refresh-cw) after Copy and Insert; a click regenerates that reply', () => {
   const message = reply();
   const { v, el, calls } = view(message);
-  assert.equal(el.findAll('copilot-message-regenerate').length, 0, 'not offered by default');
+  assert.equal(el.findAll('kinetic-message-regenerate').length, 0, 'not offered by default');
   v.setRegenerate(true);
-  const buttons = el.findAll('copilot-message-action-btn');
+  const buttons = el.findAll('kinetic-message-action-btn');
   assert.deepEqual(buttons.map((b) => b.attributes['aria-label']), ['Copy', 'Insert into note', 'Regenerate']);
   const regenerate = buttons[2];
   assert.equal(regenerate.icon, 'refresh-cw');
-  assert.ok(regenerate.classes.has('copilot-message-regenerate'));
+  assert.ok(regenerate.classes.has('kinetic-message-regenerate'));
   assert.ok(regenerate.classes.has('clickable-icon'));
   regenerate.click();
   assert.deepEqual(calls.regenerate, [message]);
@@ -250,42 +250,42 @@ test('message view: setRegenerate twice adds one icon; setRegenerate(false) remo
   const { v, el } = view(reply());
   v.setRegenerate(true);
   v.setRegenerate(true);
-  assert.equal(el.findAll('copilot-message-regenerate').length, 1);
+  assert.equal(el.findAll('kinetic-message-regenerate').length, 1);
   v.setRegenerate(false);
-  assert.equal(el.findAll('copilot-message-regenerate').length, 0);
-  assert.deepEqual(el.findAll('copilot-message-action-btn').map((b) => b.attributes['aria-label']), ['Copy', 'Insert into note']);
+  assert.equal(el.findAll('kinetic-message-regenerate').length, 0);
+  assert.deepEqual(el.findAll('kinetic-message-action-btn').map((b) => b.attributes['aria-label']), ['Copy', 'Insert into note']);
   const user = view({ id: 'u', role: 'user', content: 'hi', timestamp: 0 });
   user.v.setRegenerate(true);
-  assert.equal(user.el.findAll('copilot-message-regenerate').length, 0);
+  assert.equal(user.el.findAll('kinetic-message-regenerate').length, 0);
 });
 
 test('message view: a reply without text offers Regenerate as its only icon, and none again when it is taken away', () => {
   const { v, el } = view(reply({ content: '', items: [{ kind: 'notice', id: 'n', notice: 'cancelled', text: 'Cancelled', at: 0 }] }));
   v.setRegenerate(true);
-  assert.deepEqual(el.findAll('copilot-message-action-btn').map((b) => b.attributes['aria-label']), ['Regenerate']);
-  assert.ok(el.find('copilot-message-actions'));
+  assert.deepEqual(el.findAll('kinetic-message-action-btn').map((b) => b.attributes['aria-label']), ['Regenerate']);
+  assert.ok(el.find('kinetic-message-actions'));
   v.setRegenerate(false);
-  assert.equal(el.findAll('copilot-message-action-btn').length, 0);
-  assert.equal(el.find('copilot-message-actions'), null);
+  assert.equal(el.findAll('kinetic-message-action-btn').length, 0);
+  assert.equal(el.find('kinetic-message-actions'), null);
 });
 
 test('message view: a streaming reply never offers Regenerate; after finish() the view asks again', () => {
   const { v, el } = view(reply({ content: '', streaming: true }));
   v.setRegenerate(true);
-  assert.equal(el.findAll('copilot-message-regenerate').length, 0);
+  assert.equal(el.findAll('kinetic-message-regenerate').length, 0);
   v.finish(reply());
   v.setRegenerate(true);
-  assert.equal(el.findAll('copilot-message-regenerate').length, 1);
+  assert.equal(el.findAll('kinetic-message-regenerate').length, 1);
   v.finish(reply());
-  assert.equal(el.findAll('copilot-message-regenerate').length, 0, 'finish rebuilds the icons without it');
+  assert.equal(el.findAll('kinetic-message-regenerate').length, 0, 'finish rebuilds the icons without it');
 });
 
 // ── context-items (task 4.4): the label line under a sent user message ──
 
 const userMessage = (extra = {}) => ({ id: 'u', role: 'user', content: 'Explain this', timestamp: 0, ...extra });
 const labelOf = (extra = {}) => ({ kind: 'note', name: 'Plan', path: 'Projects/Plan.md', delivery: 'inline', ...extra });
-const lineOf = (el) => el.find('copilot-message-context');
-const chipsIn = (el) => el.findAll('copilot-message-context-label');
+const lineOf = (el) => el.find('kinetic-message-context');
+const chipsIn = (el) => el.findAll('kinetic-message-context-label');
 
 test('message view: a user message with two labels shows them on the footer line, before the time', () => {
   const { el } = view(userMessage({ context: [labelOf(), labelOf({ kind: 'selection', name: 'Ideas', path: 'Ideas.md', lines: [10, 14] })] }));
@@ -297,11 +297,11 @@ test('message view: a user message with two labels shows them on the footer line
   assert.equal(chips[1].findAll('internal-link')[0].textContent, 'Ideas');
   assert.ok(chips[1].textContent.endsWith('Ideas · lines 10-14'), 'the lines follow the link as text');
   assert.ok(chips[1].classes.has('is-selection'));
-  assert.deepEqual(chips.map((c) => c.find('copilot-message-context-icon').icon), ['file-text', 'text-select']);
-  const footer = el.find('copilot-message-footer');
+  assert.deepEqual(chips.map((c) => c.find('kinetic-message-context-icon').icon), ['file-text', 'text-select']);
+  const footer = el.find('kinetic-message-footer');
   const kids = footer.children.map((c) => c.className);
-  assert.equal(kids[0], 'copilot-message-context', 'first in the footer');
-  assert.ok(kids.indexOf('copilot-message-context') < kids.indexOf('copilot-message-time'), 'before the time');
+  assert.equal(kids[0], 'kinetic-message-context', 'first in the footer');
+  assert.ok(kids.indexOf('kinetic-message-context') < kids.indexOf('kinetic-message-time'), 'before the time');
 });
 
 test('message view: a label is a note link to its path, so a click opens the note', () => {
@@ -325,9 +325,9 @@ test('message view: with a resolver a label is the shortest unique name, unresol
 
 test('message view: the delivery shows as an icon with a tooltip; inline shows none', () => {
   const { el } = view(userMessage({ context: [labelOf(), labelOf({ delivery: 'reference' }), labelOf({ delivery: 'unchanged' }), labelOf({ delivery: 'left-out' })] }));
-  const marks = el.findAll('copilot-message-context-delivery');
+  const marks = el.findAll('kinetic-message-context-delivery');
   assert.deepEqual(marks.map((m) => m.getAttribute('aria-label')), ['Sent as a reference', 'Unchanged, not sent again', 'Left out: too large']);
-  assert.equal(chipsIn(el)[0].findAll('copilot-message-context-delivery').length, 0);
+  assert.equal(chipsIn(el)[0].findAll('kinetic-message-context-delivery').length, 0);
 });
 
 test('message view: a reply, a message without labels and one with an empty list show no label line', () => {
@@ -342,17 +342,17 @@ test('message view: setContext puts the line in place once the labels are known,
   v.setContext([labelOf()]);
   assert.equal(chipsIn(el).length, 1);
   v.setContext([labelOf(), labelOf({ name: 'Ideas' })]);
-  assert.equal(el.findAll('copilot-message-context').length, 1, 'one line, replaced');
+  assert.equal(el.findAll('kinetic-message-context').length, 1, 'one line, replaced');
   assert.equal(chipsIn(el).length, 2);
-  assert.ok(el.find('copilot-message-prompt'), 'the text is not rendered again');
+  assert.ok(el.find('kinetic-message-prompt'), 'the text is not rendered again');
   v.setContext(undefined);
   assert.equal(lineOf(el), null);
 });
 
 test('message view: the "+N" control counts the labels that do not fit and "show" expands the line', () => {
   const { v, el } = view(userMessage({ context: [labelOf(), labelOf({ name: 'Ideas' }), labelOf({ name: 'Journal' })] }));
-  const labelsEl = el.find('copilot-message-context-labels');
-  const more = el.find('copilot-message-context-more');
+  const labelsEl = el.find('kinetic-message-context-labels');
+  const more = el.find('kinetic-message-context-more');
   assert.ok(more.classes.has('is-hidden'), 'everything fits: no control');
   // The layout: a 100 px line, three 40 px labels; the third one is cut off.
   labelsEl.clientWidth = 100;
@@ -377,7 +377,7 @@ test('message view: the "+N" control counts the labels that do not fit and "show
 
 test('baseline (note-link-replies): without a resolver Copy and Insert pass a reply\'s content unchanged, a vault path included', () => {
   const { el, calls } = view(reply({ content: 'see Projects/Plan.md and `Projects/Plan.md`' }));
-  const [copy, insert] = el.findAll('copilot-message-action-btn');
+  const [copy, insert] = el.findAll('kinetic-message-action-btn');
   copy.click();
   insert.click();
   assert.deepEqual(calls.copy, ['see Projects/Plan.md and `Projects/Plan.md`']);
@@ -396,7 +396,7 @@ const pathLines = (entries) => entries.filter((e) => e.text.startsWith('Reply no
 test('copy and insert: a reply\'s vault paths and links go out as [[Folder/Note|Label]]; the message itself is unchanged', () => {
   const message = reply({ content: 'see `Tools/File Formats/Pipapo.md` and [[Tools/File Formats/Pipapo]]' });
   const { el, calls } = withNotes(message);
-  const [copy, insert] = el.findAll('copilot-message-action-btn');
+  const [copy, insert] = el.findAll('kinetic-message-action-btn');
   copy.click();
   insert.click();
   const expected = 'see [[Tools/File Formats/Pipapo|Pipapo]] and [[Tools/File Formats/Pipapo|Pipapo]]';
@@ -407,14 +407,14 @@ test('copy and insert: a reply\'s vault paths and links go out as [[Folder/Note|
 
 test('copy: a Markdown link labelled with its own path is rewritten, one with another label stays; a code block is copied unchanged', () => {
   const { el, calls } = withNotes(reply({ content: '[Projects/Plan.md](Projects/Plan.md) and [the plan](Projects/Plan.md)\n\n```\nProjects/Plan.md\n```' }));
-  el.findAll('copilot-message-action-btn')[0].click();
+  el.findAll('kinetic-message-action-btn')[0].click();
   assert.deepEqual(calls.copy, ['[[Projects/Plan|Plan]] and [the plan](Projects/Plan.md)\n\n```\nProjects/Plan.md\n```']);
 });
 
 test('copy: the vault as it is at click time', () => {
   const notes = fakeNotes(['Projects/Plan.md']);
   const { el, calls } = withNotes(reply({ content: 'see Projects/Plan.md' }), notes);
-  const copy = el.findAll('copilot-message-action-btn')[0];
+  const copy = el.findAll('kinetic-message-action-btn')[0];
   copy.click();
   notes.files.add('Archive/Plan.md');
   copy.click();
@@ -423,7 +423,7 @@ test('copy: the vault as it is at click time', () => {
 
 test('copy: the user\'s message is copied as typed', () => {
   const { el, calls } = withNotes({ id: 'u', role: 'user', content: 'see Projects/Plan.md', timestamp: 0 });
-  el.findAll('copilot-message-action-btn')[0].click();
+  el.findAll('kinetic-message-action-btn')[0].click();
   assert.deepEqual(calls.copy, ['see Projects/Plan.md']);
 });
 
@@ -432,7 +432,7 @@ test('copy: a throwing lookup copies the text unchanged and warns without the te
   const { el, calls, entries } = withNotes(reply({ content: 'secret Projects/Plan.md' }), notes);
   const warnings = () => entries.filter((e) => e.level === 'warn' && e.text.startsWith('Note paths could not be shown as links, showing the text unchanged'));
   const before = warnings().length;
-  el.findAll('copilot-message-action-btn')[0].click();
+  el.findAll('kinetic-message-action-btn')[0].click();
   assert.deepEqual(calls.copy, ['secret Projects/Plan.md']);
   const warns = warnings();
   assert.equal(warns.length - before, 1, 'one warn for the click (the rendered item warns once for itself)');
@@ -469,30 +469,30 @@ const commandBlock = (extra = {}) => ({
 test('message view: a command block shows the typed command and its Markdown, expanded, with no action buttons', () => {
   const { el, calls } = view(commandBlock());
   assert.ok(el.hasClass('system'));
-  const header = el.find('copilot-command-block-header');
+  const header = el.find('kinetic-command-block-header');
   assert.equal(header.tagName, 'BUTTON');
   assert.equal(header.attributes['aria-expanded'], 'true');
-  assert.equal(header.find('copilot-transcript-name').textContent, '/help');
-  assert.equal(el.find('copilot-command-block-body').textContent, '### Plugin');
-  assert.equal(el.find('copilot-command-block-body').hasClass('is-collapsed'), false);
-  assert.deepEqual(el.findAll('copilot-message-action-btn'), []);
+  assert.equal(header.find('kinetic-transcript-name').textContent, '/help');
+  assert.equal(el.find('kinetic-command-block-body').textContent, '### Plugin');
+  assert.equal(el.find('kinetic-command-block-body').hasClass('is-collapsed'), false);
+  assert.deepEqual(el.findAll('kinetic-message-action-btn'), []);
   assert.deepEqual(calls, { copy: [], insert: [], edit: [], regenerate: [] });
-  assert.ok(el.find('copilot-message-time'));
+  assert.ok(el.find('kinetic-message-time'));
 });
 
 test('message view: a click on the header collapses the result, a second shows it again', () => {
   const { el } = view(commandBlock());
-  const header = el.find('copilot-command-block-header');
+  const header = el.find('kinetic-command-block-header');
   header.click();
   assert.equal(header.attributes['aria-expanded'], 'false');
-  assert.ok(el.find('copilot-command-block-body').hasClass('is-collapsed'));
+  assert.ok(el.find('kinetic-command-block-body').hasClass('is-collapsed'));
   header.click();
   assert.equal(header.attributes['aria-expanded'], 'true');
-  assert.equal(el.find('copilot-command-block-body').hasClass('is-collapsed'), false);
+  assert.equal(el.find('kinetic-command-block-body').hasClass('is-collapsed'), false);
 });
 
 test('message view: a block whose Markdown fails to render keeps its header and does not break the message', () => {
   const failing = context({ renderMarkdown: async () => { throw new Error('boom'); } });
   const { el } = view(commandBlock(), failing);
-  assert.ok(el.find('copilot-command-block-header'));
+  assert.ok(el.find('kinetic-command-block-header'));
 });

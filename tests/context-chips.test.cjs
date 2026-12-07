@@ -21,21 +21,21 @@ function rowWith(state) {
   if (state) row.render(state);
   return { row, el, calls };
 }
-const chips = (el) => el.findAll('copilot-context-chip');
-const labels = (el) => el.findAll('copilot-context-label').map((l) => l.textContent);
+const chips = (el) => el.findAll('kinetic-context-chip');
+const labels = (el) => el.findAll('kinetic-context-label').map((l) => l.textContent);
 
 test('chips: an empty row is hidden and has no chip', () => {
   const { el } = rowWith({ items: [], removedActive: null });
   assert.equal(chips(el).length, 0);
   assert.ok(el.classes.has('is-hidden'));
-  assert.ok(el.classes.has('copilot-context-row'));
+  assert.ok(el.classes.has('kinetic-context-row'));
 });
 
 test('chips: the active note shows its name, with a close button labelled "Remove from context"', () => {
   const { el, calls } = rowWith({ items: [item()], removedActive: null });
   assert.deepEqual(labels(el), ['Plan']);
   assert.ok(!el.classes.has('is-hidden'));
-  const close = el.find('copilot-context-remove');
+  const close = el.find('kinetic-context-remove');
   assert.equal(close.getAttribute('aria-label'), 'Remove from context');
   assert.equal(close.icon, 'x');
   close.click();
@@ -55,7 +55,7 @@ test('chips: the pinned selection keeps the selection label and its own close bu
   const pinned = item({ kind: 'selection', origin: 'pinned', name: 'Ideas', text: 'picked words', lines: [1, 2] });
   const { el, calls } = rowWith({ items: [pinned], removedActive: null });
   assert.equal(labels(el)[0], '\u{1F4CE} Ideas \u2014 picked words');
-  const close = el.find('copilot-context-remove');
+  const close = el.find('kinetic-context-remove');
   assert.equal(close.getAttribute('aria-label'), 'Remove selection');
   close.click();
   assert.deepEqual(calls, ['removePinned']);

@@ -35,13 +35,13 @@ function toolbar() {
 
 test('toolbar: New, History, the title and verbose, in that order, with names; no note name (vault-context)', () => {
   const { bar, el } = toolbar();
-  assert.ok(el.classes.has('copilot-chat-toolbar'));
+  assert.ok(el.classes.has('kinetic-chat-toolbar'));
   const [newButton, history, title, verbose, ...rest] = el.children;
   assert.equal(newButton.attributes['aria-label'], 'New conversation');
   assert.equal(newButton.icon, 'plus');
   assert.equal(history.attributes['aria-label'], 'Conversation history');
   assert.equal(history.icon, 'history');
-  assert.ok(title.classes.has('copilot-chat-title'));
+  assert.ok(title.classes.has('kinetic-chat-title'));
   assert.equal(verbose.attributes['aria-label'], 'Toggle verbose transcript');
   assert.equal(rest.length, 0, 'the toolbar shows no note name; the chips above the input do');
   assert.equal(bar.contextEl, undefined);
@@ -60,7 +60,7 @@ test('toolbar: each button calls its action; the title button renames', () => {
 test('toolbar: setTitle shows the title and names the button with it', () => {
   const { bar, el } = toolbar();
   bar.setTitle('Weekly review');
-  const title = el.find('copilot-chat-title');
+  const title = el.find('kinetic-chat-title');
   assert.equal(title.textContent, 'Weekly review');
   assert.equal(bar.title, 'Weekly review');
   assert.equal(title.attributes['aria-label'], 'Rename conversation: Weekly review');
@@ -102,13 +102,13 @@ test('history: a row shows the title, last activity, message count and model; th
   assert.ok(current.findText('Weekly review').length > 0);
   assert.ok(current.classes.has('is-current'));
   assert.equal(current.attributes['aria-current'], 'true');
-  assert.ok(current.find('copilot-history-current'));
-  const meta = current.find('copilot-history-meta').textContent;
+  assert.ok(current.find('kinetic-history-current'));
+  const meta = current.find('kinetic-history-meta').textContent;
   assert.match(meta, /· 4 messages · GPT$/);
   const other = createDiv();
   modal.renderSuggestion(summaries[1], other);
   assert.equal(other.classes.has('is-current'), false);
-  assert.match(other.find('copilot-history-meta').textContent, /· 1 message · AUTO$/);
+  assert.match(other.find('kinetic-history-meta').textContent, /· 1 message · AUTO$/);
 });
 
 test('history: choosing a conversation switches the chat view to it', () => {
@@ -150,7 +150,7 @@ test('history delete: each row has a delete button; its click asks, does not cho
   const { modal, asked, chosen, inputs } = deletingPicker(true);
   const row = createDiv();
   modal.renderSuggestion(summaries[1], row);
-  const button = row.find('copilot-history-delete');
+  const button = row.find('kinetic-history-delete');
   assert.ok(button, 'a delete button');
   assert.equal(button.attributes['aria-label'], 'Delete conversation');
   assert.equal(button.icon, 'trash-2');
@@ -168,7 +168,7 @@ test('history delete: Cancel keeps the conversation and the list as it was', asy
   const { modal, asked, inputs } = deletingPicker(false);
   const row = createDiv();
   modal.renderSuggestion(summaries[0], row);
-  row.find('copilot-history-delete').click();
+  row.find('kinetic-history-delete').click();
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(asked, ['a']);
   assert.deepEqual(modal.getSuggestions('').map((s) => s.id), ['a', 'b']);
@@ -180,7 +180,7 @@ test('history delete: deleting the last one says the history is empty', async ()
   for (const summary of summaries) {
     const row = createDiv();
     modal.renderSuggestion(summary, row);
-    row.find('copilot-history-delete').click();
+    row.find('kinetic-history-delete').click();
     await new Promise((r) => setImmediate(r));
   }
   assert.equal(modal.emptyStateText, 'No conversations yet');

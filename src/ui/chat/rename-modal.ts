@@ -16,7 +16,7 @@ export class RenameModal extends Modal {
   onOpen(): void {
     this.titleEl.setText('Rename conversation');
     const input = this.contentEl.createEl('input', {
-      cls: 'copilot-rename-input',
+      cls: 'kinetic-rename-input',
       attr: { type: 'text', maxlength: String(TITLE_NAME_MAX), 'aria-label': 'Conversation name' },
     });
     input.value = this.current;

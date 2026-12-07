@@ -80,7 +80,7 @@ export function trackSelectionRange(
     return null;
   }
   trackedRangeCounter += 1;
-  const id = `copilot-range-${trackedRangeCounter}`;
+  const id = `kinetic-range-${trackedRangeCounter}`;
   const range: TrackedRange = { from, to, insertAfter: to };
   view.dispatch({
     effects: addTrackedRangeEffect.of({ id, range }),

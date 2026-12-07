@@ -50,7 +50,7 @@ export const diagnosticsSettingsSection: SettingsTabSection = {
             diagnostics.logFilePath = value;
             await context.store.save('diagnostics');
           });
-        text.inputEl.addClass('copilot-cli-path-input');
+        text.inputEl.addClass('kinetic-cli-path-input');
       });
 
     new Setting(containerEl)

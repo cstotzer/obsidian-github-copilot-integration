@@ -88,7 +88,7 @@ test('extensions: the facets the input needs are set', () => {
   assert.equal(attrs.autocapitalize, 'off');
   assert.equal(attrs['aria-label'], 'Message');
   const editorAttrs = s.facet(view.EditorView.editorAttributes).map((a) => a.class).filter(Boolean);
-  assert.ok(editorAttrs.includes('copilot-chat-input'));
+  assert.ok(editorAttrs.includes('kinetic-chat-input'));
   assert.ok(Array.isArray(chatInputExtensions(options())));
 });
 

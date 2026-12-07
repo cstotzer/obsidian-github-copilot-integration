@@ -90,8 +90,8 @@ async function openView({ note = null, vaultTools = null, threads = [], hostValu
   const input = inputMock.mounted.at(-1);
   return {
     view, client, activeNote, opened, content, input,
-    sendButton: content.find('copilot-chat-send'),
-    messages: content.find('copilot-chat-messages'),
+    sendButton: content.find('kinetic-chat-send'),
+    messages: content.find('kinetic-chat-messages'),
     type(text) { input.text = text; },
     enter() { return input.options.keys.enter(); },
     escape() { return input.options.keys.escape(); },
@@ -141,12 +141,12 @@ test('wiring: Enter during a turn queues, and Edit puts the text back in the inp
   ui.enter();
   await settle();
   assert.equal(ui.client.sessions.length, 1);
-  const block = ui.messages.find('copilot-queued-message');
+  const block = ui.messages.find('kinetic-queued-message');
   assert.ok(block, 'the queued block is shown');
-  assert.ok(block.find('copilot-queued-text').ownText.includes('two'));
-  ui.messages.find('copilot-queued-edit').click();
+  assert.ok(block.find('kinetic-queued-text').ownText.includes('two'));
+  ui.messages.find('kinetic-queued-edit').click();
   assert.equal(ui.input.text, 'two');
-  assert.equal(ui.messages.findAll('copilot-queued-message').length, 0);
+  assert.equal(ui.messages.findAll('kinetic-queued-message').length, 0);
   await ui.finish();
 });
 
@@ -164,7 +164,7 @@ test('wiring: after a turn that did not complete, Play sends the held message', 
   assert.ok(ui.messages.find('is-held'), 'the queued message is held');
   const sent = ui.client.sessions.reduce((n, s) => n + s.sent.length, 0);
   assert.equal(sent, 1, 'nothing more was sent');
-  ui.messages.find('copilot-queued-play').click();
+  ui.messages.find('kinetic-queued-play').click();
   await settle();
   assert.equal(ui.client.sessions.reduce((n, s) => n + s.sent.length, 0), 2);
   assert.ok(ui.client.sessions.at(-1).sent.at(-1).includes('two'));
@@ -190,13 +190,13 @@ test('wiring: the toolbar\'s New conversation shows an empty conversation', asyn
 
 test('wiring: the chip of the active note shows and its × removes it', async () => {
   const ui = await openView({ note: noteSnapshot() });
-  const row = ui.content.find('copilot-context-row');
-  assert.equal(row.findAll('copilot-context-chip').length, 1);
-  row.find('copilot-context-remove').click();
-  assert.equal(row.findAll('copilot-context-chip').filter((c) => !c.classes.has('is-restore')).length, 0);
+  const row = ui.content.find('kinetic-context-row');
+  assert.equal(row.findAll('kinetic-context-chip').length, 1);
+  row.find('kinetic-context-remove').click();
+  assert.equal(row.findAll('kinetic-context-chip').filter((c) => !c.classes.has('is-restore')).length, 0);
   assert.equal(row.findAll('is-restore').length, 1, 'the restore chip is shown');
-  row.find('copilot-context-add').click();
-  assert.equal(row.findAll('copilot-context-chip').filter((c) => !c.classes.has('is-restore')).length, 1);
+  row.find('kinetic-context-add').click();
+  assert.equal(row.findAll('kinetic-context-chip').filter((c) => !c.classes.has('is-restore')).length, 1);
 });
 
 test('wiring: a click on a note link in the messages opens it', async () => {
@@ -213,7 +213,7 @@ test('wiring: a click on a note link in the messages opens it', async () => {
 test('wiring: a note link in a todo item opens the note, a middle click in a new tab, and the todo list triggers the hover preview (note-link-replies 4.2)', async () => {
   const ui = await openView();
   ui.view.todoList.render([{ id: 't1', title: 'Update `Plan.md`', status: 'pending' }]);
-  const todoEl = ui.content.find('copilot-todo-list');
+  const todoEl = ui.content.find('kinetic-todo-list');
   const link = todoEl.querySelector('a.internal-link');
   assert.ok(link, 'the title shows the path as a link');
   assert.equal(link.getAttribute('data-note-path'), 'Plan.md');
@@ -230,17 +230,17 @@ test('wiring: a note link in a todo item opens the note, a middle click in a new
 
 test('wiring: the chips\' note links open the note like the messages\' links; the restore chip\'s link opens without restoring (note-link-display)', async () => {
   const ui = await openView({ note: noteSnapshot() });
-  const row = ui.content.find('copilot-context-row');
-  const link = row.find('copilot-context-label').querySelector('a.internal-link');
+  const row = ui.content.find('kinetic-context-row');
+  const link = row.find('kinetic-context-label').querySelector('a.internal-link');
   assert.equal(link.getAttribute('data-note-path'), 'Plan.md');
   row.dispatch('click', { target: link });
   assert.deepEqual(ui.opened, [['Plan.md', '', false]]);
-  row.find('copilot-context-remove').click();
+  row.find('kinetic-context-remove').click();
   const restoreLink = row.find('is-restore').querySelector('a.internal-link');
   row.dispatch('click', { target: restoreLink });
   assert.equal(ui.opened.length, 2);
   assert.equal(row.findAll('is-restore').length, 1, 'a click on the link does not restore');
-  row.find('copilot-context-add').click();
+  row.find('kinetic-context-add').click();
   assert.equal(row.findAll('is-restore').length, 0);
 });
 
@@ -278,17 +278,17 @@ const thread = (id) => ({ id, model: 'auto', messages: [{ id: `${id}-m`, role: '
 test('wiring: the Changed notes block sits between the status line and the input, is hidden without a review, and follows the shown conversation\'s reviews', async () => {
   const world = reviewWorld();
   const ui = await openView({ vaultTools: world.vaultTools });
-  const block = ui.content.find('copilot-changed-notes');
+  const block = ui.content.find('kinetic-changed-notes');
   const children = ui.content.children;
-  assert.ok(children.indexOf(block) > children.indexOf(ui.content.find('copilot-status-line') ?? children[children.indexOf(block) - 1]), 'after the status line');
-  assert.equal(children.indexOf(block), children.indexOf(ui.content.find('copilot-chat-input-container')) - 1, 'right above the input');
+  assert.ok(children.indexOf(block) > children.indexOf(ui.content.find('kinetic-status-line') ?? children[children.indexOf(block) - 1]), 'after the status line');
+  assert.equal(children.indexOf(block), children.indexOf(ui.content.find('kinetic-chat-input-container')) - 1, 'right above the input');
   assert.ok(block.classes.has('is-hidden'));
   const id = ui.view.run.currentThreadId;
   world.write('some-other-conversation');
   assert.ok(block.classes.has('is-hidden'), 'another conversation\'s review does not show');
   world.write(id);
   assert.ok(!block.classes.has('is-hidden'));
-  assert.equal(block.findAll('copilot-changed-notes-row').length, 1);
+  assert.equal(block.findAll('kinetic-changed-notes-row').length, 1);
   block.find('clickable-icon').click(); // Accept
   assert.ok(block.classes.has('is-hidden'));
   await ui.finish();
@@ -298,7 +298,7 @@ test('wiring: a click on a row opens the note at its first change', async () => 
   const world = reviewWorld();
   const ui = await openView({ vaultTools: world.vaultTools });
   world.write(ui.view.run.currentThreadId);
-  const link = ui.content.find('copilot-changed-notes').find('copilot-changed-notes-label').children[0];
+  const link = ui.content.find('kinetic-changed-notes').find('kinetic-changed-notes-label').children[0];
   link.dispatch('click', { preventDefault() {} });
   await settle();
   assert.equal(ui.opened.length, 1);
@@ -350,8 +350,8 @@ test('wiring: the input is mounted with the note resolver for its links', async 
 
 test('wiring: a click on a link in the input row opens it, Cmd-click or a middle click a new tab, a right click nothing', async () => {
   const ui = await openView();
-  const row = ui.content.find('copilot-chat-input-row');
-  const link = new FakeElement('a', { cls: 'internal-link copilot-input-note-link', attr: { 'data-href': 'Projects/Plan', 'data-note-path': 'Projects/Plan.md' } });
+  const row = ui.content.find('kinetic-chat-input-row');
+  const link = new FakeElement('a', { cls: 'internal-link kinetic-input-note-link', attr: { 'data-href': 'Projects/Plan', 'data-note-path': 'Projects/Plan.md' } });
   row.appendChild(link);
   let prevented = 0;
   row.dispatch('click', { target: link, preventDefault() { prevented++; } });
@@ -366,7 +366,7 @@ test('wiring: a click on a link in the input row opens it, Cmd-click or a middle
 
 test('wiring: a click beside a link is not prevented; the hover over a link triggers the preview', async () => {
   const ui = await openView();
-  const row = ui.content.find('copilot-chat-input-row');
+  const row = ui.content.find('kinetic-chat-input-row');
   const other = row.createDiv({ cls: 'cm-line' });
   let prevented = 0;
   row.dispatch('click', { target: other, preventDefault() { prevented++; } });
@@ -374,7 +374,7 @@ test('wiring: a click beside a link is not prevented; the hover over a link trig
   assert.deepEqual(ui.opened, []);
   const triggered = [];
   ui.view.app.workspace.trigger = (...args) => triggered.push(args);
-  const link = row.createEl('a', { cls: 'internal-link copilot-input-note-link', attr: { 'data-href': 'Plan' } });
+  const link = row.createEl('a', { cls: 'internal-link kinetic-input-note-link', attr: { 'data-href': 'Plan' } });
   row.dispatch('mouseover', { target: link });
   assert.equal(triggered.length, 1);
   assert.equal(triggered[0][1].linktext, 'Plan');
@@ -382,8 +382,8 @@ test('wiring: a click beside a link is not prevented; the hover over a link trig
 
 test('wiring: a press on a link in the input is prevented for the left and middle button, not elsewhere', async () => {
   const ui = await openView();
-  const row = ui.content.find('copilot-chat-input-row');
-  const link = row.createEl('a', { cls: 'internal-link copilot-input-note-link', attr: { 'data-href': 'Plan' } });
+  const row = ui.content.find('kinetic-chat-input-row');
+  const link = row.createEl('a', { cls: 'internal-link kinetic-input-note-link', attr: { 'data-href': 'Plan' } });
   const other = row.createDiv({ cls: 'cm-line' });
   const count = (target, button) => { let n = 0; row.dispatch('mousedown', { target, button, preventDefault() { n++; } }); return n; };
   assert.equal(count(link, 0), 1);
@@ -450,9 +450,9 @@ test('wiring: /help shows a saved command block, never sent; the input is mounte
   ui.type('/help');
   ui.enter();
   await settle();
-  const block = ui.messages.find('copilot-command-block-header');
+  const block = ui.messages.find('kinetic-command-block-header');
   assert.ok(block);
-  assert.equal(block.find('copilot-transcript-name').textContent, '/help');
+  assert.equal(block.find('kinetic-transcript-name').textContent, '/help');
   assert.equal(ui.view.conversations.current().messages.length, 1);
   assert.equal(ui.view.conversations.current().messages[0].role, 'system');
   assert.ok(saved.includes(ui.view.conversations.current().id));

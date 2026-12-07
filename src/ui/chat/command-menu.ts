@@ -21,11 +21,11 @@ export interface CommandMenuDeps {
 }
 
 /** The classes of a row (`styles.css`). */
-export const COMMAND_ROW_CLASS = 'copilot-command-row';
+export const COMMAND_ROW_CLASS = 'kinetic-command-row';
 export const COMMAND_UNAVAILABLE_CLASS = 'is-unavailable';
-export const COMMAND_DESCRIPTION_CLASS = 'copilot-command-description';
-export const COMMAND_HINT_CLASS = 'copilot-command-hint';
-export const COMMAND_TAG_CLASS = 'copilot-command-tag';
+export const COMMAND_DESCRIPTION_CLASS = 'kinetic-command-description';
+export const COMMAND_HINT_CLASS = 'kinetic-command-hint';
+export const COMMAND_TAG_CLASS = 'kinetic-command-tag';
 
 /** Each command row's match, so a renderer and the keymap know whose row it is. */
 const commandRows = new WeakMap<Completion, CommandMatch>();
@@ -35,7 +35,7 @@ export function commandRowOf(completion: Completion | null | undefined): Command
   return completion ? commandRows.get(completion) : undefined;
 }
 
-/** `copilot-command-row`, plus `is-unavailable` for a command that cannot run now; nothing for other rows. */
+/** `kinetic-command-row`, plus `is-unavailable` for a command that cannot run now; nothing for other rows. */
 export function commandRowClass(completion: Completion): string {
   const match = commandRows.get(completion);
   if (!match) return '';

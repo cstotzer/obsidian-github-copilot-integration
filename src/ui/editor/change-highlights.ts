@@ -19,7 +19,7 @@ class BarMarker extends GutterMarker {
   endSide = 1;
 
   toDOM(): HTMLElement {
-    const el = createDiv({ cls: 'copilot-agent-line' });
+    const el = createDiv({ cls: 'kinetic-agent-line' });
     el.setAttribute('aria-label', BAR_TIP);
     el.setAttribute('data-tooltip-position', 'right');
     return el;
@@ -40,7 +40,7 @@ class RemovedMarker extends GutterMarker {
   }
 
   toDOM(): HTMLElement {
-    const el = createDiv({ cls: this.end ? 'copilot-agent-removed is-end' : 'copilot-agent-removed' });
+    const el = createDiv({ cls: this.end ? 'kinetic-agent-removed is-end' : 'kinetic-agent-removed' });
     el.setAttribute('aria-label', REMOVED_TIP);
     el.setAttribute('data-tooltip-position', 'right');
     return el;
@@ -130,7 +130,7 @@ export function widgetMarker(view: EditorView, block: { from: number; to: number
 
 /** The gutter column that draws the marks; present in every Markdown editor so the text never moves when a bar appears. */
 export const agentGutter = gutter({
-  class: 'copilot-agent-gutter',
+  class: 'kinetic-agent-gutter',
   markers: (view) => view.state.field(agentLinesField),
   lineMarker: (view, line, others) => lineMarker(view, line, others),
   widgetMarker: (view, _widget, block) => widgetMarker(view, block),

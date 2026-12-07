@@ -19,14 +19,14 @@ export class CommandBlockView implements EntryView<CommandItem> {
 
   constructor(el: HTMLElement, item: CommandItem, private readonly ctx: RenderContext) {
     this.item = item;
-    el.addClass('copilot-transcript-command');
+    el.addClass('kinetic-transcript-command');
     // The header is a button: the result's visibility is its `aria-expanded`.
-    this.header = el.createEl('button', { cls: 'copilot-transcript-row is-clickable copilot-command-block-header', attr: { 'aria-expanded': 'true' } });
-    ctx.setIcon(this.header.createSpan({ cls: 'copilot-transcript-dot' }), 'terminal');
-    this.typed = this.header.createSpan({ cls: 'copilot-transcript-name' });
-    this.chevron = this.header.createSpan({ cls: 'copilot-command-block-chevron' });
-    this.body = el.createDiv({ cls: 'copilot-transcript-body copilot-command-block-body' });
-    this.stream = new MarkdownStream(this.body.createDiv({ cls: 'copilot-message-content markdown-rendered' }), ctx, item.id);
+    this.header = el.createEl('button', { cls: 'kinetic-transcript-row is-clickable kinetic-command-block-header', attr: { 'aria-expanded': 'true' } });
+    ctx.setIcon(this.header.createSpan({ cls: 'kinetic-transcript-dot' }), 'terminal');
+    this.typed = this.header.createSpan({ cls: 'kinetic-transcript-name' });
+    this.chevron = this.header.createSpan({ cls: 'kinetic-command-block-chevron' });
+    this.body = el.createDiv({ cls: 'kinetic-transcript-body kinetic-command-block-body' });
+    this.stream = new MarkdownStream(this.body.createDiv({ cls: 'kinetic-message-content markdown-rendered' }), ctx, item.id);
     this.header.addEventListener('click', () => {
       this.expanded = !this.expanded;
       this.showExpanded();

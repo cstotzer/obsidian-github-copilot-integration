@@ -471,7 +471,7 @@ test('chat view: Copy puts the reply\'s Markdown source on the clipboard; Insert
   try {
     const message = { id: 'm', role: 'assistant', content: '# Title\n\n- one\n- two', timestamp: 0 };
     const messageEl = chat.messageList.renderMessage(message).el;
-    const [copy, insert] = messageEl.findAll('copilot-message-action-btn');
+    const [copy, insert] = messageEl.findAll('kinetic-message-action-btn');
     copy.click();
     await flush();
     assert.deepEqual(copied, ['# Title\n\n- one\n- two']);
@@ -1367,10 +1367,10 @@ test('chat view: a reply with only a note shows no Copy or Insert; a reply with 
     t.messages.push(noteOnly, withText);
     const noteEl = chat.messageList.renderMessage(noteOnly).el;
     const textEl = chat.messageList.renderMessage(withText).el;
-    assert.equal(noteEl.findAll('copilot-message-action-btn').length, 0);
-    assert.equal(textEl.findAll('copilot-message-action-btn').length, 2);
+    assert.equal(noteEl.findAll('kinetic-message-action-btn').length, 0);
+    assert.equal(textEl.findAll('kinetic-message-action-btn').length, 2);
     assert.match(noteEl.textContent, /Cancelled/);
-    assert.ok(noteEl.find('copilot-message-time'), 'the message time shows in compact mode');
+    assert.ok(noteEl.find('kinetic-message-time'), 'the message time shows in compact mode');
     assert.ok(new FakeElement() instanceof FakeElement);
   } finally {
     globalThis.createDiv = original;
@@ -1588,8 +1588,8 @@ test('chat view: a link in the user\'s message is found as a reply link is: same
     const { fakeNotes } = require('./helpers/fake-notes.cjs');
     const { chat, opened, triggered } = linkChat(['Plan.md']);
     const message = new fakeDom.FakeElement('div');
-    message.addClass('copilot-message', 'user');
-    const prompt = message.createDiv({ cls: 'copilot-message-prompt' });
+    message.addClass('kinetic-message', 'user');
+    const prompt = message.createDiv({ cls: 'kinetic-message-prompt' });
     appendPlainWithLinks(prompt, 'See [[Plan#Agenda|the plan]]', { notes: fakeNotes(['Plan.md']), log: chatLog }, 'u1');
     const userLink = prompt.querySelector('a.internal-link');
     const reply = new fakeDom.FakeElement('div').createDiv({ cls: 'markdown-rendered' }).createEl('p');
@@ -3282,7 +3282,7 @@ test('chat view: the observer buildUI makes scrolls a pinned list to its end and
     view.containerEl.createDiv();
     view.registerDomEvent = (el, type, handler) => el.addEventListener(type, handler);
     view.buildUI();
-    const el = view.containerEl.children[1].find('copilot-chat-messages');
+    const el = view.containerEl.children[1].find('kinetic-chat-messages');
     assert.equal(observers.length, 1);
     const grow = () => observers[0].callback();
     // Pinned (the start): content grew, the list follows it to the end.
@@ -3333,7 +3333,7 @@ test('regenerate: its busy state sets the running class and leaves the button as
   const rewind = deferredRewind(chat);
   const run = chat.sendFlow.regenerate(t.messages.at(-1));
   await flush();
-  assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), true);
+  assert.equal(chat.messagesContainer.classes.has('kinetic-turn-running'), true);
   assert.equal(chat.sendButton.text, 'Send');
   assert.deepEqual(chat.sendButton.attributes, {}, 'no aria-label is set');
   assert.equal(chat.sendButton.classes.has('mod-cta'), true);
@@ -3343,7 +3343,7 @@ test('regenerate: its busy state sets the running class and leaves the button as
   rewind.resolve({ kind: 'failed', reason: 'session-busy' });
   await run;
   await flush();
-  assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), false);
+  assert.equal(chat.messagesContainer.classes.has('kinetic-turn-running'), false);
   assert.equal(chat.sendButton.text, 'Send');
   assert.deepEqual(chat.sendButton.attributes, {});
   assert.equal(chat.sendFlow.queue.held, true);
@@ -3509,14 +3509,14 @@ function editableChat() {
 
 const infoLines = (text) => logged.filter((e) => e.source === 'chat-session' && e.level === 'info' && e.text.startsWith(text));
 
-test('edit: no user message offers Edit while a turn runs (copilot-turn-running on the container), and again after it', async () => {
+test('edit: no user message offers Edit while a turn runs (kinetic-turn-running on the container), and again after it', async () => {
   const { chat } = createChat();
   const pending = chat.send('one');
   await flush();
-  assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), true);
+  assert.equal(chat.messagesContainer.classes.has('kinetic-turn-running'), true);
   chat.turns[0].finish({ status: 'completed', text: 'ok' });
   await pending;
-  assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), false);
+  assert.equal(chat.messagesContainer.classes.has('kinetic-turn-running'), false);
 });
 
 test('edit: the handler does nothing while a turn runs: no dialog, no rewind', async () => {
@@ -3806,12 +3806,12 @@ test('regenerate: a click rewinds, removes both messages, saves, then sends the 
   assert.equal(t.messages[4].role, 'user');
   assert.equal(chat.input.text, 'draft text');
   assert.deepEqual(chat.context.selection, { text: 'chip', sourceFile: 'N', path: 'N.md', fromLine: 1, toLine: 1 });
-  assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), true);
+  assert.equal(chat.messagesContainer.classes.has('kinetic-turn-running'), true);
   assert.equal(infoLines('Reply regenerated').length, 1);
   chat.turns[0].finish({ status: 'completed', text: 'again' });
   await run;
   await flush();
-  assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), false);
+  assert.equal(chat.messagesContainer.classes.has('kinetic-turn-running'), false);
 });
 
 test('regenerate: Edit and Regenerate do nothing while a turn runs', async () => {
@@ -3832,7 +3832,7 @@ test('regenerate: text typed while the rewind runs is queued and sent after the 
   const run = chat.sendFlow.regenerate(t.messages.at(-1));
   await flush();
   assert.equal(rewind.calls, 1);
-  assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), true, 'busy hides Edit and Regenerate');
+  assert.equal(chat.messagesContainer.classes.has('kinetic-turn-running'), true, 'busy hides Edit and Regenerate');
   await chat.send('Thanks');
   assert.deepEqual(chat.sendFlow.queue.items.map((m) => m.text), ['Thanks']);
   assert.equal(chat.turns.length, 0, 'nothing is sent while the rewind runs');
@@ -3866,7 +3866,7 @@ test('regenerate: text typed while the rewind runs, then no send (failed rewind)
   assert.equal(t.messages.length, 6);
   assert.equal(chat.sendFlow.queue.held, true);
   assert.deepEqual(chat.queueView.last, { texts: ['Thanks again'], held: true, turnRunning: false });
-  assert.equal(chat.messagesContainer.classes.has('copilot-turn-running'), false);
+  assert.equal(chat.messagesContainer.classes.has('kinetic-turn-running'), false);
   const line = infoLines('Queue held');
   assert.equal(line.length, 1);
   assert.match(line[0].text, /"reason":"regenerate-failed"/);
@@ -4144,12 +4144,12 @@ test('context chips: the real chip row\'s close and restore buttons remove and r
   chat.chipRow = row;
   chat.host.values.activeNote.note = noteSnapshot({ path: 'Diary.md', name: 'Diary' });
   chat.context.refresh();
-  assert.deepEqual(el.findAll('copilot-context-label').map((l) => l.textContent), ['Diary']);
-  el.find('copilot-context-remove').click();
+  assert.deepEqual(el.findAll('kinetic-context-label').map((l) => l.textContent), ['Diary']);
+  el.find('kinetic-context-remove').click();
   assert.equal(el.find('is-restore').textContent, 'Diary+');
-  assert.equal(el.findAll('copilot-context-label').length, 0);
-  el.find('copilot-context-add').click();
-  assert.deepEqual(el.findAll('copilot-context-label').map((l) => l.textContent), ['Diary']);
+  assert.equal(el.findAll('kinetic-context-label').length, 0);
+  el.find('kinetic-context-add').click();
+  assert.deepEqual(el.findAll('kinetic-context-label').map((l) => l.textContent), ['Diary']);
 });
 
 test('context chips: with "autoIncludeContext" off every newly active note starts removed', () => {

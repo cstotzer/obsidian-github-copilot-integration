@@ -15,20 +15,20 @@ export class ChatToolbar {
   private readonly titleEl: HTMLElement;
 
   constructor(readonly el: HTMLElement, ctx: Pick<RenderContext, 'setIcon'>, actions: ToolbarActions) {
-    el.addClass('copilot-chat-toolbar');
+    el.addClass('kinetic-chat-toolbar');
 
     const newButton = el.createEl('button', { cls: 'clickable-icon', attr: { 'aria-label': 'New conversation' } });
     ctx.setIcon(newButton, 'plus');
     newButton.addEventListener('click', () => actions.newConversation());
 
-    const historyButton = el.createEl('button', { cls: 'clickable-icon copilot-chat-history', attr: { 'aria-label': 'Conversation history' } });
+    const historyButton = el.createEl('button', { cls: 'clickable-icon kinetic-chat-history', attr: { 'aria-label': 'Conversation history' } });
     ctx.setIcon(historyButton, 'history');
     historyButton.addEventListener('click', () => actions.openHistory());
 
-    this.titleEl = el.createEl('button', { cls: 'copilot-chat-title', attr: { 'aria-label': 'Rename conversation' } });
+    this.titleEl = el.createEl('button', { cls: 'kinetic-chat-title', attr: { 'aria-label': 'Rename conversation' } });
     this.titleEl.addEventListener('click', () => actions.rename());
 
-    const verboseButton = el.createEl('button', { cls: 'clickable-icon copilot-chat-verbose', attr: { 'aria-label': 'Toggle verbose transcript' } });
+    const verboseButton = el.createEl('button', { cls: 'clickable-icon kinetic-chat-verbose', attr: { 'aria-label': 'Toggle verbose transcript' } });
     ctx.setIcon(verboseButton, 'list-tree');
     verboseButton.addEventListener('click', () => actions.toggleVerbose());
   }

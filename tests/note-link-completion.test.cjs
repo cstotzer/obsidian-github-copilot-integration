@@ -68,7 +68,7 @@ test('render: a note row gets the full folder as a dimmed element of its own; a 
   assert.equal(renderFolder(inbox, null, fakeView), null);
   const [heading] = run(source, at('[[Plan#^^')).options;
   assert.equal(renderFolder(heading, null, fakeView), null);
-  assert.equal(FOLDER_CLASS, 'copilot-note-picker-folder');
+  assert.equal(FOLDER_CLASS, 'kinetic-note-picker-folder');
 });
 
 test('apply a note: the labeled link, the caret after ]], one undo returns [[pla', () => {

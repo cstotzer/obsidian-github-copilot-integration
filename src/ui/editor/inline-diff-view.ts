@@ -37,27 +37,27 @@ class DiffReviewWidget extends WidgetType {
   }
 
   toDOM(): HTMLElement {
-    const wrapper = createDiv({ cls: 'copilot-diff-review' });
+    const wrapper = createDiv({ cls: 'kinetic-diff-review' });
 
     // New text block
-    const textEl = createDiv({ cls: 'copilot-diff-new-text' });
+    const textEl = createDiv({ cls: 'kinetic-diff-new-text' });
     textEl.textContent = this.text;
 
     // Toolbar row
-    const toolbar = createDiv({ cls: 'copilot-diff-toolbar' });
+    const toolbar = createDiv({ cls: 'kinetic-diff-toolbar' });
 
     const keepBtn = createEl('button', {
-      cls: 'copilot-diff-toolbar-btn copilot-diff-keep',
+      cls: 'kinetic-diff-toolbar-btn kinetic-diff-keep',
       text: 'Keep',
     });
-    keepBtn.createSpan({ cls: 'copilot-diff-shortcut', text: 'Tab' });
+    keepBtn.createSpan({ cls: 'kinetic-diff-shortcut', text: 'Tab' });
     keepBtn.addEventListener('click', () => activeDiffCallbacks?.onKeep());
 
     const undoBtn = createEl('button', {
-      cls: 'copilot-diff-toolbar-btn copilot-diff-undo',
+      cls: 'kinetic-diff-toolbar-btn kinetic-diff-undo',
       text: 'Undo',
     });
-    undoBtn.createSpan({ cls: 'copilot-diff-shortcut', text: 'Esc' });
+    undoBtn.createSpan({ cls: 'kinetic-diff-shortcut', text: 'Esc' });
     undoBtn.addEventListener('click', () => activeDiffCallbacks?.onUndo());
 
     toolbar.appendChild(keepBtn);
@@ -86,7 +86,7 @@ export const inlineDiffField = StateField.define<DecorationSet>({
           builder.add(
             from,
             to,
-            Decoration.mark({ class: 'copilot-diff-old-text' }),
+            Decoration.mark({ class: 'kinetic-diff-old-text' }),
           );
         }
         builder.add(

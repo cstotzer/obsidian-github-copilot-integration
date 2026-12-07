@@ -61,7 +61,7 @@ export const vaultToolsSettingsSection: SettingsTabSection = {
       });
 
     // Under the field: the ignored entries, and the warning when nothing is left.
-    const notes = containerEl.createDiv({ cls: 'copilot-vault-tools-folder-notes' });
+    const notes = containerEl.createDiv({ cls: 'kinetic-vault-tools-folder-notes' });
     const showNotes = () => {
       notes.empty();
       const folders = context.checkFolders(linesOf(typed));

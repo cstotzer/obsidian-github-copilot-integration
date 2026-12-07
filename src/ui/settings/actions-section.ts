@@ -32,7 +32,7 @@ export const actionsSettingsSection: SettingsTabSection = {
       );
 
     settings.actions.forEach((action: CopilotAction, index: number) => {
-      const block = containerEl.createDiv({ cls: 'copilot-action-block' });
+      const block = containerEl.createDiv({ cls: 'kinetic-action-block' });
 
       new Setting(block)
         .setName(`${action.icon} ${action.name}`)
@@ -94,7 +94,7 @@ export const actionsSettingsSection: SettingsTabSection = {
             await save();
           });
           area.inputEl.rows = 3;
-          area.inputEl.addClass('copilot-textarea-full-width');
+          area.inputEl.addClass('kinetic-textarea-full-width');
         });
 
       new Setting(block)
@@ -105,7 +105,7 @@ export const actionsSettingsSection: SettingsTabSection = {
             await save();
           });
           area.inputEl.rows = 3;
-          area.inputEl.addClass('copilot-textarea-full-width');
+          area.inputEl.addClass('kinetic-textarea-full-width');
         });
     });
 

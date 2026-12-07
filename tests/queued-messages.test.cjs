@@ -30,7 +30,7 @@ const items = [
 
 test('queued blocks: the container is a list, hidden when empty', () => {
   const { v, el } = view();
-  assert.ok(el.classes.has('copilot-queue'));
+  assert.ok(el.classes.has('kinetic-queue'));
   assert.equal(el.attributes.role, 'list');
   assert.equal(el.attributes['aria-label'], 'Queued messages');
   v.render([], { held: false, turnRunning: true });
@@ -39,57 +39,57 @@ test('queued blocks: the container is a list, hidden when empty', () => {
   assert.equal(el.classes.has('is-hidden'), false);
   v.render([], { held: true, turnRunning: false });
   assert.ok(el.classes.has('is-hidden'));
-  assert.equal(el.findAll('copilot-queued-message').length, 0);
+  assert.equal(el.findAll('kinetic-queued-message').length, 0);
 });
 
 test('queued blocks: a waiting block shows the text, "Queued" and Edit, and no Play', () => {
   const { v, el } = view();
   v.render(items, { held: false, turnRunning: true });
-  const blocks = el.findAll('copilot-queued-message');
+  const blocks = el.findAll('kinetic-queued-message');
   assert.equal(blocks.length, 2);
   const [first] = blocks;
   assert.equal(first.attributes.role, 'listitem');
   assert.equal(first.classes.has('is-held'), false);
-  assert.equal(first.find('copilot-queued-text').textContent, 'First\nline two');
-  const label = first.find('copilot-queued-label');
+  assert.equal(first.find('kinetic-queued-text').textContent, 'First\nline two');
+  const label = first.find('kinetic-queued-label');
   assert.equal(label.textContent, 'Queued');
   assert.equal(label.getAttribute('aria-label'), null);
-  const edit = first.find('copilot-queued-edit');
+  const edit = first.find('kinetic-queued-edit');
   assert.equal(edit.tagName, 'BUTTON');
-  assert.ok(edit.classes.has('clickable-icon') && edit.classes.has('copilot-queued-action'));
+  assert.ok(edit.classes.has('clickable-icon') && edit.classes.has('kinetic-queued-action'));
   assert.equal(edit.icon, 'pencil');
   assert.equal(edit.attributes['aria-label'], 'Move to input');
-  assert.equal(first.find('copilot-queued-play'), null);
-  assert.equal(first.find('copilot-queued-footer').children[0], label, 'the label comes first in the footer');
+  assert.equal(first.find('kinetic-queued-play'), null);
+  assert.equal(first.find('kinetic-queued-footer').children[0], label, 'the label comes first in the footer');
 });
 
 test('queued blocks: a held block shows "Held" with its tooltip, Edit, and Play only while no turn runs', () => {
   const { v, el } = view();
   v.render(items, { held: true, turnRunning: false });
-  for (const block of el.findAll('copilot-queued-message')) {
+  for (const block of el.findAll('kinetic-queued-message')) {
     assert.ok(block.classes.has('is-held'));
-    const label = block.find('copilot-queued-label');
+    const label = block.find('kinetic-queued-label');
     assert.equal(label.textContent, 'Held');
     assert.equal(label.getAttribute('aria-label'), 'Not sent: the last reply did not complete');
-    assert.ok(block.find('copilot-queued-edit'));
-    const play = block.find('copilot-queued-play');
+    assert.ok(block.find('kinetic-queued-edit'));
+    const play = block.find('kinetic-queued-play');
     assert.equal(play.tagName, 'BUTTON');
     assert.equal(play.icon, 'play');
     assert.equal(play.attributes['aria-label'], 'Send now');
-    assert.ok(play.classes.has('clickable-icon') && play.classes.has('copilot-queued-action'));
+    assert.ok(play.classes.has('clickable-icon') && play.classes.has('kinetic-queued-action'));
     assert.equal(play.classes.has('mod-cta'), false);
   }
   v.render(items, { held: true, turnRunning: true });
-  assert.equal(el.findAll('copilot-queued-play').length, 0, 'no Play while a turn runs');
-  assert.equal(el.findAll('copilot-queued-edit').length, 2);
+  assert.equal(el.findAll('kinetic-queued-play').length, 0, 'no Play while a turn runs');
+  assert.equal(el.findAll('kinetic-queued-edit').length, 2);
 });
 
 test('queued blocks: a selection shows the chip\'s label', () => {
   const { v, el } = view();
   v.render(items, { held: false, turnRunning: true });
-  const [first, second] = el.findAll('copilot-queued-message');
-  assert.equal(first.find('copilot-queued-selection'), null);
-  const label = second.find('copilot-queued-selection');
+  const [first, second] = el.findAll('kinetic-queued-message');
+  assert.equal(first.find('kinetic-queued-selection'), null);
+  const label = second.find('kinetic-queued-selection');
   assert.equal(label.textContent, `\u{1F4CE} Plan \u2014 ${'x'.repeat(60)}...`);
   assert.equal(selectionLabel({ text: 'short', sourceFile: 'Plan' }), '\u{1F4CE} Plan \u2014 short');
   assert.equal(selectionLabel(items[1].selection), `\u{1F4CE} Plan \u2014 ${'x'.repeat(60)}...`);
@@ -101,7 +101,7 @@ test('queued blocks: with a resolver the selection\'s note is its shortest uniqu
   const el = createDiv();
   const v = new QueuedMessagesView(el, { ...context(), notes: fakeNotes(['A/Plan.md', 'B/Plan.md']) }, { edit() {}, play() {} });
   v.render([{ id: 'q', text: 't', selection: { text: 'abc', sourceFile: 'Plan', path: 'A/Plan.md', fromLine: 1, toLine: 1 } }, { id: 'r', text: 't', selection: { text: 'abc', sourceFile: 'Gone', path: 'Gone.md', fromLine: 1, toLine: 1 } }], { held: false, turnRunning: true });
-  const [a, b] = el.findAll('copilot-queued-selection').map((s) => s.querySelector('a'));
+  const [a, b] = el.findAll('kinetic-queued-selection').map((s) => s.querySelector('a'));
   assert.deepEqual([a.textContent, a.hasClass('is-unresolved')], ['A/Plan', false]);
   assert.deepEqual([b.textContent, b.hasClass('is-unresolved')], ['Gone', true]);
 });
@@ -109,14 +109,14 @@ test('queued blocks: with a resolver the selection\'s note is its shortest uniqu
 test('queued blocks: the buttons call edit(id) and play(id)', () => {
   const { v, el, calls } = view();
   v.render(items, { held: true, turnRunning: false });
-  const [first, second] = el.findAll('copilot-queued-message');
-  second.find('copilot-queued-edit').click();
-  first.find('copilot-queued-play').click();
+  const [first, second] = el.findAll('kinetic-queued-message');
+  second.find('kinetic-queued-edit').click();
+  first.find('kinetic-queued-play').click();
   assert.deepEqual(calls, { edit: ['q2'], play: ['q1'] });
 });
 
 test('queued blocks: Markdown in a queued message shows as typed (user-message-markdown)', () => {
   const { v, el } = view();
   v.render([{ id: 'q1', text: 'Then **this**', selection: null }], { held: false, turnRunning: true });
-  assert.equal(el.find('copilot-queued-text').textContent, 'Then **this**');
+  assert.equal(el.find('kinetic-queued-text').textContent, 'Then **this**');
 });

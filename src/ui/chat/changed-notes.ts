@@ -32,7 +32,7 @@ export class ChangedNotesView {
     /** The conversation this view shows, read per call. */
     private readonly conversationId: () => string | null,
   ) {
-    el.addClass('copilot-changed-notes');
+    el.addClass('kinetic-changed-notes');
     this.render();
   }
 
@@ -44,21 +44,21 @@ export class ChangedNotesView {
     this.el.toggleClass('is-hidden', rows.length === 0);
     if (!id || rows.length === 0) return;
 
-    const header = this.el.createDiv({ cls: 'copilot-changed-notes-header', attr: { 'aria-label': BLOCK_TOOLTIP } });
-    header.createSpan({ cls: 'copilot-changed-notes-title', text: 'Changed notes' });
-    header.createSpan({ cls: 'copilot-changed-notes-count', text: String(rows.length) });
+    const header = this.el.createDiv({ cls: 'kinetic-changed-notes-header', attr: { 'aria-label': BLOCK_TOOLTIP } });
+    header.createSpan({ cls: 'kinetic-changed-notes-title', text: 'Changed notes' });
+    header.createSpan({ cls: 'kinetic-changed-notes-count', text: String(rows.length) });
 
-    const list = this.el.createDiv({ cls: 'copilot-changed-notes-list' });
+    const list = this.el.createDiv({ cls: 'kinetic-changed-notes-list' });
     for (const row of rows) {
-      const item = list.createDiv({ cls: 'copilot-changed-notes-row' });
+      const item = list.createDiv({ cls: 'kinetic-changed-notes-row' });
       const label = contextNoteLinkEl(this.ctx.notes, row.path, basename(row.path));
       label.addEventListener('click', (event: MouseEvent) => {
         event.preventDefault();
         this.run(this.host.open(id, row.path, this.ctx.isModEvent(event)));
       });
-      item.createSpan({ cls: 'copilot-changed-notes-label' }).appendChild(label);
+      item.createSpan({ cls: 'kinetic-changed-notes-label' }).appendChild(label);
       const name = label.textContent ?? basename(row.path);
-      const actions = item.createDiv({ cls: 'copilot-changed-notes-actions' });
+      const actions = item.createDiv({ cls: 'kinetic-changed-notes-actions' });
       const accept = actions.createEl('button', { cls: 'clickable-icon', attr: { 'aria-label': `Accept the agent's changes in ${name}` } });
       this.ctx.setIcon(accept, 'check');
       accept.addEventListener('click', () => this.host.accept(id, row.path));
@@ -68,7 +68,7 @@ export class ChangedNotesView {
       decline.addEventListener('click', () => this.run(this.host.decline(id, row.path)));
     }
 
-    const footer = this.el.createDiv({ cls: 'copilot-changed-notes-footer' });
+    const footer = this.el.createDiv({ cls: 'kinetic-changed-notes-footer' });
     footer.createEl('button', { text: 'Accept all' }).addEventListener('click', () => this.host.acceptAll(id));
     const declineAll = footer.createEl('button', { text: 'Decline all' });
     this.ctx.destructive(declineAll);

@@ -48,7 +48,7 @@ export class MarkdownStream {
     const blocks = splitBlocks(markdown);
     let closedNow = false;
     while (this.closedEls.length < blocks.closed.length) {
-      const blockEl = this.el.createDiv({ cls: 'copilot-md-block' });
+      const blockEl = this.el.createDiv({ cls: 'kinetic-md-block' });
       if (this.openEl) this.el.insertBefore(blockEl, this.openEl);
       this.closedEls.push(blockEl);
       void this.render(blocks.closed[this.closedEls.length - 1], blockEl);
@@ -89,7 +89,7 @@ export class MarkdownStream {
         const text = this.openText;
         if (text === this.renderedOpen) continue;
         // Render into a new element and swap, so the old text stays until the new one is there.
-        const next = this.el.createDiv({ cls: 'copilot-md-block copilot-md-open' });
+        const next = this.el.createDiv({ cls: 'kinetic-md-block kinetic-md-open' });
         await this.render(text, next, true);
         if (this.destroyed || this.finalText !== null) {
           next.remove();
@@ -108,7 +108,7 @@ export class MarkdownStream {
     if (this.finalText === markdown) return;
     this.finalText = markdown;
     this.cancelTimer();
-    const fresh = this.el.createDiv({ cls: 'copilot-md-final' });
+    const fresh = this.el.createDiv({ cls: 'kinetic-md-final' });
     void this.render(markdown, fresh).then(() => {
       if (this.finalText !== markdown || this.destroyed) {
         fresh.remove();
@@ -141,7 +141,7 @@ export class MarkdownStream {
     } catch (error) {
       target.empty();
       target.textContent = markdown;
-      target.addClass('copilot-md-plain');
+      target.addClass('kinetic-md-plain');
       if (!this.warned) {
         this.warned = true;
         this.ctx.log.warn('Markdown could not be rendered, showing plain text', { id: this.id }, error);

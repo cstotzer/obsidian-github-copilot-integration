@@ -127,7 +127,7 @@ test('a missing note and an out-of-scope Markdown note look unresolved; a non-Ma
 test('toDOM: the note link element with data-href, href and data-note-path; no title and no aria-label', () => {
   const a = el(drawn(state('[[Projects/Alpha/Plan#Goals]]'))[0].widget);
   assert.equal(a.tagName, 'A');
-  assert.equal(a.attributes.class, 'internal-link copilot-input-note-link');
+  assert.equal(a.attributes.class, 'internal-link kinetic-input-note-link');
   assert.equal(a.attributes['data-href'], 'Projects/Alpha/Plan#Goals');
   assert.equal(a.attributes.href, 'Projects/Alpha/Plan#Goals');
   assert.equal(a.attributes['data-note-path'], 'Projects/Alpha/Plan.md');
