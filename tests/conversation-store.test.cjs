@@ -584,3 +584,30 @@ test('deleteMany: rejects when a write fails', async () => {
   storage.fail('removeConversation', { error: new Error('disk full') });
   await assert.rejects(store.deleteMany(['1']), /disk full/);
 });
+
+// ── slash-menu 3.2: command blocks do not count ──
+
+const helpBlock = (id) => ({ id, role: 'system', content: '- /new', timestamp: 2, items: [{ kind: 'command', id: `${id}-c`, name: 'help', source: 'plugin', typed: '/help', markdown: '- /new', at: 2 }] });
+
+test('empty conversations: a help-only conversation that is not current is removed at load', async () => {
+  const full = thread('1');
+  const helpOnly = thread('2', { messages: [helpBlock('b')] });
+  const current = thread('3');
+  const storage = memoryConversationStorage({ files: { 1: file(full), 2: file(helpOnly), 3: file(current) }, index: indexOf([full, helpOnly, current], '3') });
+  const { store } = await open(storage);
+  assert.deepEqual(ids(store).sort(), ['1', '3']);
+  assert.equal(storage.files.has('2'), false);
+});
+
+test('summaries: a help-only conversation is left out; blocks are not counted in the summary or in the written list', async () => {
+  const mixed = thread('1', { messages: [message('p', 'user', 'plan'), message('r', 'assistant', 'ok'), helpBlock('b')] });
+  const helpOnly = thread('2', { messages: [helpBlock('c')] });
+  const storage = memoryConversationStorage({ files: { 1: file(mixed), 2: file(helpOnly) }, index: indexOf([mixed, helpOnly], '1') });
+  const { store } = await open(storage);
+  await store.save('1');
+  const summaries = store.summaries();
+  assert.deepEqual(summaries.map((s) => s.id), ['1']);
+  assert.equal(summaries[0].messageCount, 2);
+  const written = JSON.parse(storage.index).conversations.find((c) => c.id === '1');
+  assert.equal(written.messageCount, 2);
+});

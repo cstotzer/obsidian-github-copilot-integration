@@ -18,7 +18,7 @@ const { RuntimeNotRunning } = loadSource('core/runtime/state.ts');
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 const SEL = { text: 'chip', sourceFile: 'N', path: 'N.md', fromLine: 1, toLine: 1 };
 
-function setup({ runtime = { waiting: false }, conversation = true } = {}) {
+function setup({ runtime = { waiting: false }, conversation = true, commands = null } = {}) {
   const { logger, entries } = recordingLogger();
   const thread = { id: 't1', model: 'auto', messages: [], created: 0, updated: 0 };
   const run = new ChatRunState();
@@ -65,6 +65,7 @@ function setup({ runtime = { waiting: false }, conversation = true } = {}) {
     idleStatus: () => ['Auto', undefined],
     recordContextUse: () => {},
     confirm: async () => true,
+    ...(commands ? { commandRunner: () => commands(state, input, thread, log) } : {}),
   });
   return { flow, run, input, thread, turns, log, state, entries };
 }
@@ -234,4 +235,193 @@ test('send flow: a failed turn logs at error and a runtime loss at warn, with th
   await p2;
   const warn = lost.entries.find((e) => e.text.startsWith('Reply ended:'));
   assert.deepEqual([warn.level, warn.source], ['warn', 'chat-session']);
+});
+
+// ── slash-menu 1.1: a leading slash is text today ──
+
+test('send flow: "/x" and " /x" are sent as text prompts (pins what slash-menu changes for "/x")', async () => {
+  for (const [typed, sent] of [['/x', '/x'], [' /x', '/x']]) {
+    const { flow, input, thread, turns } = setup();
+    input.setText(typed);
+    const pending = flow.sendInput();
+    await flush();
+    assert.equal(turns[0].prompt, sent);
+    assert.equal(thread.messages[0].content, sent);
+    turns[0].finish({ status: 'completed', text: 'ok' });
+    await pending;
+  }
+});
+
+// ── slash-menu 5.1: a command runs instead of a message ──
+
+const { CommandRunner } = loadSource('ui/chat/command-runner.ts');
+const { CommandRegistry } = loadSource('core/commands/registry.ts');
+const { pluginCommandSource } = loadSource('core/commands/plugin-commands.ts');
+
+/** A runner over the built-ins; `calls` records their actions. */
+function withCommands({ extra = [], busy = () => false } = {}) {
+  const calls = [];
+  const rec = recordingLogger();
+  const registry = new CommandRegistry(rec.logger.forSource('chat-commands'));
+  const actions = {
+    newConversation: () => calls.push('new'), openHistory: () => calls.push('history'),
+    renameTo: (title) => calls.push(['renameTo', title]), openRename: () => calls.push('openRename'),
+  };
+  registry.register(pluginCommandSource(actions, () => registry));
+  for (const source of extra) registry.register(source);
+  const commands = (state, input, thread, log) => new CommandRunner({
+    registry, state: () => ({ busy: busy(), hasConversation: true }), input: () => input,
+    endWalk: () => log.push('endWalk'), recordPrompt: (text) => log.push(['record', text]),
+    currentThread: () => thread, show: (m) => log.push(['show', m.role, m.id]), scrollToBottom: () => {}, refreshRegenerate: () => {},
+    save: async (id) => { state.saves++; log.push(['save', id]); }, notice: (t) => notices.push(t), log: rec.logger.forSource('chat-commands'),
+  });
+  return { commands, calls, entries: rec.entries };
+}
+
+test('send flow: /nope is not sent, the text stays and a notice says what to do; " /nope" is sent as text', async () => {
+  notices.length = 0;
+  const { commands } = withCommands();
+  const { flow, input, thread, turns } = setup({ commands });
+  input.setText('/nope');
+  await flow.sendInput();
+  assert.equal(input.text, '/nope');
+  assert.equal(turns.length, 0);
+  assert.deepEqual(thread.messages, []);
+  assert.deepEqual(notices, ['Unknown command /nope. Type / to see the commands; start with a space to send it as text.']);
+
+  const spaced = setup({ commands });
+  spaced.input.setText(' /nope');
+  const pending = spaced.flow.sendInput();
+  await flush();
+  assert.equal(spaced.turns[0].prompt, '/nope');
+  spaced.turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+});
+
+test('send flow: a path or a number after the slash is sent as a message', async () => {
+  const { commands } = withCommands();
+  for (const typed of ['/Users/me/notes is empty', '/2026 plan']) {
+    const { flow, input, turns } = setup({ commands });
+    input.setText(typed);
+    const pending = flow.sendInput();
+    await flush();
+    assert.equal(turns[0].prompt, typed);
+    turns[0].finish({ status: 'completed', text: 'ok' });
+    await pending;
+  }
+});
+
+test('send flow: /rename Q4 plan while a turn runs renames, queues nothing, clears and records it; the chip stays', async () => {
+  notices.length = 0;
+  const wired = withCommands();
+  const { flow, input, turns, log, state, run } = setup({ commands: wired.commands });
+  input.setText('hello');
+  const pending = flow.sendInput();
+  await flush();
+  assert.equal(flow.busy, true);
+  state.selection = SEL;
+  input.setText('/rename Q4 plan');
+  await flow.sendInput();
+  assert.deepEqual(wired.calls, [['renameTo', 'Q4 plan']]);
+  assert.equal(input.text, '');
+  assert.deepEqual(flow.queue.items, []);
+  assert.deepEqual(state.selection, SEL, 'a command is not a message: the chip stays');
+  assert.ok(log.some((l) => Array.isArray(l) && l[0] === 'record' && l[1] === '/rename Q4 plan'));
+  assert.equal(log.filter((l) => l === 'endWalk').length, 2);
+  assert.equal(turns.length, 1);
+  turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+  assert.equal(run.turnActive, false);
+});
+
+test('send flow: /history and /new run; /rename without a title opens the dialog', async () => {
+  const wired = withCommands();
+  const { flow, input } = setup({ commands: wired.commands });
+  for (const typed of ['/history', '/new', '/rename', '/rename   ']) {
+    input.setText(typed);
+    await flow.sendInput();
+  }
+  assert.deepEqual(wired.calls, ['history', 'new', 'openRename', 'openRename']);
+});
+
+test('send flow: /help adds one saved block that no turn sees, and leaves the conversation titled by its first prompt', async () => {
+  const wired = withCommands();
+  const { flow, input, thread, state, log, turns } = setup({ commands: wired.commands });
+  input.setText('/help');
+  await flow.sendInput();
+  assert.equal(thread.messages.length, 1);
+  const [block] = thread.messages;
+  assert.equal(block.role, 'system');
+  assert.equal(block.items.length, 1);
+  assert.deepEqual([block.items[0].kind, block.items[0].name, block.items[0].typed], ['command', 'help', '/help']);
+  assert.match(block.items[0].markdown, /### Plugin/);
+  assert.equal(block.content, block.items[0].markdown);
+  assert.equal(thread.updated, 0, 'a block is not activity');
+  assert.equal(state.saves, 1);
+  assert.ok(log.some((l) => Array.isArray(l) && l[0] === 'show' && l[1] === 'system'));
+  assert.equal(turns.length, 0);
+});
+
+test('send flow: the info line has name, source, result and duration and not the input; the debug line has the input', async () => {
+  const wired = withCommands();
+  const { flow, input } = setup({ commands: wired.commands });
+  input.setText('/rename Q4 plan');
+  await flow.sendInput();
+  const info = wired.entries.filter((e) => e.level === 'info' && e.source === 'chat-commands');
+  assert.equal(info.length, 1);
+  assert.match(info[0].text, /Command run/);
+  assert.match(info[0].text, /"name":"rename"/);
+  assert.match(info[0].text, /"source":"plugin"/);
+  assert.match(info[0].text, /"result":"none"/);
+  assert.match(info[0].text, /"durationMs":\d+/);
+  assert.ok(!info[0].text.includes('Q4 plan'));
+  const debug = wired.entries.filter((e) => e.level === 'debug' && /Command input/.test(e.text));
+  assert.equal(debug.length, 1);
+  assert.ok(debug[0].text.includes('Q4 plan'));
+});
+
+test('send flow: a command that throws logs one error and shows the failed notice; the input stays cleared', async () => {
+  notices.length = 0;
+  const boom = { id: 'cli', commands: () => [{ name: 'boom', aliases: [], description: 'x', input: 'none', source: 'cli', whileBusy: 'run', available: () => ({ ok: true }), run: async () => { throw new Error('exploded'); } }] };
+  const wired = withCommands({ extra: [boom] });
+  const { flow, input } = setup({ commands: wired.commands });
+  input.setText('/boom');
+  await flow.sendInput();
+  assert.deepEqual(notices, ['/boom failed. See the log.']);
+  assert.equal(input.text, '');
+  const errors = wired.entries.filter((e) => e.level === 'error');
+  assert.equal(errors.length, 1);
+  assert.match(errors[0].text, /Command failed/);
+  assert.match(errors[0].text, /boom/);
+});
+
+test('send flow: a command that cannot run now gives its reason and keeps the text; a queue-only command waits for the reply', async () => {
+  notices.length = 0;
+  const gated = { id: 'skills', commands: () => [
+    { name: 'later', aliases: [], description: 'x', input: 'none', source: 'skills', whileBusy: 'run', available: () => ({ ok: false, reason: 'needs a conversation' }), run: async () => ({ kind: 'none' }) },
+    { name: 'compact', aliases: [], description: 'x', input: 'none', source: 'cli', whileBusy: 'queue', available: () => ({ ok: true }), run: async () => ({ kind: 'none' }) },
+  ] };
+  let busy = false;
+  const wired = withCommands({ extra: [gated], busy: () => busy });
+  const { flow, input } = setup({ commands: wired.commands });
+  input.setText('/later');
+  await flow.sendInput();
+  assert.deepEqual(notices, ["/later can't run now: needs a conversation."]);
+  assert.equal(input.text, '/later');
+  notices.length = 0;
+  busy = true;
+  input.setText('/compact');
+  await flow.sendInput();
+  assert.deepEqual(notices, ["/compact can't run now: after the reply."]);
+  assert.equal(input.text, '/compact');
+});
+
+test('send flow: an alias runs its command', async () => {
+  const aliased = { id: 'skills', commands: () => [{ name: 'list', aliases: ['ls'], description: 'x', input: 'none', source: 'skills', whileBusy: 'run', available: () => ({ ok: true }), run: async () => { aliasRan.push(1); return { kind: 'none' }; } }] };
+  const aliasRan = [];
+  const wired = withCommands({ extra: [aliased] });
+  const { flow, input } = setup({ commands: wired.commands });
+  input.setText('/ls');
+  await flow.sendInput();
+  assert.equal(aliasRan.length, 1);
 });

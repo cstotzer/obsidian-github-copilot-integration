@@ -51,7 +51,12 @@ export class MessageView {
     this.el.addClass('copilot-message', message.role);
     if (message.streaming) this.el.addClass('copilot-message-streaming');
 
-    if (message.role === 'assistant') {
+    if (message.role === 'system') {
+      // A command block (chat-commands): its items in a transcript, no actions; a render error stays inside it.
+      const transcriptEl = this.el.createDiv({ cls: 'copilot-message-transcript' });
+      this.transcript = new TranscriptView(transcriptEl, ctx);
+      this.transcript.render(message.items ?? []);
+    } else if (message.role === 'assistant') {
       // The reply's timeline (chat-transcript): text, tool and sub-agent blocks, notes.
       const transcriptEl = this.el.createDiv({ cls: 'copilot-message-transcript' });
       this.transcript = new TranscriptView(transcriptEl, ctx);
@@ -71,7 +76,7 @@ export class MessageView {
       // Verbose shows the reply's duration and tokens (by the view's verbose class).
       this.meta = this.footer.createSpan({ cls: 'copilot-message-meta', text: formatReplyMeta(message.turn) });
       if (!message.streaming && message.content) this.addActions();
-    } else {
+    } else if (message.role === 'user') {
       // Copy gives the text as typed, not as rendered (user-message-markdown, Decision 4); Edit follows it (message-edit).
       this.addActions(false);
     }

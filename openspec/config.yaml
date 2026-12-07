@@ -13,7 +13,7 @@ context: |
   Capabilities: specs live in openspec/specs/<capability>/ and use exactly these names:
   plugin-settings, diagnostics-logging, runtime-connection, chat-session, chat-controls,
   conversation-history, vault-context, custom-agents, mcp-servers, tool-permissions,
-  semantic-context, vault-tools, editor-actions.
+  semantic-context, vault-tools, editor-actions, chat-commands.
   Do not invent new capability names; a new capability needs the maintainer to add it to this list first.
 
   Constraints:

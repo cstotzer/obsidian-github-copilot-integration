@@ -63,7 +63,7 @@ When the chat view opens and no conversation is saved, it SHALL create a new, em
 - **AND** the saved data holds that conversation as the current one
 
 ### Requirement: The user starts a new conversation
-The chat SHALL offer a "New conversation" button. Clicking it SHALL create an empty conversation, make it current, show it in place of the previous one, and save the conversations. The previous conversation SHALL stay in the saved data. When the current conversation has no messages, the chat SHALL keep it as the new conversation instead of adding another.
+The chat SHALL offer a "New conversation" button. Clicking it SHALL create an empty conversation, make it current, show it in place of the previous one, and save the conversations. The previous conversation SHALL stay in the saved data. When the current conversation has no messages, the chat SHALL keep it as the new conversation instead of adding another. Command blocks (chat-commands) SHALL NOT count as messages here.
 
 #### Scenario: Start a new conversation
 - **GIVEN** the chat shows a conversation with messages
@@ -75,6 +75,11 @@ The chat SHALL offer a "New conversation" button. Clicking it SHALL create an em
 - **GIVEN** the chat shows a conversation without messages
 - **WHEN** the user clicks "New conversation"
 - **THEN** the chat still shows that conversation, and no other conversation is saved
+
+#### Scenario: A conversation with only a command block
+- **GIVEN** the chat shows a conversation whose only content is a /help block
+- **WHEN** the user clicks "New conversation"
+- **THEN** the chat still shows that conversation with its /help block, and no other conversation is saved
 
 ### Requirement: A saved reply keeps its timeline in compact form
 A saved reply SHALL keep its text, its notes, and its tool and sub-agent blocks with name, title, status, how each ended and its short reason, summary, arguments and output. Arguments, output and the full reason longer than the saved limit SHALL be cut, and the block SHALL say that the rest was not saved. Reasoning SHALL NOT be saved. A block saved without how it ended SHALL keep its look, except a sub-agent's error, which moves onto its row.
@@ -253,7 +258,7 @@ Every conversation SHALL have a title: the name the user gave it, or else the fi
 - **THEN** the conversation is listed with the first line of its first message as its title, its links shown as their labels
 
 ### Requirement: The user finds an earlier conversation in the history
-The chat SHALL offer a History button in its toolbar and the command "Open conversation history". Both SHALL open a list of the saved conversations that have messages, most recent activity first. Each entry SHALL show the title, when the conversation was last active, its number of messages and its model, and SHALL mark the conversation shown in this chat view. Typing SHALL keep only the conversations whose title contains every typed word, ignoring case.
+The chat SHALL offer a History button in its toolbar and the command "Open conversation history". Both SHALL open a list of the saved conversations that have messages, most recent activity first. Each entry SHALL show the title, its last activity, its number of messages and its model, and SHALL mark the conversation shown in this chat view. Typing SHALL keep only conversations whose title holds every typed word, ignoring case. Command blocks (chat-commands) SHALL NOT count as messages.
 
 #### Scenario: Open the history
 - **GIVEN** three conversations with messages are saved, last active yesterday, today and last week
@@ -274,6 +279,16 @@ The chat SHALL offer a History button in its toolbar and the command "Open conve
 - **GIVEN** the chat view is open
 - **WHEN** the user runs "Open conversation history"
 - **THEN** the history list opens for that chat view
+
+#### Scenario: A conversation with only a command block is not listed
+- **GIVEN** the user started a new conversation and only ran `/help` in it
+- **WHEN** the user opens the history
+- **THEN** that conversation is not listed
+
+#### Scenario: Command blocks are not counted
+- **GIVEN** a conversation holds one prompt, its reply and a /help block
+- **WHEN** the user opens the history
+- **THEN** its entry shows 2 messages
 
 ### Requirement: The user switches to an earlier conversation
 Picking a conversation in the history SHALL show it in the chat view in place of the current one, as the chat shows a reopened conversation, with its model in the model picker, make it the current conversation and save which conversation is current. The next message SHALL go into it. Picking the conversation already shown SHALL change nothing. Another open chat view SHALL keep showing its own conversation.
@@ -370,7 +385,7 @@ When a conversation is deleted, the plugin SHALL delete every Copilot session th
 - **THEN** the delete completes, and no later start tries that session again
 
 ### Requirement: Deleting the conversation on screen shows another
-When the conversation a chat view shows is deleted, the view SHALL stop its running turn and close its session, as when switching away, and SHALL show the most recently used other conversation that has messages, or a new empty conversation when there is none. Every chat view that shows the deleted conversation SHALL do the same.
+When the conversation a chat view shows is deleted, the view SHALL stop its running turn and close its session, as when switching away, and SHALL show the most recently used other conversation that has messages, command blocks (chat-commands) not counted, or a new empty conversation when there is none. Every chat view that shows the deleted conversation SHALL do the same.
 
 #### Scenario: Delete the conversation on screen
 - **GIVEN** the chat shows conversation A, and conversation B was used before it
@@ -387,13 +402,23 @@ When the conversation a chat view shows is deleted, the view SHALL stop its runn
 - **WHEN** the user deletes that conversation
 - **THEN** the reply is stopped before the conversation is deleted
 
+#### Scenario: A conversation with only a command block is not shown next
+- **GIVEN** the chat shows conversation A, and the only other saved conversation holds only a /help block
+- **WHEN** the user deletes A
+- **THEN** the chat shows a new empty conversation
+
 ### Requirement: Empty conversations are removed at load
-When the plugin loads, it SHALL remove saved conversations that have no messages, except the current conversation and conversations saved by a newer version.
+When the plugin loads, it SHALL remove saved conversations that have no messages, command blocks not counted, except the current conversation and conversations saved by a newer version.
 
 #### Scenario: Empty conversations from earlier sessions
 - **GIVEN** the saved data holds three conversations without messages, one of them current
 - **WHEN** Obsidian restarts
 - **THEN** only the current one of them is still saved
+
+#### Scenario: A conversation with only a command block
+- **GIVEN** a saved conversation that is not current holds only a /help block
+- **WHEN** Obsidian restarts
+- **THEN** it is no longer saved
 
 ### Requirement: The backup of the old plugin data is removed after the move
 When the plugin loads and the conversations have been moved out of the plugin data file, the plugin SHALL remove the backup `data.json.bak-v4` from the plugin folder. While the move has not finished, the backup SHALL be kept.
@@ -470,7 +495,7 @@ The plugin SHALL offer the setting "Delete conversations after", with the values
 - **AND** a start with no conversation older than the limit adds no such line
 
 ### Requirement: The retention limit measures age from a conversation's last activity
-A conversation's last activity SHALL be the latest of: the end of its last reply, the last edit or regenerate that removed messages from it, and its newest message, even one whose reply never ended. Renaming a conversation SHALL NOT count as activity.
+A conversation's last activity SHALL be the latest of: the end of its last reply, the last edit or regenerate that removed messages from it, and its newest message, even one whose reply never ended. Renaming a conversation and adding a command block (chat-commands) SHALL NOT count as activity.
 
 #### Scenario: An edit counts as activity
 - **GIVEN** the limit is 30 days, and a conversation's last reply was 40 days ago, but 10 days ago the user confirmed an edit in it that removed messages
@@ -481,6 +506,11 @@ A conversation's last activity SHALL be the latest of: the end of its last reply
 - **GIVEN** the limit is 30 days, and a conversation's last finished reply was 40 days ago, but 10 days ago the user sent a message in it and Obsidian quit before the reply ended
 - **WHEN** Obsidian starts
 - **THEN** the history still lists that conversation
+
+#### Scenario: A command block is not activity
+- **GIVEN** the limit is 30 days, and a conversation's last reply was 40 days ago, and 10 days ago the user ran `/help` in it
+- **WHEN** Obsidian starts
+- **THEN** the history no longer lists that conversation
 
 ### Requirement: The retention limit is skipped on unreadable, newer or unmoved settings
 The retention limit SHALL NOT delete any conversation at load when the plugin's saved settings could not be read or were saved by a newer version of the plugin, or when the move of conversations out of the settings file has not finished. When the user changes the limit while the plugin cannot save its settings, it SHALL NOT delete any conversation, and the setting SHALL show the saved value again.

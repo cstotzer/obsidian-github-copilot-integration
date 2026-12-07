@@ -11,6 +11,7 @@ const confirmAnswer = { value: true };
 class Modal { constructor(app) { this.app = app; } open() { this.opened = true; } }
 
 const { ChatRunState } = loadSource('core/chat/run-state.ts');
+const { ownMessages } = loadSource('core/chat/types.ts');
 const { Conversations } = loadSource('ui/chat/conversations.ts', {
   obsidian: { Notice, Modal, FuzzySuggestModal: class {}, SuggestModal: class {}, Setting: class {} },
   './history-modal': { HistoryModal: class { constructor(app, options) { this.options = options; Conversations.lastHistory = this; } open() {} } },
@@ -33,7 +34,7 @@ function setup({ threads = [thread('t1')], current = 't1', elsewhere = false } =
     save: async (id) => { calls.push(`store.save ${id}`); },
     saveIndex: async () => { calls.push('store.saveIndex'); },
     rename: async (id, name) => { calls.push(`store.rename ${id} ${name}`); return true; },
-    summaries: () => threads.filter((t) => t.messages.length > 0).map((t) => ({ id: t.id })),
+    summaries: () => threads.filter((t) => ownMessages(t).length > 0).map((t) => ({ id: t.id })),
   };
   const sessions = {
     denyOpenPermissions: (id, reason) => calls.push(`deny ${id} ${reason}`),
@@ -267,4 +268,24 @@ test('reviews: a delete always accepts, for the shown conversation, another one,
   const other = setup({ threads: [thread('t1', [message('m1')]), thread('t2', [message('m2')])] });
   await other.conversations.deleting('t2');
   assert.deepEqual(other.accepted, [['t2', 'delete']]);
+});
+
+// ── slash-menu 3.2: a command block is not one of the conversation's messages ──
+
+const block = { id: 'b1', role: 'system', content: '- /new', timestamp: 2, items: [{ kind: 'command', id: 'c', name: 'help', source: 'plugin', typed: '/help', markdown: '- /new', at: 2 }] };
+
+test('conversations: a help-only current conversation is kept on New (shown again, none added)', () => {
+  notices.length = 0;
+  const { conversations, data } = setup({ threads: [thread('t1', [block])] });
+  conversations.createNew();
+  assert.equal(data.threads.length, 1);
+  assert.deepEqual(notices, ['New conversation started']);
+});
+
+test('conversations: deleting the shown conversation when the only other one is help-only shows a new empty conversation', async () => {
+  const { conversations, data, run } = setup({ threads: [thread('t1', [message('m1')]), thread('t2', [block])] });
+  await conversations.deleting('t1');
+  assert.equal(data.threads.length, 3);
+  assert.notEqual(run.currentThreadId, 't2');
+  assert.deepEqual(data.threads.find((t) => t.id === run.currentThreadId).messages, []);
 });

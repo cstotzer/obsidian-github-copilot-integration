@@ -2,7 +2,7 @@
 // "Delete conversations after", the pure rule that says which conversations
 // are due, and the run that deletes them through the store.
 
-import type { ChatThread } from '../chat/types';
+import { ownMessages, type ChatThread } from '../chat/types';
 import type { Log } from '../diagnostics/logger';
 import type { SettingsSection } from '../settings/section';
 import type { TabSectionInfo } from '../settings/tab-sections';
@@ -33,7 +33,7 @@ const DAY_MS = 86_400_000;
 /** The later of the conversation's `updated` and its newest message (Decision 5). */
 export function lastActivity(thread: Pick<ChatThread, 'updated' | 'messages'>): number {
   let latest = thread.updated;
-  for (const message of thread.messages) if (message.timestamp > latest) latest = message.timestamp;
+  for (const message of ownMessages(thread)) if (message.timestamp > latest) latest = message.timestamp;
   return latest;
 }
 

@@ -3,7 +3,7 @@
 // one file per conversation, and a serialised write queue that writes only the
 // conversation that changed and the list.
 
-import type { ChatThread, ConversationData } from '../chat/types';
+import { ownMessages, type ChatThread, type ConversationData } from '../chat/types';
 import type { Log } from '../diagnostics/logger';
 import type { ConversationStorage } from '../ports/conversation-storage';
 import { TITLE_NAME_MAX, byRecency, summarize, type ConversationSummary } from './titles';
@@ -180,7 +180,7 @@ export class ConversationStore {
     const sessionsToDelete = [...(index.sessionsToDelete ?? [])];
     let emptiesRemoved = 0;
     if (!options.legacy) {
-      for (const empty of threads.filter((t) => t.messages.length === 0 && t.id !== currentThreadId && !readOnly.has(t.id))) {
+      for (const empty of threads.filter((t) => ownMessages(t).length === 0 && t.id !== currentThreadId && !readOnly.has(t.id))) {
         threads.splice(threads.indexOf(empty), 1);
         for (const id of empty.sessionIds ?? []) if (!sessionsToDelete.some((p) => p.id === id)) sessionsToDelete.push({ id, attempts: 0 });
         try {
@@ -329,7 +329,7 @@ export class ConversationStore {
    * entries, so a later on-demand load can serve it from index.json alone.
    */
   summaries(): ConversationSummary[] {
-    return this.data.threads.filter((thread) => thread.messages.length > 0).map(summarize).sort(byRecency);
+    return this.data.threads.filter((thread) => ownMessages(thread).length > 0).map(summarize).sort(byRecency);
   }
 
   /**

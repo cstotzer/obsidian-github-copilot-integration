@@ -4,7 +4,7 @@
 // keys are kept at every level, and a reply saved while it ran is shown as
 // interrupted (chat-transcript design.md Decision 7).
 
-import type { ChatMessage, ChatThread, ConversationData } from '../chat/types';
+import { ownMessages, type ChatMessage, type ChatThread, type ConversationData } from '../chat/types';
 import type { ContextLabel } from '../vault-context/items';
 import { isRecord } from '../settings/section';
 import type { SavedItem } from '../chat/transcript/items';
@@ -139,10 +139,20 @@ export function readMessage(stored: ChatMessage): ChatMessage {
   return message;
 }
 
+/**
+ * A system message (a command block) whose items were all malformed: dropped, the
+ * other messages stay (chat-commands, "A block that cannot be read"). One that
+ * never had items is kept as stored.
+ */
+function leftEmpty(stored: ChatMessage): boolean {
+  if (stored.role !== 'system' || !Array.isArray(stored.items) || stored.items.length === 0) return false;
+  return readSavedItems(stored.items).length === 0;
+}
+
 /** A stored conversation (a file, or a legacy one from data.json) as a valid ChatThread, or null. */
 export function readThread(value: unknown): ChatThread | null {
   if (!isChatThread(value)) return null;
-  const thread: ChatThread = { ...value, messages: value.messages.filter(isChatMessage).map(readMessage) };
+  const thread: ChatThread = { ...value, messages: value.messages.filter(isChatMessage).filter((stored) => !leftEmpty(stored)).map(readMessage) };
   if ('sessionIds' in thread) {
     if (Array.isArray(thread.sessionIds)) {
       thread.sessionIds = thread.sessionIds.filter((id): id is string => typeof id === 'string' && id !== '');
@@ -196,7 +206,7 @@ export function serializeIndex(data: ConversationData, sessionsToDelete: readonl
       model: thread.model,
       created: thread.created,
       updated: thread.updated,
-      messageCount: thread.messages.length,
+      messageCount: ownMessages(thread).length,
     })),
     // Only when some are waiting: older versions ignore the field (ADR 0027).
     ...(sessionsToDelete.length > 0 ? { sessionsToDelete: sessionsToDelete.map(({ id, attempts }) => ({ id, attempts })) } : {}),

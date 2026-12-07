@@ -1,28 +1,25 @@
 // The chat input's note picker, UI side (note-link-input, design.md Decisions 1,
-// 2, 5, 8 and 10): the CodeMirror completion over `NotePicker`, its keys and the
-// bracket auto-pairing. No matching logic lives here; `core/notes/note-picker.ts`
+// 2, 5, 8 and 10): the CodeMirror completion source over `NotePicker`, the `#`
+// accept and the bracket auto-pairing. The one `autocompletion()` and the keys that
+// hold this source and the `/` menu are in input-completion.ts. No matching logic lives here; `core/notes/note-picker.ts`
 // ranks notes and headings, this module turns them into rows and a pick into one
 // transaction. `@codemirror/autocomplete` is Obsidian's own instance (an external).
 
 import {
-  acceptCompletion,
-  autocompletion,
   closeBrackets,
   closeBracketsKeymap,
-  closeCompletion,
   type Completion,
   completionStatus,
   type CompletionContext,
   type CompletionResult,
   type CompletionSource,
-  moveCompletionSelection,
   pickedCompletion,
   selectedCompletion,
   startCompletion,
 } from '@codemirror/autocomplete';
-import { Compartment, EditorState, Prec, type Extension } from '@codemirror/state';
+import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import { isolateHistory } from '@codemirror/commands';
-import { EditorView, keymap, type KeyBinding } from '@codemirror/view';
+import { EditorView, keymap } from '@codemirror/view';
 import type { Log } from '../../core/diagnostics/logger';
 import { hashAcceptAt, linkQueryAt, type NoteOption, type NotePicker } from '../../core/notes/note-picker';
 
@@ -99,25 +96,6 @@ export function noteLinkSource({ picker, log }: NoteLinkCompletionDeps): Complet
 }
 
 /**
- * The picker's own keys (Decision 5). Each returns false while no picker is
- * open, so every key keeps its meaning then (Tab moves the focus). Enter and Tab
- * never pick during an input-method composition.
- */
-export function noteLinkBindings(): KeyBinding[] {
-  const accept = (view: EditorView): boolean => (view.composing ? false : acceptCompletion(view));
-  return [
-    { key: 'Enter', run: accept },
-    { key: 'Tab', run: accept },
-    { key: 'ArrowDown', run: moveCompletionSelection(true) },
-    { key: 'ArrowUp', run: moveCompletionSelection(false) },
-    { key: 'PageDown', run: moveCompletionSelection(true, 'page') },
-    { key: 'PageUp', run: moveCompletionSelection(false, 'page') },
-    { key: 'Escape', run: closeCompletion },
-    { key: 'Ctrl-Space', run: startCompletion },
-  ];
-}
-
-/**
  * The `#` accept (note-link-hash-accept, Decision 2): typed at the end of the
  * name while the picker lists, or is about to list, notes, it makes the
  * highlighted note's full path the target, keeps the text after the caret, and
@@ -148,26 +126,6 @@ export function hashAccept({ picker }: NoteLinkCompletionDeps): Extension {
     startCompletion(view);
     return true;
   });
-}
-
-/**
- * The picker's extensions (Decisions 2 and 5): the completion (`[[` rows, no
- * filtering by CodeMirror, no icons, no other source, no default keymap) and
- * its keymap at `Prec.highest`. Put it before the chat's own keymap so its
- * keys run first.
- */
-export function noteLinkCompletion(deps: NoteLinkCompletionDeps): Extension[] {
-  return [
-    autocompletion({
-      override: [noteLinkSource(deps)],
-      icons: false,
-      activateOnTyping: true,
-      defaultKeymap: false,
-      addToOptions: [{ render: renderFolder, position: 60 }],
-    }),
-    Prec.highest(keymap.of(noteLinkBindings())),
-    Prec.highest(hashAccept(deps)),
-  ];
 }
 
 // ── Auto pair brackets (Decision 8) ──

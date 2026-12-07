@@ -3,7 +3,7 @@
 // Copilot's answer to a rewind counts, the drop of the removed messages and the
 // confirm dialog's text. Pure: the flow that uses them is in src/ui/chat/message-edit.ts.
 
-import type { ChatThread } from '../chat/types';
+import { ownMessages, type ChatThread } from '../chat/types';
 import type { RewindAnswer } from '../ports/copilot-session';
 
 /** How an edit makes Copilot forget the removed turns. */
@@ -16,7 +16,7 @@ export type EditMode =
 export interface EditPlan {
   /** The edited message's index in the conversation. */
   index: number;
-  /** The messages removed: the edited one and everything after it. */
+  /** The messages removed: the edited one and everything after it; command blocks go too but are not counted (chat-commands). */
   removed: number;
   mode: EditMode;
 }
@@ -31,7 +31,7 @@ export function planEdit(thread: ChatThread | null | undefined, messageId: strin
   const index = thread.messages.findIndex((m) => m.id === messageId);
   const message = thread.messages[index];
   if (!message || message.role !== 'user') return null;
-  const removed = thread.messages.length - index;
+  const removed = ownMessages({ messages: thread.messages.slice(index) }).length;
   const ids = thread.sessionIds ?? [];
   const last = ids[ids.length - 1];
   if (!message.cli) return { index, removed, mode: { kind: 'reset', reason: 'no-record' } };

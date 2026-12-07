@@ -167,3 +167,11 @@ test('scenario: Repeated prompts are recalled once', () => {
   assert.deepEqual(walk.older(''), { text: 'Continue' });
   assert.deepEqual(walk.older('Continue'), { text: 'Start' });
 });
+
+// ── slash-menu 1.1: a saved system message is not a prompt ──
+
+test('history: fromThreads ignores a saved system message', () => {
+  const system = { id: 'sys', role: 'system', content: '**Plugin**', timestamp: 15 };
+  const history = PromptHistory.fromThreads([thread('a', [user('A1', 10), system, reply('R1', 16), user('A2', 20)])]);
+  assert.deepEqual([...history.entries], ['A2', 'A1']);
+});

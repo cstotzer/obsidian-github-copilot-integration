@@ -12,7 +12,9 @@ import { caretOf, type InputCaret } from '../../core/chat/input-keys';
 import type { Log } from '../../core/diagnostics/logger';
 import type { NoteResolver } from './context';
 import { inputNoteLinkExtensions } from './input-note-links';
-import { autoPairing, noteLinkCompletion, syncAutoPair, type NoteLinkCompletionDeps } from './note-link-completion';
+import { inputCompletion } from './input-completion';
+import type { CommandMenuDeps } from './command-menu';
+import { autoPairing, syncAutoPair, type NoteLinkCompletionDeps } from './note-link-completion';
 
 export interface ChatInputKeys {
   /** Enter (also Mod-, Ctrl- and Alt-Enter) outside a composition. True: handled. */
@@ -32,6 +34,8 @@ export interface ChatInputOptions {
   log: Log;
   /** The note picker (note-link-input): `[[` opens it. Absent: no picker. */
   completion?: NoteLinkCompletionDeps;
+  /** The `/` command menu (chat-commands): `/` at the start opens it. Absent: no menu. */
+  commands?: CommandMenuDeps;
   /** Obsidian's "Auto pair brackets", read at each state creation and on focus. Absent: no pairing. */
   autoPair?: () => boolean;
   /** Complete wikilinks drawn as note links (note-link-input-pills). Absent: the text is shown as typed. */
@@ -49,7 +53,7 @@ export interface ChatInput {
   destroy(): void;
 }
 
-/** Whether the note picker has rows open: then its keys decide and the chat's keys do nothing (Decision 5). */
+/** Whether the completion (note picker or command menu) has rows open: then its keys decide and the chat's keys do nothing (Decision 5). */
 const pickerOpen = (view: EditorView): boolean => completionStatus(view.state) === 'active';
 
 /** The input's own keys, ahead of the standard ones (Decision 10); inert while the note picker is open. */
@@ -79,8 +83,8 @@ function pairingExtensions(read: () => boolean): Extension[] {
 export function chatInputExtensions(options: ChatInputOptions): Extension[] {
   return [
     history(),
-    // The picker's keys run before the chat's (same precedence, earlier first).
-    ...(options.completion ? noteLinkCompletion(options.completion) : []),
+    // The completion's keys (note picker and command menu) run before the chat's (same precedence, earlier first).
+    ...(options.completion || options.commands ? inputCompletion({ notes: options.completion, commands: options.commands }) : []),
     Prec.highest(keymap.of(chatInputBindings(options.keys))),
     ...(options.links ? inputNoteLinkExtensions(options.links) : []),
     ...(options.autoPair ? pairingExtensions(options.autoPair) : []),

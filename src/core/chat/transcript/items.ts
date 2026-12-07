@@ -149,6 +149,22 @@ export interface QuestionItem {
   requestId: string;
 }
 
+/** What a command left in the conversation (chat-commands, slash-menu Decision 4): the command as typed and its result as Markdown. */
+export interface CommandItem {
+  kind: 'command';
+  id: string;
+  /** The command's name without the slash. */
+  name: string;
+  /** The command's source ('plugin', 'skills', 'cli'). */
+  source: string;
+  /** The command as typed, e.g. `/help`. */
+  typed: string;
+  markdown: string;
+  at: number;
+  /** Characters of `markdown` not saved (saved blocks only). */
+  truncated?: number;
+}
+
 export type TranscriptItem =
   | UserItem
   | TextItem
@@ -157,13 +173,14 @@ export type TranscriptItem =
   | SubagentItem
   | NoticeItem
   | PermissionItem
-  | QuestionItem;
+  | QuestionItem
+  | CommandItem;
 
 /** What a saved reply holds: everything except reasoning. */
 export type SavedItem = Exclude<TranscriptItem, ReasoningItem>;
 
 export const ITEM_KINDS: readonly TranscriptItem['kind'][] = [
-  'user', 'text', 'reasoning', 'tool', 'subagent', 'notice', 'permission', 'question',
+  'user', 'text', 'reasoning', 'tool', 'subagent', 'notice', 'permission', 'question', 'command',
 ];
 
 /** How a reply ended, as saved with it. */

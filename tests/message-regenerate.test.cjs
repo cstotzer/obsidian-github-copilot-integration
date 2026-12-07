@@ -258,3 +258,24 @@ test('regenerateReply: log lines hold no message text', async () => {
   await regenerateReply(r.deps, r.thread, 'a3');
   for (const e of [...ok.entries, ...r.entries]) assert.doesNotMatch(e.text, /Prompt|reply a/);
 });
+
+// ── slash-menu 3.3: command blocks after the reply are stepped over ──
+
+const sysBlock = { id: 'sys', role: 'system', content: 'block', timestamp: 2 };
+
+test('regenerableReplyId: a reply followed only by command blocks still offers Regenerate', () => {
+  const t = threeTurns();
+  t.messages.push(sysBlock, { ...sysBlock, id: 'sys2' });
+  assert.equal(regenerableReplyId(t), 'a3');
+  const onlyBlocks = { ...threeTurns(), messages: [sysBlock] };
+  assert.equal(regenerableReplyId(onlyBlocks), null);
+});
+
+test('planRegenerate: with a block after the reply the plan starts at the user message and removes the blocks too', () => {
+  const t = threeTurns();
+  t.messages.push(sysBlock);
+  const plan = planRegenerate(t, 'a3');
+  assert.equal(plan.userIndex, 4);
+  assert.equal(plan.text, 'Prompt **u3**');
+  assert.equal(plan.edit.removed, 2, 'the block goes too, but is not counted');
+});

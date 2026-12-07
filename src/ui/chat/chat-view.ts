@@ -24,6 +24,10 @@ import { SendFlow } from './send-flow';
 import { ContextChipRow } from './context-chips';
 import { ChatToolbar } from './toolbar';
 import { confirmDialog } from '../settings/confirm-modal';
+import { CommandRunner } from './command-runner';
+import { CommandRegistry } from '../../core/commands/registry';
+import { pluginCommandSource } from '../../core/commands/plugin-commands';
+import type { CommandMenuDeps } from './command-menu';
 
 export const VIEW_TYPE_COPILOT_CHAT = 'copilot-chat';
 
@@ -84,6 +88,10 @@ export class CopilotChatView extends ItemView {
   readonly conversations: Conversations;
   /** Sending, the queue, Stop, Edit and Regenerate (send-flow.ts). */
   readonly sendFlow: SendFlow;
+  /** The commands of the `/` menu, one registry per view (chat-commands). */
+  readonly commandRegistry: CommandRegistry;
+  /** Runs a typed `/name input` (command-runner.ts). */
+  readonly commandRunner: CommandRunner;
 
   constructor(leaf: WorkspaceLeaf, host: ChatViewHost) {
     super(leaf);
@@ -185,8 +193,44 @@ export class CopilotChatView extends ItemView {
       idleStatus: () => this.idleStatus(),
       recordContextUse: (id, use) => { this.contextUse.set(id, use); },
       confirm: (options) => confirmDialog(this.app, options),
+      commandRunner: () => this.commandRunner,
+    });
+    // The commands: the plugin's own, over this view's conversations (chat-commands, slash-menu Decision 1).
+    this.commandRegistry = new CommandRegistry(host.log('chat-commands'));
+    this.commandRegistry.register(pluginCommandSource({
+      newConversation: () => this.conversations.createNew(),
+      openHistory: () => this.conversations.openHistory(),
+      renameTo: (title) => {
+        const thread = this.conversations.current();
+        if (thread) void this.conversations.rename(thread.id, title);
+      },
+      openRename: () => this.conversations.openRename(),
+    }, () => this.commandRegistry));
+    this.commandRunner = new CommandRunner({
+      registry: this.commandRegistry,
+      state: () => this.commandState(),
+      input: () => this.input,
+      endWalk: () => this.prompt.endWalk(),
+      recordPrompt: (text) => this.prompt.record(text),
+      currentThread: () => this.conversations.current(),
+      show: (message) => this.messageList.show(message),
+      scrollToBottom: (force) => this.messageList.scrollToBottom(force),
+      refreshRegenerate: () => this.messageList.refreshRegenerate(),
+      save: (id) => this.conversations.save(id),
+      notice: (text) => { new Notice(text); },
+      log: host.log('chat-commands'),
     });
     this.run.onChange((change) => this.renderRunState(change));
+  }
+
+  /** What decides whether a command can run now. */
+  private commandState(): { busy: boolean; hasConversation: boolean } {
+    return { busy: this.sendFlow.busy, hasConversation: this.conversations.current() !== null };
+  }
+
+  /** What the input's `/` menu needs. */
+  private commandMenu(): CommandMenuDeps {
+    return { registry: this.commandRegistry, state: () => this.commandState(), submit: () => { void this.sendFlow.sendInput(); } };
   }
 
   private get log(): Log {
@@ -461,6 +505,8 @@ export class CopilotChatView extends ItemView {
       log: this.log,
       // `[[` opens the note picker; brackets pair as Obsidian's "Auto pair brackets" says (note-link-input)
       completion: { picker: this.host.notePicker(), log: this.log },
+      // `/` at the start opens the command menu (chat-commands)
+      commands: this.commandMenu(),
       autoPair: readAutoPairBrackets(this.app, this.log),
       links: { notes: this.notes.resolver() },
     });

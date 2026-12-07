@@ -457,3 +457,42 @@ test('log: one debug line with the counts when a reply ends live; none for a reo
   const noResolver = view(reply({ content: '', streaming: true }));
   noResolver.v.finish(reply({ content: 'see Projects/Plan.md' }));
 });
+
+// ── slash-menu 5.2: a command block ──
+
+const commandBlock = (extra = {}) => ({
+  id: 'c1', role: 'system', content: '### Plugin', timestamp: 0,
+  items: [{ kind: 'command', id: 'c1', name: 'help', source: 'plugin', typed: '/help', markdown: '### Plugin', at: 0 }],
+  ...extra,
+});
+
+test('message view: a command block shows the typed command and its Markdown, expanded, with no action buttons', () => {
+  const { el, calls } = view(commandBlock());
+  assert.ok(el.hasClass('system'));
+  const header = el.find('copilot-command-block-header');
+  assert.equal(header.tagName, 'BUTTON');
+  assert.equal(header.attributes['aria-expanded'], 'true');
+  assert.equal(header.find('copilot-transcript-name').textContent, '/help');
+  assert.equal(el.find('copilot-command-block-body').textContent, '### Plugin');
+  assert.equal(el.find('copilot-command-block-body').hasClass('is-collapsed'), false);
+  assert.deepEqual(el.findAll('copilot-message-action-btn'), []);
+  assert.deepEqual(calls, { copy: [], insert: [], edit: [], regenerate: [] });
+  assert.ok(el.find('copilot-message-time'));
+});
+
+test('message view: a click on the header collapses the result, a second shows it again', () => {
+  const { el } = view(commandBlock());
+  const header = el.find('copilot-command-block-header');
+  header.click();
+  assert.equal(header.attributes['aria-expanded'], 'false');
+  assert.ok(el.find('copilot-command-block-body').hasClass('is-collapsed'));
+  header.click();
+  assert.equal(header.attributes['aria-expanded'], 'true');
+  assert.equal(el.find('copilot-command-block-body').hasClass('is-collapsed'), false);
+});
+
+test('message view: a block whose Markdown fails to render keeps its header and does not break the message', () => {
+  const failing = context({ renderMarkdown: async () => { throw new Error('boom'); } });
+  const { el } = view(commandBlock(), failing);
+  assert.ok(el.find('copilot-command-block-header'));
+});

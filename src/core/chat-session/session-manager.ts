@@ -9,7 +9,7 @@
 // conversation, and the conversation's declined notes reach its next turn as context.
 
 import { endingFromCard, type ToolEnding } from '../chat/transcript/ending';
-import type { ChatThread } from '../chat/types';
+import { ownMessages, type ChatThread } from '../chat/types';
 import type { Log } from '../diagnostics/logger';
 import { SUBAGENT_OUTPUT_TOOLS, SUBAGENT_PROMPT_TOOLS, subagentArguments, subagentOutputLength } from '../diagnostics/subagent-log';
 import type { DenyOpenReason, PermissionAnswer } from '../permissions/types';
@@ -214,7 +214,7 @@ export class ChatSessionManager {
     const lastId = this.fresh.has(thread.id) || resetByEdit ? undefined : ids[ids.length - 1];
     // The reply starts with the "earlier turns" divider when messages precede the turn's own user message and reply,
     // which the chat adds before it sends.
-    let notResumed = resetByEdit && thread.messages.length > 2;
+    let notResumed = resetByEdit && ownMessages(thread).length > 2;
     if (lastId) {
       try {
         const session = await runtime.resumeSession(lastId, options, signal);

@@ -127,3 +127,12 @@ test('filter: the order is kept; an empty or blank query keeps all', () => {
   assert.deepEqual(filterSummaries(summaries, '').map((s) => s.id), ['a', 'b', 'c']);
   assert.deepEqual(filterSummaries(summaries, '   ').map((s) => s.id), ['a', 'b', 'c']);
 });
+
+// ── slash-menu 3.2: command blocks are ignored ──
+
+test('titles and counts ignore a command block', () => {
+  const block = { id: 'b', role: 'system', content: '/help result', timestamp: 3 };
+  const t = { id: '9', model: 'gpt', created: 1, updated: 2, messages: [block, { id: 'u', role: 'user', content: 'Plan it', timestamp: 4 }, block] };
+  assert.equal(conversationTitle(t), 'Plan it');
+  assert.equal(summarize(t).messageCount, 1);
+});
