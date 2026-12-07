@@ -194,6 +194,7 @@ function chatWorkspace(plugin, { open = 0 } = {}) {
     calls.push(`getRightLeaf ${split}`);
     return { setViewState: async (state) => { calls.push(`setViewState ${state.type} ${state.active}`); leaves.push(newLeaf()); } };
   };
+  workspace.revealLeaf = async (leaf) => { calls.push(['revealLeaf', leaves.indexOf(leaf)]); };
   workspace.setActiveLeaf = (leaf, options) => { calls.push(['setActiveLeaf', leaves.indexOf(leaf), options]); };
   return { calls, leaves };
 }
@@ -217,13 +218,13 @@ test('chat opens from the ribbon and "Open chat": a right leaf of type kinetic-c
   assert.deepEqual([world.ribbon.icon, world.ribbon.title], ['message-square', 'Open Kinetic chat']);
   world.ribbon.callback();
   await settle();
-  assert.deepEqual(world.calls, ['getRightLeaf false', 'setViewState kinetic-chat true', ['setActiveLeaf', 0, { focus: true }]]);
+  assert.deepEqual(world.calls, ['getRightLeaf false', 'setViewState kinetic-chat true', ['revealLeaf', 0], ['setActiveLeaf', 0, { focus: true }]]);
   assert.equal(world.leaves.length, 1);
 
   const second = await loaded();
   second.command('open-chat').callback();
   await settle();
-  assert.deepEqual(second.calls, ['getRightLeaf false', 'setViewState kinetic-chat true', ['setActiveLeaf', 0, { focus: true }]]);
+  assert.deepEqual(second.calls, ['getRightLeaf false', 'setViewState kinetic-chat true', ['revealLeaf', 0], ['setActiveLeaf', 0, { focus: true }]]);
   await world.finish();
   await second.finish();
 });
@@ -234,7 +235,7 @@ test('chat opens from the ribbon and "Open chat": an open chat is focused and no
   await settle();
   world.command('open-chat').callback();
   await settle();
-  assert.deepEqual(world.calls, [['setActiveLeaf', 0, { focus: true }], ['setActiveLeaf', 0, { focus: true }]]);
+  assert.deepEqual(world.calls, [['revealLeaf', 0], ['setActiveLeaf', 0, { focus: true }], ['revealLeaf', 0], ['setActiveLeaf', 0, { focus: true }]]);
   assert.equal(world.leaves.length, 1);
   await world.finish();
 });
@@ -248,7 +249,7 @@ test('"Toggle chat" detaches every chat leaf when some are open, and opens one w
   world.calls.length = 0;
   world.command('toggle-chat').callback();
   await settle();
-  assert.deepEqual(world.calls, ['getRightLeaf false', 'setViewState kinetic-chat true', ['setActiveLeaf', 0, { focus: true }]]);
+  assert.deepEqual(world.calls, ['getRightLeaf false', 'setViewState kinetic-chat true', ['revealLeaf', 0], ['setActiveLeaf', 0, { focus: true }]]);
   assert.equal(world.leaves.length, 1);
   await world.finish();
 });
