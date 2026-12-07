@@ -13,8 +13,8 @@ The plugin is now Kinetic (`id: kinetic`, `rename-kinetic-runtime`), but every C
   - the internal tracked-range id prefix `copilot-range-` → `kinetic-range-`.
   A snippet that targets `copilot-*` stops matching. There are no compatibility selectors and no migration code (Decision 7).
 - **Dead rules removed:** `.copilot-chat-attach` (no code has ever built it) and `.copilot-permission-undo` with its `svg` rule (its button went with the card's Undo in `turn-review`).
-- **Guard test** `tests/css-prefix.test.cjs`: fails on any `copilot-` in `styles.css` and on any `copilot-` token in `src/` that is not on its commented allow list of non-CSS tokens (module paths such as `copilot-runtime`, `copilot-session`, `@microsoft/copilot-sdk`, and the CLI package folders `copilot-${os}-${arch}`).
-- **ADR 0040** "The plugin's CSS names start with `kinetic-`" (Proposed in this draft; the decision is Christoph's pick 3), its line in `docs/adr/README.md`, and one AGENTS.md pitfall line pointing at it and at the guard test.
+- **Guard test** `tests/css-prefix.test.cjs`: fails on any `copilot-` in `styles.css` and on any `copilot-` token in `src/` that is not on its commented, context-keyed allow list of non-CSS tokens (module paths such as `copilot-runtime`, `copilot-session`, `@microsoft/copilot-sdk`; the CLI's auth kind `'copilot-login'`; the Homebrew formula in `brew upgrade copilot-cli`; the CLI package folders `copilot-${os}-${arch}`). A token inside a longer word (the docs URL `…/install-copilot-cli`) is not a hit (design.md Q1).
+- **ADR 0040** "The plugin's CSS names start with `kinetic-`" (Accepted: Christoph's pick 3, marked Accepted by Christoph on 2026-12-07 at gate P), its line in `docs/adr/README.md`, and one AGENTS.md pitfall line pointing at it and at the guard test.
 - `docs/architecture.md`: only the five class names it quotes.
 - The look does not change: selectors, values and the order of rules stay as they are.
 
@@ -50,6 +50,6 @@ None. No requirement in `openspec/specs/` names a CSS class, custom property or 
 
 - `styles.css` (about 350 occurrences of 159 names: 146 classes, 8 custom properties, 5 keyframes; two dead rules removed).
 - 32 files in `src/ui/` (`chat/`, `chat/renderers/`, `editor/`, `settings/`); none in `src/core/` or `src/adapters/` (their `copilot-` tokens are module names and CLI package folders, which stay).
-- 15 test files in `tests/` (about 430 occurrences; most in `transcript-view`, `message-view`, `permission-card`, `chat-styles`, `chat-view-wiring`, `queued-messages`, `transcript-view-endings`, `chat-turns`, `changed-notes`); none in `tests-integration/`.
+- 18 test files in `tests/` (about 430 occurrences; most in `transcript-view`, `message-view`, `permission-card`, `chat-styles`, `chat-view-wiring`, `queued-messages`, `transcript-view-endings`, `chat-turns`, `changed-notes`); none in `tests-integration/`.
 - New `tests/css-prefix.test.cjs`; new `docs/adr/0040-the-plugins-css-names-start-with-kinetic.md`; one line each in `docs/adr/README.md` and AGENTS.md; five names in `docs/architecture.md`.
 - No new dependency, no new folder, no structure change.

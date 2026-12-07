@@ -1,6 +1,6 @@
 # 0040. The plugin's CSS names start with `kinetic-`
 
-- Status: Proposed (decision taken by Christoph as CSS pick 3, 2026-12-07; marked Accepted at ARCHIVE of `rename-kinetic-css` or by an UPDATE)
+- Status: Accepted (decision taken by Christoph as CSS pick 3, 2026-12-07; ADR accepted by Christoph on 2026-12-07 at gate P of `rename-kinetic-css`)
 - Date: 2026-12-07
 - Capabilities: none in behaviour; the names appear in the UI code of chat-session, chat-controls, chat-commands, conversation-history, editor-actions, vault-context, vault-tools and plugin-settings. Constrains every later change that adds a class, a custom property or a keyframe
 
@@ -17,9 +17,9 @@ Every CSS name the plugin owns starts with `kinetic-`:
 - `@keyframes` names (`kinetic-spin`, …) and every `animation` that names them;
 - the internal tracked-range id prefix (`kinetic-range-`), so one rule covers every `copilot-`-style string the UI builds.
 
-Not covered: modifier classes scoped under a prefixed class (`.kinetic-message.user`; `user`, `assistant`, `system` stay bare), Obsidian's own classes (`is-*`, `mod-*`, `clickable-icon`, `markdown-rendered`, `internal-link`, `cm-*`), and names that are not CSS (module and file names such as `copilot-runtime`, `copilot-session`, `@microsoft/copilot-sdk`, and the Copilot CLI's npm package folders `copilot-<os>-<arch>`).
+Not covered: modifier classes scoped under a prefixed class (`.kinetic-message.user`; `user`, `assistant`, `system` stay bare), Obsidian's own classes (`is-*`, `mod-*`, `clickable-icon`, `markdown-rendered`, `internal-link`, `cm-*`), and names that are not CSS (module and file names such as `copilot-runtime`, `copilot-session`, `@microsoft/copilot-sdk`; the Copilot CLI's auth kind `copilot-login` and its command and Homebrew formula names such as `copilot-cli`; and the CLI's npm package folders `copilot-<os>-<arch>`).
 
-The guard test `tests/css-prefix.test.cjs` fails on any `copilot-` in `styles.css` and on any `copilot-` token in `src/` that is not on its commented allow list of non-CSS tokens. A new class needs no change to the test.
+The guard test `tests/css-prefix.test.cjs` fails on any `copilot-` in `styles.css` and on any `copilot-` token in `src/` that is not on its commented allow list of non-CSS tokens. Each allow entry is keyed to its context and matches a whole token, so a class named like one of them (`copilot-cli-path-input`) still fails. A new class needs no change to the test.
 
 There are no compatibility selectors and no migration code: a user's snippet that targets `copilot-*` must be rewritten to `kinetic-*` (README, user guide).
 
