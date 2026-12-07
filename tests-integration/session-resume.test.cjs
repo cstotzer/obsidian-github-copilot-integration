@@ -65,7 +65,7 @@ const { chatSystemMessage } = loadSource('core/chat-session/session-manager.ts')
 const quietLog = { error() {}, warn() {}, info() {}, debug() {}, forSource() { return quietLog; } };
 
 async function startRuntime() {
-  const workingDirectory = getWorkspaceDirectory({ platform: process.platform, env: process.env, homedir: os.homedir() });
+  const workingDirectory = getWorkspaceDirectory({ pluginId: require('../manifest.json').id, platform: process.platform, env: process.env, homedir: os.homedir() });
   fs.mkdirSync(workingDirectory, { recursive: true });
   const runtime = new SdkCopilotRuntime(quietLog, process.platform);
   await runtime.start({ cliPath, env: cliEnvironment(), workingDirectory, logLevel: 'error' });

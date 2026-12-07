@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 
-const { completedReplyText, isNoResponse, appendedText, actionPrompt, inlineEditAction, actionCommandId, actionModel, actionStartedDetails } = loadSource('core/actions/run.ts');
+const { completedReplyText, isNoResponse, appendedText, actionPrompt, inlineEditAction, actionCommandId, actionCommandIds, actionModel, actionStartedDetails } = loadSource('core/actions/run.ts');
 
 const action = (overrides = {}) => ({ name: 'Summarize', icon: '🍭', system: 'sys', prompt: 'Summarize it.', ...overrides });
 
@@ -51,10 +51,32 @@ test('inlineEditAction: replace mode sets replaceSelection', () => {
 });
 
 test('actionCommandId: the name in lower case, runs of other characters as one hyphen', () => {
-  assert.equal(actionCommandId(action({ name: 'Fix spelling and grammar' })), 'copilot-fix-spelling-and-grammar');
-  assert.equal(actionCommandId(action({ name: 'Summarize' })), 'copilot-summarize');
-  assert.equal(actionCommandId(action({ name: '✨ Make it  pop!!' })), 'copilot--make-it-pop-');
-  assert.equal(actionCommandId(action({ name: 'A/B test (v2)' })), 'copilot-a-b-test-v2-');
+  assert.equal(actionCommandId(action({ name: 'Fix spelling and grammar' })), 'action-fix-spelling-and-grammar');
+  assert.equal(actionCommandId(action({ name: 'Summarize' })), 'action-summarize');
+  assert.equal(actionCommandId(action({ name: '✨ Make it  pop!!' })), 'action--make-it-pop-');
+  assert.equal(actionCommandId(action({ name: 'A/B test (v2)' })), 'action-a-b-test-v2-');
+});
+
+// rename-kinetic-runtime Q2: a clashing command id is numbered, so no action replaces another command.
+const named = (...names) => names.map((name) => action({ name }));
+
+test('actionCommandIds: without a clash every action keeps its id', () => {
+  assert.deepEqual(actionCommandIds(named('Summarize', 'Translate'), new Set(['action-palette'])), ['action-summarize', 'action-translate']);
+});
+
+test('actionCommandIds: an id a built-in command has is numbered', () => {
+  assert.deepEqual(actionCommandIds(named('Palette', 'PALETTE'), new Set(['action-palette'])), ['action-palette-2', 'action-palette-3']);
+});
+
+test('actionCommandIds: actions with the same name get -2, -3, and a taken number is skipped', () => {
+  assert.deepEqual(actionCommandIds(named('Summarize', 'Summarize', 'summarize'), new Set()), ['action-summarize', 'action-summarize-2', 'action-summarize-3']);
+  assert.deepEqual(actionCommandIds(named('Summarize 2', 'Summarize', 'Summarize'), new Set()), ['action-summarize-2', 'action-summarize', 'action-summarize-3']);
+});
+
+test('actionCommandIds: the set of taken ids is not changed', () => {
+  const taken = new Set(['action-palette']);
+  actionCommandIds(named('Palette'), taken);
+  assert.deepEqual([...taken], ['action-palette']);
 });
 
 test('actionModel: the action\'s own model, else the default', () => {

@@ -82,6 +82,7 @@ test('a CLI killed from outside is detected, restarted after about 2 s, and reco
   const lost = [];
   const manager = new RuntimeManager({
     launcher: new NodeCliLauncher({
+      pluginId: require('../manifest.json').id,
       runtimeSettings: () => store.get('runtime'), logLevel: () => 'info', log,
       pidFile, processTable: new NodeProcessTable({ platform: process.platform, log }),
     }),

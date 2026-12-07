@@ -11,7 +11,7 @@ export type ConsoleLike = Record<LogLevel, (...data: unknown[]) => void>;
 
 export type ConsoleMode = 'warn' | 'all';
 
-export const CONSOLE_PREFIX = '[Copilot Agents]';
+export const CONSOLE_PREFIX = '[Kinetic]';
 
 function isWarnOrError(record: LogRecord): boolean {
   return record.level === 'error' || record.level === 'warn';

@@ -44,7 +44,7 @@ mocks['../../core/turn/run-turn'] = mocks['./core/turn/run-turn'];
 mocks['../../core/turn/run-turn'] = mocks['./core/turn/run-turn'];
 mocks['../../core/chat-session/session-manager'] = loadSource('core/chat-session/session-manager.ts', mocks);
 const { CopilotChatView } = loadSource('ui/chat/chat-view.ts', mocks);
-mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'kinetic-chat' };
 mocks['./chat-view'] = mocks['./ui/chat/chat-view'];
 const Plugin = loadSource('main.ts', mocks).default;
 const { BUILT_IN_ACTIONS } = loadSource('core/actions/actions.ts');
@@ -399,10 +399,10 @@ test('the Log level description says the CLI uses a new level from its next star
 
 test('Log-file path shows the default as placeholder and saves what is typed', async () => {
   const { plugin, file } = await loadPlugin({});
-  plugin.defaultLogFilePath = '/Users/me/Library/Logs/copilot-agents/Vault-abc123.log';
+  plugin.defaultLogFilePath = '/Users/me/Library/Logs/kinetic/Vault-abc123.log';
   openTab(plugin);
   const field = ui.setting('Log-file path').controls[0];
-  assert.equal(field.placeholder, '/Users/me/Library/Logs/copilot-agents/Vault-abc123.log');
+  assert.equal(field.placeholder, '/Users/me/Library/Logs/kinetic/Vault-abc123.log');
   assert.equal(field.value, '');
   await field.handler('/tmp/a.log');
   await settle();

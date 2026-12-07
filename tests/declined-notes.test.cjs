@@ -19,7 +19,7 @@ test('one line per declined note, in decline order, and once', () => {
   notes.queue('c1', { path: 'Projects/A.md', how: 'reverted', kept: 0 });
   const block = notes.take('c1');
   const lines = block.split('\n');
-  assert.equal(lines[0], '[Copilot Agents plugin note, not written by the user]');
+  assert.equal(lines[0], '[Kinetic plugin note, not written by the user]');
   assert.equal(lines.at(-1), '[End of plugin note]');
   assert.equal(lines.length, 4);
   assert.match(lines[1], /\[\[Projects\/B\]\]/);

@@ -83,17 +83,17 @@ While "Log-file path" is empty, the plugin SHALL write the log to a file in the 
 #### Scenario: Default path on macOS
 - **GIVEN** the vault is named `Notes` and "Log-file path" is empty
 - **WHEN** the plugin starts on macOS
-- **THEN** it writes the log to `~/Library/Logs/copilot-agents/Notes-<id>.log`, where `<id>` is the vault's short id
+- **THEN** it writes the log to `~/Library/Logs/kinetic/Notes-<id>.log`, where `<id>` is the vault's short id
 
 #### Scenario: Default path on Windows
 - **GIVEN** the vault is named `Notes` and "Log-file path" is empty
 - **WHEN** the plugin starts on Windows
-- **THEN** it writes the log to `%LOCALAPPDATA%\copilot-agents\logs\Notes-<id>.log`, where `<id>` is the vault's short id
+- **THEN** it writes the log to `%LOCALAPPDATA%\kinetic\logs\Notes-<id>.log`, where `<id>` is the vault's short id
 
 #### Scenario: Default path on Linux
 - **GIVEN** the vault is named `Notes`, "Log-file path" is empty and `XDG_STATE_HOME` is not set
 - **WHEN** the plugin starts on Linux
-- **THEN** it writes the log to `~/.local/state/copilot-agents/logs/Notes-<id>.log`, where `<id>` is the vault's short id
+- **THEN** it writes the log to `~/.local/state/kinetic/logs/Notes-<id>.log`, where `<id>` is the vault's short id
 
 #### Scenario: Two vaults with the same name
 - **GIVEN** two vaults are both named `Notes`, in different folders, and both have "Log-file path" empty

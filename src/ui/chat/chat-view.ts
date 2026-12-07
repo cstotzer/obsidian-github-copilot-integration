@@ -29,7 +29,7 @@ import { CommandRegistry } from '../../core/commands/registry';
 import { pluginCommandSource } from '../../core/commands/plugin-commands';
 import type { CommandMenuDeps } from './command-menu';
 
-export const VIEW_TYPE_COPILOT_CHAT = 'copilot-chat';
+export const VIEW_TYPE_COPILOT_CHAT = 'kinetic-chat';
 
 /**
  * How long closing a view (or an unload, or a restart) waits for its running
@@ -41,7 +41,7 @@ export const CLOSE_WAIT_MS = 2000;
 /** Why a view's sessions end: the view closes, the plugin unloads, or the CLI restarts (Reconnect, a stop). */
 export type EndSessionsCause = 'close' | 'unload' | 'restart';
 
-// ── Copilot Chat View ──────────────────────────────────────────────────────────
+// ── Kinetic chat view ──────────────────────────────────────────────────────────
 
 export class CopilotChatView extends ItemView {
   host: ChatViewHost;
@@ -295,7 +295,7 @@ export class CopilotChatView extends ItemView {
   }
 
   getDisplayText(): string {
-    return 'Copilot Chat';
+    return 'Kinetic chat';
   }
 
   getIcon(): string {

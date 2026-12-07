@@ -98,7 +98,7 @@ test('sandbox: Flatpak by FLATPAK_ID or /.flatpak-info, Snap by SNAP or SNAP_NAM
 test('not-found reason: the install hint, plus the sandbox sentence in Flatpak or Snap', () => {
   assert.equal(notFoundReason(null), CLI_NOT_FOUND_MESSAGE);
   assert.equal(notFoundReason('flatpak'), `${CLI_NOT_FOUND_MESSAGE} ${SANDBOX_UNSUPPORTED}`);
-  assert.equal(SANDBOX_UNSUPPORTED, 'Copilot Agents does not support sandboxed Obsidian installs (Flatpak, Snap) in this version.');
+  assert.equal(SANDBOX_UNSUPPORTED, 'Kinetic does not support sandboxed Obsidian installs (Flatpak, Snap) in this version.');
 });
 
 test('Windows: only the PATHEXT extensions the plugin can start, in PATHEXT order (the Windows run\'s PATHEXT)', () => {

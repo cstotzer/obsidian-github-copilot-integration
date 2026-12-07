@@ -1,9 +1,9 @@
 {
-  "id": "copilot-agents",
-  "name": "Copilot Agents",
+  "id": "kinetic",
+  "name": "Kinetic",
   "version": "0.0.0",
-  "minAppVersion": "0.16.3",
-  "description": "Integrate GitHub Copilot for AI-powered text generation and assistance.",
+  "minAppVersion": "1.11.4",
+  "description": "Run GitHub Copilot agents in your vault: chat with your notes and let agents read and edit them, with your approval for every step.",
   "author": "Christoph Stotzer",
   "authorUrl": "https://github.com/cstotzer",
   "isDesktopOnly": true

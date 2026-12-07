@@ -89,7 +89,7 @@ const mocks = {
 const { TOOL_DENIED_FEEDBACK, TOOL_NOT_AVAILABLE_FEEDBACK } = loadSource('core/permissions/feedback.ts');
 const { SdkCopilotRuntime, SdkCopilotRuntimeFactory } = loadSource('adapters/sdk/copilot-runtime.ts', mocks);
 
-const launch = { cliPath: '/bin/copilot', env: { PATH: '/bin' }, workingDirectory: '/state/copilot-agents/workspace', logLevel: 'debug' };
+const launch = { cliPath: '/bin/copilot', env: { PATH: '/bin' }, workingDirectory: '/state/kinetic/workspace', logLevel: 'debug' };
 
 function runtimeOn(platform) {
   const { logger, entries } = recordingLogger();
@@ -104,7 +104,7 @@ test('macOS and Linux: stdio, with the explicit path, environment, working direc
     const { options } = clients[0];
     assert.equal(options.mode, 'coding-agent');
     assert.deepEqual(options.observability, { logLevel: 'debug' });
-    assert.deepEqual(options.runtime, { kind: 'spawned-stdio', path: '/bin/copilot', env: { PATH: '/bin' }, workingDirectory: '/state/copilot-agents/workspace' });
+    assert.deepEqual(options.runtime, { kind: 'spawned-stdio', path: '/bin/copilot', env: { PATH: '/bin' }, workingDirectory: '/state/kinetic/workspace' });
     assert.equal(runtime.status, 'ready');
   }
 });
@@ -142,7 +142,7 @@ test('sessions stream and run in the plugin-owned working directory (create and 
   for (const [config, model, content] of [[created.sdk.config, 'auto', 'sys'], [resumed.sdk.config, 'gpt', 'sys2']]) {
     assert.equal(config.model, model);
     assert.equal(typeof config.permissions.onRequest, 'function');
-    assert.equal(config.workingDirectory, '/state/copilot-agents/workspace');
+    assert.equal(config.workingDirectory, '/state/kinetic/workspace');
     assert.deepEqual(config.events, { streaming: true, includeSubAgentStreamingEvents: false });
     assert.deepEqual(config.systemMessage, { content });
   }

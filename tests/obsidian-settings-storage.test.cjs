@@ -5,7 +5,7 @@ const { loadSource } = require('./helpers/load-source.cjs');
 
 const { ObsidianSettingsStorage } = loadSource('adapters/obsidian/settings-storage.ts');
 
-const DIR = '.obsidian/plugins/copilot-agents';
+const DIR = '.obsidian/plugins/kinetic';
 
 /** A plugin stub whose plugin folder holds `files` (path → text). */
 function pluginWith(files, options = {}) {

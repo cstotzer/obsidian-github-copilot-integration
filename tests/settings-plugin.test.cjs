@@ -46,7 +46,7 @@ mocks['../../core/turn/run-turn'] = mocks['./core/turn/run-turn'];
 mocks['../../core/turn/run-turn'] = mocks['./core/turn/run-turn'];
 mocks['../../core/chat-session/session-manager'] = loadSource('core/chat-session/session-manager.ts', mocks);
 const { CopilotChatView } = loadSource('ui/chat/chat-view.ts', mocks);
-mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'kinetic-chat' };
 mocks['./chat-view'] = mocks['./ui/chat/chat-view'];
 const Plugin = loadSource('main.ts', mocks).default;
 
@@ -235,9 +235,9 @@ test('a data.json that is not valid JSON in the plugin folder: defaults, a notic
   // Obsidian's loadData() would return undefined here (check 6.5); the adapter reads the file itself.
   const plugin = Object.create(Plugin.prototype);
   plugin.logged = useRecordingLogger(plugin);
-  const files = { '.obsidian/plugins/copilot-agents/data.json': '{ broken\n{"cliPathOverride": true}' };
+  const files = { '.obsidian/plugins/kinetic/data.json': '{ broken\n{"cliPathOverride": true}' };
   let saves = 0;
-  plugin.manifest = { dir: '.obsidian/plugins/copilot-agents' };
+  plugin.manifest = { dir: '.obsidian/plugins/kinetic' };
   plugin.app = { vault: { adapter: { exists: async (p) => p in files, read: async (p) => files[p] } } };
   plugin.loadData = async () => undefined;
   plugin.saveData = async () => { saves++; };
@@ -390,7 +390,7 @@ test('a session that cannot be recorded is reported like a failed save', async (
 
 async function withDiagnostics(initial, { adapter } = {}) {
   const { plugin, file } = await loadPlugin(initial);
-  plugin.manifest = { id: 'copilot-agents', dir: '.obsidian/plugins/copilot-agents' };
+  plugin.manifest = { ...require('../manifest.json'), dir: '.obsidian/plugins/kinetic' };
   plugin.app = { workspace: { getLeavesOfType: () => [] }, vault: { getName: () => 'Vault', adapter: adapter ?? new FileSystemAdapter('/vaults/Vault') } };
   plugin.runtime = null;
   notices.length = 0;
@@ -404,7 +404,7 @@ test('diagnostics: the vault name, plugin id and base path reach the log path, a
   await withDiagnostics({});
   const facts = diag.facts.at(-1);
   assert.equal(facts.vaultName, 'Vault');
-  assert.equal(facts.pluginId, 'copilot-agents');
+  assert.equal(facts.pluginId, 'kinetic');
   assert.equal(facts.vaultBasePath, '/vaults/Vault');
   assert.equal(facts.platform, process.platform);
   assert.equal(diag.sinks.length, 1);

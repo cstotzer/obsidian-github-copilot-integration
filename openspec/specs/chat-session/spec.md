@@ -11,15 +11,15 @@ The Copilot CLI process and every session the plugin creates SHALL use a dedicat
 
 #### Scenario: Default location on macOS
 - **WHEN** the plugin starts the Copilot CLI on macOS
-- **THEN** the CLI and its sessions use `~/Library/Application Support/copilot-agents/workspace` as working directory
+- **THEN** the CLI and its sessions use `~/Library/Application Support/kinetic/workspace` as working directory
 
 #### Scenario: Default location on Windows
 - **WHEN** the plugin starts the Copilot CLI on Windows
-- **THEN** the CLI and its sessions use `%LOCALAPPDATA%\copilot-agents\workspace` as working directory
+- **THEN** the CLI and its sessions use `%LOCALAPPDATA%\kinetic\workspace` as working directory
 
 #### Scenario: Default location on Linux
 - **WHEN** the plugin starts the Copilot CLI on Linux
-- **THEN** the CLI and its sessions use `$XDG_STATE_HOME/copilot-agents/workspace`, or `~/.local/state/copilot-agents/workspace` when `XDG_STATE_HOME` is not set
+- **THEN** the CLI and its sessions use `$XDG_STATE_HOME/kinetic/workspace`, or `~/.local/state/kinetic/workspace` when `XDG_STATE_HOME` is not set
 
 ### Requirement: The working directory is created before the CLI starts
 The plugin SHALL create the working directory if it does not exist before it starts the Copilot CLI. If the directory cannot be created, the plugin SHALL NOT start the CLI and SHALL show a notice that names the directory and the reason.

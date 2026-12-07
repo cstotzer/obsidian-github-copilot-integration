@@ -37,7 +37,7 @@ mocks['./inline-diff-view'] = mocks['./ui/editor/inline-diff-view'];
 mocks['../../core/turn/run-turn'] = mocks['./core/turn/run-turn'];
 
 const { CopilotChatView } = loadSource('ui/chat/chat-view.ts', mocks);
-mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'kinetic-chat' };
 mocks['./chat-view'] = mocks['./ui/chat/chat-view'];
 const Plugin = loadSource('main.ts', mocks).default;
 const { useRecordingLogger } = require('./helpers/recording-log.cjs');
@@ -189,13 +189,13 @@ test('a load with an unreadable and a newer conversation shows one notice each',
   disk.conversations.files.set('5', JSON.stringify({ formatVersion: 2, ...conversation('5') }));
   await createPlugin(undefined, disk);
   assert.deepEqual(notices, [
-    'Copilot Agents could not read 2 saved conversations. They were left as they are; see the log.',
-    '1 conversation was saved by a newer version of Copilot Agents. Changes to it will not be saved until you update.',
+    'Kinetic could not read 2 saved conversations. They were left as they are; see the log.',
+    '1 conversation was saved by a newer version of Kinetic. Changes to it will not be saved until you update.',
   ]);
   notices.length = 0;
   disk.conversations.files.delete('4');
   await createPlugin(undefined, disk);
-  assert.equal(notices[0], 'Copilot Agents could not read 1 saved conversation. It was left as it is; see the log.');
+  assert.equal(notices[0], 'Kinetic could not read 1 saved conversation. It was left as it is; see the log.');
 });
 
 test('a load without a plugin folder keeps conversations in memory and logs one error', async () => {
@@ -229,7 +229,7 @@ test('environment variables are kept in secret storage: the saved data has no va
   assert.equal(context.environmentVariables.available(), true);
   context.environmentVariables.set('MY_API_KEY=s3cr3t-value\nSHORT=abc');
   await setOption(plugin, 'cliPath', '/x');
-  assert.equal(storage.secrets.get('copilot-agents-cli-environment'), 'MY_API_KEY=s3cr3t-value\nSHORT=abc');
+  assert.equal(storage.secrets.get('kinetic-cli-environment'), 'MY_API_KEY=s3cr3t-value\nSHORT=abc');
   assert.ok(!JSON.stringify(file.data).includes('s3cr3t-value'), 'no value in data.json');
   assert.equal(context.environmentVariables.get(), 'MY_API_KEY=s3cr3t-value\nSHORT=abc');
   plugin.logger.forSource('runtime-connection').debug('value s3cr3t-value in a line');
@@ -240,7 +240,7 @@ test('values already in secret storage are registered as log secrets when the st
   const { plugin } = await createPlugin({ settingsVersion: 2 });
   const entries = useRecordingLogger(plugin);
   const storage = secretStorage();
-  storage.setSecret('copilot-agents-cli-environment', 'TOKEN=already-there-1234');
+  storage.setSecret('kinetic-cli-environment', 'TOKEN=already-there-1234');
   plugin.useSecretStore(new ObsidianSecretStore({ secretStorage: storage }));
   plugin.logger.forSource('runtime-connection').info('TOKEN is already-there-1234');
   assert.ok(!entries.some((e) => e.text.includes('already-there-1234')));

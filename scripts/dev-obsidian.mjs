@@ -143,7 +143,7 @@ async function waitFor(check, what, seconds = 30) {
 }
 
 const layoutReady = () => evaluate('!!(window.app && app.workspace && app.workspace.layoutReady)');
-const pluginLoaded = () => evaluate("!!app.plugins.plugins['copilot-agents']");
+const pluginLoaded = () => evaluate("!!app.plugins.plugins['kinetic']");
 
 // Community plugins load after the layout; wait a little, but don't fail:
 // the plugin may be disabled on purpose.
@@ -230,7 +230,7 @@ async function status() {
   }
   const name = await evaluate('app.vault.getName()');
   const plugin = await pluginLoaded();
-  console.log(`Running: vault "${name}", copilot-agents loaded: ${plugin}, CDP ${base}`);
+  console.log(`Running: vault "${name}", kinetic loaded: ${plugin}, CDP ${base}`);
 }
 
 async function reload() {

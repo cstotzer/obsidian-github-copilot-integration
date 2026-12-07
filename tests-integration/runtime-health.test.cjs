@@ -27,7 +27,7 @@ test('the real CLI reports a version at least the minimum, a supported protocol,
   const log = logger.forSource('runtime-connection');
   const settings = { cliPathOverride: false, cliPath: '', useLoginShellEnvironment: true, extraPathEntries: '' };
   if (process.env.COPILOT_CLI_PATH) Object.assign(settings, { cliPathOverride: true, cliPath: process.env.COPILOT_CLI_PATH });
-  const plan = await new NodeCliLauncher({ runtimeSettings: () => settings, logLevel: () => 'info', log }).prepare();
+  const plan = await new NodeCliLauncher({ pluginId: require('../manifest.json').id, runtimeSettings: () => settings, logLevel: () => 'info', log }).prepare();
   if (plan.kind === 'missing') {
     t.skip('Copilot CLI not found (install it or set COPILOT_CLI_PATH)');
     return;

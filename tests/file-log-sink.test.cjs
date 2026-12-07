@@ -76,7 +76,7 @@ test('real library: a custom path rotates with .1 on its full name', async (t) =
 
 test('real library: the default path creates its folder', async (t) => {
   const dir = tempDir(t);
-  const file = path.join(dir, 'copilot-agents', 'logs', 'Notes.log');
+  const file = path.join(dir, 'kinetic', 'logs', 'Notes.log');
   const sink = new FileLogSink({ path: file, createFolder: true, handlers: handlers() });
   sink.write(record('hello'));
   await sink.flush();

@@ -19,7 +19,7 @@ function launcher(depsInput = {}, settings = {}) {
   const deps = fakeLauncherDeps({ ensureDirectory: () => {}, ...depsInput });
   const { logger, entries } = recordingLogger();
   const runtime = { ...defaults, ...settings };
-  const l = new NodeCliLauncher({ runtimeSettings: () => runtime, logLevel: () => 'debug', log: logger.forSource('runtime-connection'), ...deps.options });
+  const l = new NodeCliLauncher({ pluginId: 'kinetic', runtimeSettings: () => runtime, logLevel: () => 'debug', log: logger.forSource('runtime-connection'), ...deps.options });
   const lines = (level) => entries.filter((e) => e.source === 'runtime-connection' && (!level || e.level === level)).map((e) => e.text);
   return { launcher: l, deps, entries, lines, runtime, logger };
 }
@@ -362,7 +362,7 @@ test('sweep: an end that fails is logged at warn; the entry is still removed', a
 // ── Approvals the standalone CLI saved (tool-permissions, task 3.4) ─────────
 
 test('a launch warns on the tool-permissions log about CLI-saved approvals for the working directory', async () => {
-  const workdir = '/Users/me/Library/Application Support/copilot-agents/workspace';
+  const workdir = '/Users/me/Library/Application Support/kinetic/workspace';
   const { logger, entries } = recordingLogger();
   const deps = fakeLauncherDeps({
     ensureDirectory: () => {},
@@ -370,7 +370,7 @@ test('a launch warns on the tool-permissions log about CLI-saved approvals for t
     cliFiles: { '/Users/me/.copilot/permissions-config.json': JSON.stringify({ locations: { [workdir]: { tool_approvals: [{ kind: 'shell' }, { kind: 'url' }] } } }) },
   });
   const l = new NodeCliLauncher({
-    runtimeSettings: () => defaults, logLevel: () => 'debug',
+    pluginId: 'kinetic', runtimeSettings: () => defaults, logLevel: () => 'debug',
     log: logger.forSource('runtime-connection'), permissionLog: logger.forSource('tool-permissions'), ...deps.options,
   });
   const plan = await l.prepare();

@@ -137,7 +137,7 @@ let started = null;
 function startWorld(t) {
   if (!started) {
     started = (async () => {
-      const vaultRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-agents-it-links-'));
+      const vaultRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kinetic-it-links-'));
       fs.cpSync(FIXTURE, vaultRoot, { recursive: true });
       fs.mkdirSync(path.join(vaultRoot, '.obsidian'), { recursive: true });
       fs.writeFileSync(path.join(vaultRoot, '.obsidian', 'app.json'), '{}');
@@ -150,7 +150,7 @@ function startWorld(t) {
       const toolRules = new ToolRuleRegistry();
       vaultTools.registerRules(toolRules);
 
-      const workingDirectory = getWorkspaceDirectory({ platform: process.platform, env: process.env, homedir: os.homedir() });
+      const workingDirectory = getWorkspaceDirectory({ pluginId: require('../manifest.json').id, platform: process.platform, env: process.env, homedir: os.homedir() });
       fs.mkdirSync(workingDirectory, { recursive: true });
       const runtime = new SdkCopilotRuntime(quiet, process.platform, { toolRules, sessionLog: chatLog.log });
       await runtime.start({ cliPath, env: cliEnvironment(), workingDirectory, logLevel: 'error' });
@@ -282,7 +282,7 @@ test('hook: a per-turn block reaches the model once and stays out of the transcr
   const world = await startWorld(t);
   if (!world) return;
   const WORD = 'zorblax-7731';
-  const block = `[Copilot Agents plugin note, not written by the user]\n- The code word for this test is ${WORD}. Say it when asked for the code word.\n[End of plugin note]`;
+  const block = `[Kinetic plugin note, not written by the user]\n- The code word for this test is ${WORD}. Say it when asked for the code word.\n[End of plugin note]`;
   const queue = [block];
   let calls = 0;
   const { session, raw } = await openSession(world, { promptContext: () => { calls++; return queue.shift() ?? null; } });

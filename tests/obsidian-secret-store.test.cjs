@@ -16,15 +16,15 @@ test('available with app.secretStorage: get, set and onChange for the id', () =>
   const s = storage();
   const store = new ObsidianSecretStore({ secretStorage: s });
   assert.equal(store.available, true);
-  assert.equal(store.get('copilot-agents-cli-environment'), null);
+  assert.equal(store.get('kinetic-cli-environment'), null);
   const seen = [];
-  const stop = store.onChange('copilot-agents-cli-environment', (v) => seen.push(v));
+  const stop = store.onChange('kinetic-cli-environment', (v) => seen.push(v));
   store.onChange('other', () => seen.push('wrong'));
-  store.set('copilot-agents-cli-environment', 'A=1');
-  assert.equal(s.secrets.get('copilot-agents-cli-environment'), 'A=1');
-  assert.equal(store.get('copilot-agents-cli-environment'), 'A=1');
+  store.set('kinetic-cli-environment', 'A=1');
+  assert.equal(s.secrets.get('kinetic-cli-environment'), 'A=1');
+  assert.equal(store.get('kinetic-cli-environment'), 'A=1');
   stop();
-  store.set('copilot-agents-cli-environment', 'A=2');
+  store.set('kinetic-cli-environment', 'A=2');
   assert.deepEqual(seen, ['A=1']);
 });
 

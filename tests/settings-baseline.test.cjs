@@ -80,7 +80,7 @@ mocks['../../core/turn/run-turn'] = mocks['./core/turn/run-turn'];
 mocks['../../core/turn/run-turn'] = mocks['./core/turn/run-turn'];
 mocks['../../core/chat-session/session-manager'] = loadSource('core/chat-session/session-manager.ts', mocks);
 const { CopilotChatView } = loadSource('ui/chat/chat-view.ts', mocks);
-mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'kinetic-chat' };
 mocks['./chat-view'] = mocks['./ui/chat/chat-view'];
 const main = loadSource('main.ts', mocks);
 const Plugin = main.default;
@@ -103,6 +103,7 @@ async function restartPlugin(file) {
  */
 async function loadPlugin(initial, disk) {
   const plugin = Object.create(Plugin.prototype);
+  plugin.manifest = require('../manifest.json');
   const file = disk ?? pluginDisk(initial);
   plugin.app = { workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
   plugin.availableModels = [];

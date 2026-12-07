@@ -23,7 +23,7 @@ export async function sendSelectionToChat(
   chatView.setContextAndFocus({ text: selection, sourceFile: fileName, path: view.file?.path ?? '', ...lines });
 }
 
-/** The editor menu handler: "Send to Copilot Chat" when the editor has a selection. `selectionLines` comes from the Obsidian adapter. */
+/** The editor menu handler: "Send to Kinetic chat" when the editor has a selection. `selectionLines` comes from the Obsidian adapter. */
 export function sendSelectionMenu(
   views: Pick<ChatViews, 'activate' | 'firstLeafView'>,
   selectionLines: (editor: Editor) => { fromLine: number; toLine: number },
@@ -33,7 +33,7 @@ export function sendSelectionMenu(
     if (selection.trim() !== '') {
       menu.addItem((item) => {
         item
-          .setTitle('Send to Copilot Chat')
+          .setTitle('Send to Kinetic chat')
           .setIcon('message-square')
           .onClick(() => {
             void sendSelectionToChat(views, selection, view, selectionLines(editor));

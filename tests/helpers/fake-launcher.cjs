@@ -60,6 +60,8 @@ function fakeLauncherDeps({
   arch = 'arm64',
   environmentVariables = () => '',
   ensureDirectory,
+  /** The working folder's name; only for a direct `new NodeCliLauncher` (plugin.createRuntime passes manifest.id). */
+  pluginId,
   /** CLI config files by path (the CLI-saved approvals, tool-permissions); others are missing. */
   cliFiles = {},
 } = {}) {
@@ -71,6 +73,7 @@ function fakeLauncherDeps({
     source,
     sources,
     options: {
+      ...(pluginId ? { pluginId } : {}),
       platform,
       arch,
       home,

@@ -92,7 +92,7 @@ let started = null;
 function startRuntime(t) {
   if (!started) {
     started = (async () => {
-      const workingDirectory = getWorkspaceDirectory({ platform: process.platform, env: process.env, homedir: os.homedir() });
+      const workingDirectory = getWorkspaceDirectory({ pluginId: require('../manifest.json').id, platform: process.platform, env: process.env, homedir: os.homedir() });
       fs.mkdirSync(workingDirectory, { recursive: true });
       const runtime = new SdkCopilotRuntime(quietLog, process.platform);
       await runtime.start({ cliPath, env: cliEnvironment(), workingDirectory, logLevel: 'error' });
@@ -124,7 +124,7 @@ test.after(async () => {
 function withMcpServer(runtime) {
   const client = runtime.client;
   const original = client.createSession;
-  const callLog = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-agents-it-mcp-')), 'calls.jsonl');
+  const callLog = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'kinetic-it-mcp-')), 'calls.jsonl');
   client.createSession = (config) => original.call(client, {
     ...config,
     mcpServers: {
@@ -221,7 +221,7 @@ test('chat: the offered tools are exactly the allowlist plus MCP tools', { skip:
 test('chat: asked to run a shell command, no command runs and no shell request arrives', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
   const world = await startRuntime(t);
   if (!world) return;
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-agents-it-'));
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'kinetic-it-'));
   const target = path.join(scratch, 'shell-proof.txt');
   const token = crypto.randomBytes(6).toString('hex');
   // Sub-agent starts are allowed, so a delegated attempt is also covered.

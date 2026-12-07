@@ -8,8 +8,8 @@ const shell = { openPath: async (folder) => { opened.push(folder); return folder
 const { openFolder, loadShell } = loadSource('adapters/electron/shell.ts', { electron: { shell } });
 
 test('openFolder opens the folder and resolves to null on success', async () => {
-  assert.equal(await openFolder('/Users/me/Library/Logs/copilot-agents'), null);
-  assert.deepEqual(opened.at(-1), '/Users/me/Library/Logs/copilot-agents');
+  assert.equal(await openFolder('/Users/me/Library/Logs/kinetic'), null);
+  assert.deepEqual(opened.at(-1), '/Users/me/Library/Logs/kinetic');
 });
 
 test('openFolder returns the reason when the shell reports or throws an error', async () => {

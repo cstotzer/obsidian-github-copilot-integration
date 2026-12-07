@@ -83,7 +83,7 @@ export function isReady(state: RuntimeState): state is Extract<RuntimeState, { s
 }
 
 /** Where Reconnect is, for the texts that point to it. */
-export const RECONNECT_LOCATION = 'Settings → Copilot Agents → Copilot CLI';
+export const RECONNECT_LOCATION = 'Settings → Kinetic → Copilot CLI';
 
 export interface RuntimeStateText {
   /** Short label for the Status setting ("Ready", "Not found", …). */
@@ -138,8 +138,8 @@ export function describeRuntimeState(state: RuntimeState): RuntimeStateText {
       if (state.direction === 'plugin-too-old') {
         return {
           label: 'Update needed',
-          detail: `Copilot CLI ${version} is newer than this version of Copilot Agents supports. Update Copilot Agents, or install Copilot CLI ${state.required}.`,
-          notRunning: "Copilot isn't running: this Copilot CLI is newer than Copilot Agents supports. Update Copilot Agents.",
+          detail: `Copilot CLI ${version} is newer than this version of Kinetic supports. Update Kinetic, or install Copilot CLI ${state.required}.`,
+          notRunning: "Copilot isn't running: this Copilot CLI is newer than Kinetic supports. Update Kinetic.",
         };
       }
       const hint = sentence(state.updateHint);

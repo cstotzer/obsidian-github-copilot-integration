@@ -96,7 +96,7 @@ const { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_
 mocks['../../core/chat-session/session-manager'] = { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE };
 const { CopilotChatView } = loadSource('ui/chat/chat-view.ts', mocks);
 const { SentNotes } = loadSource('core/vault-context/sent-notes.ts', mocks);
-mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'kinetic-chat' };
 mocks['./chat-view'] = mocks['./ui/chat/chat-view'];
 const Plugin = loadSource('main.ts', mocks).default;
 const { sendSelectionToChat, sendSelectionMenu } = loadSource('ui/chat/send-selection.ts', mocks);
@@ -979,7 +979,7 @@ test('chat view: after a failed start no session is created; the reply says why 
   await chat.send('hello');
   assert.equal(sessions.length, 0);
   assert.equal(t.messages[1].content, '');
-  assert.match(noteOf(t.messages[1]), /^Error: Copilot isn't running: spawn EACCES\. Use Reconnect in Settings → Copilot Agents → Copilot CLI to try again\.$/);
+  assert.match(noteOf(t.messages[1]), /^Error: Copilot isn't running: spawn EACCES\. Use Reconnect in Settings → Kinetic → Copilot CLI to try again\.$/);
   assert.ok(notices.some((n) => n.includes("Copilot isn't running: spawn EACCES")));
 });
 
@@ -1007,7 +1007,7 @@ test('action: without a CLI a notice says why and points to Reconnect, and the n
   plugin.runtime = manager;
   await plugin.executeAction(editor, appendAction);
   assert.deepEqual(inserted, []);
-  assert.ok(notices.some((n) => n === "Copilot isn't running: GitHub Copilot CLI not found. Please install it. Use Reconnect in Settings → Copilot Agents → Copilot CLI after installing it."));
+  assert.ok(notices.some((n) => n === "Copilot isn't running: GitHub Copilot CLI not found. Please install it. Use Reconnect in Settings → Kinetic → Copilot CLI after installing it."));
 });
 
 test('action: during startup it says Copilot is starting, waits, and then runs', async () => {
@@ -1119,7 +1119,7 @@ test('chat while signed out: no session; the reply says to run copilot login and
   await chat.send('hello');
   assert.equal(sessions.length, 0);
   assert.equal(t.messages[1].content, '');
-  assert.equal(noteOf(t.messages[1]), "Error: Copilot isn't signed in. Run copilot login in a terminal, then use Check again in Settings → Copilot Agents → Copilot CLI.");
+  assert.equal(noteOf(t.messages[1]), "Error: Copilot isn't signed in. Run copilot login in a terminal, then use Check again in Settings → Kinetic → Copilot CLI.");
 });
 
 test('action with a CLI that needs an update: a notice with the versions; the note is unchanged', async () => {
@@ -1264,7 +1264,7 @@ test('chat and action after the restart limit: no session; they say Copilot stop
   world.created.at(-1).crash();
   await settle();
   assert.deepEqual([manager.state.status, manager.state.nextRestartAt], ['crashed', null]);
-  const expected = 'Copilot stopped unexpectedly and was not restarted. Use Reconnect in Settings → Copilot Agents → Copilot CLI.';
+  const expected = 'Copilot stopped unexpectedly and was not restarted. Use Reconnect in Settings → Kinetic → Copilot CLI.';
 
   const { chat, thread: t } = chatOn(manager);
   await chat.send('hello');
@@ -1504,7 +1504,7 @@ test('chat view: a clicked note link opens from the vault root; Cmd/Ctrl or a mi
   assert.equal(triggered.length, 2);
   const [name, info] = triggered[0];
   assert.equal(name, 'hover-link');
-  assert.deepEqual([info.event, info.source, info.hoverParent, info.targetEl, info.linktext, info.sourcePath], [hover, 'copilot-chat', chat, link, 'Meeting notes#Agenda', '']);
+  assert.deepEqual([info.event, info.source, info.hoverParent, info.targetEl, info.linktext, info.sourcePath], [hover, 'kinetic-chat', chat, link, 'Meeting notes#Agenda', '']);
   assert.deepEqual([triggered[1][1].targetEl, triggered[1][1].linktext, triggered[1][1].sourcePath], [embed, 'Plan', '']);
 });
 
@@ -2269,7 +2269,7 @@ test('chat view: a declined note reaches the agent as prompt context of the next
   assert.equal(sessions.length, 1);
   assert.deepEqual(sessions[0].sent, ['What did you change?'], 'the prompt is the user\'s text only');
   const context = optionsSeen[0].promptContext();
-  assert.match(context, /^\[Copilot Agents plugin note, not written by the user\]\n- The user declined your changes to \[\[VT\/Plan\]\]\./);
+  assert.match(context, /^\[Kinetic plugin note, not written by the user\]\n- The user declined your changes to \[\[VT\/Plan\]\]\./);
   sessions[0].emit('session.idle');
   await pending;
 
@@ -4176,7 +4176,7 @@ test('context chips: the pinned selection shows after the note and leaves when i
   assert.equal(chat.context.selection, null);
 });
 
-test('context chips: "Send to Copilot Chat" gives the pinned selection its path and lines, and focuses the input', () => {
+test('context chips: "Send to Kinetic chat" gives the pinned selection its path and lines, and focuses the input', () => {
   const { chat } = createChat();
   chat.setContextAndFocus({ text: 'picked', sourceFile: 'Ideas', path: 'Notes/Ideas.md', fromLine: 3, toLine: 4 });
   assert.deepEqual(chat.context.selection, { text: 'picked', sourceFile: 'Ideas', path: 'Notes/Ideas.md', fromLine: 3, toLine: 4 });
@@ -4798,7 +4798,7 @@ test('log: a disconnect that rejects is logged at error from editor-actions as "
   assert.ok(logged.some((e) => e.level === 'error' && e.source === 'editor-actions' && e.text.startsWith('Error disconnecting session: Error: socket closed')), JSON.stringify(logged));
 });
 
-test('editor menu: "Send to Copilot Chat" is offered for text, not for a blank selection', () => {
+test('editor menu: "Send to Kinetic chat" is offered for text, not for a blank selection', () => {
   const offered = (selection) => {
     const titles = [];
     const menu = { addItem: (cb) => { const it = { setTitle(t) { titles.push(t); return it; }, setIcon: () => it, onClick: () => it }; cb(it); } };
@@ -4808,4 +4808,10 @@ test('editor menu: "Send to Copilot Chat" is offered for text, not for a blank s
   assert.equal(offered('words'), 1);
   assert.equal(offered(''), 0);
   assert.equal(offered('  \n\t '), 0);
+});
+
+test('the chat view is of type kinetic-chat and its tab reads "Kinetic chat"', () => {
+  const view = new CopilotChatView({}, fakeChatHost({ logger: testLogger }));
+  assert.equal(view.getViewType(), 'kinetic-chat');
+  assert.equal(view.getDisplayText(), 'Kinetic chat');
 });

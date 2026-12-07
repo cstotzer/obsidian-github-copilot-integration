@@ -13,7 +13,7 @@ export type ItemKind = 'note' | 'selection';
  */
 export type Delivery = 'inline' | 'reference' | 'unchanged' | 'left-out';
 
-/** A selection sent to the chat with "Send to Copilot Chat": it may come from any note. */
+/** A selection sent to the chat with "Send to Kinetic chat": it may come from any note. */
 export interface PinnedSelection {
   text: string;
   /** The note's file name without extension. */
@@ -31,7 +31,7 @@ export interface ContextSource {
   pinned: PinnedSelection | null;
 }
 
-/** Where an item comes from: the active note (or its live selection), or the selection pinned by "Send to Copilot Chat". */
+/** Where an item comes from: the active note (or its live selection), or the selection pinned by "Send to Kinetic chat". */
 export type ItemOrigin = 'active' | 'pinned';
 
 export interface ContextItem {

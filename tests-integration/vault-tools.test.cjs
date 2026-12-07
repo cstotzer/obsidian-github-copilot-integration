@@ -78,7 +78,7 @@ let started = null;
 function startWorld(t) {
   if (!started) {
     started = (async () => {
-      const vaultRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-agents-it-vault-'));
+      const vaultRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kinetic-it-vault-'));
       const token = crypto.randomBytes(6).toString('hex');
       fs.mkdirSync(path.join(vaultRoot, 'Projects'), { recursive: true });
       fs.mkdirSync(path.join(vaultRoot, '.obsidian'), { recursive: true });
@@ -98,7 +98,7 @@ function startWorld(t) {
       const toolRules = new ToolRuleRegistry();
       vaultTools.registerRules(toolRules);
 
-      const workingDirectory = getWorkspaceDirectory({ platform: process.platform, env: process.env, homedir: os.homedir() });
+      const workingDirectory = getWorkspaceDirectory({ pluginId: require('../manifest.json').id, platform: process.platform, env: process.env, homedir: os.homedir() });
       fs.mkdirSync(workingDirectory, { recursive: true });
       const runtime = new SdkCopilotRuntime(quietLog, process.platform, { toolRules });
       await runtime.start({ cliPath, env: cliEnvironment(), workingDirectory, logLevel: 'error' });
