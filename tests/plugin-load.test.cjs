@@ -164,6 +164,8 @@ test('"Open conversation history" and "Rename current conversation" act on the c
   const view = { openHistory: () => calls.push('history'), openRename: () => calls.push('rename') };
   let views = [];
   plugin.app.workspace.getActiveViewOfType = () => null;
+  plugin.app.workspace.revealLeaf = async () => {};
+  plugin.app.workspace.setActiveLeaf = () => {};
   plugin.chatViews.list = () => views;
   plugin.chatViews.activate = async () => { calls.push('open chat'); views = [view]; };
   const run = async (id) => { registered.commandObjects.find((c) => c.id === id).callback(); await settle(); };
@@ -185,6 +187,7 @@ function chatWorkspace(plugin, { open = 0 } = {}) {
   const leaves = [];
   const newLeaf = () => {
     const leaf = { view: new FakeChatView(), loadIfDeferred: async () => {}, detach() { calls.push('detach'); leaves.splice(leaves.indexOf(leaf), 1); } };
+    leaf.view.leaf = leaf;
     return leaf;
   };
   for (let i = 0; i < open; i++) leaves.push(newLeaf());
@@ -238,6 +241,21 @@ test('chat opens from the ribbon and "Open chat": an open chat is focused and no
   assert.deepEqual(world.calls, [['revealLeaf', 0], ['setActiveLeaf', 0, { focus: true }], ['revealLeaf', 0], ['setActiveLeaf', 0, { focus: true }]]);
   assert.equal(world.leaves.length, 1);
   await world.finish();
+});
+
+test('the conversation commands reveal and focus the open chat before they act on it', async () => {
+  const commands = { 'open-conversation-history': 'openHistory', 'rename-current-conversation': 'openRename', 'delete-current-conversation': 'deleteCurrent' };
+  for (const [id, method] of Object.entries(commands)) {
+    const world = await loaded({ open: 2 });
+    // The second view is the active one: its own leaf is revealed, not the first chat leaf.
+    const view = world.leaves[1].view;
+    view[method] = () => { world.calls.push(method); };
+    world.plugin.app.workspace.getActiveViewOfType = () => view;
+    world.command(id).callback();
+    await settle();
+    assert.deepEqual(world.calls, [['revealLeaf', 1], ['setActiveLeaf', 1, { focus: true }], method], id);
+    await world.finish();
+  }
 });
 
 test('"Toggle chat" detaches every chat leaf when some are open, and opens one when none is', async () => {
