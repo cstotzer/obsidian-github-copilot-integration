@@ -1,7 +1,7 @@
 {
-  "name": "copilot-agents",
+  "name": "kinetic-plugin",
   "version": "0.0.0",
-  "description": "Copilot Agents: GitHub Copilot agents for Obsidian",
+  "description": "Kinetic: GitHub Copilot agents for Obsidian",
   "main": "main.js",
   "scripts": {
     "test": "node --test \"tests/*.test.cjs\"",

@@ -10,8 +10,8 @@ Every group ends with `npm test` and `npm run build:release` passing. Run each c
 
 ## 2. Manifest and package (Decisions 1, 2)
 
-- [ ] 2.1 `manifest.json`: `id` `kinetic`, `name` `Kinetic`, the new `description`, `minAppVersion` `1.11.4`; `versions.json` → `{"0.0.0": "1.11.4"}`; `version` stays `0.0.0`. Verify: `node .github/scripts/check-versions.mjs` prints "ok: versions agree"; `node --test .github/scripts/check-versions.test.mjs` passes.
-- [ ] 2.2 `package.json`: `name` `kinetic-plugin`, `description` "Kinetic: GitHub Copilot agents for Obsidian"; then `npm install --package-lock-only`. Verify: `git diff package-lock.json` changes only the two `name` fields; `npm test` and `npm run build:release` pass.
+- [x] 2.1 `manifest.json`: `id` `kinetic`, `name` `Kinetic`, the new `description`, `minAppVersion` `1.11.4`; `versions.json` → `{"0.0.0": "1.11.4"}`; `version` stays `0.0.0`. Verify: `node .github/scripts/check-versions.mjs` prints "ok: versions agree"; `node --test .github/scripts/check-versions.test.mjs` passes.
+- [x] 2.2 `package.json`: `name` `kinetic-plugin`, `description` "Kinetic: GitHub Copilot agents for Obsidian"; then `npm install --package-lock-only`. Verify: `git diff package-lock.json` changes only the two `name` fields; `npm test` and `npm run build:release` pass.
 
 ## 3. Folders outside the vault follow the id (Decision 3, Q1)
 
