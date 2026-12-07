@@ -1,7 +1,7 @@
 {
   "name": "kinetic-plugin",
   "version": "0.0.0",
-  "description": "Kinetic: GitHub Copilot agents for Obsidian",
+  "description": "Run GitHub Copilot agents in your vault: chat with your notes, let agents read and edit them, and review each change they make.",
   "main": "main.js",
   "scripts": {
     "test": "node --test \"tests/*.test.cjs\"",

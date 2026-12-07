@@ -6,7 +6,7 @@ githubCopilot:
 # Constraints an agent cannot infer from the code. Codebase facts live in CLAUDE.md / AGENTS.md.
 context: |
   Product: an Obsidian desktop plugin that runs GitHub Copilot agents inside the vault
-  (custom agents, MCP servers, chat controls, semantic context from Smart Connections).
+  (chat with vault tools, approval cards, MCP servers, editor actions; custom agents and semantic context from the sister plugin Latent are planned).
   Goals, requirements and build order live in the product spec, kept outside this repo;
   the prompt that starts a change carries what the change needs from it.
 
