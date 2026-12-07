@@ -21,7 +21,7 @@ The product spec (goals, capabilities, build order) and the known-gaps register 
 
 ```bash
 npm install              # Install dependencies
-npm test                 # node --test tests/ (also runs in CI)
+npm test                 # node --test "tests/*.test.cjs" (CI: Linux, Windows, macOS)
 npm run lint             # ESLint: ADR 0011 dependency rules (errors) + recommended rules (runs in CI)
 npm run typecheck        # tsc --noEmit (runs in CI)
 npm run test:integration # Opt-in tests against the installed Copilot CLI (needs copilot login; not in CI)
@@ -84,8 +84,11 @@ Agents run manual checks themselves. The human only confirms what cannot be chec
 
 ## Releases
 
-GitHub Actions (`.github/workflows/main.yml`) runs on pushes to `main` or `release/**` that change `package.json` or `manifest.json`. It reads the version from `manifest.json`, builds, tags and uploads `dist/main.js`, `manifest.json`, `styles.css`.
+CI (`.github/workflows/ci.yml`) checks every pull request: version checks, lint, type check, build, dependency review and the tests on Linux, Windows and macOS (keep tests free of OS-specific paths and line endings). `CI / result` sums them up and must be green before a merge. Node comes from `.nvmrc`.
 
-- Final releases (`1.5.0`): from `main` only, as a draft to review and publish.
-- Release candidates (`1.5.0-rc.N`, `-dev.N`): from a `release/x.y` branch, published as a GitHub pre-release for BRAT testers. The workflow fails if a pre-release version reaches `main`.
-- Bump `manifest.json` and `package.json` together; a new RC number for every build. Do not bump versions inside OpenSpec changes.
+`.github/workflows/release.yml` runs CI first, then releases `main.js`, `manifest.json` and `styles.css`:
+
+- **Stable** (`x.y.z`): merge a version-bump PR into `main`; the release is a draft to edit and publish. A hotfix is bumped on `hotfix/x.y.z` and run by hand there.
+- **Pre-release for BRAT** (`x.y.z-beta.N`): run the workflow by hand on `main` or any branch with the version. It goes only into the released `manifest.json`; a new number for every build.
+- The repo carries only stable versions. `0.0.0` is the placeholder until the first release; pushing it releases nothing.
+- A bump changes `package.json`, `package-lock.json`, `manifest.json` and `versions.json` together (`.github/scripts/check-versions.mjs` checks them). Do not bump versions inside OpenSpec changes.

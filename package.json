@@ -1,11 +1,11 @@
 {
   "name": "copilot-agents",
-  "version": "1.5.0-dev.9",
+  "version": "0.0.0",
   "description": "Copilot Agents: GitHub Copilot agents for Obsidian",
   "main": "main.js",
   "scripts": {
-    "test": "node --test tests/",
-    "test:integration": "node --test tests-integration/",
+    "test": "node --test \"tests/*.test.cjs\"",
+    "test:integration": "node --test \"tests-integration/*.test.cjs\"",
     "build": "node build.js && bash ./copy-to-obsidian.sh",
     "build:release": "node build.js --production",
     "dev": "npm run build && node ./watch-and-copy.js",
@@ -17,6 +17,9 @@
   "author": "Christoph Stotzer",
   "license": "MIT",
   "type": "commonjs",
+  "engines": {
+    "node": ">=24"
+  },
   "dependencies": {
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.43.13",
