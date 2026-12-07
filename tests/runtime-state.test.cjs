@@ -77,21 +77,21 @@ test('incompatible, CLI too old: version, required, update hint; unknown version
   const t = describeRuntimeState(s);
   assert.equal(t.label, 'Update needed');
   assert.equal(t.detail, 'Copilot CLI 1.0.100 is too old: 1.0.117 or newer is needed. Update it with: npm install -g @github/copilot.');
-  assert.equal(t.notRunning, "Copilot isn't running: the Copilot CLI 1.0.100 is too old (1.0.117 or newer is needed). Update it with: npm install -g @github/copilot. Then use Reconnect in Settings → Copilot Agents → Copilot CLI.");
+  assert.equal(t.notRunning, "Copilot isn't running: the Copilot CLI 1.0.100 is too old (1.0.117 or newer is needed). Update it with: npm install -g @github/copilot. Then use Reconnect in Settings → Kinetic → Copilot CLI.");
   assert.match(describeRuntimeState({ ...s, version: null }).detail, /^Copilot CLI of unknown version is too old: 1\.0\.117 or newer is needed\./);
 });
 
-test('incompatible, plugin too old: says to update Copilot Agents', () => {
+test('incompatible, plugin too old: says to update Kinetic', () => {
   const t = describeRuntimeState({ status: 'incompatible', cliPath: '/c', foundBy: 'PATH', version: '2.0.0', required: '1.0.117', direction: 'plugin-too-old', updateHint: '', reason: 'x' });
-  assert.equal(t.detail, 'Copilot CLI 2.0.0 is newer than this version of Copilot Agents supports. Update Copilot Agents, or install Copilot CLI 1.0.117.');
-  assert.equal(t.notRunning, "Copilot isn't running: this Copilot CLI is newer than Copilot Agents supports. Update Copilot Agents.");
+  assert.equal(t.detail, 'Copilot CLI 2.0.0 is newer than this version of Kinetic supports. Update Kinetic, or install Copilot CLI 1.0.117.');
+  assert.equal(t.notRunning, "Copilot isn't running: this Copilot CLI is newer than Kinetic supports. Update Kinetic.");
 });
 
 test('signed-out: the copilot login hint and Check again; the CLI\'s message', () => {
   const t = describeRuntimeState({ status: 'signed-out', cliPath: '/c', foundBy: 'PATH', since: 0, version: '1.0.117' });
   assert.equal(t.label, 'Signed out');
   assert.equal(t.detail, 'The Copilot CLI is not signed in. Run copilot login in a terminal, then click Check again.');
-  assert.equal(t.notRunning, "Copilot isn't signed in. Run copilot login in a terminal, then use Check again in Settings → Copilot Agents → Copilot CLI.");
+  assert.equal(t.notRunning, "Copilot isn't signed in. Run copilot login in a terminal, then use Check again in Settings → Kinetic → Copilot CLI.");
   assert.equal(describeRuntimeState({ status: 'signed-out', cliPath: '/c', foundBy: 'PATH', since: 0, version: null, message: 'Not logged in' }).detail,
     'The Copilot CLI is not signed in: Not logged in. Run copilot login in a terminal, then click Check again.');
 });
@@ -114,7 +114,7 @@ test('crashed, restart pending: label, how it ended, when it restarts; the last 
 test('crashed, limit reached: exited again after 3 restarts within 10 minutes, points to Reconnect', () => {
   const text = describeRuntimeState({ ...crashedBase, code: 1, signal: null, restarts: 3, restartDelayMs: null, nextRestartAt: null });
   assert.equal(text.detail, 'The Copilot CLI exited (code 1) again after 3 restarts within 10 minutes. Use Reconnect to start it again.');
-  assert.equal(text.notRunning, 'Copilot stopped unexpectedly and was not restarted. Use Reconnect in Settings → Copilot Agents → Copilot CLI.');
+  assert.equal(text.notRunning, 'Copilot stopped unexpectedly and was not restarted. Use Reconnect in Settings → Kinetic → Copilot CLI.');
 });
 
 test('crashed: code and signal both, neither, and fewer than 5 stderr lines', () => {

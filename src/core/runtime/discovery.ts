@@ -8,7 +8,7 @@ export const CLI_NOT_FOUND_MESSAGE =
   'GitHub Copilot CLI not found. Please install it using winget, npm, or your package manager.';
 
 export const SANDBOX_UNSUPPORTED =
-  'Copilot Agents does not support sandboxed Obsidian installs (Flatpak, Snap) in this version.';
+  'Kinetic does not support sandboxed Obsidian installs (Flatpak, Snap) in this version.';
 
 export type Sandbox = 'flatpak' | 'snap';
 

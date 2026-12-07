@@ -27,8 +27,8 @@ Every group ends with `npm test` and `npm run build:release` passing. Run each c
 
 ## 5. Texts (Decision 8, Q3)
 
-- [ ] 5.1 Core texts per design.md "Texts": `CONSOLE_PREFIX` `[Kinetic]` (add a console-sink test that a line starts with `[Kinetic] `), `SANDBOX_UNSUPPORTED`, `RECONNECT_LOCATION`, the two "newer than … supports" texts in `state.ts`, the kept-reviews notice in `review-notices.ts`, the declined-notes `HEAD`. Update `tests/discovery-candidates.test.cjs:101`, `runtime-state.test.cjs:80–117`, `chat-turns.test.cjs:982–1267,2272`, `declined-notes.test.cjs:22`, `chat-session-manager.test.cjs:617`, `plugin-load.test.cjs:591,622`. Verify: those tests pass.
-- [ ] 5.2 Notices in `src/main.ts` (701, 704, 715, 807, 823, 861, 862) and `src/ui/chat/chat-views.ts:115` say Kinetic. Update `tests/plugin-data.test.cjs:192–198` and any other test the run shows. Verify: `npm test` and `npm run build:release` pass; `git grep -n "Copilot Agents" -- src tests` finds nothing.
+- [x] 5.1 Core texts per design.md "Texts": `CONSOLE_PREFIX` `[Kinetic]` (add a console-sink test that a line starts with `[Kinetic] `), `SANDBOX_UNSUPPORTED`, `RECONNECT_LOCATION`, the two "newer than … supports" texts in `state.ts`, the kept-reviews notice in `review-notices.ts`, the declined-notes `HEAD`. Update `tests/discovery-candidates.test.cjs:101`, `runtime-state.test.cjs:80–117`, `chat-turns.test.cjs:982–1267,2272`, `declined-notes.test.cjs:22`, `chat-session-manager.test.cjs:617`, `plugin-load.test.cjs:591,622`. Verify: those tests pass.
+- [x] 5.2 Notices in `src/main.ts` (701, 704, 715, 807, 823, 861, 862) and `src/ui/chat/chat-views.ts:115` say Kinetic. Update `tests/plugin-data.test.cjs:192–198` and any other test the run shows. Verify: `npm test` and `npm run build:release` pass; `git grep -n "Copilot Agents" -- src tests` finds nothing.
 
 ## 6. Tooling and the whole tree (Decisions 9, 10)
 

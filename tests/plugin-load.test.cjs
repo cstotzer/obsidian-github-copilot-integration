@@ -634,7 +634,7 @@ test('reviews: the count is written on open and close; a start with a stored cou
   registered.localStorage['kinetic-open-reviews'] = 3;
   notices.length = 0;
   await plugin.onload();
-  assert.ok(notices.includes("Copilot Agents: the agent's changes in 3 notes from the last session were kept. Reviews end when Obsidian restarts."));
+  assert.ok(notices.includes("Kinetic: the agent's changes in 3 notes from the last session were kept. Reviews end when Obsidian restarts."));
   assert.equal(registered.localStorage['kinetic-open-reviews'], undefined, 'written back as 0 (removed)');
   const { reviews, journal } = plugin.vaultTools;
   reviews.bind('a', 'conv-1', 't1');
@@ -665,7 +665,7 @@ test('reviews: a start with a stored count of 0 shows no notice; a stored 1 says
   one.plugin.logger.setFileSink = () => {}; // keep the recording sink through onload
   notices.length = 0;
   await one.plugin.onload();
-  assert.ok(notices.includes("Copilot Agents: the agent's changes in 1 note from the last session were kept. Reviews end when Obsidian restarts."));
+  assert.ok(notices.includes("Kinetic: the agent's changes in 1 note from the last session were kept. Reviews end when Obsidian restarts."));
   assert.ok(entries.some((e) => e.source === 'vault-tools' && e.level === 'info' && e.text === 'Reviews accepted by restart: 1'));
   one.gate.resolve();
   await settle();

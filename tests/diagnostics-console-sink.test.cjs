@@ -41,3 +41,9 @@ test('a console that throws is ignored', () => {
   const sink = new ConsoleSink({ error() { throw new Error('x'); }, warn() {}, info() {}, debug() {} });
   assert.doesNotThrow(() => sink.write(record('error')));
 });
+
+test('a console line starts with the plugin name', () => {
+  const { sink, printed } = setup();
+  sink.write(record('error'));
+  assert.ok(printed[0].text.startsWith('[Kinetic] '), printed[0].text);
+});

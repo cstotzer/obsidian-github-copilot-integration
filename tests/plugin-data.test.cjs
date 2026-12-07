@@ -189,13 +189,13 @@ test('a load with an unreadable and a newer conversation shows one notice each',
   disk.conversations.files.set('5', JSON.stringify({ formatVersion: 2, ...conversation('5') }));
   await createPlugin(undefined, disk);
   assert.deepEqual(notices, [
-    'Copilot Agents could not read 2 saved conversations. They were left as they are; see the log.',
-    '1 conversation was saved by a newer version of Copilot Agents. Changes to it will not be saved until you update.',
+    'Kinetic could not read 2 saved conversations. They were left as they are; see the log.',
+    '1 conversation was saved by a newer version of Kinetic. Changes to it will not be saved until you update.',
   ]);
   notices.length = 0;
   disk.conversations.files.delete('4');
   await createPlugin(undefined, disk);
-  assert.equal(notices[0], 'Copilot Agents could not read 1 saved conversation. It was left as it is; see the log.');
+  assert.equal(notices[0], 'Kinetic could not read 1 saved conversation. It was left as it is; see the log.');
 });
 
 test('a load without a plugin folder keeps conversations in memory and logs one error', async () => {

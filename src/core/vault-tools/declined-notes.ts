@@ -8,7 +8,7 @@
 import type { Log } from '../diagnostics/logger';
 import { noteLink } from '../notes/note-identity';
 
-const HEAD = '[Copilot Agents plugin note, not written by the user]';
+const HEAD = '[Kinetic plugin note, not written by the user]';
 const TAIL = '[End of plugin note]';
 
 /** What a decline did to one note, for the agent's line. */

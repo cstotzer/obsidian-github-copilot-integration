@@ -712,10 +712,10 @@ export default class CopilotPlugin extends Plugin {
   /** One notice each for conversations that could not be read and ones saved by a newer version (design.md Decision 11). */
   private reportConversationLoad(report: ConversationLoadReport): void {
     if (report.skipped > 0) {
-      new Notice(`Copilot Agents could not read ${report.skipped} saved ${plural(report.skipped, 'conversation', 'conversations')}. ${plural(report.skipped, 'It was', 'They were')} left as ${plural(report.skipped, 'it is', 'they are')}; see the log.`, 10000);
+      new Notice(`Kinetic could not read ${report.skipped} saved ${plural(report.skipped, 'conversation', 'conversations')}. ${plural(report.skipped, 'It was', 'They were')} left as ${plural(report.skipped, 'it is', 'they are')}; see the log.`, 10000);
     }
     if (report.newer > 0) {
-      new Notice(`${report.newer} ${plural(report.newer, 'conversation was', 'conversations were')} saved by a newer version of Copilot Agents. Changes to ${plural(report.newer, 'it', 'them')} will not be saved until you update.`, 10000);
+      new Notice(`${report.newer} ${plural(report.newer, 'conversation was', 'conversations were')} saved by a newer version of Kinetic. Changes to ${plural(report.newer, 'it', 'them')} will not be saved until you update.`, 10000);
     }
   }
 
@@ -726,7 +726,7 @@ export default class CopilotPlugin extends Plugin {
   reportConversationSaveFailure(): void {
     if (this.conversationSaveFailed) return;
     this.conversationSaveFailed = true;
-    new Notice('Copilot Agents could not save a conversation. See the log.', 10000);
+    new Notice('Kinetic could not save a conversation. See the log.', 10000);
   }
 
   /**
@@ -818,7 +818,7 @@ export default class CopilotPlugin extends Plugin {
     });
     service.onFileFailed((failure) => {
       new Notice(
-        `Copilot Agents can't write its log file ${failure.path}: ${failure.reason}. Logs go to the developer console until the log-file path changes.`,
+        `Kinetic can't write its log file ${failure.path}: ${failure.reason}. Logs go to the developer console until the log-file path changes.`,
         10000,
       );
     });
@@ -834,7 +834,7 @@ export default class CopilotPlugin extends Plugin {
       return;
     }
     const error = await openFolder(folder);
-    if (error) new Notice(`Copilot Agents could not open ${folder}: ${error}`);
+    if (error) new Notice(`Kinetic could not open ${folder}: ${error}`);
   }
 
   /** The settings tab with one section per capability (ADR 0014). */
@@ -872,8 +872,8 @@ export default class CopilotPlugin extends Plugin {
 
   private reportSettingsIssue(issue: SettingsIssue): void {
     const message = issue.kind === 'newer-version'
-      ? 'Copilot Agents: settings were saved by a newer version of the plugin. Changes in this session will not be saved.'
-      : 'Copilot Agents: settings could not be read. Changes in this session will not be saved.';
+      ? 'Kinetic: settings were saved by a newer version of the plugin. Changes in this session will not be saved.'
+      : 'Kinetic: settings could not be read. Changes in this session will not be saved.';
     this.logger.forSource('plugin-settings').warn(message, issue);
     new Notice(message, 10000);
   }

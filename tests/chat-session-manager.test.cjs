@@ -614,7 +614,7 @@ test('turn notes: the prompt sent is the user\'s text only; the session options 
     assert.equal(options.promptContext(), null, 'a block is taken once');
   });
   assert.deepEqual(session.sent, ['What did you change?']);
-  assert.match(first, /^\[Copilot Agents plugin note, not written by the user\]\n- The user declined your changes to \[\[VT\/Plan\]\]\. .*\n\[End of plugin note\]$/s);
+  assert.match(first, /^\[Kinetic plugin note, not written by the user\]\n- The user declined your changes to \[\[VT\/Plan\]\]\. .*\n\[End of plugin note\]$/s);
   await turnWith(manager, sessions, runtime, t, 'Thanks', (s, options) => assert.equal(options.promptContext(), null, 'the second turn gets none'));
 });
 

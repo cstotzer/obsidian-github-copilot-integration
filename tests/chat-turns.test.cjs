@@ -979,7 +979,7 @@ test('chat view: after a failed start no session is created; the reply says why 
   await chat.send('hello');
   assert.equal(sessions.length, 0);
   assert.equal(t.messages[1].content, '');
-  assert.match(noteOf(t.messages[1]), /^Error: Copilot isn't running: spawn EACCES\. Use Reconnect in Settings → Copilot Agents → Copilot CLI to try again\.$/);
+  assert.match(noteOf(t.messages[1]), /^Error: Copilot isn't running: spawn EACCES\. Use Reconnect in Settings → Kinetic → Copilot CLI to try again\.$/);
   assert.ok(notices.some((n) => n.includes("Copilot isn't running: spawn EACCES")));
 });
 
@@ -1007,7 +1007,7 @@ test('action: without a CLI a notice says why and points to Reconnect, and the n
   plugin.runtime = manager;
   await plugin.executeAction(editor, appendAction);
   assert.deepEqual(inserted, []);
-  assert.ok(notices.some((n) => n === "Copilot isn't running: GitHub Copilot CLI not found. Please install it. Use Reconnect in Settings → Copilot Agents → Copilot CLI after installing it."));
+  assert.ok(notices.some((n) => n === "Copilot isn't running: GitHub Copilot CLI not found. Please install it. Use Reconnect in Settings → Kinetic → Copilot CLI after installing it."));
 });
 
 test('action: during startup it says Copilot is starting, waits, and then runs', async () => {
@@ -1119,7 +1119,7 @@ test('chat while signed out: no session; the reply says to run copilot login and
   await chat.send('hello');
   assert.equal(sessions.length, 0);
   assert.equal(t.messages[1].content, '');
-  assert.equal(noteOf(t.messages[1]), "Error: Copilot isn't signed in. Run copilot login in a terminal, then use Check again in Settings → Copilot Agents → Copilot CLI.");
+  assert.equal(noteOf(t.messages[1]), "Error: Copilot isn't signed in. Run copilot login in a terminal, then use Check again in Settings → Kinetic → Copilot CLI.");
 });
 
 test('action with a CLI that needs an update: a notice with the versions; the note is unchanged', async () => {
@@ -1264,7 +1264,7 @@ test('chat and action after the restart limit: no session; they say Copilot stop
   world.created.at(-1).crash();
   await settle();
   assert.deepEqual([manager.state.status, manager.state.nextRestartAt], ['crashed', null]);
-  const expected = 'Copilot stopped unexpectedly and was not restarted. Use Reconnect in Settings → Copilot Agents → Copilot CLI.';
+  const expected = 'Copilot stopped unexpectedly and was not restarted. Use Reconnect in Settings → Kinetic → Copilot CLI.';
 
   const { chat, thread: t } = chatOn(manager);
   await chat.send('hello');
@@ -2269,7 +2269,7 @@ test('chat view: a declined note reaches the agent as prompt context of the next
   assert.equal(sessions.length, 1);
   assert.deepEqual(sessions[0].sent, ['What did you change?'], 'the prompt is the user\'s text only');
   const context = optionsSeen[0].promptContext();
-  assert.match(context, /^\[Copilot Agents plugin note, not written by the user\]\n- The user declined your changes to \[\[VT\/Plan\]\]\./);
+  assert.match(context, /^\[Kinetic plugin note, not written by the user\]\n- The user declined your changes to \[\[VT\/Plan\]\]\./);
   sessions[0].emit('session.idle');
   await pending;
 

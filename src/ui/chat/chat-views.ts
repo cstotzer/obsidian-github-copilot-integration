@@ -112,7 +112,7 @@ export class ChatViews {
       deleted = await this.host.deleteStored(id);
     } catch (error) {
       this.host.conversationLog().error('Could not delete the conversation', { id }, error);
-      new Notice('Copilot Agents could not delete the conversation. See the log.', 10000);
+      new Notice('Kinetic could not delete the conversation. See the log.', 10000);
       return false;
     }
     for (const view of views) view.refreshTitle();

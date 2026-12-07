@@ -57,7 +57,7 @@ export function leaveNoticeParts(paths: readonly string[]): NoticePart[] {
 
 /** The notice at the start after reviews were open at the end of the last run. */
 export function restartNotice(count: number): string {
-  return `Copilot Agents: the agent's changes in ${notes(count)} from the last session were kept. Reviews end when Obsidian restarts.`;
+  return `Kinetic: the agent's changes in ${notes(count)} from the last session were kept. Reviews end when Obsidian restarts.`;
 }
 
 export const NO_ACTIVE_NOTE_NOTICE: NoticePart[] = ["Open a note to decline the agent's changes in it."];
