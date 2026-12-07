@@ -102,7 +102,8 @@ const dropdown = (name) => ui.setting(name).controls.find((c) => c.kind === 'dro
 test('the tab shows the sections Copilot CLI, Chat, Conversations, Vault tools, Editor actions and Diagnostics, each setting under its owner', async () => {
   const { plugin } = await loadPlugin({ cliPathOverride: true });
   plugin.availableModels = models;
-  openTab(plugin);
+  // "Use login shell environment" is shown on macOS and Linux only; do not depend on the host.
+  openTab(plugin, { platform: 'darwin' });
   // The section headings in this order; the action blocks' own headings sit between Editor actions and Diagnostics.
   // MODIFIED by vault-read-tools: "Vault tools" between Chat and Editor actions.
   // MODIFIED by conversation-retention: "Conversations" between Chat and Vault tools.
