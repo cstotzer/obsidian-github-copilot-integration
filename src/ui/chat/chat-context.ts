@@ -1,5 +1,5 @@
 // The context a chat message carries (chat-view-split, design.md Q1; vault-context):
-// the active note and its chip, the selection pinned with "Send to Copilot Chat",
+// the active note and its chip, the selection pinned with "Send to Kinetic chat",
 // the removal of the active note's chip, and the context read for a send. A plain
 // class the chat view builds; it reaches the view's data through its deps.
 import type { ChatViewHost } from './chat-view-host';
@@ -100,7 +100,7 @@ export class ChatContext {
     chipRow.render({ items, removedActive: source.activeRemoved && note ? { path: note.path, name: note.name } : null });
   }
 
-  /** Pins `selection` to the next message and focuses the input ("Send to Copilot Chat"). */
+  /** Pins `selection` to the next message and focuses the input ("Send to Kinetic chat"). */
   pin(selection: SelectionContext): void {
     const input = this.deps.input();
     if (!input) return;

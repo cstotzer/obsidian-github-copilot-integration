@@ -72,8 +72,8 @@ const mocks = {
   './inline-edit-popup': { InlineEditPopup: FakeInlineEditPopup },
   './ui/editor/inline-diff-view': { inlineDiffField: {}, showInlineDiff: async (...args) => { editorStubs.diffs.push(args.slice(1)); return 'keep'; } },
   './core/chat-session/session-manager': {},
-  './ui/chat/chat-view': { CopilotChatView: FakeChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
-  './chat-view': { CopilotChatView: FakeChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' },
+  './ui/chat/chat-view': { CopilotChatView: FakeChatView, VIEW_TYPE_COPILOT_CHAT: 'kinetic-chat' },
+  './chat-view': { CopilotChatView: FakeChatView, VIEW_TYPE_COPILOT_CHAT: 'kinetic-chat' },
   fs: { existsSync: () => false, mkdirSync: () => {} },
 };
 // editor-actions.ts imports the editor modules by their own paths and main.ts by ui/editor/...; loadSource matches the specifier as written, so one stub sits under each.
@@ -93,7 +93,7 @@ function createPlugin() {
   useRecordingLogger(plugin);
   // Field initializers do not run without the constructor.
   Object.defineProperty(plugin, 'toolRules', { value: new ToolRuleRegistry() });
-  const registered = { extensions: [], commands: [], commandObjects: [], tabs: 0, views: [], ribbon: 0, order: [], vaultEvents: [], localStorage: {}, activeFile: null };
+  const registered = { extensions: [], commands: [], commandObjects: [], tabs: 0, views: [], hoverSources: [], ribbon: 0, order: [], vaultEvents: [], localStorage: {}, activeFile: null };
   plugin.manifest = require('../manifest.json');
   plugin.app = {
     vault: { getName: () => 'Vault', adapter: {}, on: (name, callback) => { registered.vaultEvents.push([name, callback]); return {}; } },
@@ -105,6 +105,7 @@ function createPlugin() {
   plugin.addSettingTab = () => { registered.tabs++; registered.order.push('settings tab'); };
   plugin.registerEditorExtension = (extension) => { registered.extensions.push(extension); };
   plugin.registerView = (type) => { registered.views.push(type); registered.order.push('view'); };
+  plugin.registerHoverLinkSource = (type, info) => { registered.hoverSources.push([type, info.display]); };
   plugin.addRibbonIcon = () => { registered.ribbon++; };
   plugin.registerDomEvent = () => {};
   plugin.registerEvent = () => {};
@@ -127,12 +128,13 @@ test('commands, the chat view and the settings tab exist while the CLI is still 
   const { plugin, registered, gate } = createPlugin();
   await plugin.onload();
   assert.equal(registered.tabs, 1);
-  assert.deepEqual(registered.views, ['copilot-chat']);
+  assert.deepEqual(registered.views, ['kinetic-chat']);
+  assert.deepEqual(registered.hoverSources, [['kinetic-chat', 'Kinetic chat']]);
   assert.equal(registered.ribbon, 1);
-  for (const id of ['open-copilot-chat', 'toggle-copilot-chat', 'toggle-verbose-transcript', 'copilot-action-palette', 'copilot-inline-edit']) {
+  for (const id of ['open-chat', 'toggle-chat', 'toggle-verbose-transcript', 'action-palette', 'inline-edit', 'decline-agent-changes']) {
     assert.ok(registered.commands.includes(id), id);
   }
-  assert.ok(registered.commands.some((id) => id.startsWith('copilot-') && id !== 'copilot-action-palette' && id !== 'copilot-inline-edit'), 'the action commands');
+  assert.ok(registered.commands.some((id) => id.startsWith('action-') && id !== 'action-palette'), 'the action commands');
   await settle();
   assert.equal(plugin.runtime.state.status, 'starting', 'onload returned before the CLI started');
 
@@ -142,12 +144,12 @@ test('commands, the chat view and the settings tab exist while the CLI is still 
   await plugin.runtime.shutdown();
 });
 
-test('the fixed commands, besides one per action, none with a default hotkey (baseline, plus undo-last-agent-edit and the conversation-list commands)', async () => {
+test('the fixed commands, besides one per action, none with a default hotkey (baseline, plus decline-agent-changes and the conversation-list commands)', async () => {
   const { plugin, registered, gate } = createPlugin();
   await plugin.onload();
-  const actionIds = new Set(plugin.settingsStore.get('actions').actions.map((a) => 'copilot-' + a.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')));
+  const actionIds = new Set(plugin.settingsStore.get('actions').actions.map((a) => 'action-' + a.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')));
   assert.deepEqual(registered.commands.filter((id) => !actionIds.has(id)),
-    ['open-copilot-chat', 'toggle-copilot-chat', 'toggle-verbose-transcript', 'open-conversation-history', 'rename-current-conversation', 'delete-current-conversation', 'copilot-action-palette', 'copilot-inline-edit', 'undo-last-agent-edit']);
+    ['open-chat', 'toggle-chat', 'toggle-verbose-transcript', 'open-conversation-history', 'rename-current-conversation', 'delete-current-conversation', 'action-palette', 'inline-edit', 'decline-agent-changes']);
   assert.ok(registered.commandObjects.every((c) => c.hotkeys === undefined));
   gate.resolve();
   await settle();
@@ -187,7 +189,7 @@ function chatWorkspace(plugin, { open = 0 } = {}) {
   };
   for (let i = 0; i < open; i++) leaves.push(newLeaf());
   const workspace = plugin.app.workspace;
-  workspace.getLeavesOfType = (type) => (type === 'copilot-chat' ? [...leaves] : []);
+  workspace.getLeavesOfType = (type) => (type === 'kinetic-chat' ? [...leaves] : []);
   workspace.getRightLeaf = (split) => {
     calls.push(`getRightLeaf ${split}`);
     return { setViewState: async (state) => { calls.push(`setViewState ${state.type} ${state.active}`); leaves.push(newLeaf()); } };
@@ -210,18 +212,18 @@ async function loaded(options) {
   return { ...world, ...chat, ribbon, handlers, command, finish };
 }
 
-test('chat opens from the ribbon and "Open chat": a right leaf of type copilot-chat is opened and focused when none is open', async () => {
+test('chat opens from the ribbon and "Open chat": a right leaf of type kinetic-chat is opened and focused when none is open', async () => {
   const world = await loaded();
-  assert.deepEqual([world.ribbon.icon, world.ribbon.title], ['message-square', 'Open Copilot Chat']);
+  assert.deepEqual([world.ribbon.icon, world.ribbon.title], ['message-square', 'Open Kinetic chat']);
   world.ribbon.callback();
   await settle();
-  assert.deepEqual(world.calls, ['getRightLeaf false', 'setViewState copilot-chat true', ['setActiveLeaf', 0, { focus: true }]]);
+  assert.deepEqual(world.calls, ['getRightLeaf false', 'setViewState kinetic-chat true', ['setActiveLeaf', 0, { focus: true }]]);
   assert.equal(world.leaves.length, 1);
 
   const second = await loaded();
-  second.command('open-copilot-chat').callback();
+  second.command('open-chat').callback();
   await settle();
-  assert.deepEqual(second.calls, ['getRightLeaf false', 'setViewState copilot-chat true', ['setActiveLeaf', 0, { focus: true }]]);
+  assert.deepEqual(second.calls, ['getRightLeaf false', 'setViewState kinetic-chat true', ['setActiveLeaf', 0, { focus: true }]]);
   await world.finish();
   await second.finish();
 });
@@ -230,7 +232,7 @@ test('chat opens from the ribbon and "Open chat": an open chat is focused and no
   const world = await loaded({ open: 1 });
   world.ribbon.callback();
   await settle();
-  world.command('open-copilot-chat').callback();
+  world.command('open-chat').callback();
   await settle();
   assert.deepEqual(world.calls, [['setActiveLeaf', 0, { focus: true }], ['setActiveLeaf', 0, { focus: true }]]);
   assert.equal(world.leaves.length, 1);
@@ -239,19 +241,19 @@ test('chat opens from the ribbon and "Open chat": an open chat is focused and no
 
 test('"Toggle chat" detaches every chat leaf when some are open, and opens one when none is', async () => {
   const world = await loaded({ open: 2 });
-  world.command('toggle-copilot-chat').callback();
+  world.command('toggle-chat').callback();
   await settle();
   assert.deepEqual(world.calls, ['detach', 'detach']);
   assert.equal(world.leaves.length, 0);
   world.calls.length = 0;
-  world.command('toggle-copilot-chat').callback();
+  world.command('toggle-chat').callback();
   await settle();
-  assert.deepEqual(world.calls, ['getRightLeaf false', 'setViewState copilot-chat true', ['setActiveLeaf', 0, { focus: true }]]);
+  assert.deepEqual(world.calls, ['getRightLeaf false', 'setViewState kinetic-chat true', ['setActiveLeaf', 0, { focus: true }]]);
   assert.equal(world.leaves.length, 1);
   await world.finish();
 });
 
-test('the editor menu adds "Send to Copilot Chat" only with a selection; its click hands the chat view the text, the note and the lines', async () => {
+test('the editor menu adds "Send to Kinetic chat" only with a selection; its click hands the chat view the text, the note and the lines', async () => {
   const world = await loaded({ open: 1 });
   const handed = [];
   world.leaves[0].view.setContextAndFocus = (selection) => handed.push(selection);
@@ -263,7 +265,7 @@ test('the editor menu adds "Send to Copilot Chat" only with a selection; its cli
   assert.equal(items.length, 0, 'no selection: no item');
   world.handlers['editor-menu'](menu, { getSelection: () => 'words' }, view);
   assert.equal(items.length, 1);
-  assert.deepEqual([items[0].title, items[0].icon], ['Send to Copilot Chat', 'message-square']);
+  assert.deepEqual([items[0].title, items[0].icon], ['Send to Kinetic chat', 'message-square']);
   items[0].click();
   await settle();
   // selectionLines is the stubbed adapter function ('./adapters/obsidian/active-note'): { fromLine: 1, toLine: 1 }.
@@ -406,7 +408,7 @@ test('onload creates the vault tools on the settings store, registers their read
 
 // ── turn-review: the command "Decline agent changes in this note" (design.md Decision 11, task 4.3) ──
 
-test('the command: same id as the old undo command, the new name, no hotkey; no active note, no review, a decline, and two conversations', async () => {
+test('the command: id decline-agent-changes, its name, no hotkey; no active note, no review, a decline, and two conversations', async () => {
   const { fakeVault } = require('./helpers/fake-vault.cjs');
   const { plugin, registered, gate } = createPlugin();
   const vault = fakeVault({ notes: { 'VT/Plan.md': 'plan after', 'VT/Other.md': 'other' } });
@@ -415,7 +417,7 @@ test('the command: same id as the old undo command, the new name, no hotkey; no 
   plugin.app.vault.getFileByPath = (path) => (vault.stat(path) ? { path } : null);
   plugin.app.workspace.openLinkText = async (...args) => { opened.push(args); };
   await plugin.onload();
-  const command = registered.commandObjects.find((c) => c.id === 'undo-last-agent-edit');
+  const command = registered.commandObjects.find((c) => c.id === 'decline-agent-changes');
   assert.equal(command.name, 'Decline agent changes in this note');
   assert.equal(command.hotkeys, undefined);
   assert.equal(typeof command.callback, 'function');
@@ -477,7 +479,7 @@ test('the command: a note the agent created and nothing typed is moved to the tr
   Object.defineProperty(plugin, 'vaultPort', { value: vault });
   plugin.app.vault.getFileByPath = (path) => (vault.stat(path) ? { path } : null);
   await plugin.onload();
-  const command = registered.commandObjects.find((c) => c.id === 'undo-last-agent-edit');
+  const command = registered.commandObjects.find((c) => c.id === 'decline-agent-changes');
   plugin.chatViewsInstance = { shownConversationId: () => 'conv-1' };
   plugin.conversations = { data: { threads: [{ id: 'conv-1', model: 'auto', messages: [], created: 0, updated: 0 }] } };
   const { reviews, journal } = plugin.vaultTools;
@@ -532,7 +534,7 @@ async function saveWorld() {
     const original = vault[name].bind(vault);
     vault[name] = (...args) => { order.push(name); return original(...args); };
   }
-  const command = registered.commandObjects.find((c) => c.id === 'undo-last-agent-edit');
+  const command = registered.commandObjects.find((c) => c.id === 'decline-agent-changes');
   const run = async (path) => { registered.activeFile = { path, extension: 'md' }; notices.length = 0; command.callback(); await settle(); return notices.slice(); };
   const finish = async () => { gate.resolve(); await settle(); await plugin.runtime.shutdown(); };
   return { plugin, vault, reviews, record, leaf, order, entries, run, finish };
@@ -629,19 +631,19 @@ test('reviews: the vault\'s rename and delete events reach the review set', asyn
 
 test('reviews: the count is written on open and close; a start with a stored count of 3 shows the restart notice and writes 0', async () => {
   const { plugin, registered, gate } = createPlugin();
-  registered.localStorage['copilot-agents-open-reviews'] = 3;
+  registered.localStorage['kinetic-open-reviews'] = 3;
   notices.length = 0;
   await plugin.onload();
   assert.ok(notices.includes("Copilot Agents: the agent's changes in 3 notes from the last session were kept. Reviews end when Obsidian restarts."));
-  assert.equal(registered.localStorage['copilot-agents-open-reviews'], undefined, 'written back as 0 (removed)');
+  assert.equal(registered.localStorage['kinetic-open-reviews'], undefined, 'written back as 0 (removed)');
   const { reviews, journal } = plugin.vaultTools;
   reviews.bind('a', 'conv-1', 't1');
   journal.record({ id: 'a', tool: 'vault_edit_note', path: 'VT/Plan.md', before: 'x', after: 'y' });
   reviews.bind('b', 'conv-1', 't1');
   journal.record({ id: 'b', tool: 'vault_edit_note', path: 'VT/Other.md', before: 'x', after: 'y' });
-  assert.equal(registered.localStorage['copilot-agents-open-reviews'], 2);
+  assert.equal(registered.localStorage['kinetic-open-reviews'], 2);
   reviews.acceptAll('conv-1', 'switch');
-  assert.equal(registered.localStorage['copilot-agents-open-reviews'], undefined);
+  assert.equal(registered.localStorage['kinetic-open-reviews'], undefined);
   gate.resolve();
   await settle();
   await plugin.runtime.shutdown();
@@ -649,7 +651,7 @@ test('reviews: the count is written on open and close; a start with a stored cou
 
 test('reviews: a start with a stored count of 0 shows no notice; a stored 1 says "1 note" and logs the restart', async () => {
   const none = createPlugin();
-  none.registered.localStorage['copilot-agents-open-reviews'] = 0;
+  none.registered.localStorage['kinetic-open-reviews'] = 0;
   notices.length = 0;
   await none.plugin.onload();
   assert.ok(!notices.some((text) => text.includes('from the last session')));
@@ -658,7 +660,7 @@ test('reviews: a start with a stored count of 0 shows no notice; a stored 1 says
   await none.plugin.runtime.shutdown();
 
   const one = createPlugin();
-  one.registered.localStorage['copilot-agents-open-reviews'] = 1;
+  one.registered.localStorage['kinetic-open-reviews'] = 1;
   const entries = useRecordingLogger(one.plugin);
   one.plugin.logger.setFileSink = () => {}; // keep the recording sink through onload
   notices.length = 0;
@@ -876,17 +878,17 @@ async function loadedEditorPlugin() {
   return { ...harness, sessions, editor, edits, command, finish };
 }
 
-test('each action is a command copilot-<slug> named "<icon> <name>" whose callback runs the action in its own session', async () => {
+test('each action is a command action-<slug> named "<icon> <name>" whose callback runs the action in its own session', async () => {
   const { plugin, command, editor, sessions, finish } = await loadedEditorPlugin();
   const actions = plugin.settingsStore.get('actions').actions;
   assert.ok(actions.length > 0);
   for (const action of actions) {
-    const slug = 'copilot-' + action.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const slug = 'action-' + action.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     assert.equal(command(slug)?.name, `${action.icon} ${action.name}`, slug);
   }
-  assert.equal(command('copilot-fix-spelling-and-grammar')?.name, '📖 Fix spelling and grammar');
+  assert.equal(command('action-fix-spelling-and-grammar')?.name, '📖 Fix spelling and grammar');
   const summarize = actions.find((a) => a.name === 'Summarize');
-  await command('copilot-summarize').editorCallback(editor);
+  await command('action-summarize').editorCallback(editor);
   await settle();
   assert.equal(sessions.length, 1);
   assert.equal(sessions[0].options.systemMessage, summarize.system);
@@ -894,10 +896,40 @@ test('each action is a command copilot-<slug> named "<icon> <name>" whose callba
   await finish();
 });
 
+// rename-kinetic-runtime Q2: Obsidian replaces a command with the same id, and prefixes the id it is given.
+test('actions named like a built-in command or like each other get numbered command ids, with a warning each', async () => {
+  const { plugin, registered, gate } = createPlugin();
+  const entries = useRecordingLogger(plugin);
+  plugin.logger.setFileSink = () => {}; // keep the recording sink through onload
+  const own = (name, prompt) => ({ name, icon: '*', system: 's', prompt });
+  plugin.loadSettings = async function () {
+    this.settingsStore = storeWith({ actions: [own('Palette', 'p'), own('Summarize', 'one'), own('Summarize', 'two')] });
+  };
+  plugin.addCommand = (command) => {
+    registered.commands.push(command.id);
+    registered.commandObjects.push({ ...command });
+    command.id = `kinetic:${command.id}`;
+  };
+  await plugin.onload();
+  const named = (id) => registered.commandObjects.find((c) => c.id === id)?.name;
+  assert.equal(named('action-palette'), 'Action palette');
+  assert.equal(named('action-palette-2'), '* Palette');
+  assert.equal(named('action-summarize'), '* Summarize');
+  assert.equal(named('action-summarize-2'), '* Summarize');
+  assert.equal(new Set(registered.commands).size, registered.commands.length, 'no id twice');
+  assert.deepEqual(entries.filter((e) => e.source === 'editor-actions' && e.level === 'warn').map((e) => e.text), [
+    'Action "Palette" got command id action-palette-2: action-palette is already taken',
+    'Action "Summarize" got command id action-summarize-2: action-summarize is already taken',
+  ]);
+  gate.resolve();
+  await settle();
+  await plugin.runtime.shutdown();
+});
+
 test('the action palette opens a modal listing the actions as "<icon> <name>"; the chosen action runs', async () => {
   const { plugin, command, editor, sessions, finish } = await loadedEditorPlugin();
   const actions = plugin.settingsStore.get('actions').actions;
-  command('copilot-action-palette').editorCallback(editor);
+  command('action-palette').editorCallback(editor);
   assert.equal(editorStubs.modals.length, 1, 'the modal opened');
   const modal = editorStubs.modals[0];
   assert.equal(modal.placeholder, 'Choose an action...');
@@ -913,7 +945,7 @@ test('the action palette opens a modal listing the actions as "<icon> <name>"; t
 test('inline edit opens the popup at the selection with the model catalog and the default model; a second open dismisses the first', async () => {
   const { plugin, command, editor, finish } = await loadedEditorPlugin();
   plugin.availableModels = [{ id: 'm1', name: 'Model 1' }];
-  command('copilot-inline-edit').editorCallback(editor);
+  command('inline-edit').editorCallback(editor);
   assert.equal(editorStubs.popups.length, 1);
   const [first] = editorStubs.popups;
   assert.equal(first.view, editor.cm);
@@ -922,7 +954,7 @@ test('inline edit opens the popup at the selection with the model catalog and th
   assert.equal(first.defaultModel, plugin.settingsStore.get('actions').defaultModel);
   assert.equal(first.shown, 1);
   assert.equal(first.dismissed, 0);
-  command('copilot-inline-edit').editorCallback(editor);
+  command('inline-edit').editorCallback(editor);
   assert.equal(editorStubs.popups.length, 2);
   assert.equal(first.dismissed, 1, 'the first popup was dismissed');
   assert.equal(editorStubs.popups[1].shown, 1);
@@ -935,7 +967,7 @@ test('inline edit without a CodeMirror editor shows a notice and opens no popup'
   const { command, editor, finish } = await loadedEditorPlugin();
   notices.length = 0;
   delete editor.cm;
-  command('copilot-inline-edit').editorCallback(editor);
+  command('inline-edit').editorCallback(editor);
   assert.equal(editorStubs.popups.length, 0);
   assert.deepEqual(notices, ['Unable to open inline edit for this editor.']);
   await finish();
@@ -943,7 +975,7 @@ test('inline edit without a CodeMirror editor shows a notice and opens no popup'
 
 test('inline edit in append mode runs an action with the fixed system prompt and the chosen model, and appends below the selection', async () => {
   const { command, editor, sessions, edits, finish } = await loadedEditorPlugin();
-  command('copilot-inline-edit').editorCallback(editor);
+  command('inline-edit').editorCallback(editor);
   const [popup] = editorStubs.popups;
   popup.onSubmit('Make it shorter', 'append', 'model-x');
   assert.equal(popup.dismissed, 1, 'the popup closes on submit');
@@ -959,7 +991,7 @@ test('inline edit in append mode runs an action with the fixed system prompt and
 
 test('inline edit in replace mode runs the same action with replaceSelection: the result goes through the diff review and replaces the selection', async () => {
   const { command, editor, sessions, edits, finish } = await loadedEditorPlugin();
-  command('copilot-inline-edit').editorCallback(editor);
+  command('inline-edit').editorCallback(editor);
   editorStubs.popups[0].onSubmit('Rewrite', 'replace', 'model-y');
   await settle();
   assert.equal(sessions[0].options.model, 'model-y');

@@ -6,7 +6,7 @@ import type { App } from 'obsidian';
 import type { ReviewCountStore } from '../../core/ports/review-count';
 
 /** The local storage key. */
-export const REVIEW_COUNT_KEY = 'copilot-agents-open-reviews';
+export const REVIEW_COUNT_KEY = 'kinetic-open-reviews';
 
 export class ObsidianReviewCount implements ReviewCountStore {
   constructor(private readonly app: App) {}

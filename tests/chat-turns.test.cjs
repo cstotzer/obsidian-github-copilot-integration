@@ -96,7 +96,7 @@ const { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE, CHAT_SYSTEM_
 mocks['../../core/chat-session/session-manager'] = { ChatSessionManager, chatSystemMessage, CHAT_SYSTEM_MESSAGE };
 const { CopilotChatView } = loadSource('ui/chat/chat-view.ts', mocks);
 const { SentNotes } = loadSource('core/vault-context/sent-notes.ts', mocks);
-mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'kinetic-chat' };
 mocks['./chat-view'] = mocks['./ui/chat/chat-view'];
 const Plugin = loadSource('main.ts', mocks).default;
 const { sendSelectionToChat, sendSelectionMenu } = loadSource('ui/chat/send-selection.ts', mocks);
@@ -1504,7 +1504,7 @@ test('chat view: a clicked note link opens from the vault root; Cmd/Ctrl or a mi
   assert.equal(triggered.length, 2);
   const [name, info] = triggered[0];
   assert.equal(name, 'hover-link');
-  assert.deepEqual([info.event, info.source, info.hoverParent, info.targetEl, info.linktext, info.sourcePath], [hover, 'copilot-chat', chat, link, 'Meeting notes#Agenda', '']);
+  assert.deepEqual([info.event, info.source, info.hoverParent, info.targetEl, info.linktext, info.sourcePath], [hover, 'kinetic-chat', chat, link, 'Meeting notes#Agenda', '']);
   assert.deepEqual([triggered[1][1].targetEl, triggered[1][1].linktext, triggered[1][1].sourcePath], [embed, 'Plan', '']);
 });
 
@@ -4176,7 +4176,7 @@ test('context chips: the pinned selection shows after the note and leaves when i
   assert.equal(chat.context.selection, null);
 });
 
-test('context chips: "Send to Copilot Chat" gives the pinned selection its path and lines, and focuses the input', () => {
+test('context chips: "Send to Kinetic chat" gives the pinned selection its path and lines, and focuses the input', () => {
   const { chat } = createChat();
   chat.setContextAndFocus({ text: 'picked', sourceFile: 'Ideas', path: 'Notes/Ideas.md', fromLine: 3, toLine: 4 });
   assert.deepEqual(chat.context.selection, { text: 'picked', sourceFile: 'Ideas', path: 'Notes/Ideas.md', fromLine: 3, toLine: 4 });
@@ -4798,7 +4798,7 @@ test('log: a disconnect that rejects is logged at error from editor-actions as "
   assert.ok(logged.some((e) => e.level === 'error' && e.source === 'editor-actions' && e.text.startsWith('Error disconnecting session: Error: socket closed')), JSON.stringify(logged));
 });
 
-test('editor menu: "Send to Copilot Chat" is offered for text, not for a blank selection', () => {
+test('editor menu: "Send to Kinetic chat" is offered for text, not for a blank selection', () => {
   const offered = (selection) => {
     const titles = [];
     const menu = { addItem: (cb) => { const it = { setTitle(t) { titles.push(t); return it; }, setIcon: () => it, onClick: () => it }; cb(it); } };
@@ -4808,4 +4808,10 @@ test('editor menu: "Send to Copilot Chat" is offered for text, not for a blank s
   assert.equal(offered('words'), 1);
   assert.equal(offered(''), 0);
   assert.equal(offered('  \n\t '), 0);
+});
+
+test('the chat view is of type kinetic-chat and its tab reads "Kinetic chat"', () => {
+  const view = new CopilotChatView({}, fakeChatHost({ logger: testLogger }));
+  assert.equal(view.getViewType(), 'kinetic-chat');
+  assert.equal(view.getDisplayText(), 'Kinetic chat');
 });

@@ -39,7 +39,7 @@ export class ChatViews {
     return this.list().some((view) => view !== except && view.run.currentThreadId === id);
   }
 
-  /** The first chat leaf that is a loaded chat view; a deferred leaf is loaded first ("Send to Copilot Chat"). */
+  /** The first chat leaf that is a loaded chat view; a deferred leaf is loaded first ("Send to Kinetic chat"). */
   async firstLeafView(): Promise<CopilotChatView | undefined> {
     for (const leaf of this.host.workspace().getLeavesOfType(VIEW_TYPE_COPILOT_CHAT)) {
       await leaf.loadIfDeferred();

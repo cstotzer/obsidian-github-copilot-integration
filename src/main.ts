@@ -1,4 +1,4 @@
-import { Editor, FileSystemAdapter, Plugin, Notice, type MarkdownView, type TAbstractFile } from 'obsidian';
+import { Editor, FileSystemAdapter, Plugin, Notice, type MarkdownView, type TAbstractFile, type Command } from 'obsidian';
 import type { CopilotSession } from './core/ports/copilot-session';
 import { existsSync } from 'fs';
 import { homedir } from 'os';
@@ -12,7 +12,7 @@ import { sendSelectionMenu, type WorkspaceWithEditorMenu } from './ui/chat/send-
 import type { ChatViewHost } from './ui/chat/chat-view-host';
 import { EditorActions } from './ui/editor/editor-actions';
 import type { CopilotAction } from './core/actions/actions';
-import { actionCommandId } from './core/actions/run';
+import { actionCommandId, actionCommandIds } from './core/actions/run';
 import { actionsSection, type ActionSettings } from './core/actions/settings';
 import { chatSection } from './core/chat/settings';
 import { chatSessionSection, type ChatSessionSettings } from './core/chat-session/settings';
@@ -288,27 +288,34 @@ export default class CopilotPlugin extends Plugin {
       (leaf) => new CopilotChatView(leaf, this.chatViewHost())
     );
     // Links in chat replies show a page preview on hover (with Ctrl/Cmd, like other views).
-    this.registerHoverLinkSource?.(VIEW_TYPE_COPILOT_CHAT, { display: 'Copilot Chat', defaultMod: true });
+    this.registerHoverLinkSource?.(VIEW_TYPE_COPILOT_CHAT, { display: 'Kinetic chat', defaultMod: true });
 
     // Add ribbon icon for chat
-    this.addRibbonIcon('message-square', 'Open Copilot Chat', () => {
+    this.addRibbonIcon('message-square', 'Open Kinetic chat', () => {
       void this.chatViews.activate();
     });
 
     // Listen for Escape to abort streaming
     this.registerDomEvent(activeDocument, 'keydown', this.editorActions.onKeydown);
 
+    // The built-in command ids, which no action's command may take (editor-actions).
+    const builtInIds = new Set<string>();
+    const addBuiltInCommand = (command: Command): void => {
+      builtInIds.add(command.id); // before addCommand, which prefixes the id with the plugin's
+      this.addCommand(command);
+    };
+
     // Chat commands
-    this.addCommand({
-      id: 'open-copilot-chat',
+    addBuiltInCommand({
+      id: 'open-chat',
       name: 'Open chat',
       callback: () => {
         void this.chatViews.activate();
       },
     });
 
-    this.addCommand({
-      id: 'toggle-copilot-chat',
+    addBuiltInCommand({
+      id: 'toggle-chat',
       name: 'Toggle chat',
       callback: () => {
         void this.chatViews.toggle();
@@ -316,7 +323,7 @@ export default class CopilotPlugin extends Plugin {
     });
 
     // Compact or verbose transcript, per chat view (chat-transcript); no default hotkey.
-    this.addCommand({
+    addBuiltInCommand({
       id: 'toggle-verbose-transcript',
       name: 'Toggle verbose transcript',
       callback: () => {
@@ -325,14 +332,14 @@ export default class CopilotPlugin extends Plugin {
     });
 
     // Conversation history and rename (conversation-list, design.md Decision 9); no default hotkeys.
-    this.addCommand({
+    addBuiltInCommand({
       id: 'open-conversation-history',
       name: 'Open conversation history',
       callback: () => {
         void this.chatViews.withView((view) => view.openHistory());
       },
     });
-    this.addCommand({
+    addBuiltInCommand({
       id: 'rename-current-conversation',
       name: 'Rename current conversation',
       callback: () => {
@@ -340,7 +347,7 @@ export default class CopilotPlugin extends Plugin {
       },
     });
     // conversation-delete (design.md Decision 5); no default hotkey.
-    this.addCommand({
+    addBuiltInCommand({
       id: 'delete-current-conversation',
       name: 'Delete current conversation',
       callback: () => {
@@ -349,8 +356,8 @@ export default class CopilotPlugin extends Plugin {
     });
 
     // Action Palette
-    this.addCommand({
-      id: 'copilot-action-palette',
+    addBuiltInCommand({
+      id: 'action-palette',
       name: 'Action palette',
       editorCallback: (editor: Editor) => {
         this.editorActions.openPalette(editor);
@@ -358,8 +365,8 @@ export default class CopilotPlugin extends Plugin {
     });
 
     // Inline edit command
-    this.addCommand({
-      id: 'copilot-inline-edit',
+    addBuiltInCommand({
+      id: 'inline-edit',
       name: 'Inline edit',
       editorCallback: (editor: Editor) => {
         this.editorActions.openInlineEdit(editor);
@@ -367,9 +374,8 @@ export default class CopilotPlugin extends Plugin {
     });
 
     // Declines the agent's changes in the active note (turn-review, Decision 11); no default hotkey.
-    // The id stays `undo-last-agent-edit`, so a hotkey the user set for the old command still runs this one.
-    this.addCommand({
-      id: 'undo-last-agent-edit',
+    addBuiltInCommand({
+      id: 'decline-agent-changes',
       name: 'Decline agent changes in this note',
       callback: () => {
         void this.declineActiveNote();
@@ -382,13 +388,20 @@ export default class CopilotPlugin extends Plugin {
     );
 
     // Register individual action commands
-    for (const action of this.settingsStore.get('actions').actions) {
+    const { actions } = this.settingsStore.get('actions');
+    const actionIds = actionCommandIds(actions, builtInIds);
+    actions.forEach((action, index) => {
+      const id = actionIds[index];
+      const baseId = actionCommandId(action);
+      if (id !== baseId) {
+        this.logger.forSource('editor-actions').warn(`Action "${action.name}" got command id ${id}: ${baseId} is already taken`);
+      }
       this.addCommand({
-        id: actionCommandId(action),
+        id,
         name: action.icon + ' ' + action.name,
         editorCallback: (editor: Editor) => this.editorActions.run(editor, action),
       });
-    }
+    });
 
     // Everything is registered: find and start the CLI in the background (F6).
     void this.runtime.start();

@@ -71,7 +71,23 @@ export function inlineEditAction(instruction: string, mode: InlineEditMode, mode
   };
 }
 
-/** The command id of an action: `copilot-` and its name in lower case, runs of other characters as one hyphen. */
+/** The command id of an action: `action-` and its name in lower case, runs of other characters as one hyphen. */
 export function actionCommandId(action: CopilotAction): string {
-  return 'copilot-' + action.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  return 'action-' + action.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+}
+
+/**
+ * Each action's command id, in list order. An id in `taken` or given to an
+ * earlier action gets the first free `-2`, `-3`, …, because a second command
+ * with the same id replaces the first (rename-kinetic-runtime, Q2).
+ */
+export function actionCommandIds(actions: readonly CopilotAction[], taken: ReadonlySet<string>): string[] {
+  const used = new Set(taken);
+  return actions.map((action) => {
+    const base = actionCommandId(action);
+    let id = base;
+    for (let n = 2; used.has(id); n++) id = `${base}-${n}`;
+    used.add(id);
+    return id;
+  });
 }

@@ -38,7 +38,7 @@ function setup(files = [], { inScope = () => true, basePath } = {}) {
   };
   const parent = {};
   const noteNames = new NoteNameIndex(() => files.filter((f) => /\.md$/i.test(f)), logger.forSource('chat-session'));
-  const notes = new NoteActions({ log: (source) => logger.forSource(source), noteNames: () => noteNames, noteInScope: inScope }, { app: () => app, hoverParent: parent, hoverSource: 'copilot-chat' });
+  const notes = new NoteActions({ log: (source) => logger.forSource(source), noteNames: () => noteNames, noteInScope: inScope }, { app: () => app, hoverParent: parent, hoverSource: 'kinetic-chat' });
   return { notes, app, opened, triggered, entries, parent };
 }
 
@@ -85,7 +85,7 @@ test('note actions: a hover triggers the page preview with the view as hover par
   assert.equal(triggered.length, 1);
   const [name, info] = triggered[0];
   assert.equal(name, 'hover-link');
-  assert.deepEqual([info.event, info.source, info.hoverParent, info.targetEl, info.linktext, info.sourcePath], [event, 'copilot-chat', parent, el, 'Plan#Agenda', '']);
+  assert.deepEqual([info.event, info.source, info.hoverParent, info.targetEl, info.linktext, info.sourcePath], [event, 'kinetic-chat', parent, el, 'Plan#Agenda', '']);
 });
 
 test('note actions: Insert without a note shows its notice', () => {

@@ -1,7 +1,7 @@
 // The chips above the chat input (vault-context, design.md Decisions 7 and 8):
 // the active Markdown note (or its live selection) with a close button, a
 // muted restore chip after it was removed, and the selection sent with "Send
-// to Copilot Chat". The chat view decides what shows; this only draws it.
+// to Kinetic chat". The chat view decides what shows; this only draws it.
 import type { ContextItem } from '../../core/vault-context/items';
 import { approximateChars } from '../../core/vault-context/prompt';
 import type { RenderContext } from './context';

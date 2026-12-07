@@ -18,7 +18,7 @@ export interface RuntimeSettings {
 }
 
 /** The secret-storage id of "Environment variables" (KEY=value lines). */
-export const CLI_ENVIRONMENT_SECRET_ID = 'copilot-agents-cli-environment';
+export const CLI_ENVIRONMENT_SECRET_ID = 'kinetic-cli-environment';
 
 export const runtimeSection: SettingsSection<RuntimeSettings> = {
   keys: ['cliPathOverride', 'cliPath', 'useLoginShellEnvironment', 'extraPathEntries'],

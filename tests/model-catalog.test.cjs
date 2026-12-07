@@ -78,7 +78,7 @@ const CHAT_TOOLS = ['builtin:web_fetch', 'builtin:task', 'builtin:read_agent', '
 const { ChatSessionManager } = loadSource('core/chat-session/session-manager.ts', mocks);
 mocks['../../core/chat-session/session-manager'] = { ChatSessionManager };
 const { CopilotChatView } = loadSource('ui/chat/chat-view.ts', mocks);
-mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'copilot-chat' };
+mocks['./ui/chat/chat-view'] = { CopilotChatView, VIEW_TYPE_COPILOT_CHAT: 'kinetic-chat' };
 mocks['./chat-view'] = mocks['./ui/chat/chat-view'];
 const Plugin = loadSource('main.ts', mocks).default;
 
