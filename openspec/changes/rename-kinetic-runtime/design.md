@@ -26,7 +26,7 @@ Obsidian prefixes every command id with the plugin id (`copilot-agents:open-copi
 
 ## Decisions
 
-Decisions 1 to 11 are **accepted**: Christoph, rename picks 2026-12-07 ("All ok" to the 13 runtime picks; launch-plan picks 2 and 5 earlier the same day). Q1 to Q5 are **Proposed**: the session's pick, for gate P.
+Decisions 1 to 11 are **accepted**: Christoph, rename picks 2026-12-07 ("All ok" to the 13 runtime picks; launch-plan picks 2 and 5 earlier the same day). Q1 to Q5 are **accepted by Christoph on 2026-12-07 (gate P)** ("go UPDATE-1, accept all").
 
 ### Decision 1: Manifest (accepted)
 
@@ -94,19 +94,19 @@ Every text that names the plugin says Kinetic; "Copilot", "Copilot CLI" and "Git
 
 None. String and constant changes; no codemod tool (a handful of files per kind, each reviewed by hand).
 
-### Q1: How the id reaches the working folder (Proposed)
+### Q1: How the id reaches the working folder (accepted by Christoph on 2026-12-07 (gate P))
 
-**Pick:** as `log-paths.ts` does. `WorkspaceDirectoryInput` gets a required `pluginId: string`; `getWorkspaceDirectory` joins it instead of `PLUGIN_ID`. `NodeCliLauncherOptions` gets a required `pluginId: string` (the plugin id from manifest.json, which names the working folder), passed to `getWorkspaceDirectory` in `prepare` (`cli-launch.ts:234`). `main.ts` passes `this.manifest.id` where it builds the launcher (`src/main.ts:410`), next to the other wiring.
+**Decision:** as `log-paths.ts` does. `WorkspaceDirectoryInput` gets a required `pluginId: string`; `getWorkspaceDirectory` joins it instead of `PLUGIN_ID`. `NodeCliLauncherOptions` gets a required `pluginId: string` (the plugin id from manifest.json, which names the working folder), passed to `getWorkspaceDirectory` in `prepare` (`cli-launch.ts:234`). `main.ts` passes `this.manifest.id` where it builds the launcher (`src/main.ts:410`), next to the other wiring.
 
 Callers that change: `src/adapters/node/cli-launch.ts:234`; `src/main.ts:410`; tests that build a `NodeCliLauncher` (`tests/cli-launch.test.cjs` ×2, `tests/cli-discovery.test.cjs`, `tests/helpers/fake-launcher.cjs`) and the integration tests that do (`tests-integration/cli-environment`, `runtime-crash`, `runtime-health`, `runtime-lifecycle`). Pure tests (`tests/workspace-directory.test.cjs`, `tests/log-paths.test.cjs`) pass an arbitrary id (`my-plugin`), never `kinetic`. `tests/plugin-load.test.cjs` loads the real `manifest.json` as `plugin.manifest` and checks that the launcher's working folder and the default log folder end in `<manifest.id>/workspace` and `<manifest.id>/logs` (or `Logs/<manifest.id>` on macOS), and that `manifest.id` is `kinetic`; the same test file pins the view type and command ids.
 
 **Alternatives:** an optional `pluginId` defaulting to `kinetic` (rejected: a second place that knows the id, and a forgotten wiring would pass silently); reading `manifest.json` inside the adapter (rejected: an adapter would read a plugin file the plugin already has; `log-paths.ts` set the pattern).
 
-### Q2: Command-id clashes (Proposed)
+### Q2: Command-id clashes (accepted by Christoph on 2026-12-07 (gate P))
 
 User actions get `action-<slug>`, and the palette is `action-palette`, so an action named "Palette" (or "palette!", "PALETTE") gets the palette's id; Obsidian's `addCommand` would replace the palette command with the action. The same happens today with an action named "Action palette" (`copilot-action-palette`), and two actions with the same name get one command between them (known gap F17).
 
-**Pick:** a guard that numbers a clashing id. A pure core function in `src/core/actions/run.ts`, `actionCommandIds(actions, taken)`, returns each action's id in list order: `actionCommandId(action)`, or, when that id is in `taken` or was given to an earlier action, the same id with `-2`, `-3`, … (the first free one). `taken` is the set of the plugin's built-in command ids, which `main.ts` collects as it registers them, before it registers the actions. Each numbered id is logged as a warning (Log points). Both commands then exist and run what they name; the built-in command never moves.
+**Decision:** a guard that numbers a clashing id. A pure core function in `src/core/actions/run.ts`, `actionCommandIds(actions, taken)`, returns each action's id in list order: `actionCommandId(action)`, or, when that id is in `taken` or was given to an earlier action, the same id with `-2`, `-3`, … (the first free one). `taken` is the set of the plugin's built-in command ids, which `main.ts` collects as it registers them, before it registers the actions. Each numbered id is logged as a warning (Log points). Both commands then exist and run what they name; the built-in command never moves.
 
 **Alternatives:**
 - A prefix no built-in id uses, e.g. `user-action-<name>` (rejected: changes the accepted `action-<name>` and does not help two actions with the same name).
@@ -115,24 +115,24 @@ User actions get `action-<slug>`, and the palette is `action-palette`, so an act
 
 **Trade-off:** a numbered id depends on the order of actions; renaming or reordering actions can move a `-2` to another action, and a hotkey bound to it follows the id. Rare (only clashing names) and visible in the log. This also partly fixes F17 (same-name actions). The editor-actions delta adds the behaviour to "Each action is also a command".
 
-### Q3: The declined-notes header is the only model-facing text that names the plugin (Proposed)
+### Q3: The declined-notes header is the only model-facing text that names the plugin (accepted by Christoph on 2026-12-07 (gate P))
 
 `git grep -n -E "Copilot Agents|copilot-agents"` over `src/` finds one model-facing text: `HEAD` in `src/core/vault-tools/declined-notes.ts:11`. The system prompt and link reminder (`src/core/chat-session/session-manager.ts`), the vault tools' descriptions and results (`src/core/vault-tools/`, `src/adapters/sdk/`) do not name the plugin. Nothing reads the header back: it is only produced (`declined-notes.ts`) and matched by tests. The block reaches the model as the turn's additional context (ADR 0036) and its tail `[End of plugin note]` stays, so changing the head to "[Kinetic plugin note, not written by the user]" needs no other change than the tests: `tests/declined-notes.test.cjs:22`, `tests/chat-session-manager.test.cjs:617`, `tests/chat-turns.test.cjs:2272` and the block `tests-integration/note-links.test.cjs:285` builds itself (it must match what the plugin sends, so the integration test checks the same wording).
 
-### Q4: Spec deltas (Proposed)
+### Q4: Spec deltas (accepted by Christoph on 2026-12-07 (gate P))
 
 MODIFIED, each copied whole with every main-spec scenario:
 - chat-session "Sessions run in a plugin-owned working directory": the three scenarios name the `kinetic` paths; the requirement text names no plugin.
 - diagnostics-logging "The log file is outside the vault by default, one per vault": the three path scenarios name `kinetic`; the other four scenarios unchanged.
 - runtime-connection "Sandboxed Obsidian is named when no CLI is found" (requirement text and its scenario name Kinetic) and "The update-needed message says what to update" (requirement text and the last scenario).
-- vault-context "Selected text can be sent to the chat" and "The selection chip goes with the next message": the menu item "Send to Kinetic chat" (only if Q5 is accepted).
-- editor-actions "Each action is also a command": one sentence and two scenarios for clashes (only if Q2 is accepted).
+- vault-context "Selected text can be sent to the chat" and "The selection chip goes with the next message": the menu item "Send to Kinetic chat" (Q5).
+- editor-actions "Each action is also a command": one sentence and two scenarios for clashes (Q2).
 
 All requirement texts stay under 500 characters. No new requirement "The plugin's id is kinetic": the paths in the scenarios already state it; command ids appear in no spec (they are recorded in Decision 7), and the view type is not user-visible.
 
-### Q5: "Copilot Chat" as the chat's name (Proposed)
+### Q5: "Copilot Chat" as the chat's name (accepted by Christoph on 2026-12-07 (gate P))
 
-The brief's grep finds two more user-visible names of the plugin's chat that Decision 6 does not list: the chat tab's title (`getDisplayText`, `src/ui/chat/chat-view.ts:298`, "Copilot Chat") and the editor menu item "Send to Copilot Chat" (`src/ui/chat/send-selection.ts:36`, specified in vault-context). "Copilot Chat" is also the name of GitHub's own chat product, so it reads as theirs. **Pick:** "Kinetic chat" for the tab title and "Send to Kinetic chat" for the menu item, matching the ribbon and hover label Christoph picked. Comments that quote the old menu text (`src/core/vault-context/items.ts:16,34`, `src/ui/chat/chat-context.ts`, `context-chips.ts`, `chat-views.ts:42`, `send-selection.ts:26`) follow. **Alternative:** keep "Copilot Chat" until `rename-kinetic-docs` (rejected: the user would see "Kinetic chat" on the ribbon and "Copilot Chat" on the tab).
+The brief's grep finds two more user-visible names of the plugin's chat that Decision 6 does not list: the chat tab's title (`getDisplayText`, `src/ui/chat/chat-view.ts:298`, "Copilot Chat") and the editor menu item "Send to Copilot Chat" (`src/ui/chat/send-selection.ts:36`, specified in vault-context). "Copilot Chat" is also the name of GitHub's own chat product, so it reads as theirs. **Decision:** "Kinetic chat" for the tab title and "Send to Kinetic chat" for the menu item, matching the ribbon and hover label Christoph picked. Comments that quote the old menu text (`src/core/vault-context/items.ts:16,34`, `src/ui/chat/chat-context.ts`, `context-chips.ts`, `chat-views.ts:42`, `send-selection.ts:26`) follow. **Alternative:** keep "Copilot Chat" until `rename-kinetic-docs` (rejected: the user would see "Kinetic chat" on the ribbon and "Copilot Chat" on the tab).
 
 ## Texts
 
@@ -167,7 +167,7 @@ Texts that stay because they mean GitHub's product: "Copilot isn't running", "Co
 
 No new log points from the rename itself: no behaviour changes that a log would explain. The log folder and file follow the id through `log-paths.ts`, which already receives `manifest.id` (`src/main.ts:794`); the console prefix becomes `[Kinetic]`. Log source names (`chat-session`, `runtime-connection`, `editor-actions`, …) are capability names (ADR 0015) and stay.
 
-If Q2 is accepted, one new point: source `editor-actions`, level **warn**, once per numbered action at load: `Action "<name>" got command id <id>: <base id> is already taken`. It holds the action's name and ids, no prompt text; nothing to redact. Tested with the recording Log fake.
+One new point (Q2): source `editor-actions`, level **warn**, once per numbered action at load: `Action "<name>" got command id <id>: <base id> is already taken`. It holds the action's name and ids, no prompt text; nothing to redact. Tested with the recording Log fake.
 
 ## Evidence
 
@@ -175,7 +175,7 @@ If Q2 is accepted, one new point: source `editor-actions`, level **warn**, once 
 | --- | --- | --- | --- |
 | chat-session: working directory per OS | `src/adapters/node/workspace-directory.ts:7,16–30` (`PLUGIN_ID`) | same file, `pluginId` input (Q1) | `tests/workspace-directory.test.cjs` (arbitrary id), `tests/cli-launch.test.cjs:365` |
 | working directory follows `manifest.id` (Decision 3) | `src/adapters/node/cli-launch.ts:234`; not wired | `cli-launch.ts:234` + `NodeCliLauncherOptions.pluginId`; `src/main.ts:410` | `tests/plugin-load.test.cjs` (real manifest), `tests/model-catalog.test.cjs:261`, `tests/cli-discovery.test.cjs:162` |
-| diagnostics-logging: default log location | `src/adapters/node/log-paths.ts:52–62`, `src/main.ts:794` | unchanged code | `tests/log-paths.test.cjs` (arbitrary id), `tests/plugin-load.test.cjs:317` (real manifest), `tests/settings-plugin.test.cjs:393–407` |
+| diagnostics-logging: default log location | `src/adapters/node/log-paths.ts:52–62`, `src/main.ts:794` | unchanged code | `tests/log-paths.test.cjs` (arbitrary id), `tests/settings-plugin.test.cjs:393–407`; `tests/plugin-load.test.cjs` hard-codes `plugin.manifest = { id: 'copilot-agents' }` today (`:96`, `:310`, `:354`): planned are task 1.1 (log folder follows an arbitrary `manifest.id`) and task 3.2 (real manifest) |
 | secret key (Decision 5) | `src/core/runtime/settings.ts:21` | same line | `tests/obsidian-secret-store.test.cjs:19–27`, `tests/plugin-data.test.cjs:232,243` |
 | review-count key (Decision 5) | `src/adapters/obsidian/review-count.ts:9` | same line | `tests/plugin-load.test.cjs:588–622` |
 | view type and labels (Decision 6) | `src/ui/chat/chat-view.ts:32`, `src/main.ts:287–296` | same lines | `tests/plugin-load.test.cjs:129,189,214`, view-type mocks in the tests that load `main.ts` |
@@ -188,7 +188,7 @@ If Q2 is accepted, one new point: source `editor-actions`, level **warn**, once 
 
 ## Risks / Trade-offs
 
-- [A hard-coded `copilot-agents` or `copilot-chat` survives somewhere] → task 6.2 greps the tree (outside archived changes, CSS classes and the docs change's files) and fails the task on any hit.
+- [A hard-coded `copilot-agents` or `copilot-chat` survives somewhere] → task 6.2 greps the tree and fails the task on any hit. It leaves out archived changes, the docs change's files and the main specs in `openspec/specs/` (they keep the old names until ARCHIVE syncs this change's deltas), and matches the command ids only as quoted ids, because the bare `copilot-inline-edit` also matches the CSS classes `copilot-inline-edit-*` (`styles.css`, `src/ui/editor/inline-edit-popup.ts`), which are `rename-kinetic-css`.
 - [The dev install keeps the old folder and the plugin loads twice, or not at all] → VERIFY moves the dev install by the checklist before the first build, and checks that the plugin list shows only Kinetic.
 - [Conversations do not resume from the new working folder] → ADR 0026's "earlier turns" fallback; VERIFY opens an earlier conversation and sends a message.
 - [AGENTS.md and `docs/ui-checks.md` still say `obsidian plugin:reload id=copilot-agents`] → VERIFY uses `npm run dev:obsidian -- reload` (follows the script, renamed here); the docs follow in `rename-kinetic-docs`.
