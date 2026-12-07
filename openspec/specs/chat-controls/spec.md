@@ -184,7 +184,7 @@ A user message that Copilot cannot rewind to, because it was sent before this fe
 - **THEN** the messages are removed and the text is in the input
 
 ### Requirement: The last reply offers Regenerate
-The conversation's last message, when it is a reply that has ended in any way, SHALL offer a Regenerate icon after Copy and Insert, shown like them, also when the reply has no text of its own. No other message SHALL offer it, and no reply SHALL offer it while it streams or while a turn runs in that chat view.
+The conversation's last message, command blocks after it not counted, when it is a reply that has ended in any way, SHALL offer a Regenerate icon after Copy and Insert, shown like them, also when the reply has no text of its own. No other message SHALL offer it, and no reply SHALL offer it while it streams or while a turn runs in that chat view.
 
 #### Scenario: The last reply of three turns
 - **GIVEN** a conversation with three completed turns
@@ -210,6 +210,12 @@ The conversation's last message, when it is a reply that has ended in any way, S
 - **GIVEN** a saved conversation whose last message is a completed reply
 - **WHEN** the chat opens after a restart
 - **THEN** that reply offers Regenerate
+
+#### Scenario: A command block after the last reply
+- **GIVEN** a conversation of two completed turns followed by a /help block
+- **WHEN** the user moves the pointer over the second reply
+- **THEN** it offers Regenerate
+- **AND** clicking it removes the second turn and the /help block, and sends the second prompt again
 
 ### Requirement: Regenerate replaces the last reply with a new one
 Clicking Regenerate SHALL have Copilot forget the reply and its user message, then remove both from the conversation in every chat view and send the same user message again as an ordinary send with the current model. It SHALL NOT ask first unless Copilot's memory is reset, and SHALL NOT change the input or queued messages.

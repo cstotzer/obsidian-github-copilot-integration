@@ -159,7 +159,7 @@ The plugin SHALL offer a ribbon icon and an "Open chat" command that open the ch
 - **THEN** every chat view closes, and running "Toggle chat" again opens one
 
 ### Requirement: The user sends a message from the chat input
-Pressing Enter in the chat input, or clicking Send, SHALL send the input's text with surrounding whitespace removed, clear the input, and show the user's message followed by a reply placeholder. While a turn runs, Enter SHALL queue the text instead of sending it, and the button SHALL keep acting as Stop. Shift+Enter SHALL add a new line instead. An input that is empty or only whitespace SHALL send or queue nothing.
+Pressing Enter in the chat input, or clicking Send, SHALL send the input's text with surrounding whitespace removed, clear the input, and show the user's message followed by a reply placeholder. While a turn runs, Enter SHALL queue the text instead of sending it, and the button SHALL keep acting as Stop. Shift+Enter SHALL add a new line instead. An input that is empty or only whitespace SHALL send or queue nothing. Text that chat-commands handles as a command SHALL NOT be sent.
 
 #### Scenario: Send with Enter
 - **WHEN** the user types "Summarize this note" and presses Enter
@@ -183,6 +183,19 @@ Pressing Enter in the chat input, or clicking Send, SHALL send the input's text 
 - **GIVEN** a reply is streaming
 - **WHEN** the input holds only spaces and the user presses Enter
 - **THEN** nothing is queued
+
+#### Scenario: A command is not sent as a message
+- **WHEN** the user types `/history` and presses Enter
+- **THEN** the conversation picker opens, the input is cleared and no message appears in the conversation
+
+#### Scenario: A command while a turn runs is not queued
+- **GIVEN** a reply is streaming
+- **WHEN** the user types `/rename Q4 plan` and presses Enter
+- **THEN** the conversation is renamed, nothing is queued and the reply keeps streaming
+
+#### Scenario: A leading space sends a slash as text
+- **WHEN** the user types ` /history` and presses Enter
+- **THEN** the message "/history" is sent as a prompt
 
 ### Requirement: The reply streams into the chat
 While a reply streams, the chat SHALL show the text received so far rendered as Markdown and grow it as more arrives. Finished parts of the text SHALL keep their rendered form while later text arrives. A completed reply SHALL show rendered as Markdown; one without streamed text SHALL show the CLI's final message. While the chat shows the end, it SHALL keep showing it as a reply grows, also when its embeds load later; a user who scrolled up SHALL NOT be pulled down.
