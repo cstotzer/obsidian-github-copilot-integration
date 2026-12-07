@@ -9,7 +9,7 @@ const { recordingLogger } = require('./helpers/recording-log.cjs');
 
 const { warnOnCliApprovals, cliPermissionsFile } = loadSource('adapters/node/cli-approvals.ts');
 
-const WORKDIR = '/Users/alex/Library/Application Support/copilot-agents/workspace';
+const WORKDIR = '/Users/alex/Library/Application Support/kinetic/workspace';
 
 async function run({ files = {}, env = {}, platform = 'darwin', home = '/Users/alex', workingDirectory = WORKDIR, readError } = {}) {
   const { logger, entries } = recordingLogger('debug');
@@ -89,8 +89,8 @@ test('Windows: the working directory matches case-insensitively', async () => {
   const { entries } = await run({
     platform: 'win32',
     home: 'C:\\Users\\alex',
-    workingDirectory: 'C:\\Users\\alex\\AppData\\Local\\copilot-agents\\workspace',
-    files: { 'C:\\Users\\alex\\.copilot\\permissions-config.json': config({ 'c:\\users\\alex\\appdata\\local\\copilot-agents\\workspace': { tool_approvals: approvals } }) },
+    workingDirectory: 'C:\\Users\\alex\\AppData\\Local\\kinetic\\workspace',
+    files: { 'C:\\Users\\alex\\.copilot\\permissions-config.json': config({ 'c:\\users\\alex\\appdata\\local\\kinetic\\workspace': { tool_approvals: approvals } }) },
   });
   assert.match(entries.find((e) => e.level === 'warn').text, /saved 3 approvals/);
 });

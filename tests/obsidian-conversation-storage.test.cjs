@@ -13,7 +13,7 @@ const { recordingLogger } = require('./helpers/recording-log.cjs');
 const { ObsidianConversationStorage, InMemoryConversationStorage } = loadSource('adapters/obsidian/conversation-storage.ts');
 const { ObsidianSettingsStorage } = loadSource('adapters/obsidian/settings-storage.ts');
 
-const DIR = '.obsidian/plugins/copilot-agents';
+const DIR = '.obsidian/plugins/kinetic';
 const FOLDER = `${DIR}/conversations`;
 
 /** A DataAdapter over a temp folder, with vault-relative '/' paths, as Obsidian's desktop adapter behaves. */

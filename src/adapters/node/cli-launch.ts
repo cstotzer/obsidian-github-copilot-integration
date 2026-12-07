@@ -57,6 +57,8 @@ export const OVERRIDE_NOT_EXECUTABLE_MESSAGE = (path: string) =>
   `The CLI path set in 'Path to Copilot executable' is not an executable file: ${path}`;
 
 export interface NodeCliLauncherOptions {
+  /** The plugin id from manifest.json, which names the working folder. */
+  pluginId: string;
   /** The current runtime settings (read at every prepare). */
   runtimeSettings(): RuntimeSettings;
   /** The current "Log level"; the CLI takes it only when it starts. */
@@ -231,7 +233,7 @@ export class NodeCliLauncher implements CliLauncher {
 
     // 5. The CLI and its sessions run in an empty, plugin-owned directory
     // outside the vault, never in Obsidian's own working directory (ADR 0009).
-    const workingDirectory = getWorkspaceDirectory({ platform, env: processEnv, homedir: home });
+    const workingDirectory = getWorkspaceDirectory({ pluginId: o.pluginId, platform, env: processEnv, homedir: home });
     try {
       (o.ensureDirectory ?? ((dir: string) => mkdirSync(dir, { recursive: true })))(workingDirectory);
     } catch (error) {

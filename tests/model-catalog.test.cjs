@@ -84,6 +84,7 @@ const Plugin = loadSource('main.ts', mocks).default;
 
 function createPlugin() {
   const plugin = Object.create(Plugin.prototype);
+  plugin.manifest = require('../manifest.json');
   useRecordingLogger(plugin);
   plugin.settingsStore = storeWith({ cliPathOverride: true, cliPath: '/test/copilot' });
   plugin.runtime = null;
@@ -258,7 +259,7 @@ test('the CLI process starts in the plugin-owned working directory', async () =>
   await startReal(plugin);
   assert.equal(createdDirectories.length, 1);
   const { dir, options } = createdDirectories[0];
-  assert.match(dir, /copilot-agents[\\/]workspace$/);
+  assert.match(dir, /kinetic[\\/]workspace$/);
   assert.deepEqual(options, { recursive: true });
   assert.equal(lastClientOptions.runtime.workingDirectory, dir);
 });
@@ -277,7 +278,7 @@ test('a working directory that cannot be created stops the start', async () => {
   assert.equal(plugin.runtime.state.status, 'failed');
   assert.equal(lastClientOptions, undefined);
   assert.ok(notices.some((message) =>
-    message.includes('copilot-agents') && message.includes('EACCES') && !message.startsWith('Copilot failed to initialize')));
+    message.includes('kinetic') && message.includes('EACCES') && !message.startsWith('Copilot failed to initialize')));
 });
 
 test('chat sessions get the chat tool filter, the hook and a handler, in the plugin-owned working directory', async () => {
@@ -424,7 +425,6 @@ test('a level change alone keeps the running CLI; Reconnect starts the new one w
   const first = sdkClient({ stop: async () => { stops++; } });
   nextClient = first;
   const { plugin } = createPlugin();
-  plugin.manifest = { id: 'copilot-agents' };
   plugin.app.vault = { getName: () => 'Vault', adapter: {} };
   plugin.startDiagnostics();
   await startReal(plugin);

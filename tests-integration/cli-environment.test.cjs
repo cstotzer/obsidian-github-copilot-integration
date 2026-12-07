@@ -31,7 +31,7 @@ test('the CLI starts with the resolved environment, connects and lists models', 
   const log = logger.forSource('runtime-connection');
   const settings = { cliPathOverride: false, cliPath: '', useLoginShellEnvironment: true, extraPathEntries: '' };
   if (process.env.COPILOT_CLI_PATH) Object.assign(settings, { cliPathOverride: true, cliPath: process.env.COPILOT_CLI_PATH });
-  const launcher = new NodeCliLauncher({ runtimeSettings: () => settings, logLevel: () => 'info', log });
+  const launcher = new NodeCliLauncher({ pluginId: require('../manifest.json').id, runtimeSettings: () => settings, logLevel: () => 'info', log });
 
   const plan = await launcher.prepare();
   t.diagnostic(`environment: ${JSON.stringify(plan.environment)}`);

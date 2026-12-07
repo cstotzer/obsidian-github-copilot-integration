@@ -10,6 +10,7 @@ const { activeNoteMocks } = require('./helpers/active-note-stub.cjs');
 const { storeWith } = require('./helpers/settings-store.cjs');
 const { fakeRuntimeWorld, deferred } = require('./helpers/fake-runtime.cjs');
 const { pluginDisk } = require('./helpers/plugin-disk.cjs');
+const { fakeLauncherDeps } = require('./helpers/fake-launcher.cjs');
 const { memoryConversationStorage } = require('./helpers/memory-conversation-storage.cjs');
 
 const notices = [];
@@ -93,7 +94,7 @@ function createPlugin() {
   // Field initializers do not run without the constructor.
   Object.defineProperty(plugin, 'toolRules', { value: new ToolRuleRegistry() });
   const registered = { extensions: [], commands: [], commandObjects: [], tabs: 0, views: [], ribbon: 0, order: [], vaultEvents: [], localStorage: {}, activeFile: null };
-  plugin.manifest = { id: 'copilot-agents' };
+  plugin.manifest = require('../manifest.json');
   plugin.app = {
     vault: { getName: () => 'Vault', adapter: {}, on: (name, callback) => { registered.vaultEvents.push([name, callback]); return {}; } },
     workspace: { getLeavesOfType: () => [], on: () => ({}), getActiveFile: () => registered.activeFile },
@@ -307,14 +308,14 @@ test('the CLI is looked for only after everything is registered', async () => {
 test('the launcher and the SDK factory get the PID file next to the default log file; the launcher also the process table', () => {
   const plugin = Object.create(Plugin.prototype);
   useRecordingLogger(plugin);
-  plugin.manifest = { id: 'copilot-agents' };
+  plugin.manifest = require('../manifest.json');
   plugin.app = { vault: { getName: () => 'Vault', adapter: {} }, workspace: { getLeavesOfType: () => [] } };
   plugin.settingsStore = storeWith({});
   plugin.startDiagnostics();
   const runtime = plugin.createRuntime();
   const launcher = runtime.options.launcher;
   const factory = runtime.options.factory;
-  assert.equal(launcher.options.pidFile.path, '/logs/copilot-agents/Vault-abc123.cli-pids.json');
+  assert.equal(launcher.options.pidFile.path, '/logs/kinetic/Vault-abc123.cli-pids.json');
   assert.equal(launcher.options.processTable, diag.processTables.at(-1));
   assert.equal(factory.options.pidFile, launcher.options.pidFile, 'one PID file for records and the sweep');
   assert.equal(factory.options.vaultId, 'Vault-abc123');
@@ -324,6 +325,7 @@ test('the launcher and the SDK factory get the PID file next to the default log 
 test('without a default log file (no diagnostics yet) no PID file is used', () => {
   const plugin = Object.create(Plugin.prototype);
   useRecordingLogger(plugin);
+  plugin.manifest = require('../manifest.json');
   plugin.settingsStore = storeWith({});
   const runtime = plugin.createRuntime();
   assert.equal(runtime.options.launcher.options.pidFile, undefined);
@@ -351,6 +353,28 @@ test('the default log folder, and the CLI PID file beside it, are named after th
   runtime.shutdown();
 });
 
+// rename-kinetic-runtime 3.2: the real manifest names the folders outside the vault.
+test('the plugin is "kinetic": the CLI working folder and the default log folder are named after the manifest id', async () => {
+  const manifest = require('../manifest.json');
+  assert.equal(manifest.id, 'kinetic');
+  const realPaths = { ...mocks };
+  delete realPaths['./adapters/node/log-paths'];
+  const RealPathsPlugin = loadSource('main.ts', realPaths).default;
+  const plugin = Object.create(RealPathsPlugin.prototype);
+  useRecordingLogger(plugin);
+  plugin.manifest = manifest;
+  plugin.app = { vault: { getName: () => 'Vault', adapter: {} }, workspace: { getLeavesOfType: () => [] } };
+  plugin.settingsStore = storeWith({});
+  plugin.startDiagnostics();
+  const deps = fakeLauncherDeps({ files: ['/opt/homebrew/bin/copilot'], env: { PATH: '/opt/homebrew/bin' }, ensureDirectory: () => {} });
+  const runtime = plugin.createRuntime({ launcherOptions: deps.options });
+  const plan = await runtime.options.launcher.prepare();
+  assert.equal(plan.launch.workingDirectory, '/Users/me/Library/Application Support/kinetic/workspace');
+  const folder = plugin.defaultLogFilePath.split(/[\\/]/).slice(0, -1);
+  assert.ok(folder.slice(-2).includes(manifest.id), plugin.defaultLogFilePath); // Logs/<id> or <id>/logs
+  runtime.shutdown();
+});
+
 // ── vault-tools: the service, its rules and its log are wired (vault-read-tools, task 4.3) ──
 
 test('onload creates the vault tools on the settings store, registers their read and write rules and gives the SDK factory the vault-tools log', async () => {
@@ -371,7 +395,7 @@ test('onload creates the vault tools on the settings store, registers their read
   const fresh = Object.create(Plugin.prototype);
   const entries = useRecordingLogger(fresh);
   Object.defineProperty(fresh, 'toolRules', { value: new ToolRuleRegistry() });
-  fresh.manifest = { id: 'copilot-agents' };
+  fresh.manifest = require('../manifest.json');
   fresh.app = { vault: { getName: () => 'Vault', adapter: {} }, workspace: { getLeavesOfType: () => [] } };
   fresh.settingsStore = storeWith({});
   const runtime = fresh.createRuntime();

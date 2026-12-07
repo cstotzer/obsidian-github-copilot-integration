@@ -103,6 +103,7 @@ async function restartPlugin(file) {
  */
 async function loadPlugin(initial, disk) {
   const plugin = Object.create(Plugin.prototype);
+  plugin.manifest = require('../manifest.json');
   const file = disk ?? pluginDisk(initial);
   plugin.app = { workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
   plugin.availableModels = [];

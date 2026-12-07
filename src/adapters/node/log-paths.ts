@@ -11,7 +11,7 @@ export interface LogPathFacts {
   platform: string;
   env: Readonly<Record<string, string | undefined>>;
   homedir: string;
-  /** The plugin id from manifest.json, e.g. `copilot-agents`. */
+  /** The plugin id from manifest.json, e.g. `my-plugin`. */
   pluginId: string;
   /** `app.vault.getName()`. */
   vaultName: string;

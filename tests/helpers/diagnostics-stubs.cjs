@@ -10,7 +10,7 @@ function diagnosticsStubs() {
     opened: [],
     /** When set, a new sink reports this failure as soon as it is created. */
     failWith: null,
-    defaultPath: '/logs/copilot-agents/Vault-abc123.log',
+    defaultPath: '/logs/kinetic/Vault-abc123.log',
     openResult: null,
     /** The PID files and process tables main.ts created (runtime-crash-recovery). */
     pidFiles: [],

@@ -134,7 +134,7 @@ test('two Reconnects leave one CLI process, and shutdown ends it within 5 s', { 
   const log = logger.forSource('runtime-connection');
   const store = storeWith({ cliPathOverride: true, cliPath });
   const manager = new RuntimeManager({
-    launcher: new NodeCliLauncher({ runtimeSettings: () => store.get('runtime'), logLevel: () => 'info', log }),
+    launcher: new NodeCliLauncher({ pluginId: require('../manifest.json').id, runtimeSettings: () => store.get('runtime'), logLevel: () => 'info', log }),
     factory: new SdkCopilotRuntimeFactory(log),
     store,
     log,

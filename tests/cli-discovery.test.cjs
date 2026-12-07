@@ -87,7 +87,7 @@ function createLauncher(settings = {}, logLevel = 'info') {
   const launcher = {
     prepare: (platform) => {
       lastDeps = depsFor(platform);
-      return new NodeCliLauncher({ runtimeSettings: () => runtime, logLevel: () => logLevel, log: logger.forSource('runtime-connection'), ...lastDeps.options }).prepare();
+      return new NodeCliLauncher({ pluginId: 'kinetic', runtimeSettings: () => runtime, logLevel: () => logLevel, log: logger.forSource('runtime-connection'), ...lastDeps.options }).prepare();
     },
   };
   return { launcher, entries };
@@ -98,6 +98,7 @@ const prepareOn = (platform, launcher) => launcher.prepare(platform);
 
 function createPlugin() {
   const plugin = Object.create(Plugin.prototype);
+  plugin.manifest = require('../manifest.json');
   useRecordingLogger(plugin);
   plugin.settingsStore = storeWith({ cliPathOverride: false, cliPath: '' });
   plugin.runtime = null;
@@ -159,7 +160,7 @@ test('the launch carries the resolved CLI environment, the working directory and
   world.env = { PATH: '/opt/homebrew/bin:/usr/bin', HOME: '/Users/me', LANG: 'de_CH.UTF-8' };
   const plan = await prepareOn('darwin', createLauncher(undefined, 'warn').launcher);
   assert.deepEqual(plan.launch.env, { PATH: '/opt/homebrew/bin:/usr/bin', HOME: '/Users/me', LANG: 'de_CH.UTF-8' });
-  assert.match(plan.launch.workingDirectory, /copilot-agents[\\/]workspace$/);
+  assert.match(plan.launch.workingDirectory, /kinetic[\\/]workspace$/);
   assert.equal(plan.launch.logLevel, 'warning');
 });
 

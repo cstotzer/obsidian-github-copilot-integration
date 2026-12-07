@@ -22,8 +22,8 @@ function setup(fsOps) {
 const rec = (pid) => ({ pid, startedAt: '2026-11-30T21:00:00.000Z', image: 'copilot', cliPath: '/bin/copilot', vaultId: 'bef1e6' });
 
 test('pidFilePath: next to the default log file, .log replaced by .cli-pids.json', () => {
-  assert.equal(pidFilePath('/Users/x/Library/Logs/copilot-agents/vault-bef1e6.log'), '/Users/x/Library/Logs/copilot-agents/vault-bef1e6.cli-pids.json');
-  assert.equal(pidFilePath('C:\\Users\\x\\AppData\\Local\\copilot-agents\\logs\\vault-bef1e6.log'), 'C:\\Users\\x\\AppData\\Local\\copilot-agents\\logs\\vault-bef1e6.cli-pids.json');
+  assert.equal(pidFilePath('/Users/x/Library/Logs/kinetic/vault-bef1e6.log'), '/Users/x/Library/Logs/kinetic/vault-bef1e6.cli-pids.json');
+  assert.equal(pidFilePath('C:\\Users\\x\\AppData\\Local\\kinetic\\logs\\vault-bef1e6.log'), 'C:\\Users\\x\\AppData\\Local\\kinetic\\logs\\vault-bef1e6.cli-pids.json');
 });
 
 test('a missing file reads as no entries; add, remove and read; the format has a version', async () => {

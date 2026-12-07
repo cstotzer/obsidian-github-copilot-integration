@@ -408,6 +408,7 @@ export default class CopilotPlugin extends Plugin {
     const processes = this.processPorts(log);
     const manager = new RuntimeManager<CopilotSession>({
       launcher: ports.launcher ?? new NodeCliLauncher({
+        pluginId: this.manifest.id,
         runtimeSettings: () => this.settingsStore.get('runtime'),
         logLevel: () => this.settingsStore.get('diagnostics').logLevel,
         log,

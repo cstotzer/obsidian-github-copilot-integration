@@ -7,26 +7,26 @@ const { loadSource } = require('./helpers/load-source.cjs');
 
 const { defaultLogFilePath, sanitizeFileName, vaultPathId, resolveLogFilePath } = loadSource('adapters/node/log-paths.ts');
 
-const facts = (over) => ({ platform: 'darwin', env: {}, homedir: '/Users/me', pluginId: 'copilot-agents', vaultName: 'Notes', vaultBasePath: '/Users/me/Notes', ...over });
+const facts = (over) => ({ platform: 'darwin', env: {}, homedir: '/Users/me', pluginId: 'my-plugin', vaultName: 'Notes', vaultBasePath: '/Users/me/Notes', ...over });
 const sha6 = (text) => createHash('sha256').update(text).digest('hex').slice(0, 6);
 
-test('macOS: ~/Library/Logs/copilot-agents/<vault>-<id>.log, the id from the lower-cased path', () => {
-  assert.equal(defaultLogFilePath(facts({ vaultBasePath: '/Users/me/Vaults/Notes' })), `/Users/me/Library/Logs/copilot-agents/Notes-${sha6('/users/me/vaults/notes')}.log`);
+test('macOS: ~/Library/Logs/my-plugin/<vault>-<id>.log, the id from the lower-cased path', () => {
+  assert.equal(defaultLogFilePath(facts({ vaultBasePath: '/Users/me/Vaults/Notes' })), `/Users/me/Library/Logs/my-plugin/Notes-${sha6('/users/me/vaults/notes')}.log`);
 });
 
-test('Windows: %LOCALAPPDATA%\\copilot-agents\\logs, or AppData\\Local without it', () => {
+test('Windows: %LOCALAPPDATA%\\my-plugin\\logs, or AppData\\Local without it', () => {
   const win = { platform: 'win32', homedir: 'C:\\Users\\me', vaultBasePath: 'C:\\Vaults\\Notes' };
   const id = sha6('c:\\vaults\\notes');
-  assert.equal(defaultLogFilePath(facts({ ...win, env: { LOCALAPPDATA: 'D:\\Local' } })), `D:\\Local\\copilot-agents\\logs\\Notes-${id}.log`);
-  assert.equal(defaultLogFilePath(facts({ ...win, env: {} })), `C:\\Users\\me\\AppData\\Local\\copilot-agents\\logs\\Notes-${id}.log`);
+  assert.equal(defaultLogFilePath(facts({ ...win, env: { LOCALAPPDATA: 'D:\\Local' } })), `D:\\Local\\my-plugin\\logs\\Notes-${id}.log`);
+  assert.equal(defaultLogFilePath(facts({ ...win, env: {} })), `C:\\Users\\me\\AppData\\Local\\my-plugin\\logs\\Notes-${id}.log`);
 });
 
 test('Linux: $XDG_STATE_HOME when absolute, else ~/.local/state; the id keeps case', () => {
   const linux = { platform: 'linux', homedir: '/home/me', vaultBasePath: '/home/me/Notes' };
   const id = sha6('/home/me/Notes');
-  assert.equal(defaultLogFilePath(facts({ ...linux, env: { XDG_STATE_HOME: '/state' } })), `/state/copilot-agents/logs/Notes-${id}.log`);
-  assert.equal(defaultLogFilePath(facts({ ...linux, env: { XDG_STATE_HOME: 'relative' } })), `/home/me/.local/state/copilot-agents/logs/Notes-${id}.log`);
-  assert.equal(defaultLogFilePath(facts({ ...linux, env: {} })), `/home/me/.local/state/copilot-agents/logs/Notes-${id}.log`);
+  assert.equal(defaultLogFilePath(facts({ ...linux, env: { XDG_STATE_HOME: '/state' } })), `/state/my-plugin/logs/Notes-${id}.log`);
+  assert.equal(defaultLogFilePath(facts({ ...linux, env: { XDG_STATE_HOME: 'relative' } })), `/home/me/.local/state/my-plugin/logs/Notes-${id}.log`);
+  assert.equal(defaultLogFilePath(facts({ ...linux, env: {} })), `/home/me/.local/state/my-plugin/logs/Notes-${id}.log`);
 });
 
 test('two vaults named Notes in different folders get different files; the same folder the same file', () => {
@@ -47,7 +47,7 @@ test('the id ignores case and trailing separators on Windows and macOS; on Linux
 });
 
 test('without a base path the name is <vault>.log', () => {
-  assert.equal(defaultLogFilePath(facts({ vaultBasePath: null })), '/Users/me/Library/Logs/copilot-agents/Notes.log');
+  assert.equal(defaultLogFilePath(facts({ vaultBasePath: null })), '/Users/me/Library/Logs/my-plugin/Notes.log');
 });
 
 test('vault names are sanitised the same way on every OS', () => {
@@ -60,7 +60,7 @@ test('vault names are sanitised the same way on every OS', () => {
   assert.equal(sanitizeFileName('...'), 'vault');
   assert.equal(sanitizeFileName('x'.repeat(150)).length, 100);
   const file = defaultLogFilePath(facts({ vaultName: 'Work: 2026/Q4' }));
-  assert.ok(file.startsWith('/Users/me/Library/Logs/copilot-agents/Work_ 2026_Q4-'));
+  assert.ok(file.startsWith('/Users/me/Library/Logs/my-plugin/Work_ 2026_Q4-'));
 });
 
 test('the setting: empty → default with folder creation; absolute → itself without; relative → error', () => {
