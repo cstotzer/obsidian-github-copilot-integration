@@ -98,7 +98,7 @@ function startWorld(t) {
       const toolRules = new ToolRuleRegistry();
       vaultTools.registerRules(toolRules);
 
-      const workingDirectory = getWorkspaceDirectory({ platform: process.platform, env: process.env, homedir: os.homedir() });
+      const workingDirectory = getWorkspaceDirectory({ pluginId: require('../manifest.json').id, platform: process.platform, env: process.env, homedir: os.homedir() });
       fs.mkdirSync(workingDirectory, { recursive: true });
       const runtime = new SdkCopilotRuntime(quietLog, process.platform, { toolRules });
       await runtime.start({ cliPath, env: cliEnvironment(), workingDirectory, logLevel: 'error' });

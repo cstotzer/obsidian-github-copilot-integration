@@ -76,7 +76,7 @@ function runAndRecord(session, prompt) {
 
 test('the CLI events the chat transcript relies on', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
   const { CopilotClient, RuntimeConnection } = sdk;
-  const workspaceDirectory = getWorkspaceDirectory({ platform: process.platform, env: process.env, homedir: os.homedir() });
+  const workspaceDirectory = getWorkspaceDirectory({ pluginId: require('../manifest.json').id, platform: process.platform, env: process.env, homedir: os.homedir() });
   fs.mkdirSync(workspaceDirectory, { recursive: true });
   const processOptions = { path: cliPath, env: { ...process.env }, workingDirectory: workspaceDirectory };
   const client = new CopilotClient({

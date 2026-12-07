@@ -48,7 +48,7 @@ const quietLog = { error() {}, warn() {}, info() {}, debug() {}, forSource() { r
 const chatOptions = () => ({ kind: 'chat', model: 'auto', systemMessage: chatSystemMessage(false), tools: [], agents: [], hiddenBuiltinAgents: ['explore'] });
 
 test('conversation-delete: deleting chat sessions against the installed CLI', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
-  const workingDirectory = getWorkspaceDirectory({ platform: process.platform, env: process.env, homedir: os.homedir() });
+  const workingDirectory = getWorkspaceDirectory({ pluginId: require('../manifest.json').id, platform: process.platform, env: process.env, homedir: os.homedir() });
   fs.mkdirSync(workingDirectory, { recursive: true });
   const runtime = new SdkCopilotRuntime(quietLog, process.platform);
   await runtime.start({ cliPath, env: cliEnvironment(), workingDirectory, logLevel: 'error' });
