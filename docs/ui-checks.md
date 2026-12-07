@@ -22,7 +22,7 @@ Node 22 or later is needed for the script (global `WebSocket`). macOS was tested
 | Command | Does |
 |---|---|
 | `npm run dev:obsidian -- start` | Starts the dev instance, or reports the running one |
-| `npm run dev:obsidian -- status` | Running? Which vault? Is `copilot-agents` loaded? |
+| `npm run dev:obsidian -- status` | Running? Which vault? Is `kinetic` loaded? |
 | `npm run dev:obsidian -- reload` | Reloads the window, plugins included, and shows it. Use after `npm run build` |
 | `npm run dev:obsidian -- show` | Unhides or restores the window without taking the focus |
 | `npm run dev:obsidian -- stop` | Quits the dev instance |

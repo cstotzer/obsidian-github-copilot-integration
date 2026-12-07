@@ -4,7 +4,7 @@ Guidance for AI coding agents (GitHub Copilot, Claude Code, Codex, …) working 
 
 ## Project
 
-Obsidian desktop plugin that runs GitHub Copilot inside the vault. It talks to a locally installed Copilot CLI through `@microsoft/copilot-sdk` (v2; formerly `@github/copilot-sdk`). Desktop only; must work on Windows, macOS and Linux.
+Kinetic (plugin id `kinetic`) is an Obsidian desktop plugin that runs GitHub Copilot inside the vault. It talks to a locally installed Copilot CLI through `@microsoft/copilot-sdk` (v2; formerly `@github/copilot-sdk`). Desktop only; must work on Windows, macOS and Linux.
 
 ## Where things are
 
@@ -67,7 +67,7 @@ Agents run manual checks themselves. The human only confirms what cannot be chec
 **Without the dev instance:** the official Obsidian CLI (`obsidian`, Obsidian 1.12+, enabled in Settings → General → Command line interface) against the running dev vault. It covers state, logs and the DOM; its screenshots can be stale.
 
 - **Dev vault only.** The dev vault is the one `copy-to-obsidian.sh` copies into. Before any check, confirm the open vault is the dev vault (e.g. `obsidian eval code="app.vault.getName()"`); if it is not, stop and ask. Never run checks against another vault.
-- **Loop:** `npm run build` → `obsidian plugin:reload id=copilot-agents` → act (`obsidian eval code="…"`, commands) → verify (`obsidian dev:errors`, `obsidian dev:console level=error`, `obsidian dev:screenshot path=…`, DOM queries through `eval`).
+- **Loop:** `npm run build` → `obsidian plugin:reload id=kinetic` → act (`obsidian eval code="…"`, commands) → verify (`obsidian dev:errors`, `obsidian dev:console level=error`, `obsidian dev:screenshot path=…`, DOM queries through `eval`).
 - **`eval` runs arbitrary code inside Obsidian.** Use it to drive the plugin's UI and read state; never to change settings, delete files or touch files outside the dev vault.
 - **Behaviour of the Copilot CLI itself** (e.g. which tools ask for permission) is checked with the opt-in integration tests (`npm run test:integration`, needs the installed CLI and `copilot login`), not through Obsidian.
 - Record what was checked and how in the change's `tasks.md`, so the check can be repeated.

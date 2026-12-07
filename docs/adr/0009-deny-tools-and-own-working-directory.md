@@ -18,6 +18,8 @@ The plugin creates its client in `coding-agent` mode (AGENTS.md), so sessions ha
   The folder name is the plugin `id` from `manifest.json`. If the directory cannot be created, the CLI is not started.
 - The client stays in `coding-agent` mode; tools stay visible to the model and are stopped at the permission step.
 
+Note (2026-12-07): Since the rename to Kinetic (PR #64) the folder is named `kinetic`: macOS `~/Library/Application Support/kinetic/workspace`, Windows `%LOCALAPPDATA%\kinetic\workspace`, Linux `$XDG_STATE_HOME/kinetic/workspace` (default `~/.local/state/kinetic/workspace`).
+
 ## Alternatives considered
 
 - Keep `approveAll` and rely on the system prompt — no protection against prompt injection from note content.

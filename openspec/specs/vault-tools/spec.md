@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Gives Copilot agents in the chat scoped tools to read, search and change the vault's Markdown notes, so that every vault access goes through the plugin, stays inside the folders the user allows, and every change is approved by the user.
+Gives Copilot agents in the chat scoped tools to read, search and change the vault's Markdown notes, so that every vault access goes through the plugin, stays inside the folders the user allows, and every change is either approved before it runs or listed for review after it is written (ADR 0037).
 
 ## Requirements
 

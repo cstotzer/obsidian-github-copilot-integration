@@ -18,6 +18,8 @@ The plugin writes diagnostic logs to a file with a configurable path and level (
 - **Rotation:** rotate when the file reaches 5 MB and keep 3 old files (`.1` to `.3`).
 - **CLI level:** the plugin passes its level to the CLI via `observability.logLevel` (error → error, warn → warning, info → info, debug → debug).
 
+Note (2026-12-07): Since the rename to Kinetic (PR #64) the folder is named `kinetic`: macOS `~/Library/Logs/kinetic/`, Windows `%LOCALAPPDATA%\kinetic\logs\`, Linux `$XDG_STATE_HOME/kinetic/logs/` (default `~/.local/state/kinetic/logs/`).
+
 ## Alternatives considered
 
 - Plugin folder inside the vault — easy to find, but synced and per-device noise.
