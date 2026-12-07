@@ -32,10 +32,10 @@ export class ContextLabelLine {
   private expanded = false;
 
   constructor(labels: readonly ContextLabel[], private readonly ctx: Pick<RenderContext, 'setIcon' | 'notes'>) {
-    this.el = createDiv({ cls: 'copilot-message-context' });
-    this.chipsEl = this.el.createDiv({ cls: 'copilot-message-context-labels' });
+    this.el = createDiv({ cls: 'kinetic-message-context' });
+    this.chipsEl = this.el.createDiv({ cls: 'kinetic-message-context-labels' });
     for (const label of labels) this.chip(label);
-    this.more = this.el.createEl('button', { cls: 'copilot-message-context-more is-hidden' });
+    this.more = this.el.createEl('button', { cls: 'kinetic-message-context-more is-hidden' });
     this.more.addEventListener('click', () => this.toggle());
   }
 
@@ -69,14 +69,14 @@ export class ContextLabelLine {
   }
 
   private chip(label: ContextLabel): void {
-    const chip = this.chipsEl.createDiv({ cls: `copilot-message-context-label${label.kind === 'selection' ? ' is-selection' : ''}` });
-    const icon = chip.createSpan({ cls: 'copilot-message-context-icon' });
+    const chip = this.chipsEl.createDiv({ cls: `kinetic-message-context-label${label.kind === 'selection' ? ' is-selection' : ''}` });
+    const icon = chip.createSpan({ cls: 'kinetic-message-context-icon' });
     this.ctx.setIcon(icon, label.kind === 'selection' ? 'text-select' : 'file-text');
     // The note's label as a link to its full path; the lines follow as text (note-link-display, Decision 5).
     chip.appendChild(contextNoteLinkEl(this.ctx.notes, label.path, label.name));
     if (label.lines) chip.appendText(` · lines ${label.lines[0]}-${label.lines[1]}`);
     if (label.delivery !== 'inline') {
-      const mark = chip.createSpan({ cls: `copilot-message-context-delivery is-${label.delivery}`, attr: { 'aria-label': DELIVERY_TOOLTIPS[label.delivery] } });
+      const mark = chip.createSpan({ cls: `kinetic-message-context-delivery is-${label.delivery}`, attr: { 'aria-label': DELIVERY_TOOLTIPS[label.delivery] } });
       this.ctx.setIcon(mark, DELIVERY_ICONS[label.delivery]);
     }
   }

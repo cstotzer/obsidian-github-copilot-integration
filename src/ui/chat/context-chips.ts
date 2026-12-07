@@ -49,7 +49,7 @@ export class ContextChipRow {
     private readonly ctx: Pick<RenderContext, 'setIcon' | 'notes'>,
     private readonly actions: ChipRowActions,
   ) {
-    el.addClass('copilot-context-row');
+    el.addClass('kinetic-context-row');
     this.render({ items: [], removedActive: null });
   }
 
@@ -62,17 +62,17 @@ export class ContextChipRow {
   }
 
   private chip(item: ContextItem): void {
-    const classes = ['copilot-context-chip'];
+    const classes = ['kinetic-context-chip'];
     if (item.kind === 'selection') classes.push('is-selection');
     if (item.delivery === 'reference') classes.push('is-reference');
     if (item.delivery === 'left-out') classes.push('is-left-out');
     const chip = this.el.createDiv({ cls: classes.join(' ') });
     if (item.delivery === 'reference') chip.setAttribute('aria-label', REFERENCE_TOOLTIP(item.chars));
     if (item.delivery === 'left-out') chip.setAttribute('aria-label', LEFT_OUT_TOOLTIP);
-    this.fillLabel(chip.createSpan({ cls: 'copilot-context-label' }), item);
+    this.fillLabel(chip.createSpan({ cls: 'kinetic-context-label' }), item);
     const pinned = item.origin === 'pinned';
     const close = chip.createEl('button', {
-      cls: 'clickable-icon copilot-context-remove',
+      cls: 'clickable-icon kinetic-context-remove',
       attr: { 'aria-label': pinned ? 'Remove selection' : 'Remove from context' },
     });
     this.ctx.setIcon(close, 'x');
@@ -97,11 +97,11 @@ export class ContextChipRow {
 
   /** A muted chip: the removed note as a link (it opens the note), and a separate "+" button that brings it back. */
   private restoreChip(note: { path: string; name: string }): void {
-    const chip = this.el.createDiv({ cls: 'copilot-context-chip is-restore' });
+    const chip = this.el.createDiv({ cls: 'kinetic-context-chip is-restore' });
     const link = contextNoteLinkEl(this.ctx.notes, note.path, note.name);
-    chip.createSpan({ cls: 'copilot-context-restore-label' }).appendChild(link);
+    chip.createSpan({ cls: 'kinetic-context-restore-label' }).appendChild(link);
     const add = chip.createEl('button', {
-      cls: 'clickable-icon copilot-context-add',
+      cls: 'clickable-icon kinetic-context-add',
       text: '+',
       attr: { 'aria-label': `Add ${link.textContent ?? note.name} to the context` },
     });

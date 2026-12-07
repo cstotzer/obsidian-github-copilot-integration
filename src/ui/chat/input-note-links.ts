@@ -11,7 +11,7 @@ import { inputNoteLinks, type InputNoteLink } from '../../core/chat/note-links';
 import type { NoteResolver } from './context';
 import { UNRESOLVED_CLASS, linkLooksUnresolved } from './note-links';
 
-export const INPUT_LINK_CLASS = 'copilot-input-note-link';
+export const INPUT_LINK_CLASS = 'kinetic-input-note-link';
 
 export interface InputNoteLinkDeps {
   notes: NoteResolver;

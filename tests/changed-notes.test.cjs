@@ -54,7 +54,7 @@ function setup({ notes = { 'VT/Plan.md': FINAL, 'VT/Other.md': FINAL }, confirm 
     reviews.bind(call, id, 't1');
     reviews.add({ id: call, tool: before === null ? 'vault_create_note' : 'vault_edit_note', path, before, after, at: n });
   };
-  const rows = () => view.el.findAll('copilot-changed-notes-row');
+  const rows = () => view.el.findAll('kinetic-changed-notes-row');
   return { vault, reviews, view, host, saves, notices, confirms, opened, errors, icons, write, rows, conversation, ctx };
 }
 
@@ -64,10 +64,10 @@ test('hidden and empty without a review; a row per note with its label as a link
   t.write('VT/Plan.md');
   t.write('VT/Other.md');
   assert.ok(!t.view.el.classes.has('is-hidden'));
-  assert.equal(t.view.el.find('copilot-changed-notes-title').textContent, 'Changed notes');
-  assert.equal(t.view.el.find('copilot-changed-notes-count').textContent, '2');
-  assert.deepEqual(t.rows().map((r) => r.find('copilot-changed-notes-label').textContent), ['Plan', 'Other']);
-  assert.equal(t.rows()[0].find('copilot-changed-notes-label').children[0].getAttribute('data-note-path'), 'VT/Plan.md');
+  assert.equal(t.view.el.find('kinetic-changed-notes-title').textContent, 'Changed notes');
+  assert.equal(t.view.el.find('kinetic-changed-notes-count').textContent, '2');
+  assert.deepEqual(t.rows().map((r) => r.find('kinetic-changed-notes-label').textContent), ['Plan', 'Other']);
+  assert.equal(t.rows()[0].find('kinetic-changed-notes-label').children[0].getAttribute('data-note-path'), 'VT/Plan.md');
 });
 
 test('each row button has its aria-label and its icon, and Decline and Decline all use the destructive style', () => {
@@ -79,7 +79,7 @@ test('each row button has its aria-label and its icon, and Decline and Decline a
   assert.deepEqual([accept.icon, decline.icon], ['check', 'x']);
   assert.ok(!accept.classes.has('mod-destructive'));
   assert.ok(decline.classes.has('mod-destructive'));
-  const buttons = t.view.el.find('copilot-changed-notes-footer').children;
+  const buttons = t.view.el.find('kinetic-changed-notes-footer').children;
   assert.deepEqual(buttons.map((b) => b.textContent), ['Accept all', 'Decline all']);
   assert.ok(!buttons[0].classes.has('mod-destructive'));
   assert.ok(buttons[1].classes.has('mod-destructive'));
@@ -119,7 +119,7 @@ test('Decline all asks first; Cancel changes nothing; OK declines every note wit
   const cancelled = setup({ confirm: false });
   cancelled.write('VT/Plan.md');
   cancelled.write('VT/Other.md');
-  cancelled.view.el.find('copilot-changed-notes-footer').children[1].click();
+  cancelled.view.el.find('kinetic-changed-notes-footer').children[1].click();
   await settle();
   assert.equal(cancelled.confirms.length, 1);
   assert.deepEqual(cancelled.confirms[0], {
@@ -134,7 +134,7 @@ test('Decline all asks first; Cancel changes nothing; OK declines every note wit
   const ok = setup();
   ok.write('VT/Plan.md');
   ok.write('VT/Other.md');
-  ok.view.el.find('copilot-changed-notes-footer').children[1].click();
+  ok.view.el.find('kinetic-changed-notes-footer').children[1].click();
   await settle();
   assert.equal(ok.rows().length, 0);
   assert.equal(ok.vault.textOf('VT/Other.md'), DRAFT);
@@ -145,7 +145,7 @@ test('Accept all closes every review without a dialog or a notice', () => {
   const t = setup();
   t.write('VT/Plan.md');
   t.write('VT/Other.md');
-  t.view.el.find('copilot-changed-notes-footer').children[0].click();
+  t.view.el.find('kinetic-changed-notes-footer').children[0].click();
   assert.equal(t.rows().length, 0);
   assert.equal(t.confirms.length, 0);
   assert.deepEqual(t.notices, []);
@@ -156,10 +156,10 @@ test('two views of one conversation both update on a review event', async () => 
   const second = new ChangedNotesView(new FakeElement('div'), t.ctx, t.host, () => 'c1');
   t.reviews.subscribe((id) => { if (id === 'c1') second.render(); });
   t.write('VT/Plan.md');
-  assert.equal(second.el.findAll('copilot-changed-notes-row').length, 1);
+  assert.equal(second.el.findAll('kinetic-changed-notes-row').length, 1);
   t.rows()[0].findAll('clickable-icon')[1].click();
   await settle();
-  assert.equal(second.el.findAll('copilot-changed-notes-row').length, 0);
+  assert.equal(second.el.findAll('kinetic-changed-notes-row').length, 0);
   assert.equal(t.rows().length, 0);
 });
 
@@ -173,7 +173,7 @@ test('a click on a row opens the note at its first change; a created note at the
   const t = setup({ notes: { 'VT/Plan.md': L('new', ...FINAL.split('\n')), 'VT/New.md': 'hi' } });
   t.write('VT/Plan.md');
   t.write('VT/New.md', { before: null, after: 'hi' });
-  const [plan, created] = t.rows().map((r) => r.find('copilot-changed-notes-label').children[0]);
+  const [plan, created] = t.rows().map((r) => r.find('kinetic-changed-notes-label').children[0]);
   plan.dispatch('click', { preventDefault() {} });
   await settle();
   created.dispatch('click', { preventDefault() {}, metaKey: true });
@@ -184,7 +184,7 @@ test('a click on a row opens the note at its first change; a created note at the
 test('a click on a note that is gone says so and opens nothing', async () => {
   const t = setup();
   t.write('VT/Plan.md');
-  const link = t.rows()[0].find('copilot-changed-notes-label').children[0];
+  const link = t.rows()[0].find('kinetic-changed-notes-label').children[0];
   t.vault.remove('VT/Plan.md');
   link.dispatch('click', { preventDefault() {} });
   await settle();
@@ -212,7 +212,7 @@ test('an action that throws goes to onError and not to the page', async () => {
   t.reviews.decline = () => Promise.reject(new Error('boom'));
   const host = reviewHostFor(t.reviews, { save: async () => {}, notify() {}, confirm: async () => true, openAt() {}, exists: () => true, label: (p) => p });
   const view = new ChangedNotesView(new FakeElement('div'), t.ctx, host, () => 'c1');
-  view.el.findAll('copilot-changed-notes-row')[0].findAll('clickable-icon')[1].click();
+  view.el.findAll('kinetic-changed-notes-row')[0].findAll('clickable-icon')[1].click();
   await settle();
   assert.equal(t.errors.length, 1);
 });
@@ -244,7 +244,7 @@ test('Decline all saves each note just before its own decline; a note that canno
   t.vault.transform = (path, fn) => { events.push(`transform ${path}`); return original(path, fn); };
   t.write('VT/Plan.md');
   t.write('VT/Other.md');
-  t.view.el.find('copilot-changed-notes-footer').children[1].click();
+  t.view.el.find('kinetic-changed-notes-footer').children[1].click();
   await settle();
   assert.deepEqual(events, ['save VT/Plan.md', 'transform VT/Plan.md', 'save VT/Other.md']);
   assert.equal(t.vault.textOf('VT/Plan.md'), DRAFT);

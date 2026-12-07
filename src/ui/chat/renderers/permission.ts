@@ -79,7 +79,7 @@ export class PermissionView implements EntryView<PermissionItem> {
 
   constructor(private readonly el: HTMLElement, item: PermissionItem, private readonly ctx: RenderContext) {
     this.item = item;
-    el.addClass('copilot-permission');
+    el.addClass('kinetic-permission');
     this.render(true);
   }
 
@@ -103,13 +103,13 @@ export class PermissionView implements EntryView<PermissionItem> {
 
   private dot(parent: HTMLElement): void {
     const m = marker(this.item);
-    const dot = parent.createSpan({ cls: `copilot-transcript-dot ${m.cls}` });
+    const dot = parent.createSpan({ cls: `kinetic-transcript-dot ${m.cls}` });
     this.ctx.setIcon(dot, m.icon);
   }
 
   private renderLine(): void {
     this.el.removeClass('is-open');
-    const line = this.el.createDiv({ cls: 'copilot-permission-outcome' });
+    const line = this.el.createDiv({ cls: 'kinetic-permission-outcome' });
     this.dot(line);
     line.createSpan({ text: outcomeText(this.item) });
   }
@@ -117,29 +117,29 @@ export class PermissionView implements EntryView<PermissionItem> {
   private renderCard(opening: boolean): void {
     const item = this.item;
     this.el.addClass('is-open');
-    const card = this.el.createDiv({ cls: 'copilot-permission-card', attr: { tabindex: '0', role: 'group', 'aria-label': `Approval for ${displayName(item)}` } });
+    const card = this.el.createDiv({ cls: 'kinetic-permission-card', attr: { tabindex: '0', role: 'group', 'aria-label': `Approval for ${displayName(item)}` } });
     this.dot(card);
 
     // Header: title, raw name, server tag, read-only label.
-    const header = card.createDiv({ cls: 'copilot-permission-header' });
-    header.createSpan({ cls: 'copilot-permission-title', text: `Allow ${displayName(item)}?` });
-    if (item.toolTitle && item.toolTitle !== item.toolName) header.createSpan({ cls: 'copilot-permission-name', text: item.toolName });
-    if (item.mcpServer) header.createSpan({ cls: 'copilot-transcript-tag copilot-permission-server', text: item.mcpServer });
-    if (item.readOnlyHint) header.createSpan({ cls: 'copilot-transcript-tag copilot-permission-readonly', text: 'read-only (server says)' });
-    if (item.subagentLabel) header.createSpan({ cls: 'copilot-permission-subagent', text: fromSubagent(item) });
+    const header = card.createDiv({ cls: 'kinetic-permission-header' });
+    header.createSpan({ cls: 'kinetic-permission-title', text: `Allow ${displayName(item)}?` });
+    if (item.toolTitle && item.toolTitle !== item.toolName) header.createSpan({ cls: 'kinetic-permission-name', text: item.toolName });
+    if (item.mcpServer) header.createSpan({ cls: 'kinetic-transcript-tag kinetic-permission-server', text: item.mcpServer });
+    if (item.readOnlyHint) header.createSpan({ cls: 'kinetic-transcript-tag kinetic-permission-readonly', text: 'read-only (server says)' });
+    if (item.subagentLabel) header.createSpan({ cls: 'kinetic-permission-subagent', text: fromSubagent(item) });
 
-    if (item.mainArg) card.createEl('pre', { cls: 'copilot-permission-main', text: mainArgText(item) });
-    if (item.reason) card.createDiv({ cls: 'copilot-permission-reason', text: item.reason });
+    if (item.mainArg) card.createEl('pre', { cls: 'kinetic-permission-main', text: mainArgText(item) });
+    if (item.reason) card.createDiv({ cls: 'kinetic-permission-reason', text: item.reason });
 
     if (item.argsText) {
-      const args = card.createDiv({ cls: 'copilot-permission-args' });
-      const toggle = args.createEl('button', { cls: 'clickable-icon copilot-permission-args-toggle', text: 'Arguments', attr: { 'aria-expanded': String(this.argsOpen) } });
+      const args = card.createDiv({ cls: 'kinetic-permission-args' });
+      const toggle = args.createEl('button', { cls: 'clickable-icon kinetic-permission-args-toggle', text: 'Arguments', attr: { 'aria-expanded': String(this.argsOpen) } });
       let text: HTMLElement | null = null;
       const show = () => {
         toggle.setAttribute('aria-expanded', String(this.argsOpen));
         args.toggleClass('is-expanded', this.argsOpen);
         text?.remove();
-        text = this.argsOpen ? args.createEl('pre', { cls: 'copilot-permission-args-text', text: item.argsText }) : null;
+        text = this.argsOpen ? args.createEl('pre', { cls: 'kinetic-permission-args-text', text: item.argsText }) : null;
       };
       toggle.addEventListener('click', () => {
         this.argsOpen = !this.argsOpen;
@@ -149,7 +149,7 @@ export class PermissionView implements EntryView<PermissionItem> {
     }
 
     const comment = card.createEl('input', {
-      cls: 'copilot-permission-comment',
+      cls: 'kinetic-permission-comment',
       attr: { type: 'text', placeholder: 'Comment for Copilot (optional)', 'aria-label': 'Comment for Copilot (optional)' },
     }) as HTMLInputElement;
     const deny = () => {
@@ -157,10 +157,10 @@ export class PermissionView implements EntryView<PermissionItem> {
       this.send(text ? { type: 'deny', comment: text } : { type: 'deny' });
     };
 
-    const row = card.createDiv({ cls: 'copilot-permission-buttons' });
+    const row = card.createDiv({ cls: 'kinetic-permission-buttons' });
     const buttons: HTMLButtonElement[] = [];
     const add = (label: string, aria: string, cta: boolean, onClick: () => void) => {
-      const b = row.createEl('button', { cls: `copilot-permission-button${cta ? ' mod-cta' : ''}`, text: label, attr: { 'aria-label': aria } });
+      const b = row.createEl('button', { cls: `kinetic-permission-button${cta ? ' mod-cta' : ''}`, text: label, attr: { 'aria-label': aria } });
       b.addEventListener('click', onClick);
       buttons.push(b);
     };
@@ -212,8 +212,8 @@ export class PermissionView implements EntryView<PermissionItem> {
   /** The error line in the card's place; an open card's request is denied. */
   private renderFailed(error: unknown): void {
     this.el.empty();
-    const line = this.el.createDiv({ cls: 'copilot-transcript-render-error' });
-    const dot = line.createSpan({ cls: 'copilot-transcript-dot is-failed' });
+    const line = this.el.createDiv({ cls: 'kinetic-transcript-render-error' });
+    const dot = line.createSpan({ cls: 'kinetic-transcript-dot is-failed' });
     try {
       this.ctx.setIcon(dot, STATUS_ICONS.failed);
     } catch {

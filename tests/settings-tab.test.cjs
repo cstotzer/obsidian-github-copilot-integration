@@ -701,7 +701,7 @@ test('crashed after the limit: Status points to Reconnect, which stays the call-
 /** The text area of "Allowed folders" and the notes block right after it. */
 function allowedFolders(tab) {
   const area = ui.setting('Allowed folders').controls.find((c) => c.kind === 'textarea');
-  const block = tab.containerEl.children.find((c) => c.cls === 'copilot-vault-tools-folder-notes');
+  const block = tab.containerEl.children.find((c) => c.cls === 'kinetic-vault-tools-folder-notes');
   const notes = () => block.children.map((c) => [c.cls, c.text]);
   return { area, notes };
 }

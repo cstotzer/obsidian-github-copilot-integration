@@ -20,7 +20,7 @@ export class TranscriptView {
   private items: readonly TranscriptItem[] = [];
 
   constructor(container: HTMLElement, private readonly ctx: RenderContext) {
-    container.addClass('copilot-transcript');
+    container.addClass('kinetic-transcript');
     this.root = this.renderList(container, []);
   }
 

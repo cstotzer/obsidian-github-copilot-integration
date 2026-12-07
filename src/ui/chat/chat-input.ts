@@ -92,7 +92,7 @@ export function chatInputExtensions(options: ChatInputOptions): Extension[] {
     placeholder(options.placeholder),
     EditorView.lineWrapping,
     EditorView.contentAttributes.of({ spellcheck: 'true', autocorrect: 'on', autocapitalize: 'off', 'aria-label': 'Message' }),
-    EditorView.editorAttributes.of({ class: 'copilot-chat-input' }),
+    EditorView.editorAttributes.of({ class: 'kinetic-chat-input' }),
     EditorView.updateListener.of((update) => {
       if (update.docChanged) options.onEdit();
     }),
@@ -121,7 +121,7 @@ export function mountChatInput(parent: HTMLElement, options: ChatInputOptions): 
     view = new EditorView({ parent, state: chatInputState('', options) });
   } catch (error) {
     options.log.error('Could not create the chat input', { error });
-    parent.createDiv({ cls: 'copilot-chat-input-error', text: 'The chat input could not be created. See the log.' });
+    parent.createDiv({ cls: 'kinetic-chat-input-error', text: 'The chat input could not be created. See the log.' });
     return null;
   }
   return {

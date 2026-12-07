@@ -91,15 +91,15 @@ class Row {
   private icon = '';
 
   constructor(parent: HTMLElement, private readonly ctx: RenderContext, onClick: () => void) {
-    this.el = parent.createDiv({ cls: 'copilot-transcript-row is-clickable' });
-    this.dot = this.el.createSpan({ cls: 'copilot-transcript-dot' });
-    this.name = this.el.createSpan({ cls: 'copilot-transcript-name' });
-    this.summary = this.el.createSpan({ cls: 'copilot-transcript-summary' });
-    this.extra = this.el.createSpan({ cls: 'copilot-transcript-arg' });
-    this.error = this.el.createSpan({ cls: 'copilot-transcript-error' });
-    this.tag = this.el.createSpan({ cls: 'copilot-transcript-tag' });
-    this.duration = this.el.createSpan({ cls: 'copilot-transcript-duration' });
-    this.time = this.el.createSpan({ cls: 'copilot-transcript-time' });
+    this.el = parent.createDiv({ cls: 'kinetic-transcript-row is-clickable' });
+    this.dot = this.el.createSpan({ cls: 'kinetic-transcript-dot' });
+    this.name = this.el.createSpan({ cls: 'kinetic-transcript-name' });
+    this.summary = this.el.createSpan({ cls: 'kinetic-transcript-summary' });
+    this.extra = this.el.createSpan({ cls: 'kinetic-transcript-arg' });
+    this.error = this.el.createSpan({ cls: 'kinetic-transcript-error' });
+    this.tag = this.el.createSpan({ cls: 'kinetic-transcript-tag' });
+    this.duration = this.el.createSpan({ cls: 'kinetic-transcript-duration' });
+    this.time = this.el.createSpan({ cls: 'kinetic-transcript-time' });
     // A click on a link in the row opens it (the chat view's handler) and leaves the row as it is.
     this.el.addEventListener('click', (event: MouseEvent) => {
       if ((event.target as HTMLElement | null)?.closest?.('a.internal-link')) return;
@@ -158,8 +158,8 @@ class Row {
 }
 
 function section(parent: HTMLElement, label: string): HTMLElement {
-  const el = parent.createDiv({ cls: 'copilot-transcript-section' });
-  el.createDiv({ cls: 'copilot-transcript-section-label', text: label });
+  const el = parent.createDiv({ cls: 'kinetic-transcript-section' });
+  el.createDiv({ cls: 'kinetic-transcript-section-label', text: label });
   return el;
 }
 
@@ -180,9 +180,9 @@ export class ToolView implements EntryView<ToolItem> {
 
   constructor(private readonly el: HTMLElement, item: ToolItem, private readonly ctx: RenderContext) {
     this.item = item;
-    el.addClass('copilot-transcript-tool');
+    el.addClass('kinetic-transcript-tool');
     this.row = new Row(el, ctx, () => this.toggle());
-    this.progress = el.createDiv({ cls: 'copilot-transcript-progress' });
+    this.progress = el.createDiv({ cls: 'kinetic-transcript-progress' });
     this.update(item);
   }
 
@@ -241,7 +241,7 @@ export class ToolView implements EntryView<ToolItem> {
 
   private renderBody(): void {
     this.body?.remove();
-    const body = this.el.createDiv({ cls: 'copilot-transcript-body' });
+    const body = this.el.createDiv({ cls: 'kinetic-transcript-body' });
     this.body = body;
     const item = this.item;
 
@@ -249,13 +249,13 @@ export class ToolView implements EntryView<ToolItem> {
     if (input || (this.ctx.verbose && item.argsText)) {
       const inEl = section(body, 'IN');
       if (input) {
-        const pre = inEl.createEl('pre', { cls: 'copilot-transcript-code' });
+        const pre = inEl.createEl('pre', { cls: 'kinetic-transcript-code' });
         const target = input === item.mainArg ? this.pathTarget(item) : null;
         if (target) pre.appendChild(toolPathLinkEl(target, input));
         else pre.setText(input);
       }
-      if (this.ctx.verbose && item.argsText && item.argsText !== input) inEl.createEl('pre', { cls: 'copilot-transcript-code is-args', text: item.argsText });
-      if (item.truncated?.args) inEl.createDiv({ cls: 'copilot-transcript-truncated', text: `${item.truncated.args} more characters not saved` });
+      if (this.ctx.verbose && item.argsText && item.argsText !== input) inEl.createEl('pre', { cls: 'kinetic-transcript-code is-args', text: item.argsText });
+      if (item.truncated?.args) inEl.createDiv({ cls: 'kinetic-transcript-truncated', text: `${item.truncated.args} more characters not saved` });
     }
 
     if (item.ending !== undefined && item.ending !== 'succeeded') {
@@ -263,12 +263,12 @@ export class ToolView implements EntryView<ToolItem> {
       return;
     }
     if (item.status === 'denied') {
-      section(body, 'DENIED').createDiv({ cls: 'copilot-transcript-reason', text: item.error ?? 'The tool call was denied.' });
+      section(body, 'DENIED').createDiv({ cls: 'kinetic-transcript-reason', text: item.error ?? 'The tool call was denied.' });
       return;
     }
     const output = item.detail ?? item.output ?? (item.status === 'failed' ? item.error : undefined);
     if (output === undefined || output === '') {
-      if (item.status === 'failed' && item.error) section(body, 'ERROR').createDiv({ cls: 'copilot-transcript-reason', text: item.error });
+      if (item.status === 'failed' && item.error) section(body, 'ERROR').createDiv({ cls: 'kinetic-transcript-reason', text: item.error });
       return;
     }
     this.renderOutput(section(body, item.status === 'failed' ? 'ERROR' : 'OUT'), output);
@@ -286,7 +286,7 @@ export class ToolView implements EntryView<ToolItem> {
       this.renderOutput(section(body, label), text, text === item.output);
       return;
     }
-    section(body, label).createDiv({ cls: 'copilot-transcript-reason', text: item.endingDetail ?? item.endingReason ?? '' });
+    section(body, label).createDiv({ cls: 'kinetic-transcript-reason', text: item.endingDetail ?? item.endingReason ?? '' });
   }
 
   /** Output in a section: cut with "Show all", a diff shown as diff code. */
@@ -294,24 +294,24 @@ export class ToolView implements EntryView<ToolItem> {
     const item = this.item;
     const preview = this.showAll ? { text: output, cut: false } : previewOutput(output);
     if (looksLikeDiff(preview.text)) {
-      const diffEl = outEl.createDiv({ cls: 'copilot-transcript-diff' });
+      const diffEl = outEl.createDiv({ cls: 'kinetic-transcript-diff' });
       const f = fence(preview.text);
       void this.ctx.renderMarkdown(`${f}diff\n${preview.text}\n${f}`, diffEl).then(() => markUnresolved(diffEl, this.ctx, item.id), () => {
         diffEl.empty();
-        diffEl.createEl('pre', { cls: 'copilot-transcript-code', text: preview.text });
+        diffEl.createEl('pre', { cls: 'kinetic-transcript-code', text: preview.text });
       });
     } else {
-      outEl.createEl('pre', { cls: 'copilot-transcript-code', text: preview.text });
+      outEl.createEl('pre', { cls: 'kinetic-transcript-code', text: preview.text });
     }
     if (preview.cut) {
-      const more = outEl.createEl('button', { cls: 'copilot-transcript-show-all', text: 'Show all' });
+      const more = outEl.createEl('button', { cls: 'kinetic-transcript-show-all', text: 'Show all' });
       more.addEventListener('click', (event: Event) => {
         event.stopPropagation();
         this.showAll = true;
         this.renderBody();
       });
     }
-    if (isOutput && item.truncated?.output) outEl.createDiv({ cls: 'copilot-transcript-truncated', text: `${item.truncated.output} more characters not saved` });
+    if (isOutput && item.truncated?.output) outEl.createDiv({ cls: 'kinetic-transcript-truncated', text: `${item.truncated.output} more characters not saved` });
   }
 }
 
@@ -349,14 +349,14 @@ export class SubagentView implements EntryView<SubagentItem> {
 
   constructor(private readonly el: HTMLElement, item: SubagentItem, ctx: RenderContext, private readonly renderList: ListRenderer) {
     this.item = item;
-    el.addClass('copilot-transcript-subagent');
+    el.addClass('kinetic-transcript-subagent');
     this.row = new Row(el, ctx, () => {
       this.userChoice = !this.expanded();
       this.layout();
     });
     // The full error (or why it ended) first in the expanded body; the short reason is on the row.
-    this.error = el.createDiv({ cls: 'copilot-transcript-reason copilot-transcript-subagent-detail' });
-    this.body = el.createDiv({ cls: 'copilot-transcript-nested' });
+    this.error = el.createDiv({ cls: 'kinetic-transcript-reason kinetic-transcript-subagent-detail' });
+    this.body = el.createDiv({ cls: 'kinetic-transcript-nested' });
     this.update(item);
   }
 
@@ -421,12 +421,12 @@ export class FoldView implements EntryView<FoldValue> {
 
   constructor(private readonly el: HTMLElement, value: FoldValue, ctx: RenderContext, private readonly renderList: ListRenderer) {
     this.value = value;
-    el.addClass('copilot-transcript-fold');
+    el.addClass('kinetic-transcript-fold');
     this.row = new Row(el, ctx, () => {
       this.expanded = !this.expanded;
       this.layout();
     });
-    this.body = el.createDiv({ cls: 'copilot-transcript-nested' });
+    this.body = el.createDiv({ cls: 'kinetic-transcript-nested' });
     this.update(value);
   }
 

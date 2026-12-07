@@ -45,10 +45,10 @@ function mount(value, opts) {
   const el = new FakeElement();
   FakeElement.focused = null;
   const view = new PermissionView(el, value, c.ctx);
-  return { ...c, el, view, card: el.find('copilot-permission-card') };
+  return { ...c, el, view, card: el.find('kinetic-permission-card') };
 }
 
-const buttons = (el) => el.all().filter((e) => e.tagName === 'BUTTON' && e.classes.has('copilot-permission-button'));
+const buttons = (el) => el.all().filter((e) => e.tagName === 'BUTTON' && e.classes.has('kinetic-permission-button'));
 const button = (el, label) => buttons(el).find((b) => b.ownText.startsWith(label));
 const key = (target, k, extra = {}) => {
   let stopped = false;
@@ -63,23 +63,23 @@ const press = (card, target, k) => {
 
 test('open card: header with title, server tag and read-only label; main argument; reason; collapsed arguments', () => {
   const { el } = mount(item({ requestKind: 'mcp', toolName: 'time-now', toolTitle: 'now', mcpServer: 'time', readOnlyHint: true, sessionScopeLabel: 'now on time' }));
-  assert.equal(el.find('copilot-permission-title').textContent, 'Allow now?');
-  assert.equal(el.find('copilot-permission-name').textContent, 'time-now');
-  assert.equal(el.find('copilot-permission-server').textContent, 'time');
-  assert.equal(el.find('copilot-permission-readonly').textContent, 'read-only (server says)');
-  assert.equal(el.find('copilot-permission-main').textContent, 'https://example.com');
-  assert.equal(el.find('copilot-permission-reason').textContent, 'Fetch the page title');
-  assert.equal(el.find('copilot-permission-args-text'), null, 'arguments start collapsed');
-  el.find('copilot-permission-args-toggle').click();
-  assert.equal(el.find('copilot-permission-args-text').textContent, '{\n  "url": "https://example.com"\n}');
-  assert.ok(el.find('copilot-transcript-dot').classes.has('is-attention'));
+  assert.equal(el.find('kinetic-permission-title').textContent, 'Allow now?');
+  assert.equal(el.find('kinetic-permission-name').textContent, 'time-now');
+  assert.equal(el.find('kinetic-permission-server').textContent, 'time');
+  assert.equal(el.find('kinetic-permission-readonly').textContent, 'read-only (server says)');
+  assert.equal(el.find('kinetic-permission-main').textContent, 'https://example.com');
+  assert.equal(el.find('kinetic-permission-reason').textContent, 'Fetch the page title');
+  assert.equal(el.find('kinetic-permission-args-text'), null, 'arguments start collapsed');
+  el.find('kinetic-permission-args-toggle').click();
+  assert.equal(el.find('kinetic-permission-args-text').textContent, '{\n  "url": "https://example.com"\n}');
+  assert.ok(el.find('kinetic-transcript-dot').classes.has('is-attention'));
 });
 
 test('open card: without a read-only flag or server, no tag and no label', () => {
   const { el } = mount(item());
-  assert.equal(el.find('copilot-permission-title').textContent, 'Allow web_fetch?');
-  assert.equal(el.find('copilot-permission-server'), null);
-  assert.equal(el.find('copilot-permission-readonly'), null);
+  assert.equal(el.find('kinetic-permission-title').textContent, 'Allow web_fetch?');
+  assert.equal(el.find('kinetic-permission-server'), null);
+  assert.equal(el.find('kinetic-permission-readonly'), null);
 });
 
 test('buttons per scope: the session button for url, mcp and sub-agent start; none for a write', () => {
@@ -112,7 +112,7 @@ test('answers: Allow once, Allow for this session, Deny with and without a comme
   assert.deepEqual(m.answers, [['r1', { type: 'allow-session' }]]);
 
   m = mount(item());
-  m.el.find('copilot-permission-comment').value = '  use the note instead ';
+  m.el.find('kinetic-permission-comment').value = '  use the note instead ';
   button(m.el, 'Deny').click();
   assert.deepEqual(m.answers, [['r1', { type: 'deny', comment: 'use the note instead' }]]);
 
@@ -143,14 +143,14 @@ test('keyboard: Enter allows once, Escape denies, and Escape does not reach the 
 
 test('keyboard: Enter in the comment field denies with the comment; Escape there clears it', () => {
   let m = mount(item());
-  const field = m.el.find('copilot-permission-comment');
+  const field = m.el.find('kinetic-permission-comment');
   field.value = 'not needed';
   press(m.card, field, 'Escape');
   assert.equal(field.value, '');
   assert.deepEqual(m.answers, []);
 
   m = mount(item());
-  const field2 = m.el.find('copilot-permission-comment');
+  const field2 = m.el.find('kinetic-permission-comment');
   field2.value = 'not needed';
   press(m.card, field2, 'Enter');
   assert.deepEqual(m.answers, [['r1', { type: 'deny', comment: 'not needed' }]]);
@@ -184,23 +184,23 @@ test('one line after the answer, with the outcome and the tool, in the words of 
   ];
   for (const [extra, text, marker] of cases) {
     const { el } = mount(item(extra));
-    assert.equal(el.find('copilot-permission-card'), null, `${extra.state}: no card`);
-    assert.equal(el.find('copilot-permission-outcome').textContent, text);
-    assert.ok(el.find('copilot-transcript-dot').classes.has(marker), `${extra.state}: ${marker}`);
+    assert.equal(el.find('kinetic-permission-card'), null, `${extra.state}: no card`);
+    assert.equal(el.find('kinetic-permission-outcome').textContent, text);
+    assert.ok(el.find('kinetic-transcript-dot').classes.has(marker), `${extra.state}: ${marker}`);
     assert.equal(outcomeText(item(extra)), text);
   }
 });
 
 test('a saved line without its main argument still names the tool', () => {
   const { el } = mount(item({ state: 'allowed-once', mainArg: undefined, argsText: undefined, reason: undefined }));
-  assert.equal(el.find('copilot-permission-outcome').textContent, 'Allowed once: web_fetch');
+  assert.equal(el.find('kinetic-permission-outcome').textContent, 'Allowed once: web_fetch');
 });
 
 test('update: an open card that gets answered shrinks to its line', () => {
   const m = mount(item());
   m.view.update(item({ state: 'allowed-once', resolvedAt: 5 }));
-  assert.equal(m.el.find('copilot-permission-card'), null);
-  assert.equal(m.el.find('copilot-permission-outcome').textContent, 'Allowed once: web_fetch https://example.com');
+  assert.equal(m.el.find('kinetic-permission-card'), null);
+  assert.equal(m.el.find('kinetic-permission-outcome').textContent, 'Allowed once: web_fetch https://example.com');
 });
 
 test('render failure: denies with render-failed, shows the error line and logs an error from tool-permissions', () => {
@@ -209,7 +209,7 @@ test('render failure: denies with render-failed, shows the error line and logs a
   m.timers.advance(0);
   assert.deepEqual(m.answers, [['r1', { type: 'deny', reason: 'render-failed' }]]);
   assert.equal(m.el.findText(RENDER_ERROR_TEXT).length, 1);
-  assert.ok(m.el.find('copilot-transcript-dot').classes.has('is-failed'));
+  assert.ok(m.el.find('kinetic-transcript-dot').classes.has('is-failed'));
   const errors = m.entries.filter((e) => e.level === 'error');
   assert.equal(errors.length, 1);
   assert.equal(errors[0].source, 'tool-permissions');
@@ -227,7 +227,7 @@ test('render failure: a resolved card that fails to render does not answer again
 test('without a permission host (a saved reply) the card renders and its buttons do nothing', () => {
   const m = mount(item(), { host: false });
   button(m.el, 'Allow once').click();
-  assert.ok(m.el.find('copilot-permission-card'));
+  assert.ok(m.el.find('kinetic-permission-card'));
 });
 
 test('transcript view: a permission item renders as a card below its tool block', () => {
@@ -238,7 +238,7 @@ test('transcript view: a permission item renders as a card below its tool block'
     item(),
   ]);
   assert.equal(container.children.length, 2);
-  assert.ok(container.children[1].find('copilot-permission-card'));
+  assert.ok(container.children[1].find('kinetic-permission-card'));
 });
 
 test('transcript view: a folded run keeps its resolved cards inside, and an open card stays visible', () => {
@@ -249,8 +249,8 @@ test('transcript view: a folded run keeps its resolved cards inside, and an open
     call('c1'), item({ id: 'r1', toolCallId: 'c1', state: 'allowed-once' }), call('c2'), item({ id: 'r2', toolCallId: 'c2' }),
   ]);
   assert.equal(container.children.length, 2);
-  assert.equal(container.children[0].find('copilot-transcript-summary').textContent, '× 2');
-  assert.ok(container.children[1].find('copilot-permission-card'));
+  assert.equal(container.children[0].find('kinetic-transcript-summary').textContent, '× 2');
+  assert.ok(container.children[1].find('kinetic-permission-card'));
 });
 
 // ── A card from a sub-agent names it (vault-write-tools, task 4.1) ──
@@ -258,19 +258,19 @@ test('transcript view: a folded run keeps its resolved cards inside, and an open
 test('sub-agent: the open card\'s header and the one line name the sub-agent', () => {
   const extra = { requestKind: 'custom-tool', toolName: 'vault_edit_note', mainArg: undefined, sessionScopeLabel: undefined, subagentLabel: 'general: Tidy notes' };
   const { el } = mount(item(extra));
-  assert.equal(el.find('copilot-permission-subagent').textContent, '· from sub-agent general: Tidy notes');
-  assert.match(el.find('copilot-permission-header').textContent, /^Allow vault_edit_note\?· from sub-agent general: Tidy notes$/);
+  assert.equal(el.find('kinetic-permission-subagent').textContent, '· from sub-agent general: Tidy notes');
+  assert.match(el.find('kinetic-permission-header').textContent, /^Allow vault_edit_note\?· from sub-agent general: Tidy notes$/);
   const { el: line } = mount(item({ ...extra, state: 'allowed-once' }));
-  assert.equal(line.find('copilot-permission-outcome').textContent, 'Allowed once: vault_edit_note · from sub-agent general: Tidy notes');
+  assert.equal(line.find('kinetic-permission-outcome').textContent, 'Allowed once: vault_edit_note · from sub-agent general: Tidy notes');
   const { el: denied } = mount(item({ ...extra, state: 'denied-closed', mainArg: undefined }));
-  assert.equal(denied.find('copilot-permission-outcome').textContent, 'Cancelled: vault_edit_note (the chat was closed) · from sub-agent general: Tidy notes');
+  assert.equal(denied.find('kinetic-permission-outcome').textContent, 'Cancelled: vault_edit_note (the chat was closed) · from sub-agent general: Tidy notes');
   const { el: byYou } = mount(item({ ...extra, state: 'denied-user', comment: 'keep it', mainArg: undefined }));
-  assert.equal(byYou.find('copilot-permission-outcome').textContent, 'Denied by you: vault_edit_note: “keep it” · from sub-agent general: Tidy notes');
+  assert.equal(byYou.find('kinetic-permission-outcome').textContent, 'Denied by you: vault_edit_note: “keep it” · from sub-agent general: Tidy notes');
 });
 
 test('sub-agent: a main-agent card names none', () => {
   const { el } = mount(item());
-  assert.equal(el.find('copilot-permission-subagent'), null);
+  assert.equal(el.find('kinetic-permission-subagent'), null);
   assert.ok(!outcomeText(item({ state: 'allowed-once' })).includes('sub-agent'));
 });
 
@@ -278,8 +278,8 @@ test('a saved card line from an earlier version shows with the new words (its sa
   // As readSavedItems gives it back: one line, no arguments; the state as an earlier version saved it.
   const saved = { kind: 'permission', id: 'r9', toolCallId: 'c9', state: 'denied-stopped', requestKind: 'custom-tool', toolName: 'vault_edit_note', openedAt: 1, resolvedAt: 2 };
   const { el } = mount(saved);
-  assert.equal(el.find('copilot-permission-outcome').textContent, 'Cancelled: vault_edit_note');
-  assert.ok(el.find('copilot-transcript-dot').classes.has('is-stopped'));
+  assert.equal(el.find('kinetic-permission-outcome').textContent, 'Cancelled: vault_edit_note');
+  assert.ok(el.find('kinetic-transcript-dot').classes.has('is-stopped'));
 });
 
 // ── vault-undo baseline (task 1.1): an applied write's line is text only ──
@@ -287,7 +287,7 @@ test('a saved card line from an earlier version shows with the new words (its sa
 test('baseline: the line of an allowed-once vault write has its text and no buttons', () => {
   const write = { requestKind: 'custom-tool', toolName: 'vault_edit_note', mainArg: undefined, sessionScopeLabel: undefined, state: 'allowed-once' };
   const { el } = mount(item(write));
-  assert.equal(el.find('copilot-permission-outcome').textContent, 'Allowed once: vault_edit_note');
+  assert.equal(el.find('kinetic-permission-outcome').textContent, 'Allowed once: vault_edit_note');
   assert.equal(el.all().filter((e) => e.tagName === 'BUTTON').length, 0);
 });
 
@@ -296,10 +296,10 @@ test('baseline: the line of an allowed-once vault write has its text and no butt
 test('turn-review: an applied write\'s line has no Undo button and no "Undone"; the changes are accepted or declined in Changed notes', () => {
   const write = { requestKind: 'custom-tool', toolName: 'vault_edit_note', mainArg: undefined, sessionScopeLabel: undefined, state: 'allowed-once' };
   const { el } = mount(item(write));
-  assert.equal(el.find('copilot-permission-undo'), null);
-  assert.equal(el.find('copilot-permission-undone'), null);
+  assert.equal(el.find('kinetic-permission-undo'), null);
+  assert.equal(el.find('kinetic-permission-undone'), null);
   assert.ok(!el.textContent.includes('Undone'));
-  assert.equal(el.find('copilot-permission-outcome').textContent, 'Allowed once: vault_edit_note');
+  assert.equal(el.find('kinetic-permission-outcome').textContent, 'Allowed once: vault_edit_note');
 });
 
 // ── A card shows its main argument as sent; no vault tool asks, so no note label (write-without-card, Decision 8) ───
@@ -319,34 +319,34 @@ function cardWith(value, paths, state) {
 test('a card shows its main argument as sent: no note link, no .md stripped', () => {
   {
     const el = cardWith(readItem(), ['Projects/Plan.md']);
-    assert.equal(el.find('copilot-permission-main').textContent, 'Projects/Plan.md');
+    assert.equal(el.find('kinetic-permission-main').textContent, 'Projects/Plan.md');
     assert.equal(el.querySelectorAll('a').length, 0);
     const line = cardWith(readItem(), ['Projects/Plan.md'], 'allowed-once');
-    assert.equal(line.find('copilot-permission-outcome').textContent, 'Allowed once: vault_read_note Projects/Plan.md');
+    assert.equal(line.find('kinetic-permission-outcome').textContent, 'Allowed once: vault_read_note Projects/Plan.md');
     assert.equal(line.querySelectorAll('a').length, 0);
   }
   const open = cardWith(readItem(), ['Projects/Plan.md']);
-  open.find('copilot-permission-args-toggle').click();
-  assert.equal(open.find('copilot-permission-args-text').textContent, '{\n  "path": "Projects/Plan.md"\n}');
+  open.find('kinetic-permission-args-toggle').click();
+  assert.equal(open.find('kinetic-permission-args-text').textContent, '{\n  "path": "Projects/Plan.md"\n}');
 });
 
 test('a sub-agent\'s answered line keeps its ending', () => {
   const el = cardWith(readItem({ subagentLabel: 'general' }), ['Projects/Plan.md'], 'allowed-once');
-  assert.equal(el.find('copilot-permission-outcome').textContent, 'Allowed once: vault_read_note Projects/Plan.md · from sub-agent general');
+  assert.equal(el.find('kinetic-permission-outcome').textContent, 'Allowed once: vault_read_note Projects/Plan.md · from sub-agent general');
 });
 
 test('an old saved write card (no argument saved) still renders as its one line, for every answered state', () => {
   for (const toolName of ['vault_edit_note', 'vault_create_note']) {
     const saved = (state) => cardWith(item({ mainArg: undefined, toolName, requestKind: 'custom-tool' }), ['x.md'], state);
-    assert.equal(saved('allowed-once').find('copilot-permission-outcome').textContent, `Allowed once: ${toolName}`);
-    assert.equal(saved('denied-user').find('copilot-permission-outcome').textContent, `Denied by you: ${toolName}`);
+    assert.equal(saved('allowed-once').find('kinetic-permission-outcome').textContent, `Allowed once: ${toolName}`);
+    assert.equal(saved('denied-user').find('kinetic-permission-outcome').textContent, `Denied by you: ${toolName}`);
     assert.equal(saved('allowed-once').querySelectorAll('a').length, 0);
   }
 });
 
 test('a URL card and a saved line are unchanged', () => {
   const url = cardWith(item({ mainArg: 'https://example.com/a.md' }), ['x.md']);
-  assert.equal(url.find('copilot-permission-main').textContent, 'https://example.com/a.md');
+  assert.equal(url.find('kinetic-permission-main').textContent, 'https://example.com/a.md');
   const saved = cardWith(item({ mainArg: undefined, toolName: 'vault_read_note', requestKind: 'custom-tool' }), ['x.md'], 'allowed-once');
-  assert.equal(saved.find('copilot-permission-outcome').textContent, 'Allowed once: vault_read_note');
+  assert.equal(saved.find('kinetic-permission-outcome').textContent, 'Allowed once: vault_read_note');
 });

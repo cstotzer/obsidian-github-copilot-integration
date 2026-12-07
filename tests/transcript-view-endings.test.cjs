@@ -30,19 +30,19 @@ const tool = (extra) => ({
   kind: 'tool', id: 't', name: 'vault_edit_note', summary: 'VT/Plan.md', mainArg: 'VT/Plan.md', startedAt: 1000, endedAt: 1400,
   error: `${CLI_PREFIX} something`, output: `${CLI_PREFIX} something`, ...extra,
 });
-const rows = (container) => container.findAll('copilot-transcript-row');
+const rows = (container) => container.findAll('kinetic-transcript-row');
 
 /** Renders one item; returns its row's dot icon and class, its reason and class, and the expanded section labels and text. */
 function render(item) {
   const container = new FakeElement();
   new TranscriptView(container, context()).render([item]);
   const row = rows(container)[0];
-  const dot = row.find('copilot-transcript-dot');
-  const reason = row.find('copilot-transcript-error');
+  const dot = row.find('kinetic-transcript-dot');
+  const reason = row.find('kinetic-transcript-error');
   const collapsedRow = row.textContent;
   row.click();
-  const body = container.find('copilot-transcript-body');
-  const labels = body.findAll('copilot-transcript-section-label').map((l) => l.textContent);
+  const body = container.find('kinetic-transcript-body');
+  const labels = body.findAll('kinetic-transcript-section-label').map((l) => l.textContent);
   return {
     icon: dot.icon,
     dotClass: ['is-succeeded', 'is-failed', 'is-denied', 'is-stopped'].find((c) => dot.classes.has(c)),
@@ -113,17 +113,17 @@ test('a failed sub-agent (simulated, multi-line error): red ✕, the first line 
   const tree = reduceAll([...subStart, ev('subagent-end', { toolCallId: 'task1', outcome: 'failed', error, durationMs: 900 })]);
   const container = new FakeElement();
   new TranscriptView(container, context()).render(tree);
-  const block = container.find('copilot-transcript-subagent');
+  const block = container.find('kinetic-transcript-subagent');
   const row = rows(block)[0];
-  assert.equal(row.find('copilot-transcript-dot').icon, 'x');
-  assert.equal(row.find('copilot-transcript-error').textContent, 'Model call failed: 500');
-  assert.ok(row.find('copilot-transcript-error').classes.has('is-failed'));
-  const detail = block.find('copilot-transcript-subagent-detail');
+  assert.equal(row.find('kinetic-transcript-dot').icon, 'x');
+  assert.equal(row.find('kinetic-transcript-error').textContent, 'Model call failed: 500');
+  assert.ok(row.find('kinetic-transcript-error').classes.has('is-failed'));
+  const detail = block.find('kinetic-transcript-subagent-detail');
   assert.ok(detail.classes.has('is-hidden'), 'collapsed: no line below the row');
   row.click();
   assert.ok(!detail.classes.has('is-hidden'));
   assert.equal(detail.textContent, error);
-  assert.ok(block.children.indexOf(detail) < block.children.indexOf(block.find('copilot-transcript-nested')), 'first in the body');
+  assert.ok(block.children.indexOf(detail) < block.children.indexOf(block.find('kinetic-transcript-nested')), 'first in the body');
 });
 
 test('a cancelled sub-agent: muted marker and "cancelled: sub-agent stopped" on its row', () => {
@@ -131,9 +131,9 @@ test('a cancelled sub-agent: muted marker and "cancelled: sub-agent stopped" on 
   const container = new FakeElement();
   new TranscriptView(container, context()).render(tree);
   const row = rows(container)[0];
-  assert.equal(row.find('copilot-transcript-dot').icon, 'square');
-  assert.equal(row.find('copilot-transcript-error').textContent, 'cancelled: sub-agent stopped');
-  assert.ok(row.find('copilot-transcript-error').classes.has('is-stopped'));
+  assert.equal(row.find('kinetic-transcript-dot').icon, 'square');
+  assert.equal(row.find('kinetic-transcript-error').textContent, 'cancelled: sub-agent stopped');
+  assert.ok(row.find('kinetic-transcript-error').classes.has('is-stopped'));
 });
 
 test('a refused call inside a sub-agent looks as it would outside', () => {
@@ -145,10 +145,10 @@ test('a refused call inside a sub-agent looks as it would outside', () => {
   ]);
   const container = new FakeElement();
   new TranscriptView(container, context()).render(tree);
-  const nested = container.find('copilot-transcript-nested');
+  const nested = container.find('kinetic-transcript-nested');
   const inner = rows(nested)[0];
-  assert.equal(inner.find('copilot-transcript-dot').icon, 'x');
-  assert.equal(inner.find('copilot-transcript-error').textContent, 'refused: config');
+  assert.equal(inner.find('kinetic-transcript-dot').icon, 'x');
+  assert.equal(inner.find('kinetic-transcript-error').textContent, 'refused: config');
 });
 
 test('a failed sub-agent saved by an earlier version (no ending): the error\'s first line on its row, the whole error when expanded, no line below the row', () => {
@@ -157,11 +157,11 @@ test('a failed sub-agent saved by an earlier version (no ending): the error\'s f
   const [item] = S.readSavedItems([saved]);
   const container = new FakeElement();
   new TranscriptView(container, context()).render([item]);
-  const block = container.find('copilot-transcript-subagent');
+  const block = container.find('kinetic-transcript-subagent');
   const row = rows(block)[0];
-  assert.equal(row.find('copilot-transcript-dot').icon, 'x');
-  assert.equal(row.find('copilot-transcript-error').textContent, 'Model call failed: 500');
-  const detail = block.find('copilot-transcript-subagent-detail');
+  assert.equal(row.find('kinetic-transcript-dot').icon, 'x');
+  assert.equal(row.find('kinetic-transcript-error').textContent, 'Model call failed: 500');
+  const detail = block.find('kinetic-transcript-subagent-detail');
   assert.ok(detail.classes.has('is-hidden'), 'collapsed: no line below the row');
   row.click();
   assert.equal(detail.textContent, 'Model call failed: 500\nretry later');

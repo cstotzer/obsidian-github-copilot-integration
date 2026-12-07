@@ -47,7 +47,7 @@ test('user markdown: renders the typed text once and marks links to missing note
   await renderUserMessage(el, 'See **[[Plan]]** and [[Ideas]]', ctx, 'u1');
   assert.deepEqual(calls, ['See **[[Plan]]** and [[Ideas]]']);
   assert.deepEqual(links(el).map(linkInfo), [['Plan', false], ['Ideas', true]]);
-  assert.equal(el.hasClass('copilot-md-plain'), false);
+  assert.equal(el.hasClass('kinetic-md-plain'), false);
   assert.equal(entries.length, 0);
 });
 
@@ -63,7 +63,7 @@ test('user markdown: a failed render falls back to plain text with wikilinks and
   const { ctx, entries } = context({ fail: true });
   const el = createDiv();
   await renderUserMessage(el, 'secret **x** [[Plan]] and [[Ideas]]', ctx, 'u1');
-  assert.ok(el.hasClass('copilot-md-plain'));
+  assert.ok(el.hasClass('kinetic-md-plain'));
   assert.equal(el.textContent, 'secret **x** Plan and Ideas');
   assert.deepEqual(links(el).map(linkInfo), [['Plan', false], ['Ideas', true]]);
   assert.equal(entries.length, 1);

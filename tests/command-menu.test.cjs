@@ -92,12 +92,12 @@ test('row: a dimmed row carries the class and its reason in place of the descrip
   const later = { id: 'skills', commands: () => [{ name: 'later', aliases: [], description: 'Run later', input: 'none', source: 'skills', whileBusy: 'queue', available: () => ({ ok: false, reason: 'after the reply' }), run: async () => ({ kind: 'none' }) }] };
   const { source } = setup({ extra: [later] });
   const row = run(source, at('/lat^^')).options[0];
-  assert.equal(menu.commandRowClass(row), 'copilot-command-row is-unavailable');
+  assert.equal(menu.commandRowClass(row), 'kinetic-command-row is-unavailable');
   const fake = { dom: { ownerDocument: { createElement: () => ({ className: '', textContent: '' }) } } };
   assert.equal(menu.renderCommandDescription(row, null, fake).textContent.trim(), 'after the reply');
   assert.equal(menu.renderCommandTag(row, null, fake).textContent.trim(), 'Skill');
   const plain = run(source, at('/ne^^')).options[0];
-  assert.equal(menu.commandRowClass(plain), 'copilot-command-row');
+  assert.equal(menu.commandRowClass(plain), 'kinetic-command-row');
   assert.equal(menu.commandRowClass({ label: 'x' }), '');
 });
 

@@ -14,7 +14,7 @@ import {
 class LoaderWidget extends WidgetType {
   toDOM(): HTMLElement {
     const span = createSpan();
-    span.addClasses(["copilot-loading", "copilot-dots"]);
+    span.addClasses(["kinetic-loading", "kinetic-dots"]);
     return span;
   }
 }
@@ -44,7 +44,7 @@ class ContentWidget extends WidgetType {
           // Keep existing text, append new chunk in animated span
           this.dom.textContent = newText.slice(0, -addedText.length);
           const span = createSpan();
-          span.addClass("copilot-stream-chunk");
+          span.addClass("kinetic-stream-chunk");
           span.textContent = addedText;
           this.dom.appendChild(span);
         }
@@ -57,7 +57,7 @@ class ContentWidget extends WidgetType {
   toDOM(): HTMLElement {
     if (!this.dom) {
       this.dom = createDiv();
-      this.dom.addClass("copilot-content");
+      this.dom.addClass("kinetic-content");
       this.dom.textContent = this.text;
     }
     return this.dom;

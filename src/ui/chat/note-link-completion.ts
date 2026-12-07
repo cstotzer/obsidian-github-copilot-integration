@@ -32,7 +32,7 @@ export interface NoteLinkCompletionDeps {
 }
 
 /** The class of a row's dimmed folder (`styles.css`). */
-export const FOLDER_CLASS = 'copilot-note-picker-folder';
+export const FOLDER_CLASS = 'kinetic-note-picker-folder';
 
 /** Non-breaking spaces per heading level below 1, so a heading row's indent survives HTML whitespace. */
 const INDENT = '  ';

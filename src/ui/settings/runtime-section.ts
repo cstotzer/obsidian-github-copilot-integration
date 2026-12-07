@@ -188,7 +188,7 @@ export const runtimeSettingsSection: SettingsTabSection = {
             runtime.cliPath = value;
             await context.store.save('runtime');
           });
-        text.inputEl.addClass('copilot-cli-path-input');
+        text.inputEl.addClass('kinetic-cli-path-input');
       })
       .addButton((button) =>
         button.setButtonText('Browse').onClick(() => {

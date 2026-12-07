@@ -48,33 +48,33 @@ export class MessageView {
     private readonly actions: MessageActions,
   ) {
     this.el = createDiv();
-    this.el.addClass('copilot-message', message.role);
-    if (message.streaming) this.el.addClass('copilot-message-streaming');
+    this.el.addClass('kinetic-message', message.role);
+    if (message.streaming) this.el.addClass('kinetic-message-streaming');
 
     if (message.role === 'system') {
       // A command block (chat-commands): its items in a transcript, no actions; a render error stays inside it.
-      const transcriptEl = this.el.createDiv({ cls: 'copilot-message-transcript' });
+      const transcriptEl = this.el.createDiv({ cls: 'kinetic-message-transcript' });
       this.transcript = new TranscriptView(transcriptEl, ctx);
       this.transcript.render(message.items ?? []);
     } else if (message.role === 'assistant') {
       // The reply's timeline (chat-transcript): text, tool and sub-agent blocks, notes.
-      const transcriptEl = this.el.createDiv({ cls: 'copilot-message-transcript' });
+      const transcriptEl = this.el.createDiv({ cls: 'kinetic-message-transcript' });
       this.transcript = new TranscriptView(transcriptEl, ctx);
       this.transcript.render(replyItems(message));
-      if (message.streaming) this.starting = this.el.createDiv({ cls: 'copilot-message-starting' });
+      if (message.streaming) this.starting = this.el.createDiv({ cls: 'kinetic-message-starting' });
     } else {
       // The user's text as Obsidian Markdown, like a reply's (user-message-markdown, Decision 2).
-      const promptEl = this.el.createDiv({ cls: 'copilot-message-prompt copilot-message-content markdown-rendered' });
+      const promptEl = this.el.createDiv({ cls: 'kinetic-message-prompt kinetic-message-content markdown-rendered' });
       void renderUserMessage(promptEl, message.content, ctx, message.id);
     }
 
     // One line: the actions, the time and, on a reply, the meta (design.md Decision 1).
-    this.footer = this.el.createDiv({ cls: 'copilot-message-footer' });
+    this.footer = this.el.createDiv({ cls: 'kinetic-message-footer' });
     if (message.role === 'user') this.setContext(message.context);
-    this.footer.createSpan({ cls: 'copilot-message-time', text: formatTime(message.timestamp) });
+    this.footer.createSpan({ cls: 'kinetic-message-time', text: formatTime(message.timestamp) });
     if (message.role === 'assistant') {
       // Verbose shows the reply's duration and tokens (by the view's verbose class).
-      this.meta = this.footer.createSpan({ cls: 'copilot-message-meta', text: formatReplyMeta(message.turn) });
+      this.meta = this.footer.createSpan({ cls: 'kinetic-message-meta', text: formatReplyMeta(message.turn) });
       if (!message.streaming && message.content) this.addActions();
     } else if (message.role === 'user') {
       // Copy gives the text as typed, not as rendered (user-message-markdown, Decision 4); Edit follows it (message-edit).
@@ -110,7 +110,7 @@ export class MessageView {
     this.message = message;
     this.starting?.remove();
     this.starting = null;
-    this.el.removeClass('copilot-message-streaming');
+    this.el.removeClass('kinetic-message-streaming');
     this.actionsEl?.remove();
     this.actionsEl = null;
     this.regenerateBtn = null;
@@ -148,8 +148,8 @@ export class MessageView {
     if (offered) {
       if (this.message.role !== 'assistant' || this.message.streaming || this.regenerateBtn) return;
       const actionsEl = this.actionsEl ?? this.createActions();
-      // Hidden while a turn runs by the messages container's `copilot-turn-running` class.
-      this.regenerateBtn = this.iconButton(actionsEl, 'refresh-cw', 'Regenerate', () => this.actions.regenerate(this.message), 'copilot-message-regenerate');
+      // Hidden while a turn runs by the messages container's `kinetic-turn-running` class.
+      this.regenerateBtn = this.iconButton(actionsEl, 'refresh-cw', 'Regenerate', () => this.actions.regenerate(this.message), 'kinetic-message-regenerate');
     } else if (this.regenerateBtn) {
       this.regenerateBtn.remove();
       this.regenerateBtn = null;
@@ -179,19 +179,19 @@ export class MessageView {
     const actionsEl = this.createActions();
     this.iconButton(actionsEl, 'copy', 'Copy', () => this.actions.copy(this.shared()));
     if (insert) this.iconButton(actionsEl, 'file-input', 'Insert into note', () => this.actions.insert(this.shared()));
-    // Hidden while a turn runs by the messages container's `copilot-turn-running` class (message-edit, Decision 9).
-    if (this.message.role === 'user') this.iconButton(actionsEl, 'pencil', 'Edit', () => this.actions.edit(this.message), 'copilot-message-edit');
+    // Hidden while a turn runs by the messages container's `kinetic-turn-running` class (message-edit, Decision 9).
+    if (this.message.role === 'user') this.iconButton(actionsEl, 'pencil', 'Edit', () => this.actions.edit(this.message), 'kinetic-message-edit');
   }
 
   private createActions(): HTMLElement {
-    const actionsEl = createDiv({ cls: 'copilot-message-actions' });
+    const actionsEl = createDiv({ cls: 'kinetic-message-actions' });
     this.footer.insertBefore(actionsEl, this.contextLine ? this.contextLine.el.nextSibling : this.footer.firstChild);
     this.actionsEl = actionsEl;
     return actionsEl;
   }
 
   private iconButton(parent: HTMLElement, icon: string, label: string, onClick: () => void, extraCls = ''): HTMLElement {
-    const btn = parent.createEl('button', { cls: `clickable-icon copilot-message-action-btn${extraCls ? ` ${extraCls}` : ''}`, attr: { 'aria-label': label } });
+    const btn = parent.createEl('button', { cls: `clickable-icon kinetic-message-action-btn${extraCls ? ` ${extraCls}` : ''}`, attr: { 'aria-label': label } });
     this.ctx.setIcon(btn, icon);
     btn.addEventListener('click', onClick);
     return btn;
