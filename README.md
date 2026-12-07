@@ -1,5 +1,8 @@
 # Copilot Agents
 
+> [!IMPORTANT]
+> **Moved to [cstotzer/obsidian-kinetic-plugin](https://github.com/cstotzer/obsidian-kinetic-plugin).** The plugin continues there as **Kinetic** (plugin id `kinetic`, versions from `0.1.0`). This repository is archived; its history, pull requests and the Copilot Agents releases up to `1.5.0-dev.9` stay readable here. In BRAT, remove this repository and add `cstotzer/obsidian-kinetic-plugin` instead.
+
 ![Build](https://github.com/cstotzer/obsidian-github-copilot-integration/actions/workflows/main.yml/badge.svg)
 ![Latest Release](https://img.shields.io/github/v/release/cstotzer/obsidian-github-copilot-integration)
 ![Obsidian Downloads](https://img.shields.io/badge/dynamic/json?logo=obsidian&color=%23483699&label=downloads&query=%24%5B%22copilot-agents%22%5D.downloads&url=https%3A%2F%2Fraw.githubusercontent.com%2Fobsidianmd%2Fobsidian-releases%2Fmaster%2Fcommunity-plugin-stats.json)
