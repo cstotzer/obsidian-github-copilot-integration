@@ -61,7 +61,10 @@ export interface TurnTimers {
 }
 
 export interface RunTurnOptions {
-  /** Called with each streamed text chunk of the main agent while the turn is running, never afterwards. */
+  /**
+   * Called with each streamed text chunk of the main agent while the turn is running, never afterwards.
+   * Chunks of a message that started as commentary are left out.
+   */
   onDelta?: (delta: string) => void;
   /** Called with every event while the turn is running, never afterwards (chat-transcript). */
   onEvent?: (event: TurnEvent) => void;
@@ -220,11 +223,14 @@ export function runTurn(session: TurnSession, prompt: string, options: RunTurnOp
       // A sub-agent's text is never the reply's own text.
       const mainAgent = event.agentId === undefined;
       switch (event.type) {
+        case 'message-start':
+          if (phase === 'running' && mainAgent && event.phase === 'commentary') commentary.add(event.messageId);
+          break;
         case 'message-delta':
           if (phase === 'running' && mainAgent && event.delta) {
             text += event.delta;
             streamed.set(event.messageId, (streamed.get(event.messageId) ?? '') + event.delta);
-            onDelta?.(event.delta);
+            if (!commentary.has(event.messageId)) onDelta?.(event.delta);
           }
           break;
         case 'message':

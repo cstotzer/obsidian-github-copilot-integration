@@ -93,6 +93,22 @@ test('without commentary there is no separate answer, whatever the other phases 
   assert.deepEqual(await turn, { status: 'completed', text: 'One. Two.' });
 });
 
+test('a message marked commentary at its start never reaches onDelta', async () => {
+  const session = fakeSession();
+  const deltas = [];
+  const events = [];
+  const turn = runTurn(session, 'hi', { timers: fakeTimers(), onDelta: (d) => deltas.push(d), onEvent: (e) => events.push(e.type) });
+  session.emit('assistant.message_start', { messageId: 'm1', phase: 'commentary' });
+  say(session, 'm1', 'I will locate the note. ', 'commentary');
+  assert.deepEqual(deltas, []);
+  session.emit('assistant.message_start', { messageId: 'm2', phase: 'final_answer' });
+  say(session, 'm2', 'THE ANSWER', 'final_answer');
+  session.emit('session.idle');
+  assert.deepEqual(await turn, { status: 'completed', text: 'I will locate the note. THE ANSWER', answer: 'THE ANSWER' });
+  assert.deepEqual(deltas, ['THE ANSWER']);
+  assert.equal(events.filter((type) => type === 'message-delta').length, 2);
+});
+
 test('5 minutes without events stops the turn on the CLI', async () => {
   const session = fakeSession();
   const timers = fakeTimers();
