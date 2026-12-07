@@ -82,8 +82,8 @@ autocompletion({
   override: [commandSource(commands), noteLinkSource(notes)],   // each returns null off its trigger
   icons: false, activateOnTyping: true, defaultKeymap: false,
   addToOptions: [ {render: renderFolder, position: 60},          // `[[` rows (unchanged)
-                  {render: renderCommandHint, position: 55},     // `/` rows: hint
-                  {render: renderCommandDescription, position: 70},
+                  {render: renderCommandDescription, position: 55},  // `/` rows: description
+                  {render: renderCommandHint, position: 70},         // `/` rows: hint
                   {render: renderCommandTag, position: 90} ],   // each renders null for the other source's rows
   optionClass: (c) => commandRowClass(c),                        // `copilot-command-row` (+ `is-unavailable`) or ''
 }),
@@ -150,7 +150,7 @@ Source `chat-commands` (ADR 0015). **ADR 0015's naming rule does not allow a dot
 
 ### Texts
 
-The exact strings the specs describe (gate-P finding F3: specs describe them, this table holds them). The `/rename` description and hint, the source tags and the three notices come from the plan as reviewed; the descriptions of `/new`, `/help` and `/history` are new in UPDATE-1 (worded after the toolbar buttons and Obsidian commands) and stay **Proposed** until gate P.
+The exact strings the specs describe (gate-P finding F3: specs describe them, this table holds them). The `/rename` description and hint, the source tags and the three notices come from the plan as reviewed; the descriptions of `/new`, `/help` and `/history` are new in UPDATE-1 (worded after the toolbar buttons and Obsidian commands) and were accepted by Christoph at gate P (2026-12-06).
 
 | Where | Text |
 | --- | --- |
@@ -163,6 +163,8 @@ The exact strings the specs describe (gate-P finding F3: specs describe them, th
 | Notice, unknown command (Decision 3, the draft's text) | Unknown command /x. Type / to see the commands; start with a space to send it as text. |
 | Notice, cannot run now (Decision 3) | /name can't run now: <reason>. |
 | Notice, failed (Decision 3) | /name failed. See the log. |
+
+Design note (after archive, 2026-12-07): items 1 and 2 are wording fixes from VERIFY-1's suggestions; no behaviour changed, no re-verify (Christoph's rule).
 
 ### ADR
 
