@@ -1,4 +1,4 @@
-import { Notice, type Workspace } from 'obsidian';
+import { Notice, type Workspace, type WorkspaceLeaf } from 'obsidian';
 import type { Log } from '../../core/diagnostics/logger';
 import { CopilotChatView, VIEW_TYPE_COPILOT_CHAT } from './chat-view';
 
@@ -64,11 +64,15 @@ export class ChatViews {
       }
     }
 
-    if (leaf) {
-      // setActiveLeaf alone leaves a collapsed sidebar closed; revealLeaf expands it.
-      await workspace.revealLeaf(leaf);
-      workspace.setActiveLeaf(leaf, { focus: true });
-    }
+    if (leaf) await this.show(leaf);
+  }
+
+  /** Brings a chat leaf into view and focuses it. */
+  private async show(leaf: WorkspaceLeaf): Promise<void> {
+    const workspace = this.host.workspace();
+    // setActiveLeaf alone leaves a collapsed sidebar closed; revealLeaf expands it.
+    await workspace.revealLeaf(leaf);
+    workspace.setActiveLeaf(leaf, { focus: true });
   }
 
   async toggle(): Promise<void> {
@@ -83,10 +87,12 @@ export class ChatViews {
     }
   }
 
-  /** Runs `act` on the active chat view, else the first one; opens the chat first when none is open. */
+  /** Shows the active chat view, else the first one, and runs `act` on it; opens the chat first when none is open. */
   async withView(act: (view: CopilotChatView) => void): Promise<void> {
     let view = this.host.workspace().getActiveViewOfType(CopilotChatView) ?? this.list()[0];
-    if (!view) {
+    if (view) {
+      await this.show(view.leaf);
+    } else {
       await this.activate();
       view = this.list()[0];
     }
