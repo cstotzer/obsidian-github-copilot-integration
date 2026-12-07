@@ -925,7 +925,9 @@
   color: var(--text-normal);
 }
 
-.copilot-command-block-header {
+/* Two classes, so the reset beats Obsidian's `button:not(.clickable-icon)` (a grey filled button otherwise). */
+.copilot-transcript-command .copilot-command-block-header,
+.copilot-transcript-command .copilot-command-block-header:hover {
   width: 100%;
   padding: 0;
   border: none;

@@ -153,3 +153,13 @@ test('chat styles: the Changed notes block is hidden when empty and lays its row
   const block = all.filter((r) => r.selector.includes('copilot-changed-notes')).map((r) => r.body).join('\n');
   assert.doesNotMatch(block, /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/);
 });
+
+// slash-menu verify 6.5: the command block's header is a quiet row, not Obsidian's filled button.
+test('chat styles: the command block header resets the button with two classes, so it beats button:not(.clickable-icon)', () => {
+  const all = rules(css);
+  const rule = all.find(({ selector }) => selector.split(',').map((s) => s.trim()).includes('.copilot-transcript-command .copilot-command-block-header'));
+  assert.ok(rule, 'no two-class rule for the command block header');
+  assert.match(rule.body, /background:\s*none/);
+  assert.match(rule.body, /border:\s*none/);
+  assert.match(rule.body, /box-shadow:\s*none/);
+});
