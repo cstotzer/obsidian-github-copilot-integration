@@ -15,12 +15,12 @@ export function appendedText(reply: string, selection: string): string {
 }
 
 /**
- * The trimmed text of a completed reply, '' when that is empty, null for any
- * other status (a failed, timed-out or cancelled turn changes nothing and says
+ * The trimmed text of a completed reply without its commentary messages, '' when
+ * that is empty, null for any other status (a failed, timed-out or cancelled turn changes nothing and says
  * so in its own way; gap-cleanup-1, Decision 4).
  */
-export function completedReplyText(result: Pick<TurnResult, 'status' | 'text'> | null | undefined): string | null {
-  return result?.status === 'completed' ? result.text.trim() : null;
+export function completedReplyText(result: Pick<TurnResult, 'status' | 'text' | 'answer'> | null | undefined): string | null {
+  return result?.status === 'completed' ? (result.answer ?? result.text).trim() : null;
 }
 
 /** The CLI's `errorType` for a turn that got no response (gap-cleanup-2, Decision 7). */

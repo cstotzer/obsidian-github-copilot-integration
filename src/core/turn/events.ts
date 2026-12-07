@@ -19,7 +19,8 @@ export type TurnEventBody =
   | { type: 'step-start'; stepId: string }
   | { type: 'message-start'; messageId: string }
   | { type: 'message-delta'; messageId: string; delta: string }
-  | { type: 'message'; messageId: string; content: string; outputTokens?: number }
+  /** `phase` is set by phased-output models, e.g. `commentary` or `final_answer`. */
+  | { type: 'message'; messageId: string; content: string; outputTokens?: number; phase?: string }
   | { type: 'reasoning-delta'; reasoningId: string; delta: string }
   | { type: 'reasoning'; reasoningId: string; content: string }
   | { type: 'intent'; text: string }
